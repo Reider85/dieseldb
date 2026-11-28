@@ -25,6 +25,7 @@ import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -1173,6 +1174,46 @@ public class Table implements Serializable {
      */
     public Index getIndex(String columnName) {
         return indexes.get(columnName);
+    }
+
+    public boolean hasIndexOn(String columnName) {
+        return findIndex(columnName) != null;
+    }
+
+    public boolean isUniqueIndexOn(String columnName) {
+        Index index = findIndex(columnName);
+        return index instanceof UniqueIndex
+                || (hasClusteredIndex() && columnName != null
+                && columnName.equalsIgnoreCase(clusteredIndexColumn));
+    }
+
+    public boolean isCoveringIndexOn(String columnName, Set<String> requiredColumns) {
+        Index index = findIndex(columnName);
+        return index instanceof CoveringBTreeIndex covering && covering.coversColumns(requiredColumns);
+    }
+
+    private Index findIndex(String columnName) {
+        if (columnName == null) {
+            return null;
+        }
+        Index direct = indexes.get(columnName);
+        if (direct != null) {
+            return direct;
+        }
+        String upper = columnName.toUpperCase(Locale.ROOT);
+        Index upperIndex = indexes.get(upper);
+        if (upperIndex != null) {
+            return upperIndex;
+        }
+        for (Map.Entry<String, Index> entry : indexes.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(columnName)) {
+                return entry.getValue();
+            }
+        }
+        if (hasClusteredIndex() && columnName.equalsIgnoreCase(clusteredIndexColumn)) {
+            return clusteredIndex;
+        }
+        return null;
     }
 
     /**

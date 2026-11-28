@@ -32,6 +32,10 @@ import diesel.storage.json.JsonParserConfig;
 import diesel.storage.json.JsonPathResolver;
 import diesel.storage.avro.AvroQueryExecutor;
 import diesel.storage.avro.AvroRowStorage;
+import diesel.optimizer.AccessPath;
+import diesel.optimizer.ColumnFilter;
+import diesel.optimizer.CostEstimator;
+import diesel.optimizer.FilterOperator;
 import diesel.ErrorMessages;
 
 /**
@@ -65,6 +69,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
     /** Prompt 82: adaptive optimizer singleton. */
     private static final QueryOptimizer OPTIMIZER = QueryOptimizer.getInstance();
+
+    /** Prompt 67: cost-based access-path estimator. */
+    private static final CostEstimator COST_ESTIMATOR = CostEstimator.fromConfig();
 
     /** Prompt 82: per-execution adaptive state (null when disabled or no joins). */
     private transient QueryOptimizer.QueryExecutionState adaptiveState;
@@ -1103,7 +1110,17 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
         try {
             ensureWhereIndexes(table, conditions, mainTableName);
-            List<Map<String, Object>> mainRows = getIndexedRows(table, conditions, mainTableName, combinedColumnTypes);
+            AccessPath selectedPath = chooseAccessPath(table, mainTableName);
+            List<Map<String, Object>> mainRows = null;
+            if (selectedPath != null) {
+                if (selectedPath.getType() == AccessPath.Type.SEQ_SCAN) {
+                    mainRows = table.getLiveRows();
+                } else if (selectedPath.getType() == AccessPath.Type.BITMAP_SCAN) {
+                    mainRows = getBitmapRows(table, conditions, mainTableName);
+                } else {
+                    mainRows = getIndexedRows(table, conditions, mainTableName, combinedColumnTypes);
+                }
+            }
             if (mainRows == null) {
                 // Prompt 91: Avro pushdown — detect Avro-backed tables and use
                 // the optimised path that applies column projection and predicate
@@ -3079,7 +3096,8 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 if (columnName != null) {
                     String unqualified = normalizeColumnKey(columnName, tableName);
                     if (table.getIndex(unqualified) == null
-                            && !(table.hasClusteredIndex() && unqualified.equals(table.getClusteredIndexColumn()))) {
+                            && !(table.hasClusteredIndex() && unqualified.equals(table.getClusteredIndexColumn()))
+                            && COST_ESTIMATOR.shouldAutoIndex(table, unqualified, toCostFilter(condition, tableName))) {
                         try {
                             table.createBTreeIndex(unqualified);
                             LOGGER.warn("Auto-created index on " + tableName + "." + unqualified + " for WHERE filtering");
@@ -3674,10 +3692,15 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
 private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> rowIndices,
-                                                         List<QueryParser.Condition> conditions, String tableName) {
+                                                          List<QueryParser.Condition> conditions, String tableName) {
         Set<String> requiredColumns = collectRequiredSelectColumns();
         if (requiredColumns.isEmpty()) {
             return null;
+        }
+        Set<String> upperColumns = new HashSet<>();
+        for (String column : requiredColumns) {
+            String simple = column.contains(".") ? column.substring(column.lastIndexOf('.') + 1) : column;
+            upperColumns.add(simple.trim().toUpperCase(Locale.ROOT));
         }
         for (QueryParser.Condition condition : conditions) {
             if (isCoverableCondition(condition)) {
@@ -3685,8 +3708,33 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                 if (columnName != null) {
                     String unqualified = normalizeColumnKey(columnName, tableName);
                     Index index = table.getIndex(unqualified);
-                    if (index instanceof CoveringBTreeIndex coverIndex && coverIndex.coversColumns(requiredColumns)) {
+                    if (index == null && table.hasClusteredIndex()
+                            && unqualified.equalsIgnoreCase(table.getClusteredIndexColumn())) {
+                        index = table.getClusteredIndex();
+                    }
+                    if (index instanceof CoveringBTreeIndex coverIndex
+                            && (coverIndex.coversColumns(requiredColumns) || coverIndex.coversColumns(upperColumns))) {
                         return buildCoveredRows(table, coverIndex, rowIndices);
+                    }
+                    boolean uniqueKey = index instanceof UniqueIndex || index == table.getClusteredIndex();
+                    boolean singleProjectedKey = upperColumns.size() == 1
+                            && upperColumns.contains(unqualified.toUpperCase(Locale.ROOT));
+                    if (uniqueKey && singleProjectedKey && condition.operator == QueryParser.Operator.EQUALS
+                            && condition.value != null) {
+                        Class<?> columnType = table.getColumnTypes().get(unqualified);
+                        Object key = new ConditionEvaluator().convertConditionValue(
+                                condition.value, unqualified, columnType);
+                        List<Map<String, Object>> coveredRows = new ArrayList<>(rowIndices.size());
+                        int tableSize = table.getRawRowCount();
+                        for (int idx : rowIndices) {
+                            if (idx >= 0 && idx < tableSize && table.isRowVisibleToReader(idx)) {
+                                Map<String, Object> covered = new HashMap<>();
+                                covered.put(unqualified.toUpperCase(Locale.ROOT), key);
+                                coveredRows.add(table.getVisibleRowForReader(idx, covered));
+                            }
+                        }
+                        lastIndexOnlyScanCount++;
+                        return coveredRows;
                     }
                 }
             }
@@ -4408,6 +4456,100 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         return normalized.contains(".") ? normalized.split("\\.")[1].trim() : normalized.trim();
     }
 
+    private AccessPath chooseAccessPath(Table table, String tableName) {
+        if (table.getStorage() instanceof AvroRowStorage) {
+            return null;
+        }
+        return COST_ESTIMATOR.choosePath(table, costFilters(tableName), collectRequiredSelectColumns());
+    }
+
+    private List<ColumnFilter> costFilters(String tableName) {
+        if (conditions == null || conditions.isEmpty()) {
+            return List.of();
+        }
+        List<ColumnFilter> filters = new ArrayList<>(conditions.size());
+        for (QueryParser.Condition condition : conditions) {
+            ColumnFilter filter = toCostFilter(condition, tableName);
+            if (filter == null) {
+                return List.of();
+            }
+            filters.add(filter);
+        }
+        return filters;
+    }
+
+    private ColumnFilter toCostFilter(QueryParser.Condition condition, String tableName) {
+        if (condition == null || condition.column == null || condition.operator == null
+                || condition.isGrouped() || condition.isSubQueryCondition() || condition.isColumnComparison()
+                || Objects.equals(condition.conjunction, SqlKeywords.OR)) {
+            return null;
+        }
+        String normalized = normalizeColumnName(condition.column, tableName);
+        if (normalized == null) {
+            return null;
+        }
+        String column = normalizeColumnKey(normalized, tableName).toUpperCase(Locale.ROOT);
+        FilterOperator operator = switch (condition.operator) {
+            case EQUALS -> FilterOperator.EQUALS;
+            case NOT_EQUALS -> FilterOperator.NOT_EQUALS;
+            case LESS_THAN -> FilterOperator.LESS_THAN;
+            case GREATER_THAN -> FilterOperator.GREATER_THAN;
+            case LESS_THAN_OR_EQUALS -> FilterOperator.LESS_THAN_OR_EQUALS;
+            case GREATER_THAN_OR_EQUALS -> FilterOperator.GREATER_THAN_OR_EQUALS;
+            case IN -> FilterOperator.IN;
+            case LIKE -> FilterOperator.LIKE;
+            case NOT_LIKE -> FilterOperator.NOT_LIKE;
+            case IS_NULL -> FilterOperator.IS_NULL;
+            case IS_NOT_NULL -> FilterOperator.IS_NOT_NULL;
+        };
+        return new ColumnFilter(column, operator, condition.value, condition.inValues,
+                condition.not, false, false);
+    }
+
+    private List<Map<String, Object>> getBitmapRows(Table table, List<QueryParser.Condition> conditions,
+                                                    String tableName) {
+        List<Set<Integer>> indexedSets = collectIndexRowSets(conditions, table, tableName);
+        List<Integer> compositeRows = lookupCompositeIndex(table, conditions, tableName);
+        if (indexedSets.isEmpty() && (compositeRows == null || compositeRows.isEmpty())) {
+            return null;
+        }
+        int tableSize = Math.max(0, table.getRawRowCount());
+        BitSet bitmap = new BitSet(tableSize);
+        boolean initialized = false;
+        for (Set<Integer> rowSet : indexedSets) {
+            BitSet current = new BitSet(tableSize);
+            for (Integer row : rowSet) {
+                if (row != null && row >= 0) {
+                    current.set(row);
+                }
+            }
+            if (!initialized) {
+                bitmap.or(current);
+                initialized = true;
+            } else {
+                bitmap.and(current);
+            }
+        }
+        if (compositeRows != null && !compositeRows.isEmpty()) {
+            BitSet current = new BitSet(tableSize);
+            for (Integer row : compositeRows) {
+                if (row != null && row >= 0) {
+                    current.set(row);
+                }
+            }
+            if (!initialized) {
+                bitmap.or(current);
+            } else {
+                bitmap.and(current);
+            }
+        }
+        List<Integer> orderedRows = new ArrayList<>();
+        for (int row = bitmap.nextSetBit(0); row >= 0; row = bitmap.nextSetBit(row + 1)) {
+            orderedRows.add(row);
+        }
+        return collectRowsFromIndices(table, orderedRows);
+    }
+
     private Object evaluateGroupBySubQuery(String subQueryString, Map<String, Object> outerRow, Database database) {
         // Prompt 22 (java:S2259): the database argument must be non-null.
         Objects.requireNonNull(database, "Subquery needs a database");
@@ -4679,6 +4821,10 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         StringBuilder sb = new StringBuilder("Execution Plan\n");
         sb.append("  Operation: ").append(SqlKeywords.SELECT).append('\n');
         sb.append("  Scan ").append(scanName).append(" (estimated rows: ").append(mainTable.rowCount()).append(")\n");
+        AccessPath accessPath = chooseAccessPath(mainTable, mainTableName);
+        if (accessPath != null) {
+            sb.append("  Access path: ").append(accessPath.describe()).append('\n');
+        }
         sb.append(MessageConstants.SQL_INDEX_PREFIX).append(describeScanIndex(mainTable, mainTableName, conditions)).append('\n');
 
         appendPlanJoins(sb, orderPlanJoins(database), scanName, mainTable);
