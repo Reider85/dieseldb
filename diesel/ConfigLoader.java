@@ -87,11 +87,29 @@ public class ConfigLoader {
         }
     }
 
-    static boolean getBoolean(String key, boolean defaultValue) {
+    public static boolean getBoolean(String key, boolean defaultValue) {
         String raw = load().getProperty(key);
         return raw == null ? defaultValue : Boolean.parseBoolean(raw.trim());
     }
-    
+
+    static final String ENABLE_CBO = "enable_cbo";
+    static final boolean DEFAULT_ENABLE_CBO = true;
+    private static volatile Boolean enableCboFileValue;
+
+    public static boolean getEnableCbo() {
+        String property = System.getProperty(ENABLE_CBO);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property.trim());
+        }
+        Boolean cached = enableCboFileValue;
+        if (cached == null) {
+            String raw = load().getProperty(ENABLE_CBO);
+            cached = raw == null ? DEFAULT_ENABLE_CBO : Boolean.parseBoolean(raw.trim());
+            enableCboFileValue = cached;
+        }
+        return cached;
+    }
+
     // Tablespace configuration keys
     static final String TABLESPACE_DEFAULT_PATH = "tablespace.default.path";
     static final String TABLESPACE_FILE_MAX_SIZE_MB = "tablespace.file.max.size.mb";

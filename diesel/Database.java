@@ -1,5 +1,9 @@
 package diesel;
 
+import diesel.optimizer.CboSettings;
+import diesel.optimizer.PlanCache;
+import diesel.optimizer.PlanCacheKey;
+import diesel.optimizer.PlanDecision;
 import diesel.optimizer.StatisticsCollector;
 import java.io.BufferedReader;
 import java.io.File;
@@ -119,6 +123,7 @@ public class Database {
     private static final Logger LOGGER = LoggerFactory.getLogger(Database.class);
     private final Map<String, Table> tables = new ConcurrentHashMap<>();
     private final QueryCache queryCache = new QueryCache();
+    private final PlanCache planCache = new PlanCache();
     private final Map<UUID, Transaction> activeTransactions = new ConcurrentHashMap<>();
     // prompt4 #58: hot-standby replica — reads allowed, writes rejected by
     // HotStandbyHandler before parsing. The replication apply pipeline does
@@ -262,6 +267,15 @@ public class Database {
      */
     QueryCache getQueryCache() {
         return queryCache;
+    }
+
+    public PlanCache getPlanCache() {
+        return planCache;
+    }
+
+    void invalidateCaches() {
+        queryCache.invalidateAll();
+        planCache.invalidateAll();
     }
 
     /**
@@ -818,7 +832,7 @@ public class Database {
         // ctor has no collation parameter - many call sites use the 6-arg form).
         newTable.setColumnCollations(columnCollations);
         tables.put(tableName, newTable);
-        queryCache.invalidateAll();
+        invalidateCaches();
         for (Transaction transaction : activeTransactions.values()) {
             if (transaction.isActive()) {
                 transaction.updateTable(tableName, newTable);
@@ -887,7 +901,7 @@ public class Database {
         // ctor has no collation parameter - many call sites use the 6-arg form).
         newTable.setColumnCollations(columnCollations);
         tables.put(tableName, newTable);
-        queryCache.invalidateAll();
+        invalidateCaches();
         for (Transaction transaction : activeTransactions.values()) {
             if (transaction.isActive()) {
                 transaction.updateTable(tableName, newTable);
@@ -1147,7 +1161,7 @@ catalog.createTableSchema(
             getCatalog().updateTableSchema(catalogSchema);
             
             // Invalidate query cache (DDL contract)
-            queryCache.invalidateAll();
+            invalidateCaches();
         } finally {
             table.getTableLock().writeLock().unlock();
         }
@@ -1242,6 +1256,19 @@ catalog.createTableSchema(
                 queryCache.put(normalizedSelect, parsedQuery, parseNanos, queryCache.currentEpoch());
             }
         }
+        PlanCacheKey planCacheKey = null;
+        PlanDecision cachedPlan = null;
+        if (CboSettings.enabled() && normalizedSelect != null) {
+            planCacheKey = PlanCacheKey.of(normalizedSelect.key, normalizedSelect.literals,
+                    StatisticsCollector.currentVersion());
+            cachedPlan = planCache.get(planCacheKey);
+        }
+        if (planCacheKey != null && parsedQuery instanceof SelectQuery select) {
+            select.setPlanCacheKey(planCacheKey);
+            select.setCachedPlan(cachedPlan);
+        } else if (!CboSettings.enabled() && parsedQuery instanceof SelectQuery select) {
+            select.setCachedPlan(null);
+        }
         applyMaxRowsHint(parsedQuery, maxRowsHint);
         Transaction currentTransaction = transactionId != null ? activeTransactions.get(transactionId) : null;
 
@@ -1255,6 +1282,12 @@ catalog.createTableSchema(
         String metricType = queryTypeOf(parsedQuery);
         try {
             Object result = dispatch(parsedQuery, cleanQuery, currentTransaction, transactionId);
+            if (cachedPlan == null && planCacheKey != null && parsedQuery instanceof SelectQuery select) {
+                PlanDecision decision = select.getPlanDecision();
+                if (decision != null) {
+                    planCache.put(planCacheKey, decision, select.getLastPlanNanos());
+                }
+            }
             recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
             recordQueryMetrics(metricType, true, System.nanoTime() - execStart);
             return result;
@@ -2452,7 +2485,7 @@ catalog.createTableSchema(
                 publishAlterCatalog(tableName, table);
                 
                 // Invalidate query cache (DDL contract)
-                queryCache.invalidateAll();
+                invalidateCaches();
                 
                 return "Table altered successfully: added column " + alterQuery.getColumnName();
             } finally {
@@ -2575,7 +2608,7 @@ catalog.createTableSchema(
             try {
                 table.applySchemaChange(newColumns, newTypes, "DROP COLUMN " + column);
                 publishAlterCatalog(tableName, table);
-                queryCache.invalidateAll();
+                invalidateCaches();
                 table.markAlterPersistDirty();
             } finally {
                 table.getTableLock().writeLock().unlock();
@@ -2670,7 +2703,7 @@ catalog.createTableSchema(
                 partitionName + "_" + type.name().toLowerCase(java.util.Locale.ROOT),
                 partitionName, type, column, parts, defaultPart);
         manager.addSubpartition(sub);
-        queryCache.invalidateAll();
+        invalidateCaches();
         return sub;
     }
 
@@ -2777,7 +2810,7 @@ catalog.createTableSchema(
         catalogSchema.setSchemaVersion(table.getSchemaVersions().currentVersion());
         getCatalog().updateTableSchema(catalogSchema);
         // DDL contract: cached plans against the old schema are stale
-        queryCache.invalidateAll();
+        invalidateCaches();
     }
 
     /**
@@ -3279,7 +3312,7 @@ catalog.createTableSchema(
     private Object executeCreateIndex(CreateIndexQueryBase indexQuery, Transaction currentTransaction) {
         Table table = getTable(indexQuery.getTableName());
         indexQuery.execute(table);
-        queryCache.invalidateAll();
+        invalidateCaches();
         if (currentTransaction != null && currentTransaction.isActive()) {
             currentTransaction.updateTable(indexQuery.getTableName(), table);
         }
@@ -3290,7 +3323,7 @@ catalog.createTableSchema(
     private Object executeCreateCompositeIndex(CreateCompositeIndexQuery indexQuery, Transaction currentTransaction) {
         Table table = getTable(indexQuery.getTableName());
         indexQuery.execute(table);
-        queryCache.invalidateAll();
+        invalidateCaches();
         if (currentTransaction != null && currentTransaction.isActive()) {
             currentTransaction.updateTable(indexQuery.getTableName(), table);
         }
@@ -3300,7 +3333,7 @@ catalog.createTableSchema(
     private Object executeCreateCoveringIndex(CreateCoveringIndexQuery indexQuery, Transaction currentTransaction) {
         Table table = getTable(indexQuery.getTableName());
         indexQuery.execute(table);
-        queryCache.invalidateAll();
+        invalidateCaches();
         if (currentTransaction != null && currentTransaction.isActive()) {
             currentTransaction.updateTable(indexQuery.getTableName(), table);
         }
@@ -3333,6 +3366,18 @@ catalog.createTableSchema(
      */
     private Object executeExplain(ExplainQuery explainQuery, Transaction currentTransaction) {
         Query<?> inner = explainQuery.getInnerQuery();
+        PlanCacheKey explainPlanKey = null;
+        if (CboSettings.enabled() && inner instanceof SelectQuery select) {
+            try {
+                QueryCache.NormalizedSql normalized = QueryCache.normalize(explainQuery.getInnerSql());
+                explainPlanKey = PlanCacheKey.of(normalized.key, normalized.literals,
+                        StatisticsCollector.currentVersion());
+                select.setPlanCacheKey(explainPlanKey);
+                select.setCachedPlan(planCache.get(explainPlanKey));
+            } catch (IllegalArgumentException ignored) {
+                explainPlanKey = null;
+            }
+        }
         Table table;
         if (inner instanceof SelectQuery sq && sq.getDerivedMainTable() != null) {
             table = sq.getDerivedMainTable();
@@ -3343,7 +3388,14 @@ catalog.createTableSchema(
                 throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
             }
         }
-        return explainQuery.execute(table);
+        Object result = explainQuery.execute(table);
+        if (explainPlanKey != null && inner instanceof SelectQuery select) {
+            PlanDecision decision = select.getPlanDecision();
+            if (decision != null) {
+                planCache.put(explainPlanKey, decision, select.getLastPlanNanos());
+            }
+        }
+        return result;
     }
 
     /**
@@ -3356,7 +3408,7 @@ catalog.createTableSchema(
     private Object executeAnalyzeTable(AnalyzeTableQuery analyzeQuery) {
         Table table = getTable(analyzeQuery.getTableName());
         Object result = analyzeQuery.execute(table);
-        queryCache.invalidateAll();
+        invalidateCaches();
         return result;
     }
 
@@ -3374,7 +3426,7 @@ catalog.createTableSchema(
         String result = tableName == null
                 ? vacuumManager.vacuumAll()
                 : vacuumManager.vacuumTable(getTable(tableName));
-        queryCache.invalidateAll();
+        invalidateCaches();
         return result;
     }
 
@@ -3942,7 +3994,7 @@ catalog.createTableSchema(
      * {@code diesel.partition}, hence public.
      */
     public void invalidateQueryCache() {
-        queryCache.invalidateAll();
+        invalidateCaches();
     }
 
     /**
@@ -3993,7 +4045,7 @@ catalog.createTableSchema(
         if (tables.remove(tableName) == null) {
             throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
         }
-        queryCache.invalidateAll();
+        invalidateCaches();
         deleteTableFiles(tableName);
         for (Transaction transaction : activeTransactions.values()) {
             if (transaction.isActive()) {
@@ -4159,7 +4211,7 @@ catalog.createTableSchema(
                         tableName, e.getMessage());
             }
         }
-        queryCache.invalidateAll();
+        invalidateCaches();
     }
 
     private void deleteTableFiles(String tableName) {

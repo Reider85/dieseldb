@@ -1157,3 +1157,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.21 Cost-based access paths: CostEstimator + Seq/Index/Index-only/Bitmap selection wired into SELECT execution and EXPLAIN (prompt4 #67, R3-018 step 2); timing vacuum noise and pre-existing async-appender flake noted
 
 3.5.22 Cost-based join plan selection: JoinAlgorithm + JoinCostModel, DP join order (<=8 tables) and predicate pushdown into join scans (prompt4 #68, R3-018 step 3)
+
+3.5.23 Subquery unnesting + PlanCache: correlated IN semi-join, stats-versioned plan cache, enable_cbo switch and EXPLAIN VERBOSE (prompt4 #69, R3-018 step 4)

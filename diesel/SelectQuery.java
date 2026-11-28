@@ -34,8 +34,12 @@ import diesel.storage.avro.AvroQueryExecutor;
 import diesel.storage.avro.AvroRowStorage;
 import diesel.optimizer.AccessPath;
 import diesel.optimizer.ColumnFilter;
+import diesel.optimizer.CboSettings;
 import diesel.optimizer.CostEstimator;
 import diesel.optimizer.FilterOperator;
+import diesel.optimizer.PlanCacheKey;
+import diesel.optimizer.PlanDecision;
+import diesel.optimizer.SubqueryUnnester;
 import diesel.optimizer.JoinAlgorithm;
 import diesel.optimizer.JoinCostModel;
 import diesel.optimizer.JoinOrderEnumerator;
@@ -68,6 +72,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private final Map<String, String> groupBySubQueries;
     private final Map<String, Object> scalarSubQueryCache = new HashMap<>();
     private final Map<String, List<Object>> inSubQueryCache = new HashMap<>();
+    private final Map<String, Map<Object, List<Object>>> unnestedInCache = new HashMap<>();
     private final Map<String, Object> groupBySubQueryCache = new HashMap<>();
     private final UUID transactionId; // Changed from String to UUID
 
@@ -81,6 +86,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private static final JoinOrderEnumerator JOIN_ORDER_ENUMERATOR = new JoinOrderEnumerator(JOIN_COST_MODEL);
 
     private transient Map<String, List<QueryParser.Condition>> pushedJoinConditions;
+
+    private transient PlanCacheKey planCacheKey;
+    private transient PlanDecision planDecision;
 
     /** Prompt 82: per-execution adaptive state (null when disabled or no joins). */
     private transient QueryOptimizer.QueryExecutionState adaptiveState;
@@ -207,6 +215,28 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     /** @return the number of index-only scans in the last execution (Prompt 83) */
     long getLastIndexOnlyScanCount() {
         return lastIndexOnlyScanCount;
+    }
+
+    void setPlanCacheKey(PlanCacheKey key) {
+        this.planCacheKey = key;
+    }
+
+    void setCachedPlan(PlanDecision decision) {
+        this.planDecision = decision;
+    }
+
+    PlanDecision getPlanDecision() {
+        return planDecision;
+    }
+
+    PlanCacheKey getPlanCacheKey() {
+        return planCacheKey;
+    }
+
+    void markUnnested() {
+        if (planDecision != null) {
+            planDecision = planDecision.withUnnested(true);
+        }
     }
 
     /**
@@ -977,6 +1007,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         groupAggregateKeys.clear();
         orderByKeys.clear();
         groupBySubQueryCache.clear();
+        unnestedInCache.clear();
         orderByKeys.addAll(resolveOrderByKeys());
         lastHashJoinTableSize = 0;
         lastHashJoinBuildTimeMs = 0;
@@ -1094,6 +1125,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         groupAggregateKeys.clear();
         orderByKeys.clear();
         groupBySubQueryCache.clear();
+        unnestedInCache.clear();
         orderByKeys.addAll(resolveOrderByKeys());
         lastHashJoinTableSize = 0;
         lastHashJoinBuildTimeMs = 0;
@@ -1540,6 +1572,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     }
 
     private Map<String, List<QueryParser.Condition>> collectPushedJoinConditions(Map<String, Table> tables) {
+        if (!CboSettings.enabled()) {
+            return Map.of();
+        }
         if (joins.isEmpty() || conditions == null || conditions.isEmpty()) {
             return Map.of();
         }
@@ -2887,7 +2922,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         long buildRows = Math.max(1, buildStats.getRowCount());
         long probeRows = Math.max(1, probeStats.getRowCount());
 
-        if (hasCostStatistics(buildTable) && hasCostStatistics(probeTable)) {
+        if (CboSettings.enabled() && hasCostStatistics(buildTable) && hasCostStatistics(probeTable)) {
             return JOIN_COST_MODEL.chooseAlgorithm(buildRows, probeRows, false) == JoinAlgorithm.NESTED_LOOP;
         }
 
@@ -3094,7 +3129,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
 
     private List<QueryParser.JoinInfo> planJoinOrder(Map<String, Table> tables) {
         List<QueryParser.JoinInfo> ordered = new ArrayList<>(joins);
-        if (ordered.size() <= 1) {
+        if (ordered.size() <= 1 || !CboSettings.enabled()) {
             return ordered;
         }
         boolean allInner = ordered.stream().allMatch(j -> j.joinType == QueryParser.JoinType.INNER
@@ -3238,7 +3273,8 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                     String unqualified = normalizeColumnKey(columnName, tableName);
                     if (table.getIndex(unqualified) == null
                             && !(table.hasClusteredIndex() && unqualified.equals(table.getClusteredIndexColumn()))
-                            && COST_ESTIMATOR.shouldAutoIndex(table, unqualified, toCostFilter(condition, tableName))) {
+                            && (!CboSettings.enabled()
+                                || COST_ESTIMATOR.shouldAutoIndex(table, unqualified, toCostFilter(condition, tableName)))) {
                         try {
                             table.createBTreeIndex(unqualified);
                             LOGGER.warn("Auto-created index on " + tableName + "." + unqualified + " for WHERE filtering");
@@ -4187,10 +4223,49 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             if (subQueryString.startsWith("(") && subQueryString.endsWith(")")) {
                 subQueryString = subQueryString.substring(1, subQueryString.length() - 1).trim();
             }
+            if (CboSettings.enabled()) {
+                SubqueryUnnester.Correlation correlation = SubqueryUnnester.detect(subQueryString);
+                if (correlation != null) {
+                    try {
+                        Map<Object, List<Object>> grouped = unnestedInCache.computeIfAbsent(
+                                subQueryString, key -> executeUnnestedIn(key, correlation, database));
+                        Object outerValue = resolveRowValue(row,
+                                normalizeColumnName(correlation.outerReference(), mainTableName));
+                        List<Object> values = grouped.get(outerValue);
+                        markUnnested();
+                        return values == null ? List.of() : values;
+                    } catch (RuntimeException e) {
+                        LOGGER.debug("Unnesting failed, falling back to correlated execution: {}", e.getMessage());
+                        unnestedInCache.remove(subQueryString);
+                    }
+                }
+            }
             String resolvedSubQuery = substituteOuterReferences(subQueryString, row);
             return inSubQueryCache.computeIfAbsent(resolvedSubQuery, key -> executeSubQueryForIn(key, database));
         }
         return condition.inValues;
+    }
+
+    private Map<Object, List<Object>> executeUnnestedIn(String key, SubqueryUnnester.Correlation correlation,
+                                                        Database database) {
+        LOGGER.debug("Executing unnested IN subquery: {}", key);
+        Object result = database.executeQuery(correlation.decorrelatedSql(), transactionId);
+        if (!(result instanceof List<?> rows)) {
+            throw new IllegalStateException("Subquery must return a list of rows");
+        }
+        Map<Object, List<Object>> grouped = new HashMap<>();
+        for (Object item : rows) {
+            if (!(item instanceof Map<?, ?> subRow) || subRow.isEmpty()) {
+                continue;
+            }
+            Iterator<?> values = subRow.values().iterator();
+            Object value = values.next();
+            Object joinKey = values.hasNext() ? values.next() : value;
+            if (joinKey != null) {
+                grouped.computeIfAbsent(joinKey, ignored -> new ArrayList<>()).add(value);
+            }
+        }
+        return grouped;
     }
 
     private List<Object> executeSubQueryForIn(String key, Database database) {
@@ -4608,10 +4683,27 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
     }
 
     private AccessPath chooseAccessPath(Table table, String tableName) {
-        if (table.getStorage() instanceof AvroRowStorage) {
+        if (table.getStorage() instanceof AvroRowStorage || !CboSettings.enabled()) {
             return null;
         }
-        return COST_ESTIMATOR.choosePath(table, costFilters(tableName), collectRequiredSelectColumns());
+        if (planDecision != null && planDecision.getAccessPath() != null
+                && Objects.equals(tableName, planDecision.getTableName())) {
+            return planDecision.getAccessPath();
+        }
+        AccessPath path = COST_ESTIMATOR.choosePath(table, costFilters(tableName), collectRequiredSelectColumns());
+        if (planDecision == null && planCacheKey != null) {
+            planDecision = new PlanDecision(tableName, path, false, planCacheKey.getStatsVersion(),
+                    describeCostBreakdown(path));
+        }
+        return path;
+    }
+
+    private String describeCostBreakdown(AccessPath path) {
+        if (path == null) {
+            return "cost: n/a (no access path)";
+        }
+        return String.format(Locale.ROOT, "io=%.4f, cpu=%.4f, total=%.4f, rows=%d",
+                path.getIoCost(), path.getCpuCost(), path.getTotalCost(), path.getEstimatedRows());
     }
 
     private List<ColumnFilter> costFilters(String tableName) {
@@ -4879,12 +4971,12 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      */
     private List<QueryParser.JoinInfo> orderPlanJoins(Database database) {
         Map<String, Table> tables = new HashMap<>();
-        Table mainTable = database.getTable(mainTableName);
+        Table mainTable = database.findTable(mainTableName);
         if (mainTable != null) {
             tables.put(mainTableName, mainTable);
         }
         for (QueryParser.JoinInfo join : joins) {
-            Table joinTable = database.getTable(join.tableName);
+            Table joinTable = database.findTable(join.tableName);
             if (joinTable != null) {
                 tables.put(join.tableName, joinTable);
                 if (join.alias != null) {
@@ -4964,6 +5056,10 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
     }
 
     String describePlan(Table mainTable) {
+        return describePlan(mainTable, false);
+    }
+
+    String describePlan(Table mainTable, boolean verbose) {
         // Prompt 22 (java:S2259): the owning database is documented-nullable
         // and is dereferenced for every join table below.
         Objects.requireNonNull(mainTable, "Main table must not be null");
@@ -4989,7 +5085,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         Map<String, Table> planTables = new HashMap<>();
         planTables.put(mainTableName, mainTable);
         for (QueryParser.JoinInfo join : joins) {
-            Table joinTable = database.getTable(join.tableName);
+            Table joinTable = database.findTable(join.tableName);
             if (joinTable != null) {
                 planTables.put(join.tableName, joinTable);
                 if (join.alias != null) {
@@ -5000,7 +5096,36 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         pushedJoinConditions = collectPushedJoinConditions(planTables);
         appendPlanJoins(sb, orderPlanJoins(database), scanName, mainTable);
         appendPlanClauses(sb);
+        if (verbose) {
+            appendVerbosePlanDetails(sb, database);
+        }
         return sb.toString();
+    }
+
+    private void appendVerbosePlanDetails(StringBuilder sb, Database database) {
+        sb.append("  CBO: ").append(CboSettings.enabled() ? "enabled" : "disabled (rule-based fallback)").append('\n');
+        if (planDecision != null) {
+            sb.append("  Cost breakdown: ").append(planDecision.getCostBreakdown()).append('\n');
+            sb.append("  Statistics version: ").append(planDecision.getStatsVersion()).append('\n');
+        } else {
+            sb.append("  Cost breakdown: n/a (no cost decision cached)\n");
+        }
+        sb.append("  Plan cache: hits=").append(database.getPlanCache().getHitCount())
+                .append(", misses=").append(database.getPlanCache().getMissCount()).append('\n');
+        if (planDecision != null && planDecision.isUnnested()) {
+            sb.append("  Unnested semi-join: active\n");
+        }
+        if (conditions != null) {
+            for (QueryParser.Condition condition : conditions) {
+                if (condition.subQuery == null) {
+                    continue;
+                }
+                SubqueryUnnester.Correlation correlation = SubqueryUnnester.detect(condition.subQuery.toString());
+                if (correlation != null) {
+                    sb.append("  ").append(SubqueryUnnester.describe(correlation)).append('\n');
+                }
+            }
+        }
     }
 
     /**
@@ -5041,7 +5166,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             throw new QueryParseException("Cannot determine build table for join strategy");
         }
         Table probeTable = buildTable == joinTable ? mainTable : joinTable;
-        if (hasCostStatistics(buildTable) && hasCostStatistics(probeTable)) {
+        if (CboSettings.enabled() && hasCostStatistics(buildTable) && hasCostStatistics(probeTable)) {
             JoinAlgorithm chosen = JOIN_COST_MODEL.chooseAlgorithm(
                     Math.max(1, buildTable.getStatistics().getRowCount()),
                     Math.max(1, probeTable.getStatistics().getRowCount()), false);

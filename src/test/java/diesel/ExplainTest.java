@@ -249,4 +249,19 @@ public class ExplainTest {
         String plan = explain("explain select * from users");
         assertTrue(plan.contains("Operation: SELECT"), "lower-case EXPLAIN must be recognized");
     }
+
+    @Test
+    void explainVerboseShowsCostBreakdownAndPlanCacheMetrics() {
+        String plan = explain("EXPLAIN VERBOSE SELECT ID FROM USERS WHERE ID = 5");
+        assertTrue(plan.contains("Cost breakdown:"), plan);
+        assertTrue(plan.contains("Plan cache: hits="), plan);
+        assertTrue(plan.contains("CBO: enabled"), plan);
+    }
+
+    @Test
+    void explainAnalyzeVerboseShowsBothPlanAndActualMetrics() {
+        String plan = explain("EXPLAIN ANALYZE VERBOSE SELECT ID FROM USERS WHERE ID = 5");
+        assertTrue(plan.contains("Cost breakdown:"), plan);
+        assertTrue(plan.contains("Actual metrics (ANALYZE):"), plan);
+    }
 }

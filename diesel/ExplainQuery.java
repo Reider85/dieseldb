@@ -21,19 +21,17 @@ import diesel.partition.Subpartition;
 class ExplainQuery implements Query<String> {
     private final Query<?> innerQuery;
     private final boolean analyze;
+    private final boolean verbose;
     private final String innerSql;
 
-    /**
-     * Creates an explain query for the given inner statement.
-     *
-     * @param innerQuery the parsed SELECT / INSERT / UPDATE / DELETE query
-     * @param analyze    true for EXPLAIN ANALYZE (executes the statement)
-     * @param innerSql   the raw SQL text of the inner statement, used by
-     *                   {@link Database} to resolve the target table
-     */
     ExplainQuery(Query<?> innerQuery, boolean analyze, String innerSql) {
+        this(innerQuery, analyze, false, innerSql);
+    }
+
+    ExplainQuery(Query<?> innerQuery, boolean analyze, boolean verbose, String innerSql) {
         this.innerQuery = innerQuery;
         this.analyze = analyze;
+        this.verbose = verbose;
         this.innerSql = innerSql;
     }
 
@@ -49,6 +47,10 @@ class ExplainQuery implements Query<String> {
         return analyze;
     }
 
+    boolean isVerbose() {
+        return verbose;
+    }
+
     @Override
     public String execute(Table table) {
         if (innerQuery instanceof SelectQuery sq) {
@@ -58,8 +60,8 @@ class ExplainQuery implements Query<String> {
     }
 
     private String executeSelect(SelectQuery select, Table table) {
-        StringBuilder sb = new StringBuilder(select.describePlan(table));
-        
+        StringBuilder sb = new StringBuilder(select.describePlan(table, verbose));
+
         // Add partition pruning information if the table is partitioned
         addPartitionPruningInfo(sb, table, select);
         

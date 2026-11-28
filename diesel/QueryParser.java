@@ -1333,9 +1333,18 @@ class QueryParser {
     private Query<?> parseExplainQuery(String original, Database database) {
         String rest = stripLeadingKeyword(original, SqlKeywords.EXPLAIN);
         boolean analyze = false;
-        if (rest.toUpperCase().startsWith(SqlKeywords.ANALYZE)) {
-            analyze = true;
-            rest = stripLeadingKeyword(rest, SqlKeywords.ANALYZE);
+        boolean verbose = false;
+        for (int i = 0; i < 2; i++) {
+            String upper = rest.toUpperCase();
+            if (!analyze && upper.startsWith(SqlKeywords.ANALYZE)) {
+                analyze = true;
+                rest = stripLeadingKeyword(rest, SqlKeywords.ANALYZE);
+            } else if (!verbose && upper.startsWith("VERBOSE")) {
+                verbose = true;
+                rest = stripLeadingKeyword(rest, "VERBOSE");
+            } else {
+                break;
+            }
         }
         String inner = rest.trim();
         String innerNormalized = toUpperCasePreservingQuotedIdentifiers(inner);
@@ -1352,7 +1361,7 @@ class QueryParser {
         Query<?> innerQuery = subqueryParser.containsSubquery(inner)
                 ? subqueryParser.parse(inner, database)
                 : new QueryParser().parse(inner, database);
-        return new ExplainQuery(innerQuery, analyze, inner);
+        return new ExplainQuery(innerQuery, analyze, verbose, inner);
     }
 
     private String stripLeadingKeyword(String text, String keyword) {

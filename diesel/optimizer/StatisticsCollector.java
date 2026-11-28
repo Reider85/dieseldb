@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -48,8 +49,13 @@ public final class StatisticsCollector {
     private static final ScheduledExecutorService EXECUTOR =
             Executors.newSingleThreadScheduledExecutor(new StatsThreadFactory());
     private static volatile Double thresholdOverride;
+    private static final AtomicLong VERSION = new AtomicLong();
 
     private StatisticsCollector() {
+    }
+
+    public static long currentVersion() {
+        return VERSION.get();
     }
 
     public static void setThresholdForTest(Double value) {
@@ -122,6 +128,7 @@ public final class StatisticsCollector {
             }
             statsTable.replaceRowsAtomically(rows);
         }
+        VERSION.incrementAndGet();
         return stats;
     }
 
