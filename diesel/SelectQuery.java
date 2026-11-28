@@ -36,6 +36,10 @@ import diesel.optimizer.AccessPath;
 import diesel.optimizer.ColumnFilter;
 import diesel.optimizer.CostEstimator;
 import diesel.optimizer.FilterOperator;
+import diesel.optimizer.JoinAlgorithm;
+import diesel.optimizer.JoinCostModel;
+import diesel.optimizer.JoinOrderEnumerator;
+import diesel.optimizer.PredicatePushDown;
 import diesel.ErrorMessages;
 
 /**
@@ -72,6 +76,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
     /** Prompt 67: cost-based access-path estimator. */
     private static final CostEstimator COST_ESTIMATOR = CostEstimator.fromConfig();
+
+    private static final JoinCostModel JOIN_COST_MODEL = new JoinCostModel(COST_ESTIMATOR);
+    private static final JoinOrderEnumerator JOIN_ORDER_ENUMERATOR = new JoinOrderEnumerator(JOIN_COST_MODEL);
+
+    private transient Map<String, List<QueryParser.Condition>> pushedJoinConditions;
 
     /** Prompt 82: per-execution adaptive state (null when disabled or no joins). */
     private transient QueryOptimizer.QueryExecutionState adaptiveState;
@@ -1410,7 +1419,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             throw new IllegalStateException("Hash join equality column does not reference tables " + buildTableName + " and " + probeTableName);
         }
 
-        List<Map<String, Object>> buildRows = getIndexedRows(buildTable, join.onConditions, buildTableName, ctx.combinedColumnTypes);
+        List<Map<String, Object>> buildRows = getIndexedRowsForJoin(buildTable, conditionsForJoin(join, buildTableName), buildTableName, ctx.combinedColumnTypes);
         if (buildRows == null) {
             buildRows = buildTable.getLiveRows();
         }
@@ -1483,6 +1492,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             List<Map<String, Map<String, Object>>> joinedRows,
             boolean useStreaming,
             JoinContext ctx) {
+        pushedJoinConditions = collectPushedJoinConditions(ctx.tables);
         for (QueryParser.JoinInfo join : joins) {
             Table joinTable = ctx.tables.get(join.tableName);
             List<Map<String, Map<String, Object>>> newJoinedRows = new ArrayList<>();
@@ -1527,6 +1537,77 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             recordJoinAdaptiveMetrics(join, joinTable, useHashJoin, newJoinedRows);
         }
         return joinedRows;
+    }
+
+    private Map<String, List<QueryParser.Condition>> collectPushedJoinConditions(Map<String, Table> tables) {
+        if (joins.isEmpty() || conditions == null || conditions.isEmpty()) {
+            return Map.of();
+        }
+        if (!hasCostStatistics(tables.get(mainTableName))
+                || !joins.stream().allMatch(join -> hasCostStatistics(tables.get(join.tableName)))) {
+            return Map.of();
+        }
+        Set<String> names = new HashSet<>();
+        for (QueryParser.JoinInfo join : joins) {
+            names.add(join.tableName);
+            if (join.alias != null) {
+                names.add(join.alias);
+            }
+        }
+        Map<String, List<ColumnFilter>> pushed = PredicatePushDown.pushDown(costFilters(mainTableName), names);
+        Map<String, List<QueryParser.Condition>> result = new HashMap<>();
+        for (Map.Entry<String, List<ColumnFilter>> entry : pushed.entrySet()) {
+            List<QueryParser.Condition> converted = new ArrayList<>();
+            for (ColumnFilter filter : entry.getValue()) {
+                QueryParser.Condition condition = toPushdownCondition(filter, entry.getKey());
+                if (condition != null) {
+                    converted.add(condition);
+                }
+            }
+            if (!converted.isEmpty()) {
+                result.put(entry.getKey(), converted);
+            }
+        }
+        return result;
+    }
+
+    private QueryParser.Condition toPushdownCondition(ColumnFilter filter, String tableName) {
+        if (filter == null || filter.getOperator() == null) {
+            return null;
+        }
+        String column = tableName + "." + PredicatePushDown.bareColumn(filter);
+        if (filter.getOperator() == FilterOperator.IN) {
+            return new QueryParser.Condition(column, filter.getInValues(), SqlKeywords.AND, filter.isNegated());
+        }
+        QueryParser.Operator operator = switch (filter.getOperator()) {
+            case EQUALS -> QueryParser.Operator.EQUALS;
+            case NOT_EQUALS -> QueryParser.Operator.NOT_EQUALS;
+            case LESS_THAN -> QueryParser.Operator.LESS_THAN;
+            case GREATER_THAN -> QueryParser.Operator.GREATER_THAN;
+            case LESS_THAN_OR_EQUALS -> QueryParser.Operator.LESS_THAN_OR_EQUALS;
+            case GREATER_THAN_OR_EQUALS -> QueryParser.Operator.GREATER_THAN_OR_EQUALS;
+            case IS_NULL -> QueryParser.Operator.IS_NULL;
+            case IS_NOT_NULL -> QueryParser.Operator.IS_NOT_NULL;
+            default -> null;
+        };
+        if (operator == null) {
+            return null;
+        }
+        if (filter.getOperator() == FilterOperator.IS_NULL || filter.getOperator() == FilterOperator.IS_NOT_NULL) {
+            return new QueryParser.Condition(column, operator, SqlKeywords.AND, filter.isNegated());
+        }
+        return new QueryParser.Condition(column, filter.getValue(), operator, SqlKeywords.AND, filter.isNegated());
+    }
+
+    private List<QueryParser.Condition> conditionsForJoin(QueryParser.JoinInfo join, String tableName) {
+        List<QueryParser.Condition> conditions = new ArrayList<>(join.onConditions);
+        if (pushedJoinConditions != null) {
+            List<QueryParser.Condition> pushed = pushedJoinConditions.get(tableName);
+            if (pushed != null) {
+                conditions.addAll(pushed);
+            }
+        }
+        return conditions;
     }
 
     // Prompt 29: applies the WHERE filter (streaming drain or flatten +
@@ -1827,7 +1908,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
 
         long probeStart = System.nanoTime();
         List<Map<String, Map<String, Object>>> newJoinedRows = new ArrayList<>();
-        List<Map<String, Object>> probeRows = getIndexedRows(probeTable, ctx.join.onConditions, ctx.probeTableName, ctx.combinedColumnTypes);
+        List<Map<String, Object>> probeRows = getIndexedRowsForJoin(probeTable, conditionsForJoin(ctx.join, ctx.probeTableName), ctx.probeTableName, ctx.combinedColumnTypes);
         if (probeRows == null) {
             probeRows = probeTable.getLiveRows();
         }
@@ -1993,7 +2074,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         long buildStart = System.nanoTime();
         spillBuildPartitions(buildRows, buildTable, buildColumnKey, partitionCount, tempDir, ctx);
 
-        List<Map<String, Object>> probeRows = getIndexedRows(probeTable, ctx.join.onConditions, ctx.probeTableName, ctx.combinedColumnTypes);
+        List<Map<String, Object>> probeRows = getIndexedRowsForJoin(probeTable, conditionsForJoin(ctx.join, ctx.probeTableName), ctx.probeTableName, ctx.combinedColumnTypes);
         if (probeRows == null) {
             probeRows = probeTable.getLiveRows();
         }
@@ -2151,7 +2232,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             List<Map<String, Map<String, Object>>> joinedRows, Table joinTable, JoinContext ctx) {
 
         List<Map<String, Map<String, Object>>> newJoinedRows = new ArrayList<>();
-        List<Map<String, Object>> joinRows = getIndexedRows(joinTable, ctx.join.onConditions, ctx.join.tableName, ctx.combinedColumnTypes);
+        List<Map<String, Object>> joinRows = getIndexedRowsForJoin(joinTable, conditionsForJoin(ctx.join, ctx.join.tableName), ctx.join.tableName, ctx.combinedColumnTypes);
         if (joinRows == null) {
             joinRows = joinTable.getLiveRows();
         }
@@ -2806,6 +2887,10 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         long buildRows = Math.max(1, buildStats.getRowCount());
         long probeRows = Math.max(1, probeStats.getRowCount());
 
+        if (hasCostStatistics(buildTable) && hasCostStatistics(probeTable)) {
+            return JOIN_COST_MODEL.chooseAlgorithm(buildRows, probeRows, false) == JoinAlgorithm.NESTED_LOOP;
+        }
+
         // Prompt 52: when the smaller side is below 1 000 rows the hash-table
         // build is cheap and O(n + m) always beats O(n × m), so we force
         // the hash-join path regardless of the full cost model.
@@ -2819,6 +2904,10 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         double nestedLoopCost = buildRows * (double) probeRows * sizeWeight;
         double hashJoinCost = (buildRows + probeRows) * sizeWeight + hashJoinOverheadRows;
         return nestedLoopCost < hashJoinCost;
+    }
+
+    private boolean hasCostStatistics(Table table) {
+        return JOIN_COST_MODEL.hasStatistics(table);
     }
 
     private boolean canUseHashJoin(QueryParser.JoinInfo join, Map<String, Table> tables) {
@@ -2996,16 +3085,68 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
      * @param tables the resolved table map (table name to table)
      */
     private void reorderJoinsForNestedLoop(Map<String, Table> tables) {
-        if (joins.size() <= 1) {
-            return;
+        List<QueryParser.JoinInfo> ordered = planJoinOrder(tables);
+        if (ordered.size() == joins.size()) {
+            joins.clear();
+            joins.addAll(ordered);
         }
-        boolean allInner = joins.stream().allMatch(j -> j.joinType == QueryParser.JoinType.INNER
+    }
+
+    private List<QueryParser.JoinInfo> planJoinOrder(Map<String, Table> tables) {
+        List<QueryParser.JoinInfo> ordered = new ArrayList<>(joins);
+        if (ordered.size() <= 1) {
+            return ordered;
+        }
+        boolean allInner = ordered.stream().allMatch(j -> j.joinType == QueryParser.JoinType.INNER
                 || j.joinType == QueryParser.JoinType.LEFT_INNER
                 || j.joinType == QueryParser.JoinType.RIGHT_INNER);
-        if (!allInner) {
-            return;
+        Table mainTable = tables.get(mainTableName);
+        if (!allInner || mainTable == null || !hasCostStatistics(mainTable)
+                || !ordered.stream().allMatch(j -> hasCostStatistics(tables.get(j.tableName)))) {
+            ordered.sort(Comparator.comparingInt(j -> {
+                Table table = tables.get(j.tableName);
+                return table != null ? table.rowCount() : 0;
+            }));
+            return ordered;
         }
-        joins.sort(Comparator.comparingInt(j -> tables.get(j.tableName).rowCount()));
+
+        Map<String, Long> rowCounts = new HashMap<>();
+        Map<String, Long> distinctCounts = new HashMap<>();
+        List<JoinOrderEnumerator.JoinEdge> edges = new ArrayList<>();
+        rowCounts.put(mainTableName, (long) mainTable.getLiveRowCount());
+        for (QueryParser.JoinInfo join : ordered) {
+            Table table = tables.get(join.tableName);
+            rowCounts.put(join.tableName, table == null ? 0L : (long) table.getLiveRowCount());
+            for (QueryParser.Condition condition : join.onConditions) {
+                if (condition.operator != QueryParser.Operator.EQUALS || !condition.isColumnComparison()) {
+                    continue;
+                }
+                String left = normalizeColumnName(condition.column, mainTableName).split("\\.")[0];
+                String right = normalizeColumnName(condition.rightColumn, mainTableName).split("\\.")[0];
+                edges.add(new JoinOrderEnumerator.JoinEdge(left, right));
+                distinctCounts.put(left, JOIN_COST_MODEL.distinctCount(tables.get(left), condition.column));
+                distinctCounts.put(right, JOIN_COST_MODEL.distinctCount(tables.get(right), condition.rightColumn));
+            }
+        }
+        List<String> names = ordered.stream().map(join -> join.tableName).collect(Collectors.toList());
+        List<String> best = JOIN_ORDER_ENUMERATOR.enumerate(mainTableName, names, rowCounts, distinctCounts, edges);
+        Map<String, QueryParser.JoinInfo> byName = new HashMap<>();
+        for (QueryParser.JoinInfo join : ordered) {
+            byName.put(join.tableName, join);
+        }
+        List<QueryParser.JoinInfo> result = new ArrayList<>(ordered.size());
+        for (String name : best) {
+            QueryParser.JoinInfo join = byName.get(name);
+            if (join != null && !result.contains(join)) {
+                result.add(join);
+            }
+        }
+        for (QueryParser.JoinInfo join : ordered) {
+            if (!result.contains(join)) {
+                result.add(join);
+            }
+        }
+        return result;
     }
 
     private String resolveJoinColumn(QueryParser.Condition condition, String tableName) {
@@ -3516,6 +3657,15 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     private List<Map<String, Object>> getIndexedRows(Table table, List<QueryParser.Condition> conditions, String tableName, Map<String, Class<?>> combinedColumnTypes) {
+        return getIndexedRows(table, conditions, tableName, combinedColumnTypes, true);
+    }
+
+    private List<Map<String, Object>> getIndexedRowsForJoin(Table table, List<QueryParser.Condition> conditions, String tableName, Map<String, Class<?>> combinedColumnTypes) {
+        boolean hasPushed = pushedJoinConditions != null && pushedJoinConditions.containsKey(tableName);
+        return getIndexedRows(table, conditions, tableName, combinedColumnTypes, !hasPushed);
+    }
+
+    private List<Map<String, Object>> getIndexedRows(Table table, List<QueryParser.Condition> conditions, String tableName, Map<String, Class<?>> combinedColumnTypes, boolean allowIndexOnly) {
         if (conditions == null || conditions.isEmpty()) {
             return null;
         }
@@ -3538,7 +3688,8 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         List<Integer> sortedResult = new ArrayList<>(result);
         Collections.sort(sortedResult);
 
-        List<Map<String, Object>> coveredRows = tryCoveringIndex(table, new LinkedHashSet<>(sortedResult), conditions, tableName);
+        List<Map<String, Object>> coveredRows = allowIndexOnly
+                ? tryCoveringIndex(table, new LinkedHashSet<>(sortedResult), conditions, tableName) : null;
         if (coveredRows != null) {
             return coveredRows;
         }
@@ -4488,7 +4639,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         if (normalized == null) {
             return null;
         }
-        String column = normalizeColumnKey(normalized, tableName).toUpperCase(Locale.ROOT);
+        String column = normalized.toUpperCase(Locale.ROOT);
         FilterOperator operator = switch (condition.operator) {
             case EQUALS -> FilterOperator.EQUALS;
             case NOT_EQUALS -> FilterOperator.NOT_EQUALS;
@@ -4727,21 +4878,21 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * @return the multi-line plan text
      */
     private List<QueryParser.JoinInfo> orderPlanJoins(Database database) {
-        List<QueryParser.JoinInfo> ordered = new ArrayList<>(joins);
-        if (ordered.size() > 1) {
-            boolean allInner = ordered.stream().allMatch(j -> j.joinType == QueryParser.JoinType.INNER
-                    || j.joinType == QueryParser.JoinType.LEFT_INNER
-                    || j.joinType == QueryParser.JoinType.RIGHT_INNER);
-            if (allInner) {
-                ordered.sort(Comparator.comparingInt(j -> {
-                    Table joinTable = database.getTable(j.tableName);
-                    // Prompt 39 (java:S2259): getTable aggregates with zero rows
-                    // when the table cannot be resolved for EXPLAIN planning.
-                    return joinTable != null ? joinTable.rowCount() : 0;
-                }));
+        Map<String, Table> tables = new HashMap<>();
+        Table mainTable = database.getTable(mainTableName);
+        if (mainTable != null) {
+            tables.put(mainTableName, mainTable);
+        }
+        for (QueryParser.JoinInfo join : joins) {
+            Table joinTable = database.getTable(join.tableName);
+            if (joinTable != null) {
+                tables.put(join.tableName, joinTable);
+                if (join.alias != null) {
+                    tables.put(join.alias, joinTable);
+                }
             }
         }
-        return ordered;
+        return planJoinOrder(tables);
     }
 
     private void appendPlanJoin(StringBuilder sb, QueryParser.JoinInfo join, Table joinTable,
@@ -4763,6 +4914,14 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             sb.append("    on: ").append(join.onConditions.stream()
                     .map(QueryParser.Condition::toString)
                     .collect(Collectors.joining(" "))).append('\n');
+        }
+        if (pushedJoinConditions != null) {
+            List<QueryParser.Condition> pushed = pushedJoinConditions.get(join.tableName);
+            if (pushed != null && !pushed.isEmpty()) {
+                sb.append("    pushed filters: ").append(pushed.stream()
+                        .map(QueryParser.Condition::toString)
+                        .collect(Collectors.joining(" "))).append('\n');
+            }
         }
     }
 
@@ -4827,6 +4986,18 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         }
         sb.append(MessageConstants.SQL_INDEX_PREFIX).append(describeScanIndex(mainTable, mainTableName, conditions)).append('\n');
 
+        Map<String, Table> planTables = new HashMap<>();
+        planTables.put(mainTableName, mainTable);
+        for (QueryParser.JoinInfo join : joins) {
+            Table joinTable = database.getTable(join.tableName);
+            if (joinTable != null) {
+                planTables.put(join.tableName, joinTable);
+                if (join.alias != null) {
+                    planTables.put(join.alias, joinTable);
+                }
+            }
+        }
+        pushedJoinConditions = collectPushedJoinConditions(planTables);
         appendPlanJoins(sb, orderPlanJoins(database), scanName, mainTable);
         appendPlanClauses(sb);
         return sb.toString();
@@ -4870,6 +5041,17 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             throw new QueryParseException("Cannot determine build table for join strategy");
         }
         Table probeTable = buildTable == joinTable ? mainTable : joinTable;
+        if (hasCostStatistics(buildTable) && hasCostStatistics(probeTable)) {
+            JoinAlgorithm chosen = JOIN_COST_MODEL.chooseAlgorithm(
+                    Math.max(1, buildTable.getStatistics().getRowCount()),
+                    Math.max(1, probeTable.getStatistics().getRowCount()), false);
+            if (chosen == JoinAlgorithm.NESTED_LOOP) {
+                return "Nested Loop (chosen by statistics)";
+            }
+            if (chosen == JoinAlgorithm.MERGE) {
+                return "Merge Join";
+            }
+        }
         if (probeTable != null && preferNestedLoopByStatistics(buildTable, probeTable)) {
             return "Nested Loop (chosen by statistics)";
         }
