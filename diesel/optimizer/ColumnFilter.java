@@ -1,6 +1,7 @@
 package diesel.optimizer;
 
 import java.util.List;
+import java.util.Objects;
 
 public final class ColumnFilter {
     private final String column;
@@ -16,7 +17,8 @@ public final class ColumnFilter {
         this.column = column;
         this.operator = operator;
         this.value = value;
-        this.inValues = inValues == null ? List.of() : List.copyOf(inValues);
+        this.inValues = inValues == null ? List.of()
+                : inValues.stream().filter(Objects::nonNull).toList();
         this.negated = negated;
         this.grouped = grouped;
         this.columnComparison = columnComparison;

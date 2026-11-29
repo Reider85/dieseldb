@@ -1161,3 +1161,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.23 Subquery unnesting + PlanCache: correlated IN semi-join, stats-versioned plan cache, enable_cbo switch and EXPLAIN VERBOSE (prompt4 #69, R3-018 step 4)
 
 3.5.24 UPSERT ON CONFLICT DO UPDATE/DO NOTHING with EXCLUDED expressions and atomic conflict handling (prompt4 #70)
+
+3.5.25 Fix CI: NULL in IN list NPEs cost-based ColumnFilter (InTest.selectWithWhereInNullInList); isolate load-sensitive RowIdStabilityTest
