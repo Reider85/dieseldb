@@ -8,6 +8,8 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import diesel.expression.Expression;
+import diesel.expression.ExpressionParser;
 import diesel.CreateTableQuery;
 import diesel.partition.PartitionManager;
 import diesel.PartitionInfo;
@@ -72,6 +74,9 @@ class QueryParser {
     private static final Pattern LIMIT_VALUE_PATTERN = Pattern.compile("^\\s*(\\d+)\\s*(?:(?:\\s+OFFSET\\s+\\d+)|(?:\\s*;\\s*)?\\s*$)");
     private static final Pattern OFFSET_TAIL_PATTERN = Pattern.compile("(?i)\\s+OFFSET\\s+(\\d+)");
     private static final Pattern OFFSET_VALUE_PATTERN = Pattern.compile("^\\s*(\\d+)\\s*(?:(?:\\s*;\\s*)?\\s*$)");
+    private static final Pattern ON_CONFLICT_CLAUSE_PATTERN = Pattern.compile(
+            "(?is)^ON\\s+CONFLICT(?:\\s*\\(\\s*([^)]+?)\\s*\\)|\\s+ON\\s+CONSTRAINT\\s+([\\w\"]+))?\\s+DO\\s+(.+)$");
+    private static final Pattern DO_UPDATE_SET_PATTERN = Pattern.compile("(?is)^UPDATE\\s+SET\\s+(.+)$");
     // RBAC DDL (prompt4 #30): identifiers/password taken from the ORIGINAL text
     // Comma-separated list of privilege actions (SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, ADMIN)
     private static final String PRIVILEGE_ACTIONS_PATTERN = 
@@ -3705,6 +3710,16 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
     }
 
     private Query<Void> parseInsertQuery(String normalized, String original, Database database) {
+        String conflictSql = null;
+        int conflictStart = findOnConflictSuffix(original);
+        if (conflictStart >= 0) {
+            conflictSql = original.substring(conflictStart).trim();
+            original = original.substring(0, conflictStart).trim();
+            int normalizedConflictStart = findOnConflictSuffix(normalized);
+            if (normalizedConflictStart >= 0) {
+                normalized = normalized.substring(0, normalizedConflictStart).trim();
+            }
+        }
         String[] parts = normalized.split(SqlKeywords.VALUES);
         if (parts.length != 2) {
             throw new SyntaxErrorException("Invalid INSERT query format");
@@ -3760,9 +3775,116 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
 
         LOGGER.info("Parsed INSERT query: table={}, columns={}, rows={}", tableName, columns, valueRows.size());
 
+        InsertQuery.ConflictClause conflictClause = parseOnConflict(conflictSql, columnTypes);
+        if (conflictClause != null && valueRows.size() > 1) {
+            throw new SyntaxErrorException("ON CONFLICT is supported only for a single-row INSERT");
+        }
         return valueRows.size() == 1
-                ? new InsertQuery(columns, valueRows.get(0))
+                ? InsertQuery.withConflict(columns, valueRows.get(0), conflictClause)
                 : InsertQuery.multiRow(columns, valueRows);
+    }
+
+    private static int findOnConflictSuffix(String sql) {
+        boolean inSingleQuote = false;
+        boolean inDoubleQuote = false;
+        for (int i = 0; i < sql.length(); i++) {
+            char current = sql.charAt(i);
+            if (inSingleQuote) {
+                if (current == '\\' && i + 1 < sql.length()) {
+                    i++;
+                } else if (current == '\'') {
+                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
+                        i++;
+                    } else {
+                        inSingleQuote = false;
+                    }
+                }
+                continue;
+            }
+            if (inDoubleQuote) {
+                if (current == '"') {
+                    inDoubleQuote = false;
+                }
+                continue;
+            }
+            if (current == '\'') {
+                inSingleQuote = true;
+                continue;
+            }
+            if (current == '"') {
+                inDoubleQuote = true;
+                continue;
+            }
+            if (i == 0 || !Character.isWhitespace(sql.charAt(i - 1))
+                    || !sql.regionMatches(true, i, "ON", 0, 2)) {
+                continue;
+            }
+            int cursor = i + 2;
+            if (cursor < sql.length() && Character.isLetterOrDigit(sql.charAt(cursor))) {
+                continue;
+            }
+            while (cursor < sql.length() && Character.isWhitespace(sql.charAt(cursor))) {
+                cursor++;
+            }
+            if (sql.regionMatches(true, cursor, "CONFLICT", 0, 8)
+                    && (cursor + 8 >= sql.length()
+                    || !Character.isLetterOrDigit(sql.charAt(cursor + 8)))) {
+                return i - 1;
+            }
+        }
+        return -1;
+    }
+
+    private InsertQuery.ConflictClause parseOnConflict(String conflictSql, Map<String, Class<?>> columnTypes) {
+        if (conflictSql == null) {
+            return null;
+        }
+        String clause = conflictSql.trim();
+        while (clause.endsWith(";")) {
+            clause = clause.substring(0, clause.length() - 1).trim();
+        }
+        Matcher matcher = ON_CONFLICT_CLAUSE_PATTERN.matcher(clause);
+        if (!matcher.matches()) {
+            throw new SyntaxErrorException("Invalid ON CONFLICT syntax");
+        }
+        if (matcher.group(2) != null) {
+            throw new SyntaxErrorException("ON CONFLICT ON CONSTRAINT is not supported yet");
+        }
+        String target = matcher.group(1) == null
+                ? null : resolveUpsertColumn(unquoteIdentifier(matcher.group(1)), columnTypes);
+        String action = matcher.group(3).trim();
+        if (action.equalsIgnoreCase("NOTHING")) {
+            return new InsertQuery.ConflictClause(target, true, Map.of());
+        }
+        Matcher updateMatcher = DO_UPDATE_SET_PATTERN.matcher(action);
+        if (!updateMatcher.matches()) {
+            throw new SyntaxErrorException("Invalid ON CONFLICT action: " + action);
+        }
+        if (target == null) {
+            throw new SyntaxErrorException("ON CONFLICT DO UPDATE requires a conflict target column");
+        }
+        Map<String, Expression> assignments = new LinkedHashMap<>();
+        ExpressionParser expressionParser = new ExpressionParser(columnTypes, this::parseConditionValue);
+        for (String assignment : splitTopLevelComma(updateMatcher.group(1))) {
+            int equalsIndex = assignment.indexOf('=');
+            if (equalsIndex < 0) {
+                throw new SyntaxErrorException("Invalid ON CONFLICT DO UPDATE SET clause: " + assignment);
+            }
+            String column = resolveUpsertColumn(
+                    unquoteIdentifier(assignment.substring(0, equalsIndex).trim()), columnTypes);
+            assignments.put(column, expressionParser.parse(
+                    assignment.substring(equalsIndex + 1).trim(), columnTypes.get(column)));
+        }
+        return new InsertQuery.ConflictClause(target, false, assignments);
+    }
+
+    private static String resolveUpsertColumn(String column, Map<String, Class<?>> columnTypes) {
+        for (String knownColumn : columnTypes.keySet()) {
+            if (knownColumn.equalsIgnoreCase(column)) {
+                return knownColumn;
+            }
+        }
+        throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
     }
 
     private Query<Void> parseUpdateQuery(String normalized, String original, Database database) {

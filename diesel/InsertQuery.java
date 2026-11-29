@@ -4,7 +4,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.locks.Lock;
 import java.util.function.BiFunction;
+import diesel.expression.Expression;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -26,7 +28,20 @@ class InsertQuery implements Query<Void> {
     private final List<String> columns;
     private final List<Object> values;
     private final List<List<Object>> valueRows;
+    private final ConflictClause onConflict;
     private long lastAffectedRows;
+
+    static final class ConflictClause {
+        final String targetColumn;
+        final boolean doNothing;
+        final Map<String, Expression> assignments;
+
+        ConflictClause(String targetColumn, boolean doNothing, Map<String, Expression> assignments) {
+            this.targetColumn = targetColumn;
+            this.doNothing = doNothing;
+            this.assignments = assignments;
+        }
+    }
 
     /**
      * Returns the columns being inserted into.
@@ -55,16 +70,24 @@ class InsertQuery implements Query<Void> {
      * @param values  the values, one per column
      */
     public InsertQuery(List<String> columns, List<Object> values) {
-        this.columns = columns;
-        this.values = values;
-        this.valueRows = null;
+        this(columns, values, null, null);
         LOGGER.debug("Created InsertQuery with columns: {}, values: {}", columns, values);
     }
 
     private InsertQuery(List<String> columns, List<Object> values, List<List<Object>> valueRows) {
+        this(columns, values, valueRows, null);
+    }
+
+    private InsertQuery(List<String> columns, List<Object> values, List<List<Object>> valueRows,
+                        ConflictClause onConflict) {
         this.columns = columns;
         this.values = values;
         this.valueRows = valueRows;
+        this.onConflict = onConflict;
+    }
+
+    static InsertQuery withConflict(List<String> columns, List<Object> values, ConflictClause onConflict) {
+        return new InsertQuery(columns, values, null, onConflict);
     }
 
     /**
@@ -94,6 +117,9 @@ class InsertQuery implements Query<Void> {
      */
     @Override
     public Void execute(Table table) {
+        if (onConflict != null) {
+            return executeWithConflict(table);
+        }
         if (valueRows == null) {
             validateInput();
             Map<String, Object> row = buildRow(table);
@@ -101,6 +127,74 @@ class InsertQuery implements Query<Void> {
             return null;
         }
         return executeMultiRow(table);
+    }
+
+    private Void executeWithConflict(Table table) {
+        validateInput();
+        if (valueRows != null) {
+            throw new IllegalArgumentException("ON CONFLICT requires a single-row INSERT");
+        }
+        Lock writeLock = table.getTableLock().writeLock();
+        writeLock.lock();
+        try {
+            Map<String, Object> candidate = buildRow(table);
+            List<String> conflictColumns = onConflict.targetColumn != null
+                    ? List.of(onConflict.targetColumn)
+                    : uniqueColumns(table);
+            List<Map<String, Object>> rows = table.getRows();
+            int matchedIndex = -1;
+            Map<String, Object> matchedRow = null;
+            for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
+                if (!table.isRowVisibleToReader(rowIndex)) {
+                    continue;
+                }
+                Map<String, Object> visibleRow = table.getVisibleRowForReader(rowIndex, rows.get(rowIndex));
+                for (String column : conflictColumns) {
+                    Object key = candidate.get(column);
+                    if (key != null && Objects.equals(key, visibleRow.get(column))) {
+                        matchedIndex = rowIndex;
+                        matchedRow = visibleRow;
+                        break;
+                    }
+                }
+                if (matchedIndex >= 0) {
+                    break;
+                }
+            }
+            if (matchedIndex < 0) {
+                insertRow(table, candidate);
+                lastAffectedRows = 1;
+                return null;
+            }
+            if (onConflict.doNothing) {
+                lastAffectedRows = 0;
+                return null;
+            }
+            Map<String, Object> updates = new LinkedHashMap<>();
+            for (Map.Entry<String, Expression> assignment : onConflict.assignments.entrySet()) {
+                updates.put(assignment.getKey(),
+                        assignment.getValue().evaluate(matchedRow, candidate));
+            }
+            QueryParser.Condition condition = new QueryParser.Condition(
+                    onConflict.targetColumn,
+                    candidate.get(onConflict.targetColumn),
+                    QueryParser.Operator.EQUALS, "AND", false);
+            new UpdateQuery(updates, List.of(condition)).execute(table);
+            lastAffectedRows = 1;
+            return null;
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
+    private static List<String> uniqueColumns(Table table) {
+        List<String> columns = new ArrayList<>();
+        for (String column : table.getColumnTypes().keySet()) {
+            if (table.isUniqueIndexOn(column)) {
+                columns.add(column);
+            }
+        }
+        return columns;
     }
 
     /**

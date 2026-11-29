@@ -1159,3 +1159,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.22 Cost-based join plan selection: JoinAlgorithm + JoinCostModel, DP join order (<=8 tables) and predicate pushdown into join scans (prompt4 #68, R3-018 step 3)
 
 3.5.23 Subquery unnesting + PlanCache: correlated IN semi-join, stats-versioned plan cache, enable_cbo switch and EXPLAIN VERBOSE (prompt4 #69, R3-018 step 4)
+
+3.5.24 UPSERT ON CONFLICT DO UPDATE/DO NOTHING with EXCLUDED expressions and atomic conflict handling (prompt4 #70)
