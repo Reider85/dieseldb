@@ -10,6 +10,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import diesel.expression.Expression;
 import diesel.expression.ExpressionParser;
+import diesel.cte.CommonTableExpression;
+import diesel.cte.CteRegistry;
 import diesel.CreateTableQuery;
 import diesel.partition.PartitionManager;
 import diesel.PartitionInfo;
@@ -51,6 +53,9 @@ class QueryParser {
     static final DateTimeFormatter DATETIME_MS_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
     private static final String UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
     private static final String QUOTED_IDENTIFIER_PATTERN = "\"[^\"]*\"";
+    private static final Pattern CTE_START_PATTERN = Pattern.compile(
+            "^WITH\\s+(?:RECURSIVE\\s+)?(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+AS\\s*\\(",
+            Pattern.CASE_INSENSITIVE);
     private static final String SIMPLE_IDENTIFIER_PATTERN = "[a-zA-Z_]\\w*";
     private static final String IDENTIFIER_PATTERN = "(?:" + QUOTED_IDENTIFIER_PATTERN + "|" + SIMPLE_IDENTIFIER_PATTERN + ")";
     private static final String QUALIFIED_IDENTIFIER_PATTERN = IDENTIFIER_PATTERN + "(?:\\." + IDENTIFIER_PATTERN + ")*+";
@@ -1255,6 +1260,9 @@ class QueryParser {
                         .orElse(normalized);
             }
             LOGGER.debug("Normalized query: {}", normalized);
+            if (CTE_START_PATTERN.matcher(normalized).find()) {
+                return parseWithQuery(query, database);
+            }
             Query<?> lexerResult = parseWithLexer(query, normalized, database);
             if (lexerResult != null) {
                 return lexerResult;
@@ -1308,6 +1316,101 @@ class QueryParser {
             LOGGER.warn("Lexer-based parsing failed for query: {}, Error: {}", originalQuery, e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Prompt4 #76: parses a leading WITH clause into a scope-chained registry of
+     * non-recursive CTEs and parses the remaining statement with the ordinary
+     * pipeline. The registry is installed while parsing so FROM/JOIN resolution
+     * can materialize CTEs on demand, and is carried by {@link CteQuery} into
+     * execution.
+     */
+    private Query<?> parseWithQuery(String original, Database database) {
+        String sql = original.trim();
+        if (sql.endsWith(";")) {
+            sql = sql.substring(0, sql.length() - 1).trim();
+        }
+        int pos = SqlKeywords.WITH.length();
+        pos = skipWhitespace(sql, pos);
+        if (sql.regionMatches(true, pos, SqlKeywords.RECURSIVE, 0, SqlKeywords.RECURSIVE.length())) {
+            int after = pos + SqlKeywords.RECURSIVE.length();
+            if (after >= sql.length() || Character.isWhitespace(sql.charAt(after))) {
+                throw new IllegalArgumentException(
+                        "Recursive CTE is planned for prompt 77; only non-recursive WITH is supported");
+            }
+        }
+
+        CteRegistry active = CteRegistry.current();
+        CteRegistry registry = active == null ? new CteRegistry() : active.child();
+        while (true) {
+            pos = skipWhitespace(sql, pos);
+            int nameStart = pos;
+            if (pos >= sql.length()) {
+                throw new IllegalArgumentException("Expected CTE name after WITH");
+            }
+            if (sql.charAt(pos) == '"') {
+                pos++;
+                while (pos < sql.length() && sql.charAt(pos) != '"') {
+                    pos++;
+                }
+                if (pos >= sql.length()) {
+                    throw new IllegalArgumentException("Unterminated quoted CTE name");
+                }
+                pos++;
+            } else {
+                while (pos < sql.length()
+                        && (Character.isLetterOrDigit(sql.charAt(pos)) || sql.charAt(pos) == '_')) {
+                    pos++;
+                }
+            }
+            if (pos == nameStart) {
+                throw new IllegalArgumentException("Expected CTE name after WITH");
+            }
+            String name = unquoteIdentifier(sql.substring(nameStart, pos));
+            pos = skipWhitespace(sql, pos);
+            if (!sql.regionMatches(true, pos, SqlKeywords.AS, 0, SqlKeywords.AS.length())) {
+                throw new IllegalArgumentException("Expected AS after CTE name: " + name);
+            }
+            pos = skipWhitespace(sql, pos + SqlKeywords.AS.length());
+            if (pos >= sql.length() || sql.charAt(pos) != '(') {
+                throw new IllegalArgumentException("Expected ( after AS in CTE: " + name);
+            }
+            int close = findMatchingParenthesis(sql, pos);
+            String cteSql = sql.substring(pos + 1, close).trim();
+            String cteHead = cteSql.toUpperCase(java.util.Locale.ROOT);
+            if (!cteHead.startsWith(SqlKeywords.SELECT) && !CTE_START_PATTERN.matcher(cteHead).find()) {
+                throw new IllegalArgumentException("CTE body must be a SELECT: " + name);
+            }
+            registry.register(new CommonTableExpression(name, cteSql, database));
+            pos = skipWhitespace(sql, close + 1);
+            if (pos < sql.length() && sql.charAt(pos) == ',') {
+                pos++;
+                continue;
+            }
+            break;
+        }
+
+        String mainSql = sql.substring(pos).trim();
+        if (mainSql.isEmpty()) {
+            throw new IllegalArgumentException("WITH clause must be followed by a statement");
+        }
+        CteRegistry.push(registry);
+        try {
+            SubqueryParser subqueryParser = new SubqueryParser();
+            Query<?> inner = subqueryParser.containsSubquery(mainSql)
+                    ? subqueryParser.parse(mainSql, database)
+                    : parse(mainSql, database);
+            return new CteQuery(inner, mainSql, registry);
+        } finally {
+            CteRegistry.pop();
+        }
+    }
+
+    private static int skipWhitespace(String sql, int pos) {
+        while (pos < sql.length() && Character.isWhitespace(sql.charAt(pos))) {
+            pos++;
+        }
+        return pos;
     }
 
     /**
@@ -3716,6 +3819,95 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
         }
     }
 
+    /** Uppercases an unquoted identifier, preserving the case of quoted ones. */
+    private static String normalizeIdentifier(String identifier) {
+        String trimmed = identifier.trim();
+        if (trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            return unquoteIdentifier(trimmed);
+        }
+        return trimmed.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** Finds the first standalone SELECT keyword, ignoring quoted strings and identifiers. */
+    private static int findSelectKeyword(String sql) {
+        boolean inSingleQuote = false;
+        boolean inDoubleQuote = false;
+        for (int i = 0; i + SqlKeywords.SELECT.length() <= sql.length(); i++) {
+            char current = sql.charAt(i);
+            if (current == '\'' && !inDoubleQuote) {
+                inSingleQuote = !inSingleQuote;
+                continue;
+            }
+            if (current == '"' && !inSingleQuote) {
+                inDoubleQuote = !inDoubleQuote;
+                continue;
+            }
+            if (inSingleQuote || inDoubleQuote) {
+                continue;
+            }
+            int end = i + SqlKeywords.SELECT.length();
+            if (i > 0 && (Character.isLetterOrDigit(sql.charAt(i - 1)) || sql.charAt(i - 1) == '_')) {
+                continue;
+            }
+            if (end < sql.length()
+                    && (Character.isLetterOrDigit(sql.charAt(end)) || sql.charAt(end) == '_')) {
+                continue;
+            }
+            if (sql.regionMatches(true, i, SqlKeywords.SELECT, 0, SqlKeywords.SELECT.length())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private Query<List<Map<String, Object>>> parseInsertSelectQuery(String original, Database database,
+                                                                     String returningSql,
+                                                                     int selectPos) {
+        String head = original.substring(SqlKeywords.INSERT_INTO.length(), selectPos).trim();
+        String tableName;
+        List<String> columns;
+        int open = head.indexOf('(');
+        if (open >= 0) {
+            int close = head.lastIndexOf(')');
+            if (close < open) {
+                throw new SyntaxErrorException("Invalid INSERT ... SELECT column list");
+            }
+            tableName = normalizeIdentifier(head.substring(0, open).trim());
+            columns = Arrays.stream(head.substring(open + 1, close).split(","))
+                    .map(String::trim)
+                    .filter(part -> !part.isEmpty())
+                    .map(QueryParser::unquoteIdentifier)
+                    .collect(Collectors.toList());
+            if (columns.isEmpty()) {
+                columns = null;
+            }
+        } else {
+            tableName = normalizeIdentifier(head);
+            columns = null;
+        }
+        String selectSql = original.substring(selectPos).trim();
+        Table table = database.getTable(tableName);
+        if (table == null) {
+            throw new IllegalArgumentException(ErrorMessages.TABLE_NOT_FOUND_PREFIX + tableName);
+        }
+        List<String> returningColumns = parseReturningColumns(returningSql, table.getColumnTypes());
+        if (columns != null) {
+            for (String column : columns) {
+                if (!table.getColumnTypes().containsKey(column)) {
+                    throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
+                }
+            }
+            String primaryKeyColumn = table.getPrimaryKeyColumn();
+            if (primaryKeyColumn != null && table.getSequences().containsKey(primaryKeyColumn)
+                    && columns.contains(primaryKeyColumn)) {
+                throw new IllegalArgumentException(
+                        "Cannot specify value for sequence-based primary key column: " + primaryKeyColumn);
+            }
+        }
+        LOGGER.info("Parsed INSERT ... SELECT query: table={}, columns={}", tableName, columns);
+        return InsertQuery.withSelect(selectSql, columns, database, returningColumns);
+    }
+
     private Query<List<Map<String, Object>>> parseInsertQuery(String normalized, String original, Database database) {
         String returningSql = null;
         int returningStart = findReturningSuffix(original);
@@ -3736,6 +3928,13 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
             if (normalizedConflictStart >= 0) {
                 normalized = normalized.substring(0, normalizedConflictStart).trim();
             }
+        }
+        int selectPos = findSelectKeyword(original);
+        if (selectPos >= 0) {
+            if (conflictSql != null) {
+                throw new SyntaxErrorException("ON CONFLICT is not supported with INSERT ... SELECT");
+            }
+            return parseInsertSelectQuery(original, database, returningSql, selectPos);
         }
         String[] parts = normalized.split(SqlKeywords.VALUES);
         if (parts.length != 2) {

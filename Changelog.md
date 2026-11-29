@@ -1173,3 +1173,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.29 Conflict target for UPSERT: ON CONFLICT ON CONSTRAINT with named unique indexes (prompt4 #72)
 
 3.5.30 Fix CI OOM: raise core surefire heap to 2g for 1M-row RowIdStabilityTest
+
+3.5.31 Non-recursive CTE: WITH clause with scope-chained registry, materialization and INSERT..SELECT (prompt4 #76)

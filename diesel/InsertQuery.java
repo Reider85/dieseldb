@@ -30,6 +30,8 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
     private final List<List<Object>> valueRows;
     private final ConflictClause onConflict;
     private final List<String> returningColumns;
+    private final String sourceSql;
+    private final Database sourceDatabase;
     private long lastAffectedRows;
 
     static final class ConflictClause {
@@ -98,6 +100,29 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         this.valueRows = valueRows;
         this.onConflict = onConflict;
         this.returningColumns = returningColumns;
+        this.sourceSql = null;
+        this.sourceDatabase = null;
+    }
+
+    /**
+     * Prompt4 #76: creates an INSERT whose rows come from a SELECT (which may
+     * reference a CTE). A null column list maps the SELECT's result columns by
+     * name; otherwise values are mapped positionally to the listed columns.
+     */
+    static InsertQuery withSelect(String sourceSql, List<String> columns, Database database,
+                                  List<String> returningColumns) {
+        return new InsertQuery(sourceSql, database, columns, returningColumns);
+    }
+
+    private InsertQuery(String sourceSql, Database database, List<String> columns,
+                        List<String> returningColumns) {
+        this.columns = columns;
+        this.values = null;
+        this.valueRows = null;
+        this.onConflict = null;
+        this.returningColumns = returningColumns;
+        this.sourceSql = sourceSql;
+        this.sourceDatabase = database;
     }
 
     static InsertQuery withConflict(List<String> columns, List<Object> values, ConflictClause onConflict) {
@@ -140,6 +165,9 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
      */
     @Override
     public List<Map<String, Object>> execute(Table table) {
+        if (sourceSql != null) {
+            return executeSelectSource(table);
+        }
         if (onConflict != null) {
             return executeWithConflict(table);
         }
@@ -150,6 +178,70 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
             return returningRows(table, List.of(storedRow));
         }
         return executeMultiRow(table);
+    }
+
+    /** Executes the SELECT source and inserts each returned row into the target table. */
+    private List<Map<String, Object>> executeSelectSource(Table table) {
+        Object result = sourceDatabase.executeQuery(sourceSql, null);
+        if (!(result instanceof List<?> rawRows)) {
+            throw new IllegalArgumentException("INSERT ... SELECT must return a row set: " + sourceSql);
+        }
+        List<Map<String, Object>> storedRows = new ArrayList<>();
+        for (Object raw : rawRows) {
+            if (!(raw instanceof Map<?, ?> map)) {
+                throw new IllegalArgumentException("INSERT ... SELECT returned a non-row result: " + sourceSql);
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> sourceRow = (Map<String, Object>) map;
+            storedRows.add(insertRow(table, buildRowFromSource(table, sourceRow)));
+        }
+        lastAffectedRows = storedRows.size();
+        return returningRows(table, storedRows);
+    }
+
+    private Map<String, Object> buildRowFromSource(Table table, Map<String, Object> sourceRow) {
+        Map<String, Object> built = new HashMap<>();
+        Map<String, Class<?>> columnTypes = table.getColumnTypes();
+        if (columns != null) {
+            for (String column : columns) {
+                Class<?> expectedType = columnTypes.get(column);
+                if (expectedType == null) {
+                    throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
+                }
+                built.put(column, convertValue(valueFor(sourceRow, column), column, expectedType));
+            }
+            return built;
+        }
+        for (Map.Entry<String, Object> entry : sourceRow.entrySet()) {
+            String column = entry.getKey();
+            Class<?> expectedType = columnTypes.get(column);
+            if (expectedType == null) {
+                for (Map.Entry<String, Class<?>> candidate : columnTypes.entrySet()) {
+                    if (candidate.getKey().equalsIgnoreCase(column)) {
+                        column = candidate.getKey();
+                        expectedType = candidate.getValue();
+                        break;
+                    }
+                }
+            }
+            if (expectedType == null) {
+                throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
+            }
+            built.put(column, convertValue(entry.getValue(), column, expectedType));
+        }
+        return built;
+    }
+
+    private static Object valueFor(Map<String, Object> row, String column) {
+        if (row.containsKey(column)) {
+            return row.get(column);
+        }
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(column)) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     private List<Map<String, Object>> returningRows(Table table, List<Map<String, Object>> storedRows) {

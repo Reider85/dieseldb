@@ -32,6 +32,8 @@ public final class SqlKeywords {
     public static final String LIKE = "LIKE";
     public static final String NOT_LIKE = "NOT LIKE";
     public static final String AS = "AS";
+    public static final String WITH = "WITH";
+    public static final String RECURSIVE = "RECURSIVE";
     public static final String TRUE = "TRUE";
     public static final String FALSE = "FALSE";
     public static final String ASC = "ASC";

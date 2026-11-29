@@ -5,6 +5,7 @@ import diesel.optimizer.PlanCache;
 import diesel.optimizer.PlanCacheKey;
 import diesel.optimizer.PlanDecision;
 import diesel.optimizer.StatisticsCollector;
+import diesel.cte.CteRegistry;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
@@ -1449,6 +1450,7 @@ catalog.createTableSchema(
      * Extracts the action type from a parsed query.
      */
     private Privilege.Action extractAction(Query<?> parsedQuery) {
+        if (parsedQuery instanceof CteQuery cte) return extractAction(cte.getInner());
         if (parsedQuery instanceof SelectQuery) return Privilege.Action.SELECT;
         if (parsedQuery instanceof InsertQuery) return Privilege.Action.INSERT;
         if (parsedQuery instanceof UpdateQuery) return Privilege.Action.UPDATE;
@@ -1865,6 +1867,9 @@ catalog.createTableSchema(
         if (profiled instanceof ExplainQuery eq) {
             profiled = eq.getInnerQuery();
         }
+        if (profiled instanceof CteQuery cq) {
+            profiled = cq.getInner();
+        }
         long planNanos = 0;
         long sortNanos = 0;
         long indexLookups = 0;
@@ -1885,6 +1890,7 @@ catalog.createTableSchema(
      * label (prompt4 #44).
      */
     private static String queryTypeOf(Query<?> parsedQuery) {
+        if (parsedQuery instanceof CteQuery cte) return queryTypeOf(cte.getInner());
         if (parsedQuery instanceof SelectQuery || parsedQuery instanceof ConstantSelectQuery) return "SELECT";
         if (parsedQuery instanceof InsertQuery) return "INSERT";
         if (parsedQuery instanceof UpdateQuery) return "UPDATE";
@@ -3366,6 +3372,15 @@ catalog.createTableSchema(
      */
     private Object executeExplain(ExplainQuery explainQuery, Transaction currentTransaction) {
         Query<?> inner = explainQuery.getInnerQuery();
+        if (inner instanceof CteQuery cte) {
+            CteRegistry.push(cte.getRegistry());
+            try {
+                return executeExplain(new ExplainQuery(cte.getInner(), explainQuery.isAnalyze(),
+                        explainQuery.isVerbose(), cte.getInnerSql()), currentTransaction);
+            } finally {
+                CteRegistry.pop();
+            }
+        }
         PlanCacheKey explainPlanKey = null;
         if (CboSettings.enabled() && inner instanceof SelectQuery select) {
             try {
@@ -3456,6 +3471,9 @@ catalog.createTableSchema(
      * applying the transaction view, auto-commit DML and persistence rules.
      */
     private Object executeDataQuery(Query<?> parsedQuery, String query, Transaction currentTransaction) {
+        if (parsedQuery instanceof CteQuery cte) {
+            return executeCteQuery(cte, currentTransaction);
+        }
         String tableName = null;
         Table table;
         if (parsedQuery instanceof SelectQuery sq && sq.getDerivedMainTable() != null) {
@@ -3476,6 +3494,19 @@ catalog.createTableSchema(
             return executeDmlQuery(parsedQuery, table, tableName, currentTransaction);
         }
         return parsedQuery.execute(table);
+    }
+
+    /**
+     * Prompt4 #76: activates the CTE scope for the whole statement (including
+     * nested subqueries and INSERT ... SELECT) and executes the unwrapped query.
+     */
+    private Object executeCteQuery(CteQuery cte, Transaction currentTransaction) {
+        CteRegistry.push(cte.getRegistry());
+        try {
+            return executeDataQuery(cte.getInner(), cte.getInnerSql(), currentTransaction);
+        } finally {
+            CteRegistry.pop();
+        }
     }
 
     private Object executeDmlQuery(Query<?> parsedQuery, Table table, String tableName, Transaction currentTransaction) {
@@ -3577,6 +3608,10 @@ catalog.createTableSchema(
      * other READ_UNCOMMITTED transactions, and finally its BEGIN-time snapshot.
      */
     private Table getTableForQuery(String tableName, Transaction currentTransaction) {
+        Table cteTable = CteRegistry.resolveTable(tableName);
+        if (cteTable != null) {
+            return cteTable;
+        }
         if (currentTransaction != null && currentTransaction.isActive()) {
             Table modifiedTable = currentTransaction.getModifiedTables().get(tableName);
             if (modifiedTable != null) {
@@ -3981,6 +4016,10 @@ catalog.createTableSchema(
      * @throws IllegalArgumentException if no such table exists
      */
     public Table getTable(String tableName) {
+        Table cteTable = CteRegistry.resolveTable(tableName);
+        if (cteTable != null) {
+            return cteTable;
+        }
         Table table = tables.get(tableName);
         if (table == null) {
             throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
@@ -4022,7 +4061,8 @@ catalog.createTableSchema(
      * @return the registered table, or null if not found
      */
     Table findTable(String tableName) {
-        return tables.get(tableName);
+        Table cteTable = CteRegistry.resolveTable(tableName);
+        return cteTable != null ? cteTable : tables.get(tableName);
     }
 
     /**
