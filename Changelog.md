@@ -1163,3 +1163,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.24 UPSERT ON CONFLICT DO UPDATE/DO NOTHING with EXCLUDED expressions and atomic conflict handling (prompt4 #70)
 
 3.5.25 Fix CI: NULL in IN list NPEs cost-based ColumnFilter (InTest.selectWithWhereInNullInList); isolate load-sensitive RowIdStabilityTest
+
+3.5.26 RETURNING for INSERT/UPDATE/DELETE (incl. ON CONFLICT) with projection and QueryResultMessage row integration (prompt4 #71)

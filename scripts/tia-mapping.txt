@@ -15,6 +15,7 @@ diesel/Query.java			query,query-full
 diesel/ConstantSelectQuery.java		query,query-full
 diesel/SelectQuery.java			query,query-full,storage-avro
 diesel/InsertQuery.java			query,query-full
+diesel/ReturningProjection.java		query,query-full
 diesel/expression/*.java		query,query-full,concurrency
 diesel/UpdateQuery.java			query,query-full,network
 diesel/DeleteQuery.java			query,query-full

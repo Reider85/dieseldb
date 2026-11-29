@@ -3709,7 +3709,17 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
         }
     }
 
-    private Query<Void> parseInsertQuery(String normalized, String original, Database database) {
+    private Query<List<Map<String, Object>>> parseInsertQuery(String normalized, String original, Database database) {
+        String returningSql = null;
+        int returningStart = findReturningSuffix(original);
+        if (returningStart >= 0) {
+            returningSql = original.substring(returningStart).trim();
+            original = original.substring(0, returningStart).trim();
+            int normalizedReturningStart = findReturningSuffix(normalized);
+            if (normalizedReturningStart >= 0) {
+                normalized = normalized.substring(0, normalizedReturningStart).trim();
+            }
+        }
         String conflictSql = null;
         int conflictStart = findOnConflictSuffix(original);
         if (conflictStart >= 0) {
@@ -3779,9 +3789,10 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
         if (conflictClause != null && valueRows.size() > 1) {
             throw new SyntaxErrorException("ON CONFLICT is supported only for a single-row INSERT");
         }
+        List<String> returningColumns = parseReturningColumns(returningSql, columnTypes);
         return valueRows.size() == 1
-                ? InsertQuery.withConflict(columns, valueRows.get(0), conflictClause)
-                : InsertQuery.multiRow(columns, valueRows);
+                ? InsertQuery.withConflict(columns, valueRows.get(0), conflictClause, returningColumns)
+                : InsertQuery.multiRow(columns, valueRows, returningColumns);
     }
 
     private static int findOnConflictSuffix(String sql) {
@@ -3833,6 +3844,99 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
             }
         }
         return -1;
+    }
+
+    /**
+     * Finds the top-level RETURNING keyword of a DML statement. Quoted strings
+     * and quoted identifiers are skipped so a literal such as
+     * {@code 'RETURNING'} cannot start a projection clause.
+     *
+     * @param sql the SQL text to scan
+     * @return the index of the whitespace before RETURNING, or -1
+     */
+    private static int findReturningSuffix(String sql) {
+        boolean inSingleQuote = false;
+        boolean inDoubleQuote = false;
+        String keyword = "RETURNING";
+        for (int i = 0; i < sql.length(); i++) {
+            char current = sql.charAt(i);
+            if (inSingleQuote) {
+                if (current == '\\' && i + 1 < sql.length()) {
+                    i++;
+                } else if (current == '\'') {
+                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
+                        i++;
+                    } else {
+                        inSingleQuote = false;
+                    }
+                }
+                continue;
+            }
+            if (inDoubleQuote) {
+                if (current == '"') {
+                    inDoubleQuote = false;
+                }
+                continue;
+            }
+            if (current == '\'') {
+                inSingleQuote = true;
+                continue;
+            }
+            if (current == '"') {
+                inDoubleQuote = true;
+                continue;
+            }
+            if (i == 0 || !Character.isWhitespace(sql.charAt(i - 1))
+                    || !sql.regionMatches(true, i, keyword, 0, keyword.length())) {
+                continue;
+            }
+            int cursor = i + keyword.length();
+            if (cursor < sql.length() && (Character.isLetterOrDigit(sql.charAt(cursor))
+                    || sql.charAt(cursor) == '_')) {
+                continue;
+            }
+            return i - 1;
+        }
+        return -1;
+    }
+
+    /**
+     * Parses and validates the RETURNING projection against the target table.
+     *
+     * @param returningSql the clause text including the keyword, or null
+     * @param columnTypes  the target table columns
+     * @return validated column names, {@code List.of("*")} for a star
+     *         projection, or null when no clause was present
+     */
+    private List<String> parseReturningColumns(String returningSql, Map<String, Class<?>> columnTypes) {
+        if (returningSql == null) {
+            return null;
+        }
+        String clause = returningSql.trim();
+        if (clause.regionMatches(true, 0, "RETURNING", 0, 9)) {
+            clause = clause.substring(9).trim();
+        }
+        while (clause.endsWith(";")) {
+            clause = clause.substring(0, clause.length() - 1).trim();
+        }
+        if (clause.isEmpty()) {
+            throw new SyntaxErrorException("Empty RETURNING clause");
+        }
+        if (clause.equals("*")) {
+            return List.of("*");
+        }
+        List<String> columns = new ArrayList<>();
+        for (String part : splitTopLevelComma(clause)) {
+            String column = part.trim();
+            if (column.equals("*")) {
+                throw new SyntaxErrorException("RETURNING * must be the only projection item");
+            }
+            columns.add(resolveUpsertColumn(unquoteIdentifier(column), columnTypes));
+        }
+        if (columns.isEmpty()) {
+            throw new SyntaxErrorException("Empty RETURNING clause");
+        }
+        return columns;
     }
 
     private InsertQuery.ConflictClause parseOnConflict(String conflictSql, Map<String, Class<?>> columnTypes) {
@@ -3887,7 +3991,17 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
         throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
     }
 
-    private Query<Void> parseUpdateQuery(String normalized, String original, Database database) {
+    private Query<List<Map<String, Object>>> parseUpdateQuery(String normalized, String original, Database database) {
+        String returningSql = null;
+        int returningStart = findReturningSuffix(original);
+        if (returningStart >= 0) {
+            returningSql = original.substring(returningStart).trim();
+            original = original.substring(0, returningStart).trim();
+            int normalizedReturningStart = findReturningSuffix(normalized);
+            if (normalizedReturningStart >= 0) {
+                normalized = normalized.substring(0, normalizedReturningStart).trim();
+            }
+        }
         String[] parts = normalized.split(SqlKeywords.SET);
         if (parts.length != 2) {
             throw new SyntaxErrorException("Invalid UPDATE query format");
@@ -3951,10 +4065,20 @@ LOGGER.error("Unknown column in UPDATE: {}, available columns: {}", column, colu
 
         LOGGER.info("Parsed UPDATE query: table={}, alias={}, updates={}, conditions={}", tableName, tableAlias, updates, conditions);
 
-        return new UpdateQuery(updates, conditions);
+        return new UpdateQuery(updates, conditions, parseReturningColumns(returningSql, columnTypes));
     }
 
-    private Query<Void> parseDeleteQuery(String normalized, String original, Database database) {
+    private Query<List<Map<String, Object>>> parseDeleteQuery(String normalized, String original, Database database) {
+        String returningSql = null;
+        int returningStart = findReturningSuffix(original);
+        if (returningStart >= 0) {
+            returningSql = original.substring(returningStart).trim();
+            original = original.substring(0, returningStart).trim();
+            int normalizedReturningStart = findReturningSuffix(normalized);
+            if (normalizedReturningStart >= 0) {
+                normalized = normalized.substring(0, normalizedReturningStart).trim();
+            }
+        }
         LOGGER.debug("Raw DELETE query: {}", original);
         LOGGER.debug("Normalized DELETE query: {}", normalized);
 
@@ -3967,6 +4091,10 @@ LOGGER.error("Unknown column in UPDATE: {}, available columns: {}", column, colu
         String tableAndConditionNorm = fromParts[1].trim();
         String[] wherePartsNorm = tableAndConditionNorm.split("(?i)WHERE\\s+", 2);
         String tableName = unquoteIdentifier(wherePartsNorm[0].trim());
+        Table deleteTable = database.getTable(tableName);
+        if (deleteTable == null) {
+            throw new IllegalArgumentException(ErrorMessages.TABLE_NOT_FOUND_PREFIX + tableName);
+        }
 
         // Use original query for WHERE condition extraction (preserves string literal case)
         String[] fromPartsOrig = original.split(ErrorMessages.FROM_PATTERN, 2);
@@ -3983,12 +4111,8 @@ LOGGER.error("Unknown column in UPDATE: {}, available columns: {}", column, colu
                     LOGGER.error("Empty WHERE clause in DELETE query: {}", original);
                     throw new IllegalArgumentException("Invalid DELETE query: empty WHERE clause");
                 }
-                Table table = database.getTable(tableName);
-                if (table == null) {
-                    throw new IllegalArgumentException(ErrorMessages.TABLE_NOT_FOUND_PREFIX + tableName);
-                }
                 conditions = parseConditions(conditionStr, new ParseContext(tableName, database, original, false,
-                        table.getColumnTypes(), new HashMap<>(), new HashMap<>()));
+                        deleteTable.getColumnTypes(), new HashMap<>(), new HashMap<>()));
             } else {
 LOGGER.debug("No WHERE clause in DELETE query");
             }
@@ -3998,7 +4122,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
 
         LOGGER.info("Parsed DELETE query: table={}, conditions={}", tableName, conditions);
 
-        return new DeleteQuery(conditions);
+        return new DeleteQuery(conditions, parseReturningColumns(returningSql, deleteTable.getColumnTypes()));
     }
 
     /**

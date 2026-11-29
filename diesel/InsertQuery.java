@@ -16,7 +16,7 @@ import org.slf4j.LoggerFactory;
  *
  * @see Query
  */
-class InsertQuery implements Query<Void> {
+class InsertQuery implements Query<List<Map<String, Object>>> {
     private static final Logger LOGGER = LoggerFactory.getLogger(InsertQuery.class);
     /**
      * Row count above which a multi-row INSERT is executed inside a deferred
@@ -29,6 +29,7 @@ class InsertQuery implements Query<Void> {
     private final List<Object> values;
     private final List<List<Object>> valueRows;
     private final ConflictClause onConflict;
+    private final List<String> returningColumns;
     private long lastAffectedRows;
 
     static final class ConflictClause {
@@ -70,24 +71,35 @@ class InsertQuery implements Query<Void> {
      * @param values  the values, one per column
      */
     public InsertQuery(List<String> columns, List<Object> values) {
-        this(columns, values, null, null);
+        this(columns, values, null, null, null);
         LOGGER.debug("Created InsertQuery with columns: {}, values: {}", columns, values);
     }
 
     private InsertQuery(List<String> columns, List<Object> values, List<List<Object>> valueRows) {
-        this(columns, values, valueRows, null);
+        this(columns, values, valueRows, null, null);
     }
 
     private InsertQuery(List<String> columns, List<Object> values, List<List<Object>> valueRows,
                         ConflictClause onConflict) {
+        this(columns, values, valueRows, onConflict, null);
+    }
+
+    private InsertQuery(List<String> columns, List<Object> values, List<List<Object>> valueRows,
+                        ConflictClause onConflict, List<String> returningColumns) {
         this.columns = columns;
         this.values = values;
         this.valueRows = valueRows;
         this.onConflict = onConflict;
+        this.returningColumns = returningColumns;
     }
 
     static InsertQuery withConflict(List<String> columns, List<Object> values, ConflictClause onConflict) {
-        return new InsertQuery(columns, values, null, onConflict);
+        return withConflict(columns, values, onConflict, null);
+    }
+
+    static InsertQuery withConflict(List<String> columns, List<Object> values, ConflictClause onConflict,
+                                    List<String> returningColumns) {
+        return new InsertQuery(columns, values, null, onConflict, returningColumns);
     }
 
     /**
@@ -99,10 +111,14 @@ class InsertQuery implements Query<Void> {
      * @return the multi-row insert query
      */
     static InsertQuery multiRow(List<String> columns, List<List<Object>> rows) {
+        return multiRow(columns, rows, null);
+    }
+
+    static InsertQuery multiRow(List<String> columns, List<List<Object>> rows, List<String> returningColumns) {
         if (rows == null || rows.isEmpty()) {
             throw new IllegalArgumentException("Multi-row INSERT requires at least one VALUES tuple");
         }
-        return new InsertQuery(columns, rows.get(0), rows);
+        return new InsertQuery(columns, rows.get(0), rows, null, returningColumns);
     }
 
     /**
@@ -116,20 +132,31 @@ class InsertQuery implements Query<Void> {
      * @throws IllegalStateException    if a unique constraint is violated
      */
     @Override
-    public Void execute(Table table) {
+    public List<Map<String, Object>> execute(Table table) {
         if (onConflict != null) {
             return executeWithConflict(table);
         }
         if (valueRows == null) {
             validateInput();
             Map<String, Object> row = buildRow(table);
-            insertRow(table, row);
-            return null;
+            Map<String, Object> storedRow = insertRow(table, row);
+            return returningRows(table, List.of(storedRow));
         }
         return executeMultiRow(table);
     }
 
-    private Void executeWithConflict(Table table) {
+    private List<Map<String, Object>> returningRows(Table table, List<Map<String, Object>> storedRows) {
+        if (returningColumns == null) {
+            return null;
+        }
+        List<Map<String, Object>> result = new ArrayList<>(storedRows.size());
+        for (Map<String, Object> storedRow : storedRows) {
+            result.add(ReturningProjection.project(storedRow, returningColumns, table));
+        }
+        return result;
+    }
+
+    private List<Map<String, Object>> executeWithConflict(Table table) {
         validateInput();
         if (valueRows != null) {
             throw new IllegalArgumentException("ON CONFLICT requires a single-row INSERT");
@@ -162,13 +189,13 @@ class InsertQuery implements Query<Void> {
                 }
             }
             if (matchedIndex < 0) {
-                insertRow(table, candidate);
+                Map<String, Object> storedRow = insertRow(table, candidate);
                 lastAffectedRows = 1;
-                return null;
+                return returningRows(table, List.of(storedRow));
             }
             if (onConflict.doNothing) {
                 lastAffectedRows = 0;
-                return null;
+                return returningColumns == null ? null : List.of();
             }
             Map<String, Object> updates = new LinkedHashMap<>();
             for (Map.Entry<String, Expression> assignment : onConflict.assignments.entrySet()) {
@@ -179,9 +206,10 @@ class InsertQuery implements Query<Void> {
                     onConflict.targetColumn,
                     candidate.get(onConflict.targetColumn),
                     QueryParser.Operator.EQUALS, "AND", false);
-            new UpdateQuery(updates, List.of(condition)).execute(table);
+            List<Map<String, Object>> updatedRows =
+                    new UpdateQuery(updates, List.of(condition), returningColumns).execute(table);
             lastAffectedRows = 1;
-            return null;
+            return updatedRows;
         } finally {
             writeLock.unlock();
         }
@@ -214,7 +242,7 @@ class InsertQuery implements Query<Void> {
      * earlier tuples of the batch inserted (no statement-level rollback
      * outside an MVCC transaction).
      */
-    private Void executeMultiRow(Table table) {
+    private List<Map<String, Object>> executeMultiRow(Table table) {
         List<Map<String, Object>> builtRows = new ArrayList<>(valueRows.size());
         for (List<Object> rowValues : valueRows) {
             if (columns.size() != rowValues.size()) {
@@ -222,6 +250,7 @@ class InsertQuery implements Query<Void> {
             }
             builtRows.add(buildRow(table, rowValues));
         }
+        List<Map<String, Object>> storedRows = new ArrayList<>(builtRows.size());
 
         if (builtRows.size() >= BULK_INSERT_THRESHOLD) {
             String clusteredColumn = table.getClusteredIndexColumn();
@@ -232,20 +261,20 @@ class InsertQuery implements Query<Void> {
             table.beginBulkUpdate();
             try {
                 for (Map<String, Object> row : builtRows) {
-                    insertRow(table, row);
+                    storedRows.add(insertRow(table, row));
                 }
             } finally {
                 table.endBulkUpdate();
             }
         } else {
             for (Map<String, Object> row : builtRows) {
-                insertRow(table, row);
+                storedRows.add(insertRow(table, row));
             }
         }
         lastAffectedRows = builtRows.size();
         LOGGER.debug("Inserted {} rows into table {}",
                 builtRows.size(), table.getName());
-        return null;
+        return returningRows(table, storedRows);
     }
 
     /** Stable-sorts the built rows by their clustered-key value (natural order). */
@@ -415,24 +444,27 @@ class InsertQuery implements Query<Void> {
                 String.format("Invalid value '%s' for column %s: expected %s", value, column, typeName));
     }
 
-    private void insertRow(Table table, Map<String, Object> row) {
+    private Map<String, Object> insertRow(Table table, Map<String, Object> row) {
         try {
             // MVCC: the dispatch installed the caller's context; an explicit
             // (non-batch) transaction inserts in place with version metadata and
             // an undo record, everything else uses the plain fast path.
             MvccReadContext.Context context = MvccReadContext.get();
             Transaction transaction = context == null ? null : context.getTransaction();
+            int rowIndex;
             if (transaction != null && transaction.isActive() && !context.isBatch()) {
-                int rowIndex = table.addRowWithMVCC(row, transaction.getTxid());
+                rowIndex = table.addRowWithMVCC(row, transaction.getTxid());
                 transaction.getUndoLog().addUndoRecord(new UndoLog.InsertUndo(table.getName(), rowIndex));
                 transaction.noteModifiedRow(table.getName(), rowIndex);
                 appendInsertWal(table, transaction.getTxid(), rowIndex, row);
             } else {
-                table.addRow(row);
+                rowIndex = table.addRowWithIndex(row);
             }
+            Map<String, Object> storedRow = table.getVisibleRowForReader(rowIndex);
             
             lastAffectedRows = 1;
             LOGGER.debug("Inserted row into table {}: {}", table.getName(), row);
+            return storedRow == null ? row : storedRow;
         } catch (IllegalStateException e) {
             LOGGER.error("Insert failed due to unique constraint violation: {}", e.getMessage());
             throw new IllegalStateException("Insert failed: " + e.getMessage(), e);

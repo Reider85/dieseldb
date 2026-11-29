@@ -15,9 +15,10 @@ import diesel.storage.json.JsonParserConfig;
  *
  * @see Query
  */
-class DeleteQuery implements Query<Void> {
+class DeleteQuery implements Query<List<Map<String, Object>>> {
     private static final Logger LOGGER = LoggerFactory.getLogger(DeleteQuery.class);
     private final List<QueryParser.Condition> conditions;
+    private final List<String> returningColumns;
     private long lastAffectedRows;
 
     /**
@@ -26,7 +27,12 @@ class DeleteQuery implements Query<Void> {
      * @param conditions the WHERE conditions, empty for deleting all rows
      */
     public DeleteQuery(List<QueryParser.Condition> conditions) {
+        this(conditions, null);
+    }
+
+    public DeleteQuery(List<QueryParser.Condition> conditions, List<String> returningColumns) {
         this.conditions = conditions;
+        this.returningColumns = returningColumns;
     }
 
     /**
@@ -55,7 +61,7 @@ class DeleteQuery implements Query<Void> {
      * @return null on success
      */
     @Override
-    public Void execute(Table table) {
+    public List<Map<String, Object>> execute(Table table) {
         LOGGER.debug("Executing DeleteQuery for table: {}", table.getName());
         validateInput();
         List<Map<String, Object>> rows = table.getRows();
@@ -64,6 +70,14 @@ class DeleteQuery implements Query<Void> {
         // Reader visibility: index hits can carry MVCC tombstones (index
         // entries survive until vacuum) and rows the reader may not touch.
         filterRowsForReader(table, rowsToDelete);
+        List<Map<String, Object>> returningRows = null;
+        if (returningColumns != null) {
+            returningRows = new ArrayList<>(rowsToDelete.size());
+            for (int rowIndex : rowsToDelete) {
+                returningRows.add(ReturningProjection.project(
+                        table.getVisibleRowForReader(rowIndex, rows.get(rowIndex)), returningColumns, table));
+            }
+        }
         List<ReentrantReadWriteLock> locks = acquireLock(table, rows, rowsToDelete);
         table.beginBulkUpdate();
         try {
@@ -85,7 +99,7 @@ class DeleteQuery implements Query<Void> {
         }
         LOGGER.info("Deleted {} rows from table {}", rowsToDelete.size(), table.getName());
         lastAffectedRows = rowsToDelete.size();
-        return null;
+        return returningRows;
     }
 
     /**

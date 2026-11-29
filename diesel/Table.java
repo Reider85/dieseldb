@@ -3313,10 +3313,24 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
      * @throws IllegalStateException    if a unique/clustered key is duplicated
      */
     public void addRow(Map<String, Object> row) {
+        addRowWithIndex(row);
+    }
+
+    /**
+     * Same as {@link #addRow(Map)} but returns the physical index of the
+     * inserted row. Used by DML {@code RETURNING} to read back the full stored
+     * row (including sequence-generated values) without advancing a sequence
+     * a second time.
+     *
+     * @param row the column-to-value map
+     * @return the index of the inserted row
+     */
+    public int addRowWithIndex(Map<String, Object> row) {
         awaitAlterWritersUnblocked();
         DualWriteCoordinator coordinator = dualWrite;
         DualWriteCoordinator.Token token = coordinator != null ? coordinator.beginMutation(true) : null;
         DualWriteCoordinator.Event event = null;
+        int resultIndex;
         try {
             Map<String, Object> validatedRow = new HashMap<>();
             columns.forEach(col -> {
@@ -3376,11 +3390,13 @@ if (clusteredKeyBlocked(key)) {
                 event = new DualWriteCoordinator.InsertEvent(rowIndex, validatedRow, null);
             }
             LOGGER.debug("Inserted row into table {}: {}", name, validatedRow);
+            resultIndex = rowIndex;
         } finally {
             if (token != null) {
                 coordinator.endMutation(token, event);
             }
         }
+        return resultIndex;
     }
 
     /**

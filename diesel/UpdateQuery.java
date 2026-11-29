@@ -17,7 +17,7 @@ import diesel.storage.json.JsonParserConfig;
  *
  * @see Query
  */
-class UpdateQuery implements Query<Void> {
+class UpdateQuery implements Query<List<Map<String, Object>>> {
     private static final Logger LOGGER = LoggerFactory.getLogger(UpdateQuery.class);
 
     /**
@@ -30,6 +30,7 @@ class UpdateQuery implements Query<Void> {
 
     private final Map<String, Object> updates;
     private final List<QueryParser.Condition> conditions;
+    private final List<String> returningColumns;
     private long lastAffectedRows;
 
     /**
@@ -67,8 +68,14 @@ class UpdateQuery implements Query<Void> {
      * @param conditions the WHERE conditions, empty for updating all rows
      */
     public UpdateQuery(Map<String, Object> updates, List<QueryParser.Condition> conditions) {
+        this(updates, conditions, null);
+    }
+
+    public UpdateQuery(Map<String, Object> updates, List<QueryParser.Condition> conditions,
+                       List<String> returningColumns) {
         this.updates = updates;
         this.conditions = conditions;
+        this.returningColumns = returningColumns;
     }
 
     /**
@@ -84,11 +91,12 @@ class UpdateQuery implements Query<Void> {
      *                                  column type
      */
     @Override
-    public Void execute(Table table) {
+    public List<Map<String, Object>> execute(Table table) {
         List<Map<String, Object>> rows = table.getRows();
         Map<String, Class<?>> columnTypes = table.getColumnTypes();
         List<ReentrantReadWriteLock> acquiredLocks = new ArrayList<>();
         List<Integer> rowsToUpdate = new ArrayList<>();
+        Map<Integer, Map<String, Object>> returningBefore = null;
 
         try {
             // Phase 1: Identify rows to update (index-accelerated or full scan)
@@ -103,6 +111,13 @@ class UpdateQuery implements Query<Void> {
                 ReentrantReadWriteLock lock = table.getRowLock(rowIndex);
                 lock.writeLock().lock();
                 acquiredLocks.add(lock);
+            }
+            if (returningColumns != null) {
+                returningBefore = new LinkedHashMap<>();
+                for (int rowIndex : rowsToUpdate) {
+                    returningBefore.put(rowIndex,
+                            new LinkedHashMap<>(table.getVisibleRowForReader(rowIndex, rows.get(rowIndex))));
+                }
             }
 
             // Phase 3: MVCC pending-change registration. Conflict-check every
@@ -131,7 +146,19 @@ class UpdateQuery implements Query<Void> {
             table.markStatsDirty();
             LOGGER.info("Updated {} rows in table {}", affectedCount, table.getName());
             lastAffectedRows = affectedCount;
-            return null;
+            if (returningBefore == null) {
+                return null;
+            }
+            List<Map<String, Object>> returningRows = new ArrayList<>(returningBefore.size());
+            for (Map.Entry<Integer, Map<String, Object>> entry : returningBefore.entrySet()) {
+                Map<String, Object> after = entry.getValue();
+                Map<String, Object> storedRow = rows.get(entry.getKey());
+                for (String column : updates.keySet()) {
+                    after.put(column, storedRow.get(column));
+                }
+                returningRows.add(ReturningProjection.project(after, returningColumns, table));
+            }
+            return returningRows;
         } finally {
             for (ReentrantReadWriteLock lock : acquiredLocks) {
                 lock.writeLock().unlock();
