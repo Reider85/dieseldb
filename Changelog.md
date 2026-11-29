@@ -1167,3 +1167,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.26 RETURNING for INSERT/UPDATE/DELETE (incl. ON CONFLICT) with projection and QueryResultMessage row integration (prompt4 #71)
 
 3.5.27 Fix nightly CI: JDK22+ invokeAll compile, AvroStorageTest isolation, WALSegment range reads, flaky workflow shell
+
+3.5.28 Fix CI: close Database in CsvStorageTest to stop @TempDir cleanup error

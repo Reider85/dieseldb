@@ -4,6 +4,79 @@ This file records each failed test run and the analysis of why it happened.
 Fixes are applied in `QueryParser` / `SubqueryParser` until the whole test
 suite in `test/diesel/` passes.
 
+## Run 10 (Hybrid CI/CD #104, commit ad28cf4, 3.5.27)
+
+Date: 2026-11-29 (CI), clean re-run 2026-11-30 (local)
+
+CI: https://github.com/Reider85/dieseldb/actions/runs/46300817020 — job
+"GitHub CI" (141465074093), step "Run tests with coverage":
+`mvn -B -T 4 --no-transfer-progress -Dstyle.color=never test -P fast,core`
+failed. The artifact `github-ci-reports` contains 2736 tests with exactly one
+error; the `gh run view --log-failed` output is truncated at 31 MB before the
+Maven summary, so the surefire XML in the artifact is the authoritative source.
+
+Failing test: `diesel.CsvStorageTest.databaseCreatesCsvStorageForPrimaryKeyTable`
+
+### Errors
+
+```
+java.io.IOException: Failed to delete temp directory /tmp/junit7931641862170116314. The following paths could not be deleted (see suppressed exceptions for details): <root>
+	at java.base/java.util.stream.ForEachOps$ForEachOp$OfRef.accept(ForEachOps.java:184)
+	...
+	Suppressed: java.nio.file.DirectoryNotEmptyException: /tmp/junit7931641862170116314
+		at java.base/sun.nio.fs.UnixFileSystemProvider.implDelete(UnixFileSystemProvider.java:289)
+		at java.base/java.nio.file.Files.delete(Files.java:1153)
+		at java.base/java.nio.file.Files.walkFileTree(Files.java:2816)
+```
+
+### Analysis
+
+Category (b): defect of the test, not an engine regression and not a CI
+environment problem. Both `databaseWithCsvStorage` (line 369) and
+`databaseCreatesCsvStorageForPrimaryKeyTable` (line 401) constructed
+`new Database(tempDir.toString())` without ever calling `db.close()`.
+`Database.close()` (diesel/Database.java:4339) stops the page flusher, vacuum
+and WAL subsystems and closes the catalog; without it background workers keep
+files inside the JUnit `@TempDir` (or recreate them) while JUnit deletes the
+directory, so the root directory is not empty at cleanup time. The error is a
+teardown error, not a wrong assertion: the test body itself passed.
+
+Commit ad28cf4 changed `diesel/BTreeIndex.java`, `diesel/wal/WALSegment.java`,
+`pom.xml` (version only) and several other tests, but not `CsvStorageTest`,
+`Database` or `hybrid-ci.yml`; the isolated AvroStorageTest/WALSegment/JDK22+
+fixes from that commit are unaffected. There were no other failures in the CI
+artifact, so `-T 4`, JDK 21 and the surefire heap are not implicated;
+parallelism, jacoco/Codecov and CI workflow are left unchanged.
+
+### Fix
+
+`src/test/java/diesel/CsvStorageTest.java`: in both Database integration tests
+declare `Database db = null`, assign inside the `try`, and call `db.close()` in
+the `finally` block before restoring `diesel.storage.type`. Closing in `finally`
+also covers failing assertions, so a failing test can never leak its daemons
+into `@TempDir` cleanup. No engine code, assertion, timing or infrastructure
+was modified.
+
+### Result (clean re-run)
+
+- `mvn test -P fast,core -Dtest=CsvStorageTest`: 18 tests, 0 failures, 0 errors,
+  BUILD SUCCESS (before and after the fix on Windows; the Linux `@TempDir`
+  deletion race itself is not reproducible on NTFS, but the missing `close()`
+  is the structural root cause shown by the CI stack trace).
+- Full local `mvn -T 4 test -P fast,core`: 2735-2739 tests executed; the only
+  reds were pre-existing load-sensitive tests unrelated to this change —
+  `AvroDeleteIsOLogNTest#testDeletePerformance` (1.06 ms timing bound),
+  `GroupCommitThroughputTest#testThroughputWithSmallGroups` / `#testConcurrentCommits`
+  (throughput/timeout under 4-way load) and `OutOfMemoryError` in the 1M-row
+  `StatsTest#analyzeOneMillionRowsCompletesWithinFiveSeconds` /
+  `PositionToRowIdInverseMapTest#positionToRowIdIsO1UnderRowLoop`. Each of them
+  passes in isolation (all four isolated runs BUILD SUCCESS) — no assertion was
+  relaxed and no test was disabled. The CI gate on the fixed commit is the
+  authoritative clean re-run.
+- `mvn -q compile -P all -DskipTests`: BUILD SUCCESS.
+- `mvn jacoco:report`: BUILD SUCCESS (skipped locally: no exec data file because
+  the last local run ended in surefire failure; coverage configuration untouched).
+
 ## Run 8 (after prompt 50 implementation)
 
 Date: 2026-08-06

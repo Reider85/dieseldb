@@ -364,9 +364,10 @@ class CsvStorageTest {
     @Test
     void databaseWithCsvStorage() {
         String prev = System.getProperty("diesel.storage.type");
+        Database db = null;
         try {
             System.setProperty("diesel.storage.type", "csv");
-            Database db = new Database(tempDir.toString());
+            db = new Database(tempDir.toString());
             db.executeQuery("CREATE TABLE DBCSV (ID LONG, NAME STRING, SCORE INTEGER)", null);
             db.executeQuery("INSERT INTO DBCSV (ID, NAME, SCORE) VALUES (1, 'Alice', 100)", null);
             db.executeQuery("INSERT INTO DBCSV (ID, NAME, SCORE) VALUES (2, 'Bob', 200)", null);
@@ -385,6 +386,9 @@ class CsvStorageTest {
             File csvFile = new File(tempDir.toString(), "DBCSV.csv");
             assertTrue(csvFile.exists(), "CSV file should be created on disk");
         } finally {
+            if (db != null) {
+                db.close();
+            }
             if (prev == null) {
                 System.clearProperty("diesel.storage.type");
             } else {
@@ -396,14 +400,18 @@ class CsvStorageTest {
     @Test
     void databaseCreatesCsvStorageForPrimaryKeyTable() {
         String prev = System.getProperty("diesel.storage.type");
+        Database db = null;
         try {
             System.setProperty("diesel.storage.type", "csv");
-            Database db = new Database(tempDir.toString());
+            db = new Database(tempDir.toString());
             db.executeQuery("CREATE TABLE DBCSVPK (ID LONG PRIMARY KEY, NAME STRING)", null);
             db.executeQuery("INSERT INTO DBCSVPK (ID, NAME) VALUES (1, 'Alice')", null);
             Table table = db.getTable("DBCSVPK");
             assertInstanceOf(CsvRowStorage.class, table.getStorage());
         } finally {
+            if (db != null) {
+                db.close();
+            }
             if (prev == null) {
                 System.clearProperty("diesel.storage.type");
             } else {
