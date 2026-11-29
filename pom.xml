@@ -6,7 +6,7 @@
 
     <groupId>com.dieseldb</groupId>
     <artifactId>dieseldb</artifactId>
-<version>3.5.29</version>
+<version>3.5.30</version>
     <packaging>jar</packaging>
 
     <licenses>
@@ -280,7 +280,7 @@
                             <reuseForks>true</reuseForks>
                             <parallel>classes</parallel>
                             <threadCountClasses>4</threadCountClasses>
-                            <argLine>-Xmx512m</argLine>
+                            <argLine>-Xmx${test.heap}</argLine>
                         </configuration>
                     </plugin>
                 </plugins>
@@ -291,7 +291,7 @@
         <profile>
             <id>core</id>
             <properties>
-                <test.heap>1g</test.heap>
+                <test.heap>2g</test.heap>
                 <surefire.groups>query-full, storage</surefire.groups>
                 <surefire.excludedGroups>large,flaky</surefire.excludedGroups>
             </properties>
@@ -307,7 +307,7 @@
                             <reuseForks>true</reuseForks>
                             <parallel>classes</parallel>
                             <threadCountClasses>4</threadCountClasses>
-                            <argLine>-Xmx1g</argLine>
+                            <argLine>-Xmx${test.heap}</argLine>
                         </configuration>
                     </plugin>
                 </plugins>
