@@ -77,8 +77,15 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: maven
-          build-cache: true
+
+      - name: Restore Maven repository
+        id: cache-m2
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.m2/repository
+          key: maven-repo-${{ runner.os }}-v1
+          restore-keys: |
+            maven-repo-${{ runner.os }}-
 
       - name: Cache Maven build-cache
         id: cache-buildcache
@@ -92,12 +99,48 @@ jobs:
             buildcache-${{ runner.os }}-
 
       - name: Compile (fail fast)
-        run: mvn -B -T 4 --no-transfer-progress -Dstyle.color=never compile -P all -DskipTests
+        run: |
+          set -euo pipefail
+          attempt=0
+          while true; do
+            attempt=$((attempt + 1))
+            if mvn -B -T 4 --no-transfer-progress -Dstyle.color=never compile -P all -DskipTests 2>&1 | tee mvn-compile.log; then
+              break
+            fi
+            if [ "$attempt" -ge 3 ] || ! grep -Eq 'HTTP Status: 429|Unresolveable build extension|Could not transfer artifact' mvn-compile.log; then
+              echo "Maven compile failed (attempt $attempt)" >&2
+              exit 1
+            fi
+            echo "Maven compile failed (attempt $attempt) - retrying in 30s"
+            sleep 30
+          done
 
       - name: Run tests with coverage
         run: |
-          mvn -B -T 4 --no-transfer-progress -Dstyle.color=never test -P fast,core
-          mvn jacoco:report
+          set -euo pipefail
+          run_mvn() {
+            attempt=0
+            while true; do
+              attempt=$((attempt + 1))
+              if mvn "$@" 2>&1 | tee mvn-step.log; then
+                return 0
+              fi
+              if [ "$attempt" -ge 3 ] || ! grep -Eq 'HTTP Status: 429|Unresolveable build extension|Could not transfer artifact' mvn-step.log; then
+                return 1
+              fi
+              echo "Maven failed (attempt $attempt) - retrying in 30s" >&2
+              sleep 30
+            done
+          }
+          run_mvn -B -T 4 --no-transfer-progress -Dstyle.color=never test -P fast,core
+          run_mvn jacoco:report
+
+      - name: Save Maven repository
+        if: always() && steps.cache-m2.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.m2/repository
+          key: maven-repo-${{ runner.os }}-v1
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v4
@@ -114,6 +157,7 @@ jobs:
           name: github-ci-reports
           path: target/surefire-reports/
           retention-days: 7
+          if-no-files-found: ignore
 
       - name: Cache hit summary
         if: always()
@@ -146,8 +190,15 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: maven
-          build-cache: true
+
+      - name: Restore Maven repository
+        id: cache-m2
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.m2/repository
+          key: maven-repo-${{ runner.os }}-v1
+          restore-keys: |
+            maven-repo-${{ runner.os }}-
 
       - name: Cache Maven build-cache
         id: cache-buildcache
@@ -165,6 +216,13 @@ jobs:
           chmod +x scripts/local-test-runner.sh
           ./scripts/local-test-runner.sh fallback
 
+      - name: Save Maven repository
+        if: always() && steps.cache-m2.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.m2/repository
+          key: maven-repo-${{ runner.os }}-v1
+
       - name: Upload local test reports
         uses: actions/upload-artifact@v4
         if: failure()
@@ -172,6 +230,7 @@ jobs:
           name: local-ci-reports
           path: target/surefire-reports/
           retention-days: 7
+          if-no-files-found: ignore
 
       - name: Cache hit summary
         if: always()
