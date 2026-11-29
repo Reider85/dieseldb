@@ -13,7 +13,11 @@ class CreateUniqueIndexQuery extends CreateIndexQueryBase {
      * @param columnName the column to index
      */
     public CreateUniqueIndexQuery(String tableName, String columnName) {
-        super(tableName, columnName);
+        this(tableName, columnName, null);
+    }
+
+    public CreateUniqueIndexQuery(String tableName, String columnName, String indexName) {
+        super(tableName, columnName, indexName);
     }
 
     /**
@@ -24,7 +28,7 @@ class CreateUniqueIndexQuery extends CreateIndexQueryBase {
      */
     @Override
     public Void execute(Table table) {
-        table.createUniqueIndex(getColumnName());
+        table.createUniqueIndex(getColumnName(), getIndexName());
         return null;
     }
 }

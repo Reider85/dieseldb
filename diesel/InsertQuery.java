@@ -34,11 +34,18 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
 
     static final class ConflictClause {
         final String targetColumn;
+        final String constraintName;
         final boolean doNothing;
         final Map<String, Expression> assignments;
 
         ConflictClause(String targetColumn, boolean doNothing, Map<String, Expression> assignments) {
+            this(targetColumn, null, doNothing, assignments);
+        }
+
+        ConflictClause(String targetColumn, String constraintName, boolean doNothing,
+                       Map<String, Expression> assignments) {
             this.targetColumn = targetColumn;
+            this.constraintName = constraintName;
             this.doNothing = doNothing;
             this.assignments = assignments;
         }
@@ -165,9 +172,14 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         writeLock.lock();
         try {
             Map<String, Object> candidate = buildRow(table);
-            List<String> conflictColumns = onConflict.targetColumn != null
-                    ? List.of(onConflict.targetColumn)
-                    : uniqueColumns(table);
+            List<String> conflictColumns;
+            if (onConflict.targetColumn != null) {
+                conflictColumns = List.of(onConflict.targetColumn);
+            } else if (onConflict.constraintName != null) {
+                conflictColumns = List.of(table.resolveConflictColumn(onConflict.constraintName));
+            } else {
+                conflictColumns = uniqueColumns(table);
+            }
             List<Map<String, Object>> rows = table.getRows();
             int matchedIndex = -1;
             Map<String, Object> matchedRow = null;
@@ -202,9 +214,10 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
                 updates.put(assignment.getKey(),
                         assignment.getValue().evaluate(matchedRow, candidate));
             }
+            String conflictColumn = conflictColumns.get(0);
             QueryParser.Condition condition = new QueryParser.Condition(
-                    onConflict.targetColumn,
-                    candidate.get(onConflict.targetColumn),
+                    conflictColumn,
+                    candidate.get(conflictColumn),
                     QueryParser.Operator.EQUALS, "AND", false);
             List<Map<String, Object>> updatedRows =
                     new UpdateQuery(updates, List.of(condition), returningColumns).execute(table);

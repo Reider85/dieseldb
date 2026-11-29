@@ -1946,7 +1946,14 @@ class QueryParser {
         String tableAndColumn = parts[1].trim();
         String tableName = tableAndColumn.substring(0, tableAndColumn.indexOf("(")).trim();
         String columnName = tableAndColumn.substring(tableAndColumn.indexOf("(") + 1, tableAndColumn.indexOf(")")).trim();
-        return new CreateUniqueIndexQuery(tableName, columnName);
+        String indexName = null;
+        String declaration = parts[0].trim();
+        java.util.regex.Matcher nameMatcher = java.util.regex.Pattern
+                .compile("(?i)^CREATE\\s+UNIQUE\\s+INDEX\\s+(.+)$").matcher(declaration);
+        if (nameMatcher.matches()) {
+            indexName = unquoteIdentifier(nameMatcher.group(1).trim());
+        }
+        return new CreateUniqueIndexQuery(tableName, columnName, indexName);
     }
 
     private Query<Void> parseCreateUniqueDurableClusteredIndexQuery(String normalized) {
@@ -3951,21 +3958,23 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
         if (!matcher.matches()) {
             throw new SyntaxErrorException("Invalid ON CONFLICT syntax");
         }
-        if (matcher.group(2) != null) {
-            throw new SyntaxErrorException("ON CONFLICT ON CONSTRAINT is not supported yet");
-        }
+        String constraintName = matcher.group(2) == null
+                ? null : unquoteIdentifier(matcher.group(2));
         String target = matcher.group(1) == null
                 ? null : resolveUpsertColumn(unquoteIdentifier(matcher.group(1)), columnTypes);
+        if (target != null && constraintName != null) {
+            throw new SyntaxErrorException("ON CONFLICT cannot specify both a column target and a constraint name");
+        }
         String action = matcher.group(3).trim();
         if (action.equalsIgnoreCase("NOTHING")) {
-            return new InsertQuery.ConflictClause(target, true, Map.of());
+            return new InsertQuery.ConflictClause(target, constraintName, true, Map.of());
         }
         Matcher updateMatcher = DO_UPDATE_SET_PATTERN.matcher(action);
         if (!updateMatcher.matches()) {
             throw new SyntaxErrorException("Invalid ON CONFLICT action: " + action);
         }
-        if (target == null) {
-            throw new SyntaxErrorException("ON CONFLICT DO UPDATE requires a conflict target column");
+        if (target == null && constraintName == null) {
+            throw new SyntaxErrorException("ON CONFLICT DO UPDATE requires a conflict target column or constraint name");
         }
         Map<String, Expression> assignments = new LinkedHashMap<>();
         ExpressionParser expressionParser = new ExpressionParser(columnTypes, this::parseConditionValue);
@@ -3979,7 +3988,7 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
             assignments.put(column, expressionParser.parse(
                     assignment.substring(equalsIndex + 1).trim(), columnTypes.get(column)));
         }
-        return new InsertQuery.ConflictClause(target, false, assignments);
+        return new InsertQuery.ConflictClause(target, constraintName, false, assignments);
     }
 
     private static String resolveUpsertColumn(String column, Map<String, Class<?>> columnTypes) {

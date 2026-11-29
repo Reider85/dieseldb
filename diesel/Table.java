@@ -148,7 +148,7 @@ interface Index {
  */
 public class Table implements Serializable {
     private static final long serialVersionUID = 1L;
-    private static final int CURRENT_FORMAT_VERSION = 5;
+    private static final int CURRENT_FORMAT_VERSION = 6;
     private static final Logger LOGGER = LoggerFactory.getLogger(Table.class);
     private final String name;
     private transient List<String> columns;
@@ -211,6 +211,7 @@ public class Table implements Serializable {
     private transient Map<String, Index> indexes;
     private transient Map<String, Sequence> sequences;
     private transient Map<String, String> indexDefinitions = new ConcurrentHashMap<>();
+    private transient Map<String, String> namedUniqueConstraints = new ConcurrentHashMap<>();
 
     /**
      * Returns the index definitions for this table. Package-private for
@@ -555,6 +556,7 @@ public class Table implements Serializable {
 
         // Copy index metadata.
         copy.indexDefinitions.putAll(this.indexDefinitions);
+        copy.namedUniqueConstraints.putAll(this.namedUniqueConstraints);
         copy.coverColumnDefinitions.putAll(this.coverColumnDefinitions);
 
         // Copy per-column collations (prompt4 #49).
@@ -868,8 +870,37 @@ public class Table implements Serializable {
      * @throws IllegalStateException    if the column already holds duplicate keys
      */
     public void createUniqueIndex(String columnName) {
+        createUniqueIndex(columnName, null);
+    }
+
+    public void createUniqueIndex(String columnName, String constraintName) {
         createSecondaryIndex(columnName, ErrorMessages.INDEX_UNIQUE, UniqueIndex::new, true);
+        if (constraintName != null && !constraintName.isBlank()) {
+            String key = constraintName.toUpperCase(Locale.ROOT);
+            String existing = namedUniqueConstraints.putIfAbsent(key, columnName);
+            if (existing != null && !existing.equalsIgnoreCase(columnName)) {
+                throw new IllegalArgumentException(
+                        "Constraint name already used for another column: " + constraintName);
+            }
+        }
         LOGGER.info("Created unique index on column {} for table {}", columnName, name);
+    }
+
+    public String resolveConflictColumn(String constraintName) {
+        if (constraintName == null) {
+            return null;
+        }
+        String mapped = namedUniqueConstraints.get(constraintName.toUpperCase(Locale.ROOT));
+        for (String column : columnTypes.keySet()) {
+            if (column.equalsIgnoreCase(mapped == null ? constraintName : mapped)) {
+                if (!isUniqueIndexOn(column)) {
+                    throw new IllegalArgumentException(
+                            "ON CONFLICT constraint is not backed by a unique index: " + constraintName);
+                }
+                return column;
+            }
+        }
+        throw new IllegalArgumentException("Unknown ON CONFLICT constraint: " + constraintName);
     }
 
     /**
@@ -3120,6 +3151,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             oos.writeObject(clusterBytes);
             oos.writeLong(computeChecksum(clusteredIndex));
         }
+        oos.writeObject(new HashMap<>(namedUniqueConstraints));
         // Format v4: columns dropped by ALTER TABLE ... DROP COLUMN (prompt4 #39).
         // Always written last; readers of older files (formatVersion < 4) skip it.
         java.util.Set<String> dropped = droppedColumns;
@@ -3168,6 +3200,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         this.rowLocks = new ConcurrentHashMap<>();
         this.uncommittedMvccRows = ConcurrentHashMap.newKeySet();
         this.indexes = new ConcurrentHashMap<>();
+        this.namedUniqueConstraints = new ConcurrentHashMap<>();
         this.tableLock = new ReentrantReadWriteLock();
         this.storage = StorageFactory.create(
                 System.getProperty("diesel.storage.type",
@@ -3254,6 +3287,17 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         } else {
             LOGGER.debug(
                     "No secondary index definitions found for table {} during deserialization", name);
+        }
+        if (formatVersion >= 6) {
+            @SuppressWarnings("unchecked")
+            Map<String, String> readConstraints = (Map<String, String>) ois.readObject();
+            if (readConstraints != null) {
+                this.namedUniqueConstraints = new ConcurrentHashMap<>();
+                for (Map.Entry<String, String> entry : readConstraints.entrySet()) {
+                    this.namedUniqueConstraints.put(
+                            entry.getKey().toUpperCase(Locale.ROOT), entry.getValue());
+                }
+            }
         }
         // Format v4+: hidden dropped-column keys still materialized in row maps
         // (prompt4 #39). Older files carry no such keys (set stays null).

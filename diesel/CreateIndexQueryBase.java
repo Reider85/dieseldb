@@ -8,6 +8,7 @@ package diesel;
 abstract class CreateIndexQueryBase implements Query<Void> {
     private final String tableName;
     private final String columnName;
+    private final String indexName;
 
     /**
      * Creates the base with the shared metadata.
@@ -16,8 +17,13 @@ abstract class CreateIndexQueryBase implements Query<Void> {
      * @param columnName the column the index is built on
      */
     protected CreateIndexQueryBase(String tableName, String columnName) {
+        this(tableName, columnName, null);
+    }
+
+    protected CreateIndexQueryBase(String tableName, String columnName, String indexName) {
         this.tableName = tableName;
         this.columnName = columnName;
+        this.indexName = indexName;
     }
 
     /**
@@ -36,5 +42,9 @@ abstract class CreateIndexQueryBase implements Query<Void> {
      */
     public String getColumnName() {
         return columnName;
+    }
+
+    public String getIndexName() {
+        return indexName;
     }
 }

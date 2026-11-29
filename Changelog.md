@@ -1169,3 +1169,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.27 Fix nightly CI: JDK22+ invokeAll compile, AvroStorageTest isolation, WALSegment range reads, flaky workflow shell
 
 3.5.28 Fix CI: close Database in CsvStorageTest to stop @TempDir cleanup error
+
+3.5.29 Conflict target for UPSERT: ON CONFLICT ON CONSTRAINT with named unique indexes (prompt4 #72)
