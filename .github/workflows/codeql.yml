@@ -49,7 +49,17 @@ jobs:
 
       - name: Build with Maven
         run: |
-          mvn -B --no-transfer-progress -Dstyle.color=never compile -DskipTests
+          set -euo pipefail
+          attempt=0
+          until mvn -B --no-transfer-progress -Dstyle.color=never compile -DskipTests; do
+            attempt=$((attempt + 1))
+            if [ "$attempt" -ge 3 ]; then
+              echo "Maven compile failed after $attempt attempts" >&2
+              exit 1
+            fi
+            echo "Maven compile failed (attempt $attempt) - retrying in 30s"
+            sleep 30
+          done
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3
