@@ -43,8 +43,7 @@ public class CliTlsTest {
 
     @BeforeAll
     static void setupServer() throws Exception {
-        tempDir = Path.of("temp-tls-test");
-        java.nio.file.Files.createDirectories(tempDir);
+        tempDir = java.nio.file.Files.createTempDirectory("dieseldb-cli-tls");
         
         // Generate test certificates
         keystore = TestTlsCerts.generate(tempDir);

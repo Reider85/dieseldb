@@ -1165,3 +1165,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.25 Fix CI: NULL in IN list NPEs cost-based ColumnFilter (InTest.selectWithWhereInNullInList); isolate load-sensitive RowIdStabilityTest
 
 3.5.26 RETURNING for INSERT/UPDATE/DELETE (incl. ON CONFLICT) with projection and QueryResultMessage row integration (prompt4 #71)
+
+3.5.27 Fix nightly CI: JDK22+ invokeAll compile, AvroStorageTest isolation, WALSegment range reads, flaky workflow shell

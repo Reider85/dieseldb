@@ -38,6 +38,8 @@ public class StreamingReplTest {
     private static final long MAX_LAG_MS = 100;
 
     private Path root;
+    private String prevAutoAnalyzeThreshold;
+    private String prevAutoAnalyzeMinChanges;
     private Database master;
     private Database standby;
     private ReplicationCoordinator masterCoord;
@@ -45,6 +47,10 @@ public class StreamingReplTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        prevAutoAnalyzeThreshold = System.getProperty("auto_analyze.threshold");
+        prevAutoAnalyzeMinChanges = System.getProperty("auto_analyze.min.changes");
+        System.setProperty("auto_analyze.threshold", "10");
+        System.setProperty("auto_analyze.min.changes", "1000000");
         root = Path.of(System.getProperty("java.io.tmpdir"), "streaming-" + UUID.randomUUID());
         Path masterData = root.resolve("master-data");
         Path masterWal = root.resolve("master-wal");
@@ -86,6 +92,16 @@ public class StreamingReplTest {
             }
         }
         HotStandbyTest.deleteTree(root);
+        if (prevAutoAnalyzeThreshold != null) {
+            System.setProperty("auto_analyze.threshold", prevAutoAnalyzeThreshold);
+        } else {
+            System.clearProperty("auto_analyze.threshold");
+        }
+        if (prevAutoAnalyzeMinChanges != null) {
+            System.setProperty("auto_analyze.min.changes", prevAutoAnalyzeMinChanges);
+        } else {
+            System.clearProperty("auto_analyze.min.changes");
+        }
     }
 
     @Test

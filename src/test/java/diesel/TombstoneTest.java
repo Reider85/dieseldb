@@ -50,7 +50,7 @@ public class TombstoneTest {
                 System.err.println("Error closing database: " + e.getMessage());
             }
         }
-        // Force garbage collection to help with file handle cleanup
+        Table.flushAllPendingPersists();
         System.gc();
     }
 

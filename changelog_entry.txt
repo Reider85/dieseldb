@@ -1,1 +1,1 @@
-3.5.26 RETURNING for INSERT/UPDATE/DELETE (incl. ON CONFLICT) with projection and QueryResultMessage row integration (prompt4 #71)
+3.5.27 Fix nightly CI: JDK22+ invokeAll compile, AvroStorageTest isolation, WALSegment range reads, flaky workflow shell

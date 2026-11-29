@@ -48,6 +48,7 @@ class AvroStorageTest {
         prevStorageType = System.getProperty("diesel.storage.type");
         System.setProperty("diesel.storage.type", "avro");
         database = new Database(tempDir.toString());
+        dropTables();
         database.executeQuery(
                 "CREATE TABLE USERS (ID LONG PRIMARY KEY SEQUENCE(user_seq 1 1), "
                         + "USER_CODE STRING, NAME STRING, AGE INTEGER, BALANCE BIGDECIMAL, ACTIVE BOOLEAN)", null);
@@ -68,6 +69,15 @@ class AvroStorageTest {
     }
 
     // в”Ђв”Ђв”Ђ Helpers в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+
+    private void dropTables() {
+        for (String tableName : List.of("USERS", "ORDERS", "PK_TEST", "TEMP_TABLE")) {
+            try {
+                database.dropTable(tableName);
+            } catch (TableNotFoundException ignored) {
+            }
+        }
+    }
 
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> runSelect(String sql) {
@@ -287,6 +297,7 @@ class AvroStorageTest {
         List<Map<String, Object>> rows = runSelectOn(db2, "SELECT * FROM USERS");
         assertEquals(50, rows.size());
         assertEquals("User1", rows.get(0).get("NAME"));
+        db2.close();
     }
 
     @SuppressWarnings("unchecked")
@@ -456,6 +467,7 @@ class AvroStorageTest {
         assertEquals(0, new BigDecimal("9999.99").setScale(18)
                 .compareTo((BigDecimal) row.get("BALANCE")));
         assertEquals(Boolean.TRUE, row.get("ACTIVE"));
+        db2.close();
     }
 
     // в”Ђв”Ђв”Ђ Storage factory verification в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ

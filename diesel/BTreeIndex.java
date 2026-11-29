@@ -6,6 +6,7 @@ import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.*;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
@@ -750,12 +751,15 @@ class BTreeIndex implements Index, Serializable {
     private List<Integer> executeParallelTasks(List<RangeSearchTask> tasks, Supplier<List<Integer>> fallback) {
         List<List<Integer>> results;
         try {
-            results = INDEX_SCAN_POOL.invokeAll(tasks).stream()
+            results = ((ExecutorService) INDEX_SCAN_POOL).invokeAll(tasks).stream()
                     .map(future -> {
                         return getFutureResult(future);
                     })
                     .filter(Objects::nonNull)
                     .collect(Collectors.toList());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return fallback.get();
         } catch (RuntimeException e) {
             return fallback.get();
         }

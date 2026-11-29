@@ -440,6 +440,9 @@ jobs:
     continue-on-error: ${{ matrix.os == 'macos-13' }}
     env:
       MAVEN_OPTS: -Xmx2g -XX:+UseG1GC
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
@@ -468,7 +471,7 @@ jobs:
             buildcache-${{ matrix.os }}-${{ matrix.jdk }}-
             buildcache-${{ matrix.os }}-
       - name: Verify flaky-jsonl exclusions are up to date
-        run: powershell -ExecutionPolicy Bypass -File ./scripts/check-flaky-jsonl-compat.ps1
+        run: bash ./scripts/check-flaky-jsonl-compat.sh
 
        # TESTS-5: four invocations, together all 5 quarantined @Tag("flaky") tests,
        # ordered so the load-sensitive assertions run first on a settled runner

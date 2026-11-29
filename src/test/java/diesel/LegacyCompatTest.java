@@ -134,12 +134,16 @@ public class LegacyCompatTest {
                 captured.add(event);
             }
         };
-        ((ch.qos.logback.classic.Logger) logger).addAppender(appender);
+        ch.qos.logback.classic.Logger lbLogger = (ch.qos.logback.classic.Logger) logger;
+        appender.setContext((ch.qos.logback.classic.LoggerContext) LoggerFactory.getILoggerFactory());
+        appender.start();
+        lbLogger.addAppender(appender);
         try (LegacyClient client = LegacyClient.open(legacyPort)) {
             client.send(new QueryMessage("SELECT ID FROM LEGACY_T WHERE ID = 1", null));
             assertTrue(client.readResult() instanceof List);
         } finally {
-            ((ch.qos.logback.classic.Logger) logger).detachAppender(appender);
+            lbLogger.detachAppender(appender);
+            appender.stop();
         }
         assertTrue(captured.stream().anyMatch(event -> event.getLevel() == ch.qos.logback.classic.Level.WARN
                         && formatEvent(event).toLowerCase().contains("deprecated")),

@@ -150,7 +150,10 @@ public class OomHandlingTest {
                 captured.add(event);
             }
         };
-        ((ch.qos.logback.classic.Logger) logger).addAppender(appender);
+        ch.qos.logback.classic.Logger lbLogger = (ch.qos.logback.classic.Logger) logger;
+        appender.setContext((ch.qos.logback.classic.LoggerContext) LoggerFactory.getILoggerFactory());
+        appender.start();
+        lbLogger.addAppender(appender);
         try {
             int port = freePort();
             DatabaseServer server = new DatabaseServer(port, 5000, new OomThrowingDatabase(tempDir.toString()));
@@ -173,7 +176,8 @@ public class OomHandlingTest {
                             && event.getMessage().contains("peak memory used=")),
                     "the server must log the row count and peak memory context of the OOM query");
         } finally {
-            ((ch.qos.logback.classic.Logger) logger).detachAppender(appender);
+            lbLogger.detachAppender(appender);
+            appender.stop();
         }
     }
 
@@ -262,10 +266,7 @@ public class OomHandlingTest {
     }
 
     private static String formatEvent(ILoggingEvent event) {
-        if (event.getArgumentArray() == null || event.getArgumentArray().length == 0) {
-            return event.getMessage();
-        }
-        return String.format(event.getMessage(), event.getArgumentArray());
+        return event.getFormattedMessage();
     }
 
     private static int freePort() throws IOException {

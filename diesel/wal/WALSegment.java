@@ -783,48 +783,48 @@ public final class WALSegment implements AutoCloseable {
             return readAll();
         }
 
-        // Stream through the segment, reading only the entries we need
-        ByteBuffer buffer = ByteBuffer.allocate((int) Math.min(64 * 1024, writePosition - headerSize)); // 64KB buffer
-        buffer.position(0);
-        
-        // Start reading from the beginning of the segment data, don't assume LSN start value
+        int capacity = (int) Math.min(64 * 1024, writePosition - headerSize);
+        ByteBuffer buffer = ByteBuffer.allocate(Math.max(capacity, WALFormat.MIN_ENTRY_SIZE));
+        buffer.limit(0);
+        long filePos = headerSize;
         long currentLsn = firstLsn > 0 ? firstLsn : headerSize + 1;
-        int bytesRead = 0;
-        int totalBytes = (int) (writePosition - headerSize);
-        
-        while (bytesRead < totalBytes && currentLsn <= toLsnInclusive) {
-            // Read a chunk of the file
-            int chunkSize = Math.min(buffer.capacity(), totalBytes - bytesRead);
-            buffer.clear();
-            int actualRead = channel.read(buffer, headerSize + bytesRead);
-            if (actualRead <= 0) break;
-            
-            buffer.flip();
-            int bufferPosition = 0;
-            
-            while (bufferPosition < actualRead && currentLsn <= toLsnInclusive) {
-                if (buffer.remaining() < WALFormat.MIN_ENTRY_SIZE) break;
-                
-                try {
-                    int position = buffer.position();
-                    WALEntry entry = WALEntry.readFrom(buffer);
-                    long entryLsn = entry.getLsn();
-                    
-                    if (entryLsn >= fromLsnInclusive && entryLsn <= toLsnInclusive) {
-                        entries.add(entry);
-                    }
-                    
-                    currentLsn = entryLsn + 1;
-                    bufferPosition += buffer.position() - position;
-                } catch (WALFormatException e) {
-                    // Incomplete entry: stop reading this chunk
-                    LOGGER.debug("Stopped reading segment {} at position {}: {}", 
-                            segmentNumber, headerSize + bytesRead + bufferPosition, e.getMessage());
+        boolean eof = false;
+        boolean needMore = false;
+
+        while (currentLsn <= toLsnInclusive && (!eof || buffer.remaining() >= WALFormat.MIN_ENTRY_SIZE)) {
+            if (filePos < writePosition && (needMore || buffer.remaining() < WALFormat.MIN_ENTRY_SIZE)) {
+                buffer.compact();
+                int read = channel.read(buffer, filePos);
+                if (read > 0) {
+                    filePos += read;
+                } else {
+                    eof = true;
+                }
+                buffer.flip();
+                needMore = false;
+            }
+            if (buffer.remaining() < WALFormat.MIN_ENTRY_SIZE) {
+                break;
+            }
+            int position = buffer.position();
+            WALEntry entry;
+            try {
+                entry = WALEntry.readFrom(buffer);
+            } catch (WALFormatException e) {
+                buffer.position(position);
+                if (eof || filePos >= writePosition) {
+                    LOGGER.debug("Stopped reading segment {} at position {}: {}",
+                            segmentNumber, filePos, e.getMessage());
                     break;
                 }
+                needMore = true;
+                continue;
             }
-            
-            bytesRead += actualRead;
+            long entryLsn = entry.getLsn();
+            if (entryLsn >= fromLsnInclusive && entryLsn <= toLsnInclusive) {
+                entries.add(entry);
+            }
+            currentLsn = entryLsn + 1;
         }
 
         return entries;
