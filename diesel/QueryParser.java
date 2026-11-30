@@ -70,9 +70,13 @@ class QueryParser {
     private static final Pattern OPEN_PAREN_REGEX = Pattern.compile("\\(");
     private static final Pattern CLOSE_PAREN_REGEX = Pattern.compile("\\)");
     private static final Pattern FROM_KEYWORD_PATTERN = Pattern.compile("(?i)\\bFROM\\b");
-    private static final Pattern WORD_TOKEN_PATTERN = Pattern.compile("\\S+");
+    private static final Pattern WORD_TOKEN_PATTERN = Pattern.compile("[^()\\s]+");
     private static final Pattern SELECT_AGG_PATTERN = Pattern.compile(
             ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+(\\*|" + QUALIFIED_IDENTIFIER_PATTERN + "|\\([^()]*+\\))\\s*+\\)(?:\\s++(?:AS\\s++)?(" + IDENTIFIER_PATTERN + "))?$");
+    private static final Pattern SELECT_WINDOW_PATTERN = Pattern.compile(
+            "(?i)^\\s*(ROW_NUMBER|RANK|DENSE_RANK|NTILE)\\s*\\(\\s*(\\d*)\\s*\\)\\s+OVER\\s*\\((.*)\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
+            Pattern.DOTALL);
+    private static final Pattern WINDOW_PARTITION_PATTERN = Pattern.compile("(?i)^\\s*PARTITION\\s+BY\\s+(.+)$", Pattern.DOTALL);
     private static final Pattern SELECT_COLUMN_PATTERN = Pattern.compile(ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "" + QUALIFIED_IDENTIFIER_PATTERN + ")(?:\\s+(?:AS\\s+)?(" + IDENTIFIER_PATTERN + "))?$");
     private static final Pattern SELECT_SUBQUERY_PATTERN = Pattern.compile("(?i)^\\(\\s*SELECT\\s+[^()]*+\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*$");
     private static final Pattern JOIN_CLAUSE_PATTERN = Pattern.compile("(?i)\\s*(JOIN|INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|(?:LEFT|RIGHT)\\s+(?:INNER|OUTER)\\s+JOIN|FULL\\s+OUTER\\s+JOIN)\\s+");
@@ -528,6 +532,34 @@ class QueryParser {
         }
     }
 
+    static class WindowFunctionCall {
+        final String functionName;
+        final int argument;
+        final List<String> partitionColumns;
+        final List<OrderByInfo> orderBy;
+        final String alias;
+        final String canonicalKey;
+
+        WindowFunctionCall(String functionName, int argument, List<String> partitionColumns,
+                           List<OrderByInfo> orderBy, String alias, String canonicalKey) {
+            this.functionName = Objects.requireNonNull(functionName, "WindowFunctionCall name must not be null");
+            this.argument = argument;
+            this.partitionColumns = List.copyOf(partitionColumns);
+            this.orderBy = List.copyOf(orderBy);
+            this.alias = alias;
+            this.canonicalKey = Objects.requireNonNull(canonicalKey, "WindowFunctionCall key must not be null");
+        }
+
+        String outputKey() {
+            return alias != null ? alias : canonicalKey;
+        }
+
+        @Override
+        public String toString() {
+            return alias != null ? canonicalKey + " AS " + alias : canonicalKey;
+        }
+    }
+
     static class HavingCondition {
         AggregateFunction aggregate;
         Operator operator;
@@ -593,17 +625,20 @@ class QueryParser {
         List<String> columns;
         List<AggregateFunction> aggregates;
         List<SubQuery> subQueries;
+        List<WindowFunctionCall> windowFunctions;
         Map<String, String> columnAliases;
 
         SelectItems(List<String> columns, List<AggregateFunction> aggregates, List<SubQuery> subQueries,
-                    Map<String, String> columnAliases) {
+                    List<WindowFunctionCall> windowFunctions, Map<String, String> columnAliases) {
             Objects.requireNonNull(columns, "SelectItems columns must not be null");
             Objects.requireNonNull(aggregates, "SelectItems aggregates must not be null");
             Objects.requireNonNull(subQueries, "SelectItems subQueries must not be null");
+            Objects.requireNonNull(windowFunctions, "SelectItems windowFunctions must not be null");
             Objects.requireNonNull(columnAliases, "SelectItems columnAliases must not be null");
             this.columns = columns;
             this.aggregates = aggregates;
             this.subQueries = subQueries;
+            this.windowFunctions = windowFunctions;
             this.columnAliases = columnAliases;
         }
     }
@@ -2803,6 +2838,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 .tableAlias(phaseContext.tableAlias)
                 .columns(phaseContext.columns)
                 .aggregates(phaseContext.aggregates)
+                .windowFunctions(phaseContext.windowFunctions)
                 .joins(phaseContext.joins)
                 .conditions(phaseContext.conditions)
                 .groupBy(phaseContext.groupBy)
@@ -2972,6 +3008,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<String> columns;
         List<AggregateFunction> aggregates;
         List<SubQuery> subQueries;
+        List<WindowFunctionCall> windowFunctions;
         Map<String, String> columnAliases;
         List<JoinInfo> joins;
         Map<String, String> tableAliases;
@@ -2987,6 +3024,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             this.columns = new ArrayList<>();
             this.aggregates = new ArrayList<>();
             this.subQueries = new ArrayList<>();
+            this.windowFunctions = new ArrayList<>();
             this.columnAliases = new HashMap<>();
             this.joins = new ArrayList<>();
             this.tableAliases = new HashMap<>();
@@ -3040,6 +3078,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         context.columns = selectItems.columns;
         context.aggregates = selectItems.aggregates;
         context.subQueries = selectItems.subQueries;
+        context.windowFunctions = selectItems.windowFunctions;
         context.columnAliases = selectItems.columnAliases;
     }
 
@@ -3086,6 +3125,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<String> columns = new ArrayList<>();
         List<AggregateFunction> aggregates = new ArrayList<>();
         List<SubQuery> subQueries = new ArrayList<>();
+        List<WindowFunctionCall> windowFunctions = new ArrayList<>();
         Map<String, String> columnAliases = new HashMap<>();
 
         Pattern aggPattern = SELECT_AGG_PATTERN;
@@ -3095,16 +3135,23 @@ LOGGER.error("Несбалансированные скобки в запрос�
         for (String item : selectItems) {
             String trimmedItem = item.trim();
             parseSingleSelectItem(trimmedItem, aggPattern, columnPattern, subQueryPattern,
-                    columns, aggregates, subQueries, columnAliases, database);
+                    columns, aggregates, subQueries, windowFunctions, columnAliases, database);
         }
 
-        return new SelectItems(columns, aggregates, subQueries, columnAliases);
+        return new SelectItems(columns, aggregates, subQueries, windowFunctions, columnAliases);
     }
 
     private void parseSingleSelectItem(String trimmedItem, Pattern aggPattern, Pattern columnPattern,
                                        Pattern subQueryPattern, List<String> columns,
                                        List<AggregateFunction> aggregates, List<SubQuery> subQueries,
+                                       List<WindowFunctionCall> windowFunctions,
                                        Map<String, String> columnAliases, Database database) {
+        WindowFunctionCall windowCall = parseWindowFunctionItem(trimmedItem);
+        if (windowCall != null) {
+            windowFunctions.add(windowCall);
+            return;
+        }
+
         Matcher aggMatcher = aggPattern.matcher(trimmedItem);
         if (aggMatcher.matches()) {
             aggregates.add(parseAggregateArg(aggMatcher.group(1), aggMatcher.group(2),
@@ -3127,6 +3174,88 @@ LOGGER.error("Несбалансированные скобки в запрос�
         } else {
             throw new IllegalArgumentException("Недопустимый элемент SELECT: " + trimmedItem);
         }
+    }
+
+    WindowFunctionCall parseWindowFunctionItem(String trimmedItem) {
+        Matcher matcher = SELECT_WINDOW_PATTERN.matcher(trimmedItem);
+        if (!matcher.matches()) {
+            return null;
+        }
+        String functionName = matcher.group(1).toUpperCase();
+        String argumentText = matcher.group(2);
+        int argument = parseWindowArgument(functionName, argumentText, trimmedItem);
+        String overBody = matcher.group(3) == null ? "" : matcher.group(3).trim();
+        String alias = unquoteIdentifier(matcher.group(4));
+        List<String> partitionColumns = new ArrayList<>();
+        List<OrderByInfo> orderBy = new ArrayList<>();
+
+        String partitionText = overBody;
+        int orderIndex = findClauseOutsideSubquery(overBody, SqlKeywords.ORDER_BY);
+        if (orderIndex >= 0) {
+            partitionText = overBody.substring(0, orderIndex).trim();
+            String orderText = overBody.substring(orderIndex + SqlKeywords.ORDER_BY.length()).trim();
+            if (orderText.isEmpty()) {
+                throw new IllegalArgumentException("Empty window ORDER BY clause: " + trimmedItem);
+            }
+            orderBy.addAll(parseWindowOrderBy(orderText));
+        }
+        if (!partitionText.isEmpty()) {
+            Matcher partitionMatcher = WINDOW_PARTITION_PATTERN.matcher(partitionText);
+            if (!partitionMatcher.matches()) {
+                throw new IllegalArgumentException("Invalid window PARTITION BY clause: " + partitionText);
+            }
+            for (String part : splitTopLevelComma(partitionMatcher.group(1))) {
+                String column = unquoteQualifiedIdentifier(part.trim());
+                if (column == null) {
+                    throw new IllegalArgumentException("Invalid window PARTITION BY column: " + part);
+                }
+                partitionColumns.add(column);
+            }
+        }
+
+        String canonicalKey = functionName + "(" + (functionName.equals(SqlKeywords.NTILE) ? argument : "")
+                + ") OVER (" + overBody + ")";
+        return new WindowFunctionCall(functionName, argument, partitionColumns, orderBy, alias, canonicalKey);
+    }
+
+    private int parseWindowArgument(String functionName, String argumentText, String trimmedItem) {
+        if (functionName.equals(SqlKeywords.NTILE)) {
+            if (argumentText == null || argumentText.isEmpty()) {
+                throw new IllegalArgumentException("NTILE requires a positive bucket count: " + trimmedItem);
+            }
+            int argument;
+            try {
+                argument = Integer.parseInt(argumentText);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Invalid NTILE bucket count: " + argumentText, e);
+            }
+            if (argument <= 0) {
+                throw new IllegalArgumentException("NTILE bucket count must be positive: " + argumentText);
+            }
+            return argument;
+        }
+        if (argumentText != null && !argumentText.isEmpty()) {
+            throw new IllegalArgumentException(functionName + " takes no arguments: " + trimmedItem);
+        }
+        return 0;
+    }
+
+    private List<OrderByInfo> parseWindowOrderBy(String orderText) {
+        List<OrderByInfo> orderBy = new ArrayList<>();
+        for (String part : splitTopLevelComma(orderText)) {
+            Matcher matcher = ORDER_BY_ITEM_PATTERN.matcher(part.trim());
+            if (!matcher.matches()) {
+                throw new IllegalArgumentException("Invalid window ORDER BY item: " + part.trim());
+            }
+            String column = unquoteQualifiedIdentifier(matcher.group(1).trim());
+            if (column == null) {
+                throw new IllegalArgumentException("Invalid window ORDER BY column: " + part.trim());
+            }
+            boolean ascending = matcher.group(2) == null
+                    || !SqlKeywords.DESC.equalsIgnoreCase(matcher.group(2));
+            orderBy.add(new OrderByInfo(column, ascending));
+        }
+        return orderBy;
     }
 
     private AggregateFunction parseAggregateArg(String funcName, String arg, String alias, Database database) {

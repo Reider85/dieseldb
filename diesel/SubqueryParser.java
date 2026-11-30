@@ -163,6 +163,7 @@ public class SubqueryParser {
         List<String> columns = selectItems.columns;
         List<QueryParser.AggregateFunction> aggregates = selectItems.aggregates;
         List<QueryParser.SubQuery> subQueries = selectItems.subQueries;
+        List<QueryParser.WindowFunctionCall> windowFunctions = selectItems.windowFunctions;
         Map<String, String> columnAliases = selectItems.columnAliases;
 
         QueryParser.TableJoins tableJoins = parseTableAndJoins(tableAndJoinsOriginal, database);
@@ -190,6 +191,7 @@ public class SubqueryParser {
                 .tableAlias(tableAlias)
                 .columns(columns)
                 .aggregates(aggregates)
+                .windowFunctions(windowFunctions)
                 .joins(joins)
                 .conditions(conditions)
                 .groupBy(groupBy)

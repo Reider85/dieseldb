@@ -1191,3 +1191,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.38 CTE MATERIALIZED/NOT MATERIALIZED hints + CBO cost decision + EXPLAIN (prompt4 #78)
 
 3.5.39 CI: fix Release Build JAR 429 via Google Maven mirror + pinned jar-plugin + cache v2
+
+3.5.40 Prompt4 #79: window ranking functions ROW_NUMBER/RANK/DENSE_RANK/NTILE with OVER clause

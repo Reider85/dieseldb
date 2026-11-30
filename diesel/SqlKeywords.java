@@ -48,6 +48,12 @@ public final class SqlKeywords {
     public static final String MIN = "MIN";
     public static final String MAX = "MAX";
     public static final String AVG = "AVG";
+    public static final String OVER = "OVER";
+    public static final String PARTITION_BY = "PARTITION BY";
+    public static final String ROW_NUMBER = "ROW_NUMBER";
+    public static final String RANK = "RANK";
+    public static final String DENSE_RANK = "DENSE_RANK";
+    public static final String NTILE = "NTILE";
     public static final String SET = "SET";
     public static final String ANALYZE = "ANALYZE";
     public static final String VACUUM = "VACUUM";

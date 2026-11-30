@@ -44,6 +44,8 @@ import diesel.optimizer.JoinAlgorithm;
 import diesel.optimizer.JoinCostModel;
 import diesel.optimizer.JoinOrderEnumerator;
 import diesel.optimizer.PredicatePushDown;
+import diesel.window.WindowFunctionEvaluator;
+import diesel.window.WindowSpec;
 import diesel.ErrorMessages;
 
 /**
@@ -60,6 +62,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private final List<String> columns;
     private Table derivedMainTable;
     private final List<QueryParser.AggregateFunction> aggregates;
+    private final List<QueryParser.WindowFunctionCall> windowFunctions;
     private final List<QueryParser.Condition> conditions;
     private final List<QueryParser.JoinInfo> joins;
     private final String mainTableName;
@@ -143,6 +146,12 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
      * after {@link #filterColumns}.
      */
     private final List<String> groupAggregateKeys = new ArrayList<>();
+
+    /**
+     * Window function result keys, copied onto projected rows alongside
+     * aggregate keys because window items are not part of the plain projection.
+     */
+    private final List<String> windowResultKeys = new ArrayList<>();
 
     /**
      * Hash-join metrics from the last executed join: the hash table size
@@ -471,9 +480,10 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                         List<QueryParser.AggregateFunction> aggregates, List<QueryParser.JoinInfo> joins,
                         List<QueryParser.Condition> conditions, List<String> groupBy,
                         List<QueryParser.HavingCondition> havingConditions, List<QueryParser.OrderByInfo> orderBy,
-                        Integer limit, Integer offset,
-                        Map<String, String> tableAliases, Map<String, String> extraTableAliases,
-                        Map<String, Class<?>> columnTypes, diesel.storage.json.JsonParserConfig jsonConfig) {
+                         Integer limit, Integer offset,
+                         Map<String, String> tableAliases, Map<String, String> extraTableAliases,
+                         Map<String, Class<?>> columnTypes, diesel.storage.json.JsonParserConfig jsonConfig,
+                         List<QueryParser.WindowFunctionCall> windowFunctions) {
         SelectQueryCore core = new SelectQueryCore(tableName, tableAlias, columns, aggregates);
         SelectQueryJoins joinsObj = new SelectQueryJoins(joins);
         SelectQueryWhere where = new SelectQueryWhere(conditions);
@@ -484,6 +494,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         
         this.columns = core.getColumns();
         this.aggregates = core.getAggregates();
+        this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
         this.conditions = where.getConditions();
         this.joins = joinsObj.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
@@ -519,9 +530,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private SelectQuery(SelectQueryCore core, SelectQueryJoins joins,
                         SelectQueryWhere where, SelectQueryGroupBy groupBy,
                         SelectQueryOrderBy orderBy, SelectQueryLimitOffset limitOffset,
-                        SelectQueryMetadata metadata, diesel.storage.json.JsonParserConfig jsonConfig) {
+                        SelectQueryMetadata metadata, diesel.storage.json.JsonParserConfig jsonConfig,
+                        List<QueryParser.WindowFunctionCall> windowFunctions) {
         this.columns = core.getColumns();
         this.aggregates = core.getAggregates();
+        this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
         this.conditions = where.getConditions();
         this.joins = joins.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
@@ -721,6 +734,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private String tableAlias;
         private List<String> columns;
         private List<QueryParser.AggregateFunction> aggregates;
+        private List<QueryParser.WindowFunctionCall> windowFunctions;
         private List<QueryParser.JoinInfo> joins;
         private List<QueryParser.Condition> conditions;
         private List<String> groupBy;
@@ -751,6 +765,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
         public Builder aggregates(List<QueryParser.AggregateFunction> aggregates) {
             this.aggregates = aggregates;
+            return this;
+        }
+
+        public Builder windowFunctions(List<QueryParser.WindowFunctionCall> windowFunctions) {
+            this.windowFunctions = windowFunctions;
             return this;
         }
 
@@ -823,7 +842,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             SelectQueryLimitOffset limitOffset = new SelectQueryLimitOffset(limit, offset);
             SelectQueryMetadata metadata = new SelectQueryMetadata(tableAliases, extraTableAliases, columnTypes);
             
-            return new SelectQuery(core, joinsObj, where, groupByObj, orderByObj, limitOffset, metadata, jsonConfig);
+            return new SelectQuery(core, joinsObj, where, groupByObj, orderByObj, limitOffset, metadata, jsonConfig,
+                    windowFunctions);
         }
     }
 
@@ -1005,6 +1025,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         likePatternCache.clear();
         pathResolutionCache.clear();
         groupAggregateKeys.clear();
+        windowResultKeys.clear();
         orderByKeys.clear();
         groupBySubQueryCache.clear();
         unnestedInCache.clear();
@@ -1123,6 +1144,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         likePatternCache.clear();
         pathResolutionCache.clear();
         groupAggregateKeys.clear();
+        windowResultKeys.clear();
         orderByKeys.clear();
         groupBySubQueryCache.clear();
         unnestedInCache.clear();
@@ -1234,6 +1256,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             }
             execStart = sortStart;
 
+            applyWindowFunctions(finalRows);
             List<Map<String, Object>> result = applyLimitOffset(finalRows, combinedColumnTypes);
 
             LOGGER.debug("Selected {} rows from table {} with joins {}, aggregates {}, groupBy={}, having={}, limit={}, offset={}, orderBy={}",
@@ -1793,6 +1816,38 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         }
     }
 
+    private void applyWindowFunctions(List<Map<String, Object>> finalRows) {
+        if (windowFunctions.isEmpty() || finalRows.isEmpty()) {
+            return;
+        }
+        List<WindowSpec> specs = new ArrayList<>(windowFunctions.size());
+        for (QueryParser.WindowFunctionCall call : windowFunctions) {
+            List<String> partitionColumns = new ArrayList<>(call.partitionColumns.size());
+            for (String column : call.partitionColumns) {
+                partitionColumns.add(normalizeColumnName(column, mainTableName));
+            }
+            List<String> orderColumns = new ArrayList<>(call.orderBy.size());
+            List<Boolean> ascending = new ArrayList<>(call.orderBy.size());
+            for (QueryParser.OrderByInfo info : call.orderBy) {
+                orderColumns.add(normalizeColumnName(info.column, mainTableName));
+                ascending.add(info.ascending);
+            }
+            Comparator<Map<String, Object>> comparator = (left, right) -> {
+                for (int i = 0; i < orderColumns.size(); i++) {
+                    int comparison = compareValues(left.get(orderColumns.get(i)), right.get(orderColumns.get(i)));
+                    if (comparison != 0) {
+                        return ascending.get(i) ? comparison : -comparison;
+                    }
+                }
+                return 0;
+            };
+            specs.add(new WindowSpec(call.functionName, call.argument, partitionColumns, comparator,
+                    call.alias, call.canonicalKey));
+            windowResultKeys.add(call.outputKey());
+        }
+        new WindowFunctionEvaluator(specs).apply(finalRows);
+    }
+
     // Prompt 29: applies LIMIT/OFFSET (and the single-row aggregates-without-
     // GROUP BY case), projects the selected columns and returns the result.
     private List<Map<String, Object>> applyLimitOffset(List<Map<String, Object>> finalRows,
@@ -1827,7 +1882,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                     .limit(maxRows)
                     .mapToObj(finalRows::get)
                     .collect(Collectors.toList());
-            if (groupAggregateKeys.isEmpty()) {
+            if (groupAggregateKeys.isEmpty() && windowResultKeys.isEmpty()) {
                 for (Map<String, Object> row : selectedRows) {
                     checkResultRowLimit(result.size(), ErrorMessages.STAGE_RESULT);
                     result.add(filterColumns(row, columns));
@@ -1840,6 +1895,11 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                             filteredRow.put(aggregateKey, row.get(aggregateKey));
                         }
                     }
+                    for (String windowKey : windowResultKeys) {
+                        if (row.containsKey(windowKey)) {
+                            filteredRow.put(windowKey, row.get(windowKey));
+                        }
+                    }
                     checkResultRowLimit(result.size(), ErrorMessages.STAGE_RESULT);
                     result.add(filteredRow);
                 }
@@ -1849,6 +1909,9 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     private boolean shouldUseStreaming(Table table) {
+        if (!windowFunctions.isEmpty()) {
+            return false;
+        }
         // Prompt 2: Enable streaming when result size exceeds max.inmemory.rows
         // or when ORDER BY would require sorting large datasets in memory
         long estimatedRows = estimateResultSize(table);

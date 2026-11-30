@@ -41,6 +41,7 @@ public class SubqueryResolver {
         List<String> columns = new ArrayList<>();
         List<QueryParser.AggregateFunction> aggregates = new ArrayList<>();
         List<QueryParser.SubQuery> subQueries = new ArrayList<>();
+        List<QueryParser.WindowFunctionCall> windowFunctions = new ArrayList<>();
         Map<String, String> columnAliases = new HashMap<>();
 
         // Strategy map for item classification
@@ -52,6 +53,11 @@ public class SubqueryResolver {
 
         for (String item : selectItems) {
             String trimmedItem = item.trim();
+            QueryParser.WindowFunctionCall windowCall = queryParser.parseWindowFunctionItem(trimmedItem);
+            if (windowCall != null) {
+                windowFunctions.add(windowCall);
+                continue;
+            }
             ItemType type = classifyItemType(trimmedItem);
             SelectItemHandler handler = handlers.get(type);
             
@@ -62,7 +68,7 @@ public class SubqueryResolver {
             }
         }
 
-        return new QueryParser.SelectItems(columns, aggregates, subQueries, columnAliases);
+        return new QueryParser.SelectItems(columns, aggregates, subQueries, windowFunctions, columnAliases);
     }
 
     /**

@@ -18,6 +18,7 @@ diesel/InsertQuery.java			query,query-full
 diesel/ReturningProjection.java		query,query-full
 diesel/expression/*.java		query,query-full,concurrency
 diesel/cte/*.java		query,query-full
+diesel/window/*.java		query,query-full
 diesel/CteQuery.java		query,query-full
 diesel/UpdateQuery.java			query,query-full,network
 diesel/DeleteQuery.java			query,query-full
