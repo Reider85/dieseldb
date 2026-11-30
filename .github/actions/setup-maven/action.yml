@@ -7,7 +7,7 @@ description: >
   build extension declared in pom.xml). Pair with scripts/mvn-retry.sh.
 inputs:
   java-version:
-    description: Temurin JDK version (pass ${{ matrix.jdk }} in nightly matrices)
+    description: Temurin JDK version (e.g. 21, 22, 23-ea for nightly matrices)
     required: false
     default: '21'
 outputs:
