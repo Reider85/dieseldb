@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 
 import diesel.Database;
 import diesel.Table;
+import diesel.optimizer.CteMaterializationPlanner;
 
 public final class CommonTableExpression {
     private static final Logger LOGGER = LoggerFactory.getLogger(CommonTableExpression.class);
@@ -20,10 +21,13 @@ public final class CommonTableExpression {
     private final Database database;
     private final boolean recursive;
     private final Function<String, List<Map<String, Object>>> executor;
+    private final MaterializationHint hint;
     private Table table;
     private Table workingTable;
     private RecursiveCteTerminator terminator;
     private boolean materializing;
+    private boolean used;
+    private CteMaterializationPlanner.Decision decision;
 
     public CommonTableExpression(String name, String sql, Database database) {
         this(name, sql, database, false, null);
@@ -31,11 +35,18 @@ public final class CommonTableExpression {
 
     public CommonTableExpression(String name, String sql, Database database, boolean recursive,
                                  Function<String, List<Map<String, Object>>> executor) {
+        this(name, sql, database, recursive, executor, MaterializationHint.AUTO);
+    }
+
+    public CommonTableExpression(String name, String sql, Database database, boolean recursive,
+                                 Function<String, List<Map<String, Object>>> executor, MaterializationHint hint) {
         this.name = name;
         this.sql = sql;
         this.database = database;
         this.recursive = recursive;
         this.executor = executor;
+        this.hint = hint;
+        this.decision = null;
     }
 
     public String getName() {
@@ -54,6 +65,26 @@ public final class CommonTableExpression {
         return terminator;
     }
 
+    public MaterializationHint getHint() {
+        return hint;
+    }
+
+    public boolean isUsed() {
+        return used;
+    }
+
+    public void markUsed() {
+        this.used = true;
+    }
+
+    public CteMaterializationPlanner.Decision getDecision() {
+        return decision;
+    }
+
+    public void setDecision(CteMaterializationPlanner.Decision decision) {
+        this.decision = decision;
+    }
+
     public void bindWorkingRows(List<Map<String, Object>> rows) {
         if (rows == null) {
             workingTable = null;
@@ -70,6 +101,14 @@ public final class CommonTableExpression {
     }
 
     public Table getTable() {
+        markUsed();
+        
+        // For NOT_MATERIALIZED (inline), always create a fresh table
+        if (hint == MaterializationHint.NOT_MATERIALIZED) {
+            return materialize();
+        }
+        
+        // For MATERIALIZED or AUTO with decision, use cached table
         if (table != null) {
             return table;
         }

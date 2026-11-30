@@ -1187,3 +1187,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.36 CI: unblock push CI queue, replace retired macos-13 nightly runner
 
 3.5.37 Recursive CTE (WITH RECURSIVE) with iterative evaluation and termination check (prompt4 #77)
+
+3.5.38 CTE MATERIALIZED/NOT MATERIALIZED hints + CBO cost decision + EXPLAIN (prompt4 #78)

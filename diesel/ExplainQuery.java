@@ -2,6 +2,7 @@ package diesel;
 
 import java.util.List;
 import java.util.Map;
+import diesel.cte.CteRegistry;
 import diesel.partition.PartitionManager;
 import diesel.partition.PartitionPruningIntegration;
 import diesel.partition.RangePartition;
@@ -53,10 +54,23 @@ class ExplainQuery implements Query<String> {
 
     @Override
     public String execute(Table table) {
-        if (innerQuery instanceof SelectQuery sq) {
+        if (innerQuery instanceof CteQuery cte) {
+            CteRegistry.push(cte.getRegistry());
+            try {
+                String plan = executeInner(cte.getInner(), table);
+                return plan + "\nCTE materialization decisions:\n" + cte.getRegistry().describeDecisions();
+            } finally {
+                CteRegistry.pop();
+            }
+        }
+        return executeInner(innerQuery, table);
+    }
+
+    private String executeInner(Query<?> query, Table table) {
+        if (query instanceof SelectQuery sq) {
             return executeSelect(sq, table);
         }
-        return executeDml(table);
+        return executeDml(query, table);
     }
 
     private String executeSelect(SelectQuery select, Table table) {
@@ -84,11 +98,11 @@ class ExplainQuery implements Query<String> {
         return sb.toString();
     }
 
-    private String executeDml(Table table) {
+    private String executeDml(Query<?> query, Table table) {
         String operation;
-        if (innerQuery instanceof InsertQuery) {
+        if (query instanceof InsertQuery) {
             operation = SqlKeywords.INSERT;
-        } else if (innerQuery instanceof UpdateQuery) {
+        } else if (query instanceof UpdateQuery) {
             operation = SqlKeywords.UPDATE;
         } else {
             operation = SqlKeywords.DELETE;
@@ -96,9 +110,9 @@ class ExplainQuery implements Query<String> {
         StringBuilder sb = new StringBuilder("Execution Plan\n");
         sb.append("  Operation: ").append(operation).append('\n');
         sb.append("  Table: ").append(table.getName()).append(" (estimated rows: ").append(table.rowCount()).append(")\n");
-        if (innerQuery instanceof InsertQuery iq) {
+        if (query instanceof InsertQuery iq) {
             sb.append("  Columns: ").append(iq.getColumns()).append('\n');
-        } else if (innerQuery instanceof UpdateQuery uq) {
+        } else if (query instanceof UpdateQuery uq) {
             sb.append("  Columns: ").append(uq.getUpdates().keySet()).append('\n');
             sb.append("  Conditions: ").append(formatConditions(uq.getConditions())).append('\n');
             sb.append(MessageConstants.SQL_INDEX_PREFIX).append(describeIndex(table, uq.getConditions())).append('\n');
@@ -110,7 +124,7 @@ class ExplainQuery implements Query<String> {
 
         if (analyze) {
             long start = System.nanoTime();
-            innerQuery.execute(table);
+            query.execute(table);
             long elapsedMs = (System.nanoTime() - start) / 1_000_000;
             sb.append('\n').append("Actual metrics (ANALYZE):").append('\n');
             sb.append("  affected rows: ").append(affectedRows()).append('\n');

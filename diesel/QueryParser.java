@@ -13,6 +13,8 @@ import diesel.expression.Expression;
 import diesel.expression.ExpressionParser;
 import diesel.cte.CommonTableExpression;
 import diesel.cte.CteRegistry;
+import diesel.cte.MaterializationHint;
+import diesel.optimizer.CteMaterializationPlanner;
 import diesel.CreateTableQuery;
 import diesel.partition.PartitionManager;
 import diesel.PartitionInfo;
@@ -55,7 +57,7 @@ class QueryParser {
     private static final String UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
     private static final String QUOTED_IDENTIFIER_PATTERN = "\"[^\"]*\"";
     private static final Pattern CTE_START_PATTERN = Pattern.compile(
-            "^WITH\\s+(?:RECURSIVE\\s+)?(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+AS\\s*\\(",
+            "^WITH\\s+(?:RECURSIVE\\s+)?(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(",
             Pattern.CASE_INSENSITIVE);
     private static final String SIMPLE_IDENTIFIER_PATTERN = "[a-zA-Z_]\\w*";
     private static final String IDENTIFIER_PATTERN = "(?:" + QUOTED_IDENTIFIER_PATTERN + "|" + SIMPLE_IDENTIFIER_PATTERN + ")";
@@ -1384,6 +1386,29 @@ class QueryParser {
                 throw new IllegalArgumentException("Expected AS after CTE name: " + name);
             }
             pos = skipWhitespace(sql, pos + SqlKeywords.AS.length());
+            
+            // Parse MATERIALIZED/NOT_MATERIALIZED hint
+            MaterializationHint hint = MaterializationHint.AUTO;
+            if (pos < sql.length()) {
+                int hintStart = pos;
+                // Check for NOT MATERIALIZED (must be together)
+                if (sql.regionMatches(true, pos, SqlKeywords.NOT, 0, SqlKeywords.NOT.length())) {
+                    int afterNot = pos + SqlKeywords.NOT.length();
+                    if (afterNot < sql.length() && Character.isWhitespace(sql.charAt(afterNot))) {
+                        pos = skipWhitespace(sql, afterNot);
+                        if (sql.regionMatches(true, pos, SqlKeywords.MATERIALIZED, 0, SqlKeywords.MATERIALIZED.length())) {
+                            hint = MaterializationHint.NOT_MATERIALIZED;
+                            pos = skipWhitespace(sql, pos + SqlKeywords.MATERIALIZED.length());
+                        }
+                    }
+                } 
+                // Check for MATERIALIZED alone
+                else if (sql.regionMatches(true, pos, SqlKeywords.MATERIALIZED, 0, SqlKeywords.MATERIALIZED.length())) {
+                    hint = MaterializationHint.MATERIALIZED;
+                    pos = skipWhitespace(sql, pos + SqlKeywords.MATERIALIZED.length());
+                }
+            }
+            
             if (pos >= sql.length() || sql.charAt(pos) != '(') {
                 throw new IllegalArgumentException("Expected ( after AS in CTE: " + name);
             }
@@ -1393,7 +1418,13 @@ class QueryParser {
             if (!cteHead.startsWith(SqlKeywords.SELECT) && !CTE_START_PATTERN.matcher(cteHead).find()) {
                 throw new IllegalArgumentException("CTE body must be a SELECT: " + name);
             }
-            registry.register(new CommonTableExpression(name, cteSql, database, recursive, termExecutor));
+            if (recursive && hint == MaterializationHint.NOT_MATERIALIZED) {
+                throw new IllegalArgumentException(
+                        "NOT MATERIALIZED cannot be used with recursive CTE: " + name);
+            }
+            // Create CTE with hint
+            CommonTableExpression expression = new CommonTableExpression(name, cteSql, database, recursive, termExecutor, hint);
+            registry.register(expression);
             pos = skipWhitespace(sql, close + 1);
             if (pos < sql.length() && sql.charAt(pos) == ',') {
                 pos++;
@@ -1405,6 +1436,20 @@ class QueryParser {
         String mainSql = sql.substring(pos).trim();
         if (mainSql.isEmpty()) {
             throw new IllegalArgumentException("WITH clause must be followed by a statement");
+        }
+
+        // Make CBO decisions for all CTEs
+        for (CommonTableExpression expression : registry.definitions()) {
+            int references = CteMaterializationPlanner.countReferences(mainSql, expression.getName());
+            Table sourceTable = CteMaterializationPlanner.extractSourceTable(expression.getSql(), database);
+            CteMaterializationPlanner.Decision decision = CteMaterializationPlanner.decide(
+                expression.getHint(),
+                expression.isRecursive(),
+                references,
+                sourceTable,
+                Collections.emptyList()
+            );
+            expression.setDecision(decision);
         }
         CteRegistry.push(registry);
         try {
@@ -1474,8 +1519,9 @@ class QueryParser {
             throw new QueryParseException("Failed to normalize EXPLAIN inner query");
         }
         if (!(innerNormalized.startsWith(SqlKeywords.SELECT) || innerNormalized.startsWith(SqlKeywords.INSERT)
-                || innerNormalized.startsWith(SqlKeywords.UPDATE) || innerNormalized.startsWith(SqlKeywords.DELETE))) {
-            throw new IllegalArgumentException("EXPLAIN supports only SELECT, INSERT, UPDATE and DELETE statements");
+                || innerNormalized.startsWith(SqlKeywords.UPDATE) || innerNormalized.startsWith(SqlKeywords.DELETE)
+                || innerNormalized.startsWith(SqlKeywords.WITH))) {
+            throw new IllegalArgumentException("EXPLAIN supports only SELECT, INSERT, UPDATE, DELETE and WITH statements");
         }
         SubqueryParser subqueryParser = new SubqueryParser();
         Query<?> innerQuery = subqueryParser.containsSubquery(inner)

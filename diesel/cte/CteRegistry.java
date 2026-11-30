@@ -61,6 +61,31 @@ public final class CteRegistry {
         return new CteRegistry(this);
     }
 
+    /** Returns all CTE expressions defined in this scope. */
+    public java.util.Collection<CommonTableExpression> definitions() {
+        return definitions.values();
+    }
+
+    /** Returns a human-readable description of materialization decisions for all active CTEs. */
+    public String describeDecisions() {
+        StringBuilder sb = new StringBuilder();
+        CteRegistry scope = this;
+        while (scope != null) {
+            for (CommonTableExpression expression : scope.definitions.values()) {
+                sb.append("CTE ").append(expression.getName());
+                Object decision = expression.getDecision();
+                if (decision != null) {
+                    sb.append(" [").append(decision).append(']');
+                } else if (expression.getHint() != null) {
+                    sb.append(" hint=").append(expression.getHint());
+                }
+                sb.append('\n');
+            }
+            scope = scope.parent;
+        }
+        return sb.toString();
+    }
+
     /** Makes the registry visible to table resolution on the current thread. */
     public static void push(CteRegistry registry) {
         ACTIVE.get().push(registry);

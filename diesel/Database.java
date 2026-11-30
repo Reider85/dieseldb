@@ -3375,8 +3375,9 @@ catalog.createTableSchema(
         if (inner instanceof CteQuery cte) {
             CteRegistry.push(cte.getRegistry());
             try {
-                return executeExplain(new ExplainQuery(cte.getInner(), explainQuery.isAnalyze(),
+                Object plan = executeExplain(new ExplainQuery(cte.getInner(), explainQuery.isAnalyze(),
                         explainQuery.isVerbose(), cte.getInnerSql()), currentTransaction);
+                return plan + "\nCTE materialization decisions:\n" + cte.getRegistry().describeDecisions();
             } finally {
                 CteRegistry.pop();
             }
