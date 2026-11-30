@@ -54,6 +54,11 @@ public final class SqlKeywords {
     public static final String RANK = "RANK";
     public static final String DENSE_RANK = "DENSE_RANK";
     public static final String NTILE = "NTILE";
+    public static final String LAG = "LAG";
+    public static final String LEAD = "LEAD";
+    public static final String FIRST_VALUE = "FIRST_VALUE";
+    public static final String LAST_VALUE = "LAST_VALUE";
+    public static final String NTH_VALUE = "NTH_VALUE";
     public static final String SET = "SET";
     public static final String ANALYZE = "ANALYZE";
     public static final String VACUUM = "VACUUM";

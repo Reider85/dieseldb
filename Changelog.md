@@ -1193,3 +1193,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.39 CI: fix Release Build JAR 429 via Google Maven mirror + pinned jar-plugin + cache v2
 
 3.5.40 Prompt4 #79: window ranking functions ROW_NUMBER/RANK/DENSE_RANK/NTILE with OVER clause
+
+3.5.41 Window navigation functions LAG/LEAD/FIRST_VALUE/LAST_VALUE/NTH_VALUE (prompt4 #80)

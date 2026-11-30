@@ -32,6 +32,11 @@ public final class WindowFunctionEvaluator {
             case "RANK" -> new RankFunction(spec.orderComparator());
             case "DENSE_RANK" -> new DenseRankFunction(spec.orderComparator());
             case "NTILE" -> new NtileFunction(spec.argument());
+            case "LAG" -> new LagFunction(spec.valueColumn(), spec.offset(), spec.defaultValue());
+            case "LEAD" -> new LeadFunction(spec.valueColumn(), spec.offset(), spec.defaultValue());
+            case "FIRST_VALUE" -> new FirstValueFunction(spec.valueColumn());
+            case "LAST_VALUE" -> new LastValueFunction(spec.valueColumn());
+            case "NTH_VALUE" -> new NthValueFunction(spec.valueColumn(), spec.offset());
             default -> throw new IllegalArgumentException("Unsupported window function: " + spec.functionName());
         };
     }

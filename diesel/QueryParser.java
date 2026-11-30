@@ -74,7 +74,7 @@ class QueryParser {
     private static final Pattern SELECT_AGG_PATTERN = Pattern.compile(
             ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+(\\*|" + QUALIFIED_IDENTIFIER_PATTERN + "|\\([^()]*+\\))\\s*+\\)(?:\\s++(?:AS\\s++)?(" + IDENTIFIER_PATTERN + "))?$");
     private static final Pattern SELECT_WINDOW_PATTERN = Pattern.compile(
-            "(?i)^\\s*(ROW_NUMBER|RANK|DENSE_RANK|NTILE)\\s*\\(\\s*(\\d*)\\s*\\)\\s+OVER\\s*\\((.*)\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
+            "(?i)^\\s*(ROW_NUMBER|RANK|DENSE_RANK|NTILE|LAG|LEAD|FIRST_VALUE|LAST_VALUE|NTH_VALUE)\\s*\\(([^()]*)\\)\\s+OVER\\s*\\((.*)\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
             Pattern.DOTALL);
     private static final Pattern WINDOW_PARTITION_PATTERN = Pattern.compile("(?i)^\\s*PARTITION\\s+BY\\s+(.+)$", Pattern.DOTALL);
     private static final Pattern SELECT_COLUMN_PATTERN = Pattern.compile(ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "" + QUALIFIED_IDENTIFIER_PATTERN + ")(?:\\s+(?:AS\\s+)?(" + IDENTIFIER_PATTERN + "))?$");
@@ -535,15 +535,22 @@ class QueryParser {
     static class WindowFunctionCall {
         final String functionName;
         final int argument;
+        final String valueColumn;
+        final int offset;
+        final Object defaultValue;
         final List<String> partitionColumns;
         final List<OrderByInfo> orderBy;
         final String alias;
         final String canonicalKey;
 
-        WindowFunctionCall(String functionName, int argument, List<String> partitionColumns,
-                           List<OrderByInfo> orderBy, String alias, String canonicalKey) {
+        WindowFunctionCall(String functionName, int argument, String valueColumn, int offset,
+                           Object defaultValue, List<String> partitionColumns, List<OrderByInfo> orderBy,
+                           String alias, String canonicalKey) {
             this.functionName = Objects.requireNonNull(functionName, "WindowFunctionCall name must not be null");
             this.argument = argument;
+            this.valueColumn = valueColumn;
+            this.offset = offset;
+            this.defaultValue = defaultValue;
             this.partitionColumns = List.copyOf(partitionColumns);
             this.orderBy = List.copyOf(orderBy);
             this.alias = alias;
@@ -3182,8 +3189,14 @@ LOGGER.error("Несбалансированные скобки в запрос�
             return null;
         }
         String functionName = matcher.group(1).toUpperCase();
-        String argumentText = matcher.group(2);
-        int argument = parseWindowArgument(functionName, argumentText, trimmedItem);
+        List<String> args = new ArrayList<>();
+        String argumentText = matcher.group(2) == null ? "" : matcher.group(2).trim();
+        if (!argumentText.isEmpty()) {
+            for (String arg : splitTopLevelComma(argumentText)) {
+                args.add(arg.trim());
+            }
+        }
+        WindowArguments windowArguments = parseWindowArguments(functionName, args, trimmedItem);
         String overBody = matcher.group(3) == null ? "" : matcher.group(3).trim();
         String alias = unquoteIdentifier(matcher.group(4));
         List<String> partitionColumns = new ArrayList<>();
@@ -3213,31 +3226,117 @@ LOGGER.error("Несбалансированные скобки в запрос�
             }
         }
 
-        String canonicalKey = functionName + "(" + (functionName.equals(SqlKeywords.NTILE) ? argument : "")
-                + ") OVER (" + overBody + ")";
-        return new WindowFunctionCall(functionName, argument, partitionColumns, orderBy, alias, canonicalKey);
+        String canonicalKey = functionName + "(" + String.join(",", args) + ") OVER (" + overBody + ")";
+        return new WindowFunctionCall(functionName, windowArguments.argument, windowArguments.valueColumn,
+                windowArguments.offset, windowArguments.defaultValue, partitionColumns, orderBy, alias, canonicalKey);
     }
 
-    private int parseWindowArgument(String functionName, String argumentText, String trimmedItem) {
+    private WindowArguments parseWindowArguments(String functionName, List<String> args, String trimmedItem) {
+        if (functionName.equals(SqlKeywords.ROW_NUMBER) || functionName.equals(SqlKeywords.RANK)
+                || functionName.equals(SqlKeywords.DENSE_RANK)) {
+            if (!args.isEmpty()) {
+                throw new IllegalArgumentException(functionName + " takes no arguments: " + trimmedItem);
+            }
+            return new WindowArguments(0, null, 1, null);
+        }
         if (functionName.equals(SqlKeywords.NTILE)) {
-            if (argumentText == null || argumentText.isEmpty()) {
-                throw new IllegalArgumentException("NTILE requires a positive bucket count: " + trimmedItem);
-            }
-            int argument;
-            try {
-                argument = Integer.parseInt(argumentText);
-            } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("Invalid NTILE bucket count: " + argumentText, e);
-            }
-            if (argument <= 0) {
-                throw new IllegalArgumentException("NTILE bucket count must be positive: " + argumentText);
-            }
-            return argument;
+            requireArgumentCount(functionName, args, 1, trimmedItem);
+            return new WindowArguments(parsePositiveInt(args.get(0), "NTILE bucket count"), null, 1, null);
         }
-        if (argumentText != null && !argumentText.isEmpty()) {
-            throw new IllegalArgumentException(functionName + " takes no arguments: " + trimmedItem);
+        if (functionName.equals(SqlKeywords.LAG) || functionName.equals(SqlKeywords.LEAD)) {
+            if (args.isEmpty() || args.size() > 3) {
+                throw new IllegalArgumentException(functionName + " requires 1 to 3 arguments: " + trimmedItem);
+            }
+            String column = parseWindowColumn(args.get(0), trimmedItem);
+            int offset = args.size() > 1 ? parseNonNegativeInt(args.get(1), functionName + " offset") : 1;
+            Object defaultValue = args.size() > 2 ? parseWindowDefault(args.get(2)) : null;
+            return new WindowArguments(0, column, offset, defaultValue);
         }
-        return 0;
+        if (functionName.equals(SqlKeywords.FIRST_VALUE) || functionName.equals(SqlKeywords.LAST_VALUE)) {
+            requireArgumentCount(functionName, args, 1, trimmedItem);
+            return new WindowArguments(0, parseWindowColumn(args.get(0), trimmedItem), 1, null);
+        }
+        if (functionName.equals(SqlKeywords.NTH_VALUE)) {
+            requireArgumentCount(functionName, args, 2, trimmedItem);
+            return new WindowArguments(0, parseWindowColumn(args.get(0), trimmedItem),
+                    parsePositiveInt(args.get(1), "NTH_VALUE position"), null);
+        }
+        throw new IllegalArgumentException("Unsupported window function: " + functionName);
+    }
+
+    private void requireArgumentCount(String functionName, List<String> args, int expected, String trimmedItem) {
+        if (args.size() != expected) {
+            throw new IllegalArgumentException(functionName + " requires " + expected
+                    + (expected == 1 ? " argument: " : " arguments: ") + trimmedItem);
+        }
+    }
+
+    private String parseWindowColumn(String text, String trimmedItem) {
+        String column = unquoteQualifiedIdentifier(text);
+        if (column == null) {
+            throw new IllegalArgumentException("Invalid window function column: " + text + " in " + trimmedItem);
+        }
+        return column;
+    }
+
+    private int parsePositiveInt(String text, String label) {
+        try {
+            int value = Integer.parseInt(text);
+            if (value <= 0) {
+                throw new IllegalArgumentException(label + " must be positive: " + text);
+            }
+            return value;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid " + label + ": " + text, e);
+        }
+    }
+
+    private int parseNonNegativeInt(String text, String label) {
+        try {
+            int value = Integer.parseInt(text);
+            if (value < 0) {
+                throw new IllegalArgumentException(label + " must not be negative: " + text);
+            }
+            return value;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid " + label + ": " + text, e);
+        }
+    }
+
+    private Object parseWindowDefault(String text) {
+        String token = text.trim();
+        if (token.equalsIgnoreCase(SqlKeywords.NULL)) {
+            return null;
+        }
+        if (token.length() >= 2 && token.startsWith("'") && token.endsWith("'")) {
+            return SqlParsingUtils.normalizeStringLiteralCase(SqlLexer.extractStringLiteral(token));
+        }
+        if (token.equalsIgnoreCase(SqlKeywords.TRUE)) {
+            return Boolean.TRUE;
+        }
+        if (token.equalsIgnoreCase(SqlKeywords.FALSE)) {
+            return Boolean.FALSE;
+        }
+        try {
+            BigDecimal value = new BigDecimal(token);
+            return value.scale() <= 0 && value.precision() <= 18 ? value.longValueExact() : value;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid window function default: " + token, e);
+        }
+    }
+
+    private static final class WindowArguments {
+        final int argument;
+        final String valueColumn;
+        final int offset;
+        final Object defaultValue;
+
+        WindowArguments(int argument, String valueColumn, int offset, Object defaultValue) {
+            this.argument = argument;
+            this.valueColumn = valueColumn;
+            this.offset = offset;
+            this.defaultValue = defaultValue;
+        }
     }
 
     private List<OrderByInfo> parseWindowOrderBy(String orderText) {
