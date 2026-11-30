@@ -6,7 +6,7 @@
 
     <groupId>com.dieseldb</groupId>
     <artifactId>dieseldb</artifactId>
-<version>3.5.38</version>
+<version>3.5.39</version>
     <packaging>jar</packaging>
 
     <licenses>
@@ -120,6 +120,17 @@
                         <arg>jdk.incubator.vector</arg>
                     </compilerArgs>
                 </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <!-- Pinned: without this the jar-plugin version is inherited
+                     from whatever Maven the runner ships. That drifted to
+                     3.5.1, which was absent from the ~/.m2 cache and made
+                     `package` fail on a Maven Central HTTP 429 (CI run
+                     46481458886). Pin keeps the resolved plugin set stable
+                     and cacheable. -->
+                <version>3.5.1</version>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -36,7 +36,13 @@ runs:
       uses: actions/cache@v5
       with:
         path: ~/.m2/repository
-        key: maven-repo-${{ runner.os }}-v1-${{ steps.cache-epoch.outputs.date }}
+        # v2 + settings hash: bumping v1 invalidates the cache frozen before
+        # the Google mirror was introduced (it was missing maven-jar-plugin
+        # and could not be refreshed because a date-keyed hit is immutable).
+        # The settings hash forces a fresh key whenever the mirror config
+        # changes. Older keys stay as restore fallbacks.
+        key: maven-repo-${{ runner.os }}-v2-${{ steps.cache-epoch.outputs.date }}-${{ hashFiles('.mvn/ci-settings.xml') }}
         restore-keys: |
+          maven-repo-${{ runner.os }}-v2-
           maven-repo-${{ runner.os }}-v1-
           maven-repo-${{ runner.os }}-
