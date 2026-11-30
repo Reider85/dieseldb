@@ -1179,3 +1179,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.32 CI: retry CodeQL Maven build on Maven Central HTTP 429
 
 3.5.33 CI: fix Hybrid CI/CD Maven Central 429 with stable dependency cache and retry
+
+3.5.34 CI: fix Maven Central 429 in Release on Push and other workflows via stable Maven cache and retry

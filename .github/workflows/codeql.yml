@@ -7,6 +7,8 @@ on:
       - 'pom.xml'
       - 'diesel/**'
       - '.github/workflows/codeql.yml'
+      - '.github/actions/**'
+      - 'scripts/**'
   pull_request:
     branches: [ main ]
     paths:
@@ -14,6 +16,8 @@ on:
       - 'pom.xml'
       - 'diesel/**'
       - '.github/workflows/codeql.yml'
+      - '.github/actions/**'
+      - 'scripts/**'
   schedule:
     - cron: '0 2 * * 1'  # Weekly on Monday at 2 AM UTC
   workflow_dispatch:
@@ -35,12 +39,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK 21 and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
+          java-version: '21'
 
       - name: Run CodeQL analysis
         uses: github/codeql-action/init@v3
@@ -48,18 +50,7 @@ jobs:
           languages: ${{ matrix.language }}
 
       - name: Build with Maven
-        run: |
-          set -euo pipefail
-          attempt=0
-          until mvn -B --no-transfer-progress -Dstyle.color=never compile -DskipTests; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 3 ]; then
-              echo "Maven compile failed after $attempt attempts" >&2
-              exit 1
-            fi
-            echo "Maven compile failed (attempt $attempt) - retrying in 30s"
-            sleep 30
-          done
+        run: bash ./scripts/mvn-retry.sh -B --no-transfer-progress -Dstyle.color=never compile -DskipTests
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3
@@ -80,21 +71,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK 21 and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
-          # Own cache namespace: the default key (hash of pom.xml alone) is
-          # shared with the security-scan job, which finishes first and wins
-          # the save race - its cache has no dependency-check-maven plugin, so
-          # every later run re-resolved it from Central and hit HTTP 429.
-          # Including this workflow file also invalidates the cache whenever
-          # the pinned plugin version changes.
-          cache-dependency-path: |
-            pom.xml
-            .github/workflows/codeql.yml
+          java-version: '21'
 
       - name: Restore dependency-check NVD data cache
         uses: actions/cache@v4
@@ -135,17 +115,8 @@ jobs:
           fi
           # Retry: Maven Central rate-limits shared runner IPs (HTTP 429 on
           # cold-cache plugin resolution).
-          attempt=0
-          until mvn -B --no-transfer-progress -Dstyle.color=never \
-              org.owasp:dependency-check-maven:12.2.2:check "${ARGS[@]}"; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 3 ]; then
-              echo "dependency-check failed after $attempt attempts" >&2
-              exit 1
-            fi
-            echo "dependency-check failed (attempt $attempt) - retrying in 30s"
-            sleep 30
-          done
+          bash ./scripts/mvn-retry.sh -B --no-transfer-progress -Dstyle.color=never \
+              org.owasp:dependency-check-maven:12.2.2:check "${ARGS[@]}"
 
       - name: Upload dependency scan results
         uses: actions/upload-artifact@v4

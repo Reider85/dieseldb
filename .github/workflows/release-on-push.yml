@@ -50,12 +50,10 @@ jobs:
       # Permission check removed - user confirmed repo permissions are properly configured
        # The workflow declares 'permissions: contents: write' which should be sufficient
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK 21 and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
+          java-version: '21'
 
       - name: Compute release version
         id: version
@@ -108,12 +106,12 @@ jobs:
       - name: Compile main code (gate)
         if: steps.guard.outputs.exists == 'false'
         shell: bash
-        run: mvn -B -T 4 --no-transfer-progress -Dstyle.color=never compile -P all -DskipTests 2>&1 | tee compile.log
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never compile -P all -DskipTests 2>&1 | tee compile.log
 
       - name: Build JAR (skip tests entirely)
         if: steps.guard.outputs.exists == 'false'
         shell: bash
-        run: mvn -B package -Dmaven.test.skip=true -T 4 --no-transfer-progress 2>&1 | tee build.log
+        run: bash ./scripts/mvn-retry.sh -B package -Dmaven.test.skip=true -T 4 --no-transfer-progress 2>&1 | tee build.log
 
       - name: Verify JAR exists
         if: steps.guard.outputs.exists == 'false'
@@ -123,11 +121,16 @@ jobs:
 
       - name: Print build failure diagnosis
         if: failure() && steps.guard.outputs.exists == 'false'
+        shell: bash
         run: |
-          echo "==== last 80 lines of build log ===="
-          tail -n 80 build.log || true
+          LOG=compile.log
+          if [ ! -f "$LOG" ]; then
+            LOG=build.log
+          fi
+          echo "==== last 80 lines of $LOG ===="
+          tail -n 80 "$LOG" || true
           echo "==== errors ===="
-          grep -E 'ERROR|BUILD FAILURE|COMPILATION ERROR' build.log | head -n 30 || true
+          grep -E 'ERROR|BUILD FAILURE|COMPILATION ERROR' "$LOG" | head -n 30 || true
 
       - name: Create and push tag
         if: success() && steps.guard.outputs.exists == 'false' && github.event.inputs.dry_run != 'true'

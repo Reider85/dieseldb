@@ -39,11 +39,10 @@ jobs:
           fetch-depth: 0
 
       # Set up JDK (needed for git operations)
-      - name: Setup JDK
-        uses: actions/setup-java@v5
+      - name: Setup JDK and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
+          java-version: '21'
 
       # Get the release tag from GitHub releases or manual input
       - name: Get release tag

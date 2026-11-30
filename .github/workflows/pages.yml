@@ -28,15 +28,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup JDK
-        uses: actions/setup-java@v5
+      - name: Setup JDK and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
+          java-version: '21'
 
       - name: Build Javadoc
         run: |
-          mvn -B javadoc:javadoc -DskipTests --no-transfer-progress -Ddoclint=none
+          bash ./scripts/mvn-retry.sh -B javadoc:javadoc -DskipTests --no-transfer-progress -Ddoclint=none
         env:
           MAVEN_OPTS: -Xmx2g -XX:+UseG1GC
         continue-on-error: true

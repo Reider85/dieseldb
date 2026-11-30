@@ -8,6 +8,7 @@ on:
       - 'pom.xml'
       - 'diesel/**'
       - '.github/workflows/**'
+      - '.github/actions/**'
       - 'scripts/**'
       - '!**/*.md'
       - '!docs/**'
@@ -42,16 +43,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK 21 and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
+          java-version: '21'
 
       - name: Compile (fail fast, no tests)
         shell: bash
-        run: mvn -B -T 4 --no-transfer-progress -Dstyle.color=never compile -P all -DskipTests 2>&1 | tee compile.log
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never compile -P all -DskipTests 2>&1 | tee compile.log
 
       - name: Print compilation failure diagnosis (last 50 lines)
         if: failure()
@@ -85,12 +84,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK 21 and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
+          java-version: '21'
 
       - name: Cache Maven build-cache
         id: cache-buildcache
@@ -112,7 +109,7 @@ jobs:
           # can stall the runner's log uploader - the stall then propagates
           # back through tee/System.out and freezes every logging thread.
           touch test.log
-          mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P fast > test.log 2>&1 &
+          bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P fast > test.log 2>&1 &
           MVN_PID=$!
           tail -n +1 -f --pid=$MVN_PID test.log | grep --line-buffered -E "\[INFO\] Running |Tests run:|BUILD SUCCESS|BUILD FAILURE" &
           TAIL_PID=$!
@@ -126,7 +123,7 @@ jobs:
         if: success()
         run: |
           echo "Generating JaCoCo coverage report..."
-          mvn jacoco:report -q
+          bash ./scripts/mvn-retry.sh jacoco:report -q
           echo "✅ Coverage report generated at target/site/jacoco/index.html"
 
       - name: Upload coverage to Codecov
@@ -202,12 +199,10 @@ jobs:
         with:
           fetch-depth: 0          # full history: needed for git diff vs base branch
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK 21 and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
+          java-version: '21'
 
       - name: Cache Maven build-cache
         id: cache-buildcache
@@ -232,7 +227,7 @@ jobs:
         run: |
           for p in ${{ steps.tia.outputs.profiles }}; do
             echo "--- $p ---"
-            mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P "$p" || exit 1
+            bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P "$p" || exit 1
           done
 
       - name: Nothing to run
@@ -298,13 +293,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK 21 and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
-          
+          java-version: '21'
 
       - name: Cache Maven build-cache
         id: cache-buildcache
@@ -328,7 +320,7 @@ jobs:
 
       - name: Build and run tests
         shell: bash
-        run: mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P ${{ matrix.profile }} 2>&1 | tee test.log
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P ${{ matrix.profile }} 2>&1 | tee test.log
 
       - name: Print test failure diagnosis (last 80 lines)
         if: failure()
@@ -376,13 +368,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up JDK ${{ matrix.jdk }}
-        uses: actions/setup-java@v5
+      - name: Set up JDK ${{ matrix.jdk }} and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
           java-version: ${{ matrix.jdk }}
-          cache: maven
-          
 
       - name: Cache Maven build-cache
         id: cache-buildcache
@@ -406,7 +395,7 @@ jobs:
           echo "No orphaned .class files found."
 
       - name: Run ${{ matrix.profile }} tests
-        run: mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P ${{ matrix.profile }}
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P ${{ matrix.profile }}
 
       - name: Cache hit summary
         if: always()
@@ -451,13 +440,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up JDK ${{ matrix.jdk }}
-        uses: actions/setup-java@v5
+      - name: Set up JDK ${{ matrix.jdk }} and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
           java-version: ${{ matrix.jdk }}
-          cache: maven
-          
 
       - name: Cache Maven build-cache
         id: cache-buildcache-flaky
@@ -481,23 +467,23 @@ jobs:
        # Red = the signal that a quarantined flake got worse; gates stay green.
       - name: Run quarantined WAL group-commit acceptance (idle runner)
         run: |
-          if ! mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=GroupCommitThroughputTest; then
+          if ! bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=GroupCommitThroughputTest; then
             echo "1/4 red - one isolated retry after 10s cooldown (Known-Flakes protocol)"
             sleep 10
-            mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=GroupCommitThroughputTest
+            bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=GroupCommitThroughputTest
           fi
 
       - name: Run quarantined JSONL 1M benchmark
         if: always()
-        run: mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky-jsonl
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky-jsonl
 
       - name: Run quarantined FlusherTest (slow)
         if: always()
-        run: mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=FlusherTest
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=FlusherTest
 
       - name: Run quarantined WALReadAll readAll-vs-sort microbenchmark
         if: always()
-        run: mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=WALReadAllIsAlreadySortedTest
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=WALReadAllIsAlreadySortedTest
 
       - name: Cache hit summary
         if: always()
@@ -534,13 +520,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK 21 and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
-          
+          java-version: '21'
 
       - name: Cache Maven build-cache
         id: cache-buildcache-storage
@@ -555,7 +538,7 @@ jobs:
             buildcache-${{ runner.os }}-
 
       - name: Run storage tests
-        run: mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P storage-${{ matrix.storage }}
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P storage-${{ matrix.storage }}
 
       - name: Upload storage test reports
         if: failure()
@@ -587,13 +570,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up JDK ${{ matrix.jdk }}
-        uses: actions/setup-java@v5
+      - name: Set up JDK ${{ matrix.jdk }} and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
           java-version: ${{ matrix.jdk }}
-          cache: maven
-          
 
       - name: Cache Maven build-cache
         id: cache-buildcache-stability
@@ -621,7 +601,7 @@ jobs:
         run: |
           for i in 1 2 3; do
             echo "--- ${{ matrix.profile }} run $i ---"
-            mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P ${{ matrix.profile }} || exit 1
+            bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P ${{ matrix.profile }} || exit 1
           done
 
       - name: Cache hit summary
@@ -654,13 +634,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
+      - name: Set up JDK 21 and Maven cache
+        uses: ./.github/actions/setup-maven
         with:
-          distribution: temurin
-          java-version: 21
-          cache: maven
-          
+          java-version: '21'
 
       - name: Cache Maven build-cache
         id: cache-buildcache
@@ -683,7 +660,7 @@ jobs:
           echo "No orphaned .class files found."
 
       - name: Run ${{ inputs.profile }} profile
-        run: mvn -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P ${{ inputs.profile }}
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P ${{ inputs.profile }}
 
       - name: Cache hit summary
         if: always()

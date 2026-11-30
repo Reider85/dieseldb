@@ -32,7 +32,7 @@ run_tests() {
     
     echo "🧪 Running $description tests..."
     
-    if ! mvn -B -T 4 --no-transfer-progress -Dstyle.color=never test -P "$profile"; then
+    if ! bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never test -P "$profile"; then
         echo "❌ $description tests failed"
         return 1
     fi
@@ -45,7 +45,7 @@ run_security_scan() {
     echo "🔒 Running security scanning..."
     
     # Check if dependency-check plugin is available
-    if mvn dependency-check:check -q; then
+    if bash ./scripts/mvn-retry.sh dependency-check:check -q; then
         echo "✅ Security scan passed"
     else
         echo "⚠️  Security scan found issues - review output"
@@ -57,7 +57,7 @@ run_security_scan() {
 run_coverage() {
     echo "📊 Generating coverage report..."
     
-    if mvn jacoco:report -q; then
+    if bash ./scripts/mvn-retry.sh jacoco:report -q; then
         echo "✅ Coverage report generated"
         echo "📄 Coverage report available at: target/site/jacoco/index.html"
     else

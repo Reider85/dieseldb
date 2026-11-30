@@ -1,0 +1,42 @@
+name: Set up Maven with stable repository cache
+description: >
+  Installs Temurin JDK and restores ~/.m2/repository under a stable key that
+  does NOT depend on pom.xml. Every release bumps <version>, so a pom-hash
+  cache key goes cold on every push and forces Maven Central re-resolution,
+  which frequently answers HTTP 429 (fatal for the maven-build-cache-extension
+  build extension declared in pom.xml). Pair with scripts/mvn-retry.sh.
+inputs:
+  java-version:
+    description: Temurin JDK version (pass ${{ matrix.jdk }} in nightly matrices)
+    required: false
+    default: '21'
+outputs:
+  cache-key:
+    description: Primary cache key used for the Maven repository restore
+    value: ${{ steps.cache-m2.outputs.cache-primary-key }}
+  cache-hit:
+    description: Whether the exact Maven repository cache key was found
+    value: ${{ steps.cache-m2.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Set up JDK ${{ inputs.java-version }}
+      uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version }}
+
+    - name: Compute Maven cache epoch
+      id: cache-epoch
+      shell: bash
+      run: echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Maven repository
+      id: cache-m2
+      uses: actions/cache@v5
+      with:
+        path: ~/.m2/repository
+        key: maven-repo-${{ runner.os }}-v1-${{ steps.cache-epoch.outputs.date }}
+        restore-keys: |
+          maven-repo-${{ runner.os }}-v1-
+          maven-repo-${{ runner.os }}-
