@@ -1,6 +1,7 @@
 package diesel.window;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,12 +17,15 @@ public final class WindowFunctionEvaluator {
         if (rows.isEmpty() || specs.isEmpty()) {
             return;
         }
+        Map<String, List<List<Map<String, Object>>>> sortedPartitions = new HashMap<>();
         for (WindowSpec spec : specs) {
             WindowFunction function = createFunction(spec);
-            for (List<Map<String, Object>> partition : partitionBy(rows, spec.partitionColumns())) {
-                List<Map<String, Object>> ordered = new ArrayList<>(partition);
-                ordered.sort(spec.orderComparator());
-                function.evaluate(ordered, spec.outputKey());
+            List<List<Map<String, Object>>> partitions = sortedPartitions.computeIfAbsent(
+                    spec.sortSignature(), key -> sortedPartitions(rows, spec));
+            WindowFrameEvaluator frameEvaluator = new WindowFrameEvaluator(spec.frame(),
+                    spec.orderComparator(), spec.orderColumns(), spec.ascending());
+            for (List<Map<String, Object>> ordered : partitions) {
+                function.evaluate(ordered, spec.outputKey(), frameEvaluator);
             }
         }
     }
@@ -37,8 +41,21 @@ public final class WindowFunctionEvaluator {
             case "FIRST_VALUE" -> new FirstValueFunction(spec.valueColumn());
             case "LAST_VALUE" -> new LastValueFunction(spec.valueColumn());
             case "NTH_VALUE" -> new NthValueFunction(spec.valueColumn(), spec.offset());
+            case "SUM", "AVG", "COUNT", "MIN", "MAX" ->
+                    new AggregateOverFunction(spec.functionName(), spec.valueColumn(), spec.orderComparator());
             default -> throw new IllegalArgumentException("Unsupported window function: " + spec.functionName());
         };
+    }
+
+    private static List<List<Map<String, Object>>> sortedPartitions(List<Map<String, Object>> rows,
+                                                                    WindowSpec spec) {
+        List<List<Map<String, Object>>> result = new ArrayList<>();
+        for (List<Map<String, Object>> partition : partitionBy(rows, spec.partitionColumns())) {
+            List<Map<String, Object>> ordered = new ArrayList<>(partition);
+            ordered.sort(spec.orderComparator());
+            result.add(ordered);
+        }
+        return result;
     }
 
     private static List<List<Map<String, Object>>> partitionBy(List<Map<String, Object>> rows,

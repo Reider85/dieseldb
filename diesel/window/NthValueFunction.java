@@ -18,10 +18,19 @@ public final class NthValueFunction implements WindowFunction {
 
     @Override
     public void evaluate(List<Map<String, Object>> orderedPartition, String outputKey) {
-        Object value = position <= orderedPartition.size()
-                ? orderedPartition.get(position - 1).get(valueColumn) : null;
-        for (Map<String, Object> row : orderedPartition) {
-            row.put(outputKey, value);
+        evaluate(orderedPartition, outputKey, new WindowFrameEvaluator(
+                WindowFrameSpec.defaultFrame(), (left, right) -> 0, List.of(), List.of()));
+    }
+
+    @Override
+    public void evaluate(List<Map<String, Object>> orderedPartition, String outputKey,
+                         WindowFrameEvaluator frameEvaluator) {
+        for (int i = 0; i < orderedPartition.size(); i++) {
+            int[] bounds = frameEvaluator.boundsAt(i, orderedPartition);
+            int target = bounds[0] + position - 1;
+            Object value = target < bounds[1]
+                    ? orderedPartition.get(target).get(valueColumn) : null;
+            orderedPartition.get(i).put(outputKey, value);
         }
     }
 }

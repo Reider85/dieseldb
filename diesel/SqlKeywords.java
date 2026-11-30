@@ -59,6 +59,13 @@ public final class SqlKeywords {
     public static final String FIRST_VALUE = "FIRST_VALUE";
     public static final String LAST_VALUE = "LAST_VALUE";
     public static final String NTH_VALUE = "NTH_VALUE";
+    public static final String ROWS = "ROWS";
+    public static final String RANGE = "RANGE";
+    public static final String BETWEEN = "BETWEEN";
+    public static final String UNBOUNDED = "UNBOUNDED";
+    public static final String PRECEDING = "PRECEDING";
+    public static final String FOLLOWING = "FOLLOWING";
+    public static final String CURRENT_ROW = "CURRENT ROW";
     public static final String SET = "SET";
     public static final String ANALYZE = "ANALYZE";
     public static final String VACUUM = "VACUUM";

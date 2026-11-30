@@ -1,1 +1,1 @@
-3.5.41 Window navigation functions LAG/LEAD/FIRST_VALUE/LAST_VALUE/NTH_VALUE (prompt4 #80)
+3.5.42 Window aggregates OVER + ROWS/RANGE frames (prompt4 #81)

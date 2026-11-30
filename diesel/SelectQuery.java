@@ -1843,7 +1843,8 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             };
             String valueColumn = call.valueColumn == null ? null : normalizeColumnName(call.valueColumn, mainTableName);
             specs.add(new WindowSpec(call.functionName, call.argument, valueColumn, call.offset,
-                    call.defaultValue, partitionColumns, comparator, call.alias, call.canonicalKey));
+                    call.defaultValue, partitionColumns, orderColumns, ascending, comparator, call.frame,
+                    call.alias, call.canonicalKey));
             windowResultKeys.add(call.outputKey());
         }
         new WindowFunctionEvaluator(specs).apply(finalRows);

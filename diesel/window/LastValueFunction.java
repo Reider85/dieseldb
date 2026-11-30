@@ -13,12 +13,18 @@ public final class LastValueFunction implements WindowFunction {
 
     @Override
     public void evaluate(List<Map<String, Object>> orderedPartition, String outputKey) {
-        if (orderedPartition.isEmpty()) {
-            return;
-        }
-        Object last = orderedPartition.get(orderedPartition.size() - 1).get(valueColumn);
-        for (Map<String, Object> row : orderedPartition) {
-            row.put(outputKey, last);
+        evaluate(orderedPartition, outputKey, new WindowFrameEvaluator(
+                WindowFrameSpec.defaultFrame(), (left, right) -> 0, List.of(), List.of()));
+    }
+
+    @Override
+    public void evaluate(List<Map<String, Object>> orderedPartition, String outputKey,
+                         WindowFrameEvaluator frameEvaluator) {
+        for (int i = 0; i < orderedPartition.size(); i++) {
+            int[] bounds = frameEvaluator.boundsAt(i, orderedPartition);
+            Object value = bounds[0] < bounds[1]
+                    ? orderedPartition.get(bounds[1] - 1).get(valueColumn) : null;
+            orderedPartition.get(i).put(outputKey, value);
         }
     }
 }

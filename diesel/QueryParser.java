@@ -15,6 +15,7 @@ import diesel.cte.CommonTableExpression;
 import diesel.cte.CteRegistry;
 import diesel.cte.MaterializationHint;
 import diesel.optimizer.CteMaterializationPlanner;
+import diesel.window.WindowFrameSpec;
 import diesel.CreateTableQuery;
 import diesel.partition.PartitionManager;
 import diesel.PartitionInfo;
@@ -74,7 +75,7 @@ class QueryParser {
     private static final Pattern SELECT_AGG_PATTERN = Pattern.compile(
             ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+(\\*|" + QUALIFIED_IDENTIFIER_PATTERN + "|\\([^()]*+\\))\\s*+\\)(?:\\s++(?:AS\\s++)?(" + IDENTIFIER_PATTERN + "))?$");
     private static final Pattern SELECT_WINDOW_PATTERN = Pattern.compile(
-            "(?i)^\\s*(ROW_NUMBER|RANK|DENSE_RANK|NTILE|LAG|LEAD|FIRST_VALUE|LAST_VALUE|NTH_VALUE)\\s*\\(([^()]*)\\)\\s+OVER\\s*\\((.*)\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
+            "(?i)^\\s*(ROW_NUMBER|RANK|DENSE_RANK|NTILE|LAG|LEAD|FIRST_VALUE|LAST_VALUE|NTH_VALUE|SUM|AVG|COUNT|MIN|MAX)\\s*\\(([^()]*)\\)\\s+OVER\\s*\\((.*)\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
             Pattern.DOTALL);
     private static final Pattern WINDOW_PARTITION_PATTERN = Pattern.compile("(?i)^\\s*PARTITION\\s+BY\\s+(.+)$", Pattern.DOTALL);
     private static final Pattern SELECT_COLUMN_PATTERN = Pattern.compile(ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "" + QUALIFIED_IDENTIFIER_PATTERN + ")(?:\\s+(?:AS\\s+)?(" + IDENTIFIER_PATTERN + "))?$");
@@ -540,12 +541,13 @@ class QueryParser {
         final Object defaultValue;
         final List<String> partitionColumns;
         final List<OrderByInfo> orderBy;
+        final WindowFrameSpec frame;
         final String alias;
         final String canonicalKey;
 
         WindowFunctionCall(String functionName, int argument, String valueColumn, int offset,
                            Object defaultValue, List<String> partitionColumns, List<OrderByInfo> orderBy,
-                           String alias, String canonicalKey) {
+                           WindowFrameSpec frame, String alias, String canonicalKey) {
             this.functionName = Objects.requireNonNull(functionName, "WindowFunctionCall name must not be null");
             this.argument = argument;
             this.valueColumn = valueColumn;
@@ -553,6 +555,7 @@ class QueryParser {
             this.defaultValue = defaultValue;
             this.partitionColumns = List.copyOf(partitionColumns);
             this.orderBy = List.copyOf(orderBy);
+            this.frame = Objects.requireNonNull(frame, "WindowFunctionCall frame must not be null");
             this.alias = alias;
             this.canonicalKey = Objects.requireNonNull(canonicalKey, "WindowFunctionCall key must not be null");
         }
@@ -3202,11 +3205,21 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<String> partitionColumns = new ArrayList<>();
         List<OrderByInfo> orderBy = new ArrayList<>();
 
-        String partitionText = overBody;
-        int orderIndex = findClauseOutsideSubquery(overBody, SqlKeywords.ORDER_BY);
+        WindowFrameSpec frame = WindowFrameSpec.defaultFrame();
+        String clauseText = overBody;
+        int rowsIndex = findClauseOutsideSubquery(overBody, SqlKeywords.ROWS);
+        int rangeIndex = findClauseOutsideSubquery(overBody, SqlKeywords.RANGE);
+        int frameIndex = rowsIndex < 0 ? rangeIndex : rangeIndex < 0 ? rowsIndex : Math.min(rowsIndex, rangeIndex);
+        if (frameIndex >= 0) {
+            frame = WindowFrameSpec.parse(overBody.substring(frameIndex).trim());
+            clauseText = overBody.substring(0, frameIndex).trim();
+        }
+
+        String partitionText = clauseText;
+        int orderIndex = findClauseOutsideSubquery(clauseText, SqlKeywords.ORDER_BY);
         if (orderIndex >= 0) {
-            partitionText = overBody.substring(0, orderIndex).trim();
-            String orderText = overBody.substring(orderIndex + SqlKeywords.ORDER_BY.length()).trim();
+            partitionText = clauseText.substring(0, orderIndex).trim();
+            String orderText = clauseText.substring(orderIndex + SqlKeywords.ORDER_BY.length()).trim();
             if (orderText.isEmpty()) {
                 throw new IllegalArgumentException("Empty window ORDER BY clause: " + trimmedItem);
             }
@@ -3228,7 +3241,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
 
         String canonicalKey = functionName + "(" + String.join(",", args) + ") OVER (" + overBody + ")";
         return new WindowFunctionCall(functionName, windowArguments.argument, windowArguments.valueColumn,
-                windowArguments.offset, windowArguments.defaultValue, partitionColumns, orderBy, alias, canonicalKey);
+                windowArguments.offset, windowArguments.defaultValue, partitionColumns, orderBy, frame,
+                alias, canonicalKey);
     }
 
     private WindowArguments parseWindowArguments(String functionName, List<String> args, String trimmedItem) {
@@ -3260,6 +3274,19 @@ LOGGER.error("Несбалансированные скобки в запрос�
             requireArgumentCount(functionName, args, 2, trimmedItem);
             return new WindowArguments(0, parseWindowColumn(args.get(0), trimmedItem),
                     parsePositiveInt(args.get(1), "NTH_VALUE position"), null);
+        }
+        if (functionName.equals(SqlKeywords.SUM) || functionName.equals(SqlKeywords.AVG)
+                || functionName.equals(SqlKeywords.COUNT) || functionName.equals(SqlKeywords.MIN)
+                || functionName.equals(SqlKeywords.MAX)) {
+            requireArgumentCount(functionName, args, 1, trimmedItem);
+            String argument = args.get(0).trim();
+            if (argument.equals("*")) {
+                if (!functionName.equals(SqlKeywords.COUNT)) {
+                    throw new IllegalArgumentException(functionName + " does not accept *: " + trimmedItem);
+                }
+                return new WindowArguments(0, null, 1, null);
+            }
+            return new WindowArguments(0, parseWindowColumn(argument, trimmedItem), 1, null);
         }
         throw new IllegalArgumentException("Unsupported window function: " + functionName);
     }

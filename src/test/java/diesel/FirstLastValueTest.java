@@ -53,8 +53,21 @@ class FirstLastValueTest {
     }
 
     @Test
-    void lastValueReturnsLastRowOfPartition() {
+    void lastValueUsesDefaultFrameUpToCurrentRow() {
         Map<Long, Object> values = values("LAST_VALUE(amount)", "last_amt");
+
+        assertEquals(100L, values.get(1L));
+        assertEquals(200L, values.get(2L));
+        assertEquals(300L, values.get(3L));
+        assertEquals(500L, values.get(4L));
+        assertEquals(600L, values.get(5L));
+        assertEquals(700L, values.get(6L));
+    }
+
+    @Test
+    void lastValueWithFullPartitionFrameReturnsPartitionTail() {
+        Map<Long, Object> values = values("LAST_VALUE(amount)", "last_amt",
+                " ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING");
 
         assertEquals(100L, values.get(1L));
         assertEquals(100L, values.get(3L));
@@ -63,12 +76,14 @@ class FirstLastValueTest {
     }
 
     @Test
-    void nthValueReturnsRequestedPositionOrNull() {
+    void nthValueIsRelativeToDefaultFrame() {
         Map<Long, Object> second = values("NTH_VALUE(amount, 2)", "second");
+        assertNull(second.get(3L));
+        assertEquals(200L, second.get(2L));
         assertEquals(200L, second.get(1L));
-        assertEquals(200L, second.get(3L));
+        assertNull(second.get(6L));
+        assertEquals(600L, second.get(5L));
         assertEquals(600L, second.get(4L));
-        assertEquals(600L, second.get(6L));
 
         Map<Long, Object> fourth = values("NTH_VALUE(amount, 4)", "fourth");
         assertNull(fourth.get(1L));
@@ -76,8 +91,12 @@ class FirstLastValueTest {
     }
 
     private Map<Long, Object> values(String function, String alias) {
+        return values(function, alias, "");
+    }
+
+    private Map<Long, Object> values(String function, String alias, String frame) {
         List<Map<String, Object>> rows = select("SELECT id, " + function
-                + " OVER (PARTITION BY dept ORDER BY day DESC) AS " + alias + " FROM TS_FIRST");
+                + " OVER (PARTITION BY dept ORDER BY day DESC" + frame + ") AS " + alias + " FROM TS_FIRST");
         Map<Long, Object> result = new HashMap<>();
         for (Map<String, Object> row : rows) {
             result.put(((Number) row.get("id")).longValue(), row.get(alias));
