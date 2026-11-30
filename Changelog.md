@@ -1183,3 +1183,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.34 CI: fix Maven Central 429 in Release on Push and other workflows via stable Maven cache and retry
 
 3.5.35 CI: fix setup-maven composite manifest (remove matrix expression from input description)
+
+3.5.36 CI: unblock push CI queue, replace retired macos-13 nightly runner
