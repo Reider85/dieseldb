@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import diesel.expression.Expression;
@@ -1332,13 +1333,24 @@ class QueryParser {
         }
         int pos = SqlKeywords.WITH.length();
         pos = skipWhitespace(sql, pos);
+        boolean recursive = false;
         if (sql.regionMatches(true, pos, SqlKeywords.RECURSIVE, 0, SqlKeywords.RECURSIVE.length())) {
             int after = pos + SqlKeywords.RECURSIVE.length();
             if (after >= sql.length() || Character.isWhitespace(sql.charAt(after))) {
-                throw new IllegalArgumentException(
-                        "Recursive CTE is planned for prompt 77; only non-recursive WITH is supported");
+                recursive = true;
+                pos = skipWhitespace(sql, after);
             }
         }
+
+        Function<String, List<Map<String, Object>>> termExecutor = termSql -> {
+            Object termResult = database.executeCteTerm(termSql);
+            if (!(termResult instanceof List<?> raw)) {
+                throw new IllegalArgumentException("CTE term must return a row set: " + termSql);
+            }
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> rows = (List<Map<String, Object>>) raw;
+            return rows;
+        };
 
         CteRegistry active = CteRegistry.current();
         CteRegistry registry = active == null ? new CteRegistry() : active.child();
@@ -1381,7 +1393,7 @@ class QueryParser {
             if (!cteHead.startsWith(SqlKeywords.SELECT) && !CTE_START_PATTERN.matcher(cteHead).find()) {
                 throw new IllegalArgumentException("CTE body must be a SELECT: " + name);
             }
-            registry.register(new CommonTableExpression(name, cteSql, database));
+            registry.register(new CommonTableExpression(name, cteSql, database, recursive, termExecutor));
             pos = skipWhitespace(sql, close + 1);
             if (pos < sql.length() && sql.charAt(pos) == ',') {
                 pos++;

@@ -3509,6 +3509,10 @@ catalog.createTableSchema(
         }
     }
 
+    Object executeCteTerm(String sql) {
+        return dispatch(parse(sql), sql, null, null);
+    }
+
     private Object executeDmlQuery(Query<?> parsedQuery, Table table, String tableName, Transaction currentTransaction) {
         Object dmlResult;
         if (autoCommit && (currentTransaction == null || !currentTransaction.isActive())) {

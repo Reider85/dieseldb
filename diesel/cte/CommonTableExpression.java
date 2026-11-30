@@ -4,26 +4,38 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Function;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import diesel.Database;
 import diesel.Table;
 
-/**
- * Prompt4 #76: one named CTE definition. The defining SELECT is executed at
- * most once, on first resolution, and its rows are kept in an in-memory virtual
- * table that behaves like a regular table for the outer query.
- */
 public final class CommonTableExpression {
+    private static final Logger LOGGER = LoggerFactory.getLogger(CommonTableExpression.class);
+
     private final String name;
     private final String sql;
     private final Database database;
+    private final boolean recursive;
+    private final Function<String, List<Map<String, Object>>> executor;
     private Table table;
+    private Table workingTable;
+    private RecursiveCteTerminator terminator;
     private boolean materializing;
 
     public CommonTableExpression(String name, String sql, Database database) {
+        this(name, sql, database, false, null);
+    }
+
+    public CommonTableExpression(String name, String sql, Database database, boolean recursive,
+                                 Function<String, List<Map<String, Object>>> executor) {
         this.name = name;
         this.sql = sql;
         this.database = database;
+        this.recursive = recursive;
+        this.executor = executor;
     }
 
     public String getName() {
@@ -34,20 +46,77 @@ public final class CommonTableExpression {
         return sql;
     }
 
-    /** Returns the materialized table, evaluating the defining SELECT on first use. */
+    public boolean isRecursive() {
+        return recursive;
+    }
+
+    public RecursiveCteTerminator getTerminator() {
+        return terminator;
+    }
+
+    public void bindWorkingRows(List<Map<String, Object>> rows) {
+        if (rows == null) {
+            workingTable = null;
+            return;
+        }
+        Table table = createTable(rows);
+        appendRows(table, rows);
+        workingTable = table;
+    }
+
+    public RecursiveCteIterator iterator() {
+        return new RecursiveCteIterator(name, RecursiveCteIterator.splitTerms(sql), executor,
+                this::bindWorkingRows, new RecursiveCteTerminator());
+    }
+
     public Table getTable() {
-        if (table == null) {
-            if (materializing) {
-                throw new IllegalArgumentException("Recursive CTE reference is not supported: " + name);
-            }
-            materializing = true;
-            try {
+        if (table != null) {
+            return table;
+        }
+        if (workingTable != null) {
+            return workingTable;
+        }
+        if (materializing) {
+            throw new IllegalArgumentException("Recursive CTE reference is not supported: " + name);
+        }
+        materializing = true;
+        try {
+            if (recursive) {
+                List<RecursiveCteIterator.Term> terms = RecursiveCteIterator.splitTerms(sql);
+                table = terms.size() > 1 ? materializeRecursive(terms) : materialize();
+            } else {
                 table = materialize();
-            } finally {
-                materializing = false;
             }
+        } finally {
+            materializing = false;
+            workingTable = null;
         }
         return table;
+    }
+
+    private Table materializeRecursive(List<RecursiveCteIterator.Term> terms) {
+        if (executor == null) {
+            throw new IllegalArgumentException("Recursive CTE has no term executor: " + name);
+        }
+        terminator = new RecursiveCteTerminator();
+        RecursiveCteIterator iterator =
+                new RecursiveCteIterator(name, terms, executor, this::bindWorkingRows, terminator);
+        Table result = null;
+        while (iterator.hasNext()) {
+            List<Map<String, Object>> batch = iterator.next();
+            if (result == null) {
+                result = createTable(batch);
+            }
+            appendRows(result, batch);
+        }
+        if (result == null) {
+            result = createTable(List.of());
+        }
+        if (terminator.hitLimit()) {
+            LOGGER.warn("Recursive CTE {} stopped at {} iterations (limit {})",
+                    name, terminator.getIterations(), terminator.getMaxIterations());
+        }
+        return result;
     }
 
     private Table materialize() {
@@ -56,7 +125,6 @@ public final class CommonTableExpression {
             throw new IllegalArgumentException("CTE must return a row set: " + sql);
         }
         List<Map<String, Object>> rows = new ArrayList<>();
-        Map<String, Class<?>> columnTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (Object raw : rawRows) {
             if (!(raw instanceof Map<?, ?> map)) {
                 throw new IllegalArgumentException("CTE returned a non-row result: " + sql);
@@ -64,6 +132,15 @@ public final class CommonTableExpression {
             @SuppressWarnings("unchecked")
             Map<String, Object> row = (Map<String, Object>) map;
             rows.add(row);
+        }
+        Table virtualTable = createTable(rows);
+        appendRows(virtualTable, rows);
+        return virtualTable;
+    }
+
+    private Table createTable(List<Map<String, Object>> rows) {
+        Map<String, Class<?>> columnTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Map<String, Object> row : rows) {
             for (Map.Entry<String, Object> entry : row.entrySet()) {
                 if (!columnTypes.containsKey(entry.getKey()) && entry.getValue() != null) {
                     columnTypes.put(entry.getKey(), entry.getValue().getClass());
@@ -83,11 +160,12 @@ public final class CommonTableExpression {
         for (String column : new ArrayList<>(columns)) {
             columnTypes.putIfAbsent(column, String.class);
         }
+        return new Table(database, name, columns, columnTypes, null, null);
+    }
 
-        Table virtualTable = new Table(database, name, columns, columnTypes, null, null);
+    private static void appendRows(Table table, List<Map<String, Object>> rows) {
         for (Map<String, Object> row : rows) {
-            virtualTable.addRow(row);
+            table.addRow(row);
         }
-        return virtualTable;
     }
 }
