@@ -6,6 +6,8 @@ import diesel.optimizer.PlanCacheKey;
 import diesel.optimizer.PlanDecision;
 import diesel.optimizer.StatisticsCollector;
 import diesel.cte.CteRegistry;
+import diesel.setop.SetOperationParser;
+import diesel.setop.UnionQuery;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
@@ -1485,7 +1487,14 @@ catalog.createTableSchema(
      */
     private List<String> extractTables(Query<?> parsedQuery, String cleanQuery) {
         List<String> tables = new ArrayList<>();
-        
+
+        if (parsedQuery instanceof UnionQuery union) {
+            for (String branch : union.getBranches()) {
+                tables.addAll(extractTables(parse(branch), branch));
+            }
+            return tables;
+        }
+
         if (parsedQuery instanceof SelectQuery sq) {
             if (sq.getDerivedMainTable() != null) {
                 tables.add(sq.getDerivedMainTable().getName());
@@ -1891,7 +1900,8 @@ catalog.createTableSchema(
      */
     private static String queryTypeOf(Query<?> parsedQuery) {
         if (parsedQuery instanceof CteQuery cte) return queryTypeOf(cte.getInner());
-        if (parsedQuery instanceof SelectQuery || parsedQuery instanceof ConstantSelectQuery) return "SELECT";
+        if (parsedQuery instanceof SelectQuery || parsedQuery instanceof ConstantSelectQuery
+                || parsedQuery instanceof UnionQuery) return "SELECT";
         if (parsedQuery instanceof InsertQuery) return "INSERT";
         if (parsedQuery instanceof UpdateQuery) return "UPDATE";
         if (parsedQuery instanceof DeleteQuery) return "DELETE";
@@ -1936,6 +1946,9 @@ catalog.createTableSchema(
         // QueryParser.parseExplainQuery parses the inner statement with the full
         // subquery-aware pipeline.
         if (QueryParser.isExplainQuery(query)) {
+            return new QueryParser().parse(query, this);
+        }
+        if (SetOperationParser.containsSetOperation(query)) {
             return new QueryParser().parse(query, this);
         }
         SubqueryParser subqueryParser = new SubqueryParser();
@@ -1984,6 +1997,8 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof SelectQuery sq) {
             sq.setMaxResultRows(maxRowsHint);
+        } else if (parsedQuery instanceof UnionQuery uq) {
+            uq.setMaxResultRows(maxRowsHint);
         } else if (parsedQuery instanceof ExplainQuery eq) {
             Query<?> inner = eq.getInnerQuery();
             if (inner instanceof SelectQuery isq) {
@@ -3475,6 +3490,12 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CteQuery cte) {
             return executeCteQuery(cte, currentTransaction);
         }
+        if (parsedQuery instanceof UnionQuery union) {
+            Long branchMaxRows = union.isMaxResultRowsOverridden() ? union.getMaxResultRows() : null;
+            return union.execute(
+                    branchSql -> executeUnionBranchIterator(branchSql, currentTransaction, null, branchMaxRows),
+                    branchMaxRows == null ? SelectQuery.getMaxResultRows() : branchMaxRows);
+        }
         String tableName = null;
         Table table;
         if (parsedQuery instanceof SelectQuery sq && sq.getDerivedMainTable() != null) {
@@ -3512,6 +3533,32 @@ catalog.createTableSchema(
 
     Object executeCteTerm(String sql) {
         return dispatch(parse(sql), sql, null, null);
+    }
+
+    private Iterator<Map<String, Object>> executeUnionBranchIterator(String branchSql, Transaction currentTransaction,
+                                                                     UUID transactionId, Long maxRowsHint) {
+        Query<?> branch = parse(branchSql);
+        if (branch instanceof SelectQuery select && maxRowsHint != null) {
+            select.setMaxResultRows(maxRowsHint);
+        }
+        if (branch instanceof SelectQuery select && select.getDerivedMainTable() == null) {
+            String tableName = extractTableName(branchSql);
+            Table table = getTableForQuery(tableName, currentTransaction);
+            if (table == null) {
+                throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
+            }
+            return select.executeAsIterator(table);
+        }
+        if (branch instanceof SelectQuery select) {
+            return select.executeAsIterator(select.getDerivedMainTable());
+        }
+        Object result = dispatch(branch, branchSql, currentTransaction, transactionId);
+        if (result instanceof List<?> rows) {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> castRows = (List<Map<String, Object>>) rows;
+            return castRows.iterator();
+        }
+        throw new IllegalArgumentException("UNION branch must produce rows: " + branchSql);
     }
 
     private Object executeDmlQuery(Query<?> parsedQuery, Table table, String tableName, Transaction currentTransaction) {

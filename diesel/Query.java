@@ -7,7 +7,7 @@ package diesel;
  * @param <T> the result type (a row list for SELECT, null for DML/DDL, or a
  *            String for transaction statements)
  */
-interface Query<T> {
+public interface Query<T> {
     /**
      * Executes the query against the given table.
      *

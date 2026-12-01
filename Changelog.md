@@ -1203,3 +1203,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.44 LATERAL JOIN (correlated subquery in FROM) with per-outer-row nested-loop execution (prompt4 #83)
 
 3.5.45 CROSS APPLY / OUTER APPLY (T-SQL) as LATERAL variants with OUTER NULL-fill (prompt4 #84)
+
+3.5.46 UNION / UNION ALL with pull-based streaming merge, dedup, type compatibility and outer ORDER BY/LIMIT/OFFSET (prompt4 #85)

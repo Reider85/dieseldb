@@ -1,0 +1,374 @@
+package diesel.setop;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public final class SetOperationParser {
+    private static final Pattern INTEGER_ARGUMENT = Pattern.compile("^\\s*(\\d+)");
+
+    private SetOperationParser() {
+    }
+
+    public static boolean containsSetOperation(String sql) {
+        if (sql == null || sql.isBlank()) {
+            return false;
+        }
+        String trimmed = sql.trim();
+        if (startsWithKeyword(trimmed, "WITH")) {
+            return false;
+        }
+        return findTopLevelKeyword(trimmed, "UNION") >= 0;
+    }
+
+    public static ParsedSetOperation parse(String sql) {
+        if (!containsSetOperation(sql)) {
+            throw new IllegalArgumentException("Query does not contain a top-level UNION");
+        }
+        String text = stripTrailingSemicolon(sql.trim());
+        List<Integer> positions = findAllTopLevelKeyword(text, "UNION");
+        List<String> branches = new ArrayList<>();
+        List<Boolean> distinct = new ArrayList<>();
+        int cursor = 0;
+        boolean branchDistinct = false;
+        for (int position : positions) {
+            String branch = text.substring(cursor, position).trim();
+            if (branch.isEmpty()) {
+                throw new IllegalArgumentException("Empty SELECT before UNION in " + sql);
+            }
+            branches.add(stripOuterParentheses(branch));
+            distinct.add(branchDistinct);
+            int after = skipWhitespace(text, position + "UNION".length());
+            boolean all = matchesKeyword(text, after, "ALL");
+            branchDistinct = !all;
+            cursor = all ? after + "ALL".length() : after;
+        }
+        String tail = text.substring(cursor).trim();
+        if (tail.isEmpty()) {
+            throw new IllegalArgumentException("Empty SELECT after UNION in " + sql);
+        }
+
+        int orderIndex = findTwoWordKeyword(tail, "ORDER", "BY");
+        int limitIndex = findTopLevelKeyword(tail, "LIMIT");
+        int offsetIndex = findTopLevelKeyword(tail, "OFFSET");
+        List<SortKey> orderBy = List.of();
+        Integer limit = null;
+        Integer offset = null;
+        int peelFrom = tail.length();
+        if (orderIndex >= 0) {
+            int end = clauseEnd(tail, orderIndex + "ORDER BY".length(), limitIndex, offsetIndex);
+            orderBy = parseOrderBy(tail.substring(orderIndex + "ORDER BY".length(), end));
+            peelFrom = Math.min(peelFrom, orderIndex);
+        }
+        if (limitIndex >= 0) {
+            int end = clauseEnd(tail, limitIndex + "LIMIT".length(), orderIndex, offsetIndex);
+            limit = parseIntegerArgument(tail.substring(limitIndex + "LIMIT".length(), end), "LIMIT");
+            peelFrom = Math.min(peelFrom, limitIndex);
+        }
+        if (offsetIndex >= 0) {
+            int end = clauseEnd(tail, offsetIndex + "OFFSET".length(), orderIndex, limitIndex);
+            offset = parseIntegerArgument(tail.substring(offsetIndex + "OFFSET".length(), end), "OFFSET");
+            peelFrom = Math.min(peelFrom, offsetIndex);
+        }
+        String lastBranch = peelFrom < tail.length() ? tail.substring(0, peelFrom).trim() : tail;
+        if (lastBranch.isEmpty()) {
+            throw new IllegalArgumentException("Empty SELECT after UNION in " + sql);
+        }
+        branches.add(stripOuterParentheses(lastBranch));
+        distinct.add(branchDistinct);
+        return new ParsedSetOperation(branches, distinct, extractColumnNames(branches.get(0)), orderBy, limit, offset);
+    }
+
+    private static List<SortKey> parseOrderBy(String clause) {
+        List<SortKey> keys = new ArrayList<>();
+        for (String item : splitTopLevelCommas(clause)) {
+            String part = item.trim();
+            if (part.isEmpty()) {
+                continue;
+            }
+            boolean ascending = true;
+            if (endsWithKeyword(part, "DESC")) {
+                ascending = false;
+                part = part.substring(0, part.length() - "DESC".length()).trim();
+            } else if (endsWithKeyword(part, "ASC")) {
+                part = part.substring(0, part.length() - "ASC".length()).trim();
+            }
+            String column = lastIdentifier(part);
+            if (column.isEmpty()) {
+                throw new IllegalArgumentException("Invalid ORDER BY item in set operation: " + item);
+            }
+            keys.add(new SortKey(column, ascending));
+        }
+        if (keys.isEmpty()) {
+            throw new IllegalArgumentException("Empty ORDER BY in set operation");
+        }
+        return List.copyOf(keys);
+    }
+
+    private static List<String> extractColumnNames(String branch) {
+        String text = branch.trim();
+        if (!startsWithKeyword(text, "SELECT")) {
+            return List.of();
+        }
+        int end = text.length();
+        for (String keyword : List.of("FROM", "WHERE", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "OFFSET")) {
+            int index = findTopLevelKeyword(text, keyword);
+            if (index >= 0 && index < end) {
+                end = index;
+            }
+        }
+        String projection = text.substring("SELECT".length(), end).trim();
+        if (startsWithKeyword(projection, "DISTINCT")) {
+            projection = projection.substring("DISTINCT".length()).trim();
+        }
+        List<String> names = new ArrayList<>();
+        for (String item : splitTopLevelCommas(projection)) {
+            String part = item.trim();
+            if (part.contains("*")) {
+                return List.of();
+            }
+            int asIndex = findTopLevelKeyword(part, "AS");
+            String name = asIndex >= 0 ? lastIdentifier(part.substring(asIndex + "AS".length())) : lastIdentifier(part);
+            names.add(name);
+        }
+        return names.isEmpty() ? List.of() : List.copyOf(names);
+    }
+
+    private static boolean startsWithKeyword(String sql, String keyword) {
+        return sql.length() >= keyword.length()
+                && sql.regionMatches(true, 0, keyword, 0, keyword.length())
+                && (sql.length() == keyword.length() || !isWordPart(sql.charAt(keyword.length())));
+    }
+
+    private static boolean endsWithKeyword(String sql, String keyword) {
+        int start = sql.length() - keyword.length();
+        return start >= 0
+                && sql.regionMatches(true, start, keyword, 0, keyword.length())
+                && (start == 0 || Character.isWhitespace(sql.charAt(start - 1)));
+    }
+
+    private static String lastIdentifier(String text) {
+        int end = text.length();
+        while (end > 0 && Character.isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        if (end == 0) {
+            return "";
+        }
+        char last = text.charAt(end - 1);
+        if (last == '"') {
+            int start = text.lastIndexOf('"', end - 2);
+            return start >= 0 ? text.substring(start + 1, end - 1) : "";
+        }
+        int start = end;
+        while (start > 0 && isWordPart(text.charAt(start - 1))) {
+            start--;
+        }
+        return text.substring(start, end);
+    }
+
+    private static List<String> splitTopLevelCommas(String text) {
+        List<String> parts = new ArrayList<>();
+        int depth = 0;
+        boolean singleQuote = false;
+        boolean doubleQuote = false;
+        int start = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\'' && !doubleQuote) {
+                singleQuote = !singleQuote;
+            } else if (c == '"' && !singleQuote) {
+                doubleQuote = !doubleQuote;
+            } else if (!singleQuote && !doubleQuote) {
+                if (c == '(') {
+                    depth++;
+                } else if (c == ')') {
+                    depth--;
+                } else if (c == ',' && depth == 0) {
+                    parts.add(text.substring(start, i));
+                    start = i + 1;
+                }
+            }
+        }
+        parts.add(text.substring(start));
+        return parts;
+    }
+
+    private static int findTopLevelKeyword(String sql, String keyword) {
+        List<Integer> found = findAllTopLevelKeyword(sql, keyword);
+        return found.isEmpty() ? -1 : found.get(0);
+    }
+
+    private static List<Integer> findAllTopLevelKeyword(String sql, String keyword) {
+        List<Integer> found = new ArrayList<>();
+        int depth = 0;
+        boolean singleQuote = false;
+        boolean doubleQuote = false;
+        for (int i = 0; i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            if (c == '\'' && !doubleQuote) {
+                singleQuote = !singleQuote;
+                continue;
+            }
+            if (c == '"' && !singleQuote) {
+                doubleQuote = !doubleQuote;
+                continue;
+            }
+            if (singleQuote || doubleQuote) {
+                continue;
+            }
+            if (c == '-' && i + 1 < sql.length() && sql.charAt(i + 1) == '-') {
+                int newline = sql.indexOf('\n', i + 2);
+                i = newline < 0 ? sql.length() : newline;
+                continue;
+            }
+            if (c == '/' && i + 1 < sql.length() && sql.charAt(i + 1) == '*') {
+                int end = sql.indexOf("*/", i + 2);
+                i = end < 0 ? sql.length() : end + 1;
+                continue;
+            }
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+            } else if (depth == 0 && matchesKeyword(sql, i, keyword)) {
+                found.add(i);
+                i += keyword.length() - 1;
+            }
+        }
+        return found;
+    }
+
+    private static int findTwoWordKeyword(String sql, String first, String second) {
+        for (int index : findAllTopLevelKeyword(sql, first)) {
+            int after = skipWhitespace(sql, index + first.length());
+            if (matchesKeyword(sql, after, second)) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean matchesKeyword(String sql, int position, String keyword) {
+        if (position < 0 || position + keyword.length() > sql.length()) {
+            return false;
+        }
+        if (!sql.regionMatches(true, position, keyword, 0, keyword.length())) {
+            return false;
+        }
+        if (position > 0 && isWordPart(sql.charAt(position - 1))) {
+            return false;
+        }
+        int after = position + keyword.length();
+        return after >= sql.length() || !isWordPart(sql.charAt(after));
+    }
+
+    private static int clauseEnd(String sql, int from, int... competingClauses) {
+        int end = sql.length();
+        for (int competing : competingClauses) {
+            if (competing > from && competing < end) {
+                end = competing;
+            }
+        }
+        return end;
+    }
+
+    private static Integer parseIntegerArgument(String text, String clause) {
+        Matcher matcher = INTEGER_ARGUMENT.matcher(text);
+        if (!matcher.find()) {
+            throw new IllegalArgumentException("Invalid " + clause + " argument in set operation: " + text);
+        }
+        return Integer.parseInt(matcher.group(1));
+    }
+
+    private static String stripTrailingSemicolon(String sql) {
+        String result = sql;
+        while (result.endsWith(";")) {
+            result = result.substring(0, result.length() - 1).trim();
+        }
+        return result;
+    }
+
+    private static String stripOuterParentheses(String sql) {
+        String result = sql.trim();
+        while (result.startsWith("(") && result.endsWith(")")) {
+            int depth = 0;
+            boolean wraps = true;
+            for (int i = 0; i < result.length(); i++) {
+                char c = result.charAt(i);
+                if (c == '(') {
+                    depth++;
+                } else if (c == ')') {
+                    depth--;
+                    if (depth == 0 && i < result.length() - 1) {
+                        wraps = false;
+                        break;
+                    }
+                }
+            }
+            if (!wraps || depth != 0) {
+                break;
+            }
+            result = result.substring(1, result.length() - 1).trim();
+        }
+        return result;
+    }
+
+    private static int skipWhitespace(String sql, int position) {
+        while (position < sql.length() && Character.isWhitespace(sql.charAt(position))) {
+            position++;
+        }
+        return position;
+    }
+
+    private static boolean isWordPart(char c) {
+        return Character.isLetterOrDigit(c) || c == '_';
+    }
+
+    public record SortKey(String column, boolean ascending) {
+    }
+
+    public static final class ParsedSetOperation {
+        private final List<String> branches;
+        private final List<Boolean> distinct;
+        private final List<String> columnNames;
+        private final List<SortKey> orderBy;
+        private final Integer limit;
+        private final Integer offset;
+
+        private ParsedSetOperation(List<String> branches, List<Boolean> distinct, List<String> columnNames,
+                                   List<SortKey> orderBy, Integer limit, Integer offset) {
+            this.branches = List.copyOf(branches);
+            this.distinct = List.copyOf(distinct);
+            this.columnNames = List.copyOf(columnNames);
+            this.orderBy = List.copyOf(orderBy);
+            this.limit = limit;
+            this.offset = offset;
+        }
+
+        public List<String> getBranches() {
+            return branches;
+        }
+
+        public List<Boolean> getDistinct() {
+            return distinct;
+        }
+
+        public List<String> getColumnNames() {
+            return columnNames;
+        }
+
+        public List<SortKey> getOrderBy() {
+            return orderBy;
+        }
+
+        public Integer getLimit() {
+            return limit;
+        }
+
+        public Integer getOffset() {
+            return offset;
+        }
+    }
+}

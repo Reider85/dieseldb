@@ -16,6 +16,8 @@ import diesel.cte.CteRegistry;
 import diesel.cte.MaterializationHint;
 import diesel.optimizer.CteMaterializationPlanner;
 import diesel.window.WindowFrameSpec;
+import diesel.setop.SetOperationParser;
+import diesel.setop.UnionQuery;
 import diesel.CreateTableQuery;
 import diesel.partition.PartitionManager;
 import diesel.PartitionInfo;
@@ -1305,6 +1307,9 @@ class QueryParser {
         if (query == null) {
             throw new IllegalArgumentException(ErrorMessages.QUERY_NULL);
         }
+        if (SetOperationParser.containsSetOperation(query)) {
+            return new UnionQuery(SetOperationParser.parse(query));
+        }
         try {
             // Normalize and remove surrounding parentheses
             String normalized = toUpperCasePreservingQuotedIdentifiers(query.trim());
@@ -1512,9 +1517,11 @@ class QueryParser {
         CteRegistry.push(registry);
         try {
             SubqueryParser subqueryParser = new SubqueryParser();
-            Query<?> inner = subqueryParser.containsSubquery(mainSql)
-                    ? subqueryParser.parse(mainSql, database)
-                    : parse(mainSql, database);
+            Query<?> inner = SetOperationParser.containsSetOperation(mainSql)
+                    ? parse(mainSql, database)
+                    : subqueryParser.containsSubquery(mainSql)
+                            ? subqueryParser.parse(mainSql, database)
+                            : parse(mainSql, database);
             return new CteQuery(inner, mainSql, registry);
         } finally {
             CteRegistry.pop();
