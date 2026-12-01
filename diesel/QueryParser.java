@@ -80,7 +80,7 @@ class QueryParser {
     private static final Pattern WINDOW_PARTITION_PATTERN = Pattern.compile("(?i)^\\s*PARTITION\\s+BY\\s+(.+)$", Pattern.DOTALL);
     private static final Pattern SELECT_COLUMN_PATTERN = Pattern.compile(ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "" + QUALIFIED_IDENTIFIER_PATTERN + ")(?:\\s+(?:AS\\s+)?(" + IDENTIFIER_PATTERN + "))?$");
     private static final Pattern SELECT_SUBQUERY_PATTERN = Pattern.compile("(?i)^\\(\\s*SELECT\\s+[^()]*+\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*$");
-    private static final Pattern JOIN_CLAUSE_PATTERN = Pattern.compile("(?i)\\s*(CROSS\\s+JOIN\\s+LATERAL|INNER\\s+JOIN\\s+LATERAL|JOIN\\s+LATERAL|JOIN|INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|(?:LEFT|RIGHT)\\s+(?:INNER|OUTER)\\s+JOIN|FULL\\s+OUTER\\s+JOIN)\\s+");
+    private static final Pattern JOIN_CLAUSE_PATTERN = Pattern.compile("(?i)\\s*(CROSS\\s+APPLY|OUTER\\s+APPLY|CROSS\\s+JOIN\\s+LATERAL|INNER\\s+JOIN\\s+LATERAL|JOIN\\s+LATERAL|JOIN|INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|(?:LEFT|RIGHT)\\s+(?:INNER|OUTER)\\s+JOIN|FULL\\s+OUTER\\s+JOIN)\\s+");
     private static final Pattern TABLE_CLAUSE_TRUNCATOR_PATTERN = Pattern.compile("(?i)\\b(?:WHERE|GROUP\\s+BY|ORDER\\s+BY|LIMIT|OFFSET|HAVING)\\b");
     private static final Pattern JOIN_PART_CLAUSE_PATTERN = Pattern.compile("(?i)\\s+(WHERE|LIMIT|OFFSET|ORDER BY|GROUP BY|$)\\b");
     private static final Pattern ORDER_BY_LIMIT_PATTERN = Pattern.compile("(?i)\\s*(?:LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?|OFFSET\\s+\\d+)\\s*$", Pattern.DOTALL);
@@ -223,7 +223,13 @@ class QueryParser {
     }
 
     enum JoinType {
-        INNER, LEFT_INNER, RIGHT_INNER, LEFT_OUTER, RIGHT_OUTER, FULL_OUTER, CROSS, LATERAL
+        INNER, LEFT_INNER, RIGHT_INNER, LEFT_OUTER, RIGHT_OUTER, FULL_OUTER, CROSS, LATERAL,
+        CROSS_APPLY, OUTER_APPLY
+    }
+
+    static boolean isCorrelatedSubqueryJoin(JoinType joinType) {
+        return joinType == JoinType.LATERAL || joinType == JoinType.CROSS_APPLY
+                || joinType == JoinType.OUTER_APPLY;
     }
 
     // Вспомогательный класс для токенов
@@ -3505,7 +3511,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             String joinPart = joinParts.get(i + 1).trim();
 
             JoinType joinType = parseJoinType(joinTypeStr);
-            if (joinType == JoinType.LATERAL) {
+            if (isCorrelatedSubqueryJoin(joinType)) {
                 int closeParen = findMatchingParenthesis(joinPart, 0);
                 String subQuery = joinPart.substring(1, closeParen).trim();
                 String rest = joinPart.substring(closeParen + 1).trim();
@@ -3519,7 +3525,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
                     alias = unquoteIdentifier(aliasToken.trim());
                 }
                 if (alias == null || alias.isEmpty()) {
-                    throw new IllegalArgumentException("LATERAL subquery requires an alias: " + joinPart);
+                    throw new IllegalArgumentException(joinTypeStr + " subquery requires an alias: " + joinPart);
                 }
                 tableAliases.put(alias, alias);
                 joins.add(new JoinInfo(tableName, alias, alias, null, null, joinType, new ArrayList<>(), subQuery));
@@ -3647,6 +3653,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
             case SqlKeywords.CROSS_JOIN -> JoinType.CROSS;
             case SqlKeywords.CROSS_JOIN_LATERAL, SqlKeywords.INNER_JOIN_LATERAL, SqlKeywords.JOIN_LATERAL ->
                     JoinType.LATERAL;
+            case SqlKeywords.CROSS_APPLY -> JoinType.CROSS_APPLY;
+            case SqlKeywords.OUTER_APPLY -> JoinType.OUTER_APPLY;
             default -> throw new IllegalArgumentException("Неподдерживаемый тип соединения: " + joinTypeStr);
         };
     }

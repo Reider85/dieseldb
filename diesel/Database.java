@@ -3819,7 +3819,7 @@ catalog.createTableSchema(
             return;
         }
         String afterFrom = fromParts[1];
-        String[] joinSplit = afterFrom.split("(?i)(CROSS JOIN LATERAL|INNER JOIN LATERAL|JOIN LATERAL|LEFT OUTER JOIN|RIGHT OUTER JOIN|FULL OUTER JOIN|INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|WHERE)\\s+", 2);
+        String[] joinSplit = afterFrom.split("(?i)(CROSS APPLY|OUTER APPLY|CROSS JOIN LATERAL|INNER JOIN LATERAL|JOIN LATERAL|LEFT OUTER JOIN|RIGHT OUTER JOIN|FULL OUTER JOIN|INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|WHERE)\\s+", 2);
         String firstTablePart = joinSplit[0].trim();
         if (!firstTablePart.isEmpty()) {
             String firstTable = firstIdentifier(firstTablePart.split("\\s+")[0]);
@@ -3831,7 +3831,7 @@ catalog.createTableSchema(
     }
 
     private void extractJoinTables(String remaining, Set<String> tables) {
-        Set<String> joinModifiers = Set.of("JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "LATERAL");
+        Set<String> joinModifiers = Set.of("JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "LATERAL", "APPLY");
         int pos = 0;
         while ((pos = remaining.toUpperCase(Locale.ROOT).indexOf(" JOIN", pos)) != -1) {
             int joinStart = pos;

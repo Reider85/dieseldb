@@ -1201,3 +1201,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.43 FULL OUTER JOIN with NULL-fill + LEFT/RIGHT OUTER fix (prompt4 #82)
 
 3.5.44 LATERAL JOIN (correlated subquery in FROM) with per-outer-row nested-loop execution (prompt4 #83)
+
+3.5.45 CROSS APPLY / OUTER APPLY (T-SQL) as LATERAL variants with OUTER NULL-fill (prompt4 #84)

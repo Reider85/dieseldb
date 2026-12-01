@@ -163,6 +163,9 @@ public final class SqlKeywords {
     public static final String JOIN_LATERAL = "JOIN LATERAL";
     public static final String CROSS_JOIN_LATERAL = "CROSS JOIN LATERAL";
     public static final String INNER_JOIN_LATERAL = "INNER JOIN LATERAL";
+    public static final String CROSS_APPLY = "CROSS APPLY";
+    public static final String OUTER_APPLY = "OUTER APPLY";
+    public static final String APPLY = "APPLY";
 
     // Column types
     public static final String TYPE_STRING = "STRING";

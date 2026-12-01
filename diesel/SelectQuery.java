@@ -47,8 +47,10 @@ import diesel.optimizer.JoinOrderEnumerator;
 import diesel.optimizer.PredicatePushDown;
 import diesel.window.WindowFunctionEvaluator;
 import diesel.window.WindowSpec;
+import diesel.join.CrossApplyExecutor;
 import diesel.join.FullOuterJoinExecutor;
 import diesel.join.LateralJoinExecutor;
+import diesel.join.OuterApplyExecutor;
 import diesel.ErrorMessages;
 
 /**
@@ -1012,7 +1014,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         table.getColumnTypes().forEach((col, type) -> combinedColumnTypes.put(mainTableName + "." + col, type));
 
         for (QueryParser.JoinInfo join : joins) {
-            if (join.joinType == QueryParser.JoinType.LATERAL) {
+            if (QueryParser.isCorrelatedSubqueryJoin(join.joinType)) {
                 tableAliases.put(join.tableName, join.tableName);
                 continue;
             }
@@ -1135,7 +1137,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         table.getColumnTypes().forEach((col, type) -> combinedColumnTypes.put(mainTableName + "." + col, type));
 
         for (QueryParser.JoinInfo join : joins) {
-            if (join.joinType == QueryParser.JoinType.LATERAL) {
+            if (QueryParser.isCorrelatedSubqueryJoin(join.joinType)) {
                 tableAliases.put(join.tableName, join.tableName);
                 continue;
             }
@@ -1670,8 +1672,12 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             List<Map<String, Map<String, Object>>> newJoinedRows = new ArrayList<>();
             boolean lastStream = useStreaming && join == joins.get(joins.size() - 1);
 
-            if (join.joinType == QueryParser.JoinType.LATERAL) {
-                newJoinedRows = executeLateralJoin(join, joinedRows, database);
+            if (QueryParser.isCorrelatedSubqueryJoin(join.joinType)) {
+                newJoinedRows = switch (join.joinType) {
+                    case CROSS_APPLY -> executeCrossApplyJoin(join, joinedRows, database);
+                    case OUTER_APPLY -> executeOuterApplyJoin(join, joinedRows, database, ctx);
+                    default -> executeLateralJoin(join, joinedRows, database);
+                };
                 joinedRows = newJoinedRows;
                 continue;
             }
@@ -1728,25 +1734,51 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private List<Map<String, Map<String, Object>>> executeLateralJoin(QueryParser.JoinInfo join,
             List<Map<String, Map<String, Object>>> outerRows, Database database) {
         List<Map<String, Map<String, Object>>> result = LateralJoinExecutor.execute(outerRows, join.tableName,
-                flatOuter -> {
-                    String resolvedSql = substituteLateralReferences(join.lateralSubQuery, flatOuter);
-                    Object rawRows = database.executeQuery(resolvedSql, transactionId);
-                    if (!(rawRows instanceof List<?> list)) {
-                        throw new IllegalArgumentException("LATERAL subquery must return a row set: " + resolvedSql);
-                    }
-                    List<Map<String, Object>> innerRows = new ArrayList<>(list.size());
-                    for (Object raw : list) {
-                        if (!(raw instanceof Map<?, ?>)) {
-                            throw new IllegalArgumentException("LATERAL subquery returned a non-row result: " + resolvedSql);
-                        }
-                        @SuppressWarnings("unchecked")
-                        Map<String, Object> row = (Map<String, Object>) raw;
-                        innerRows.add(row);
-                    }
-                    return innerRows;
-                });
+                flatOuter -> resolveSubqueryRows(join, flatOuter, database));
         checkResultRowLimit(result.size(), ErrorMessages.STAGE_JOIN);
         return result;
+    }
+
+    private List<Map<String, Map<String, Object>>> executeCrossApplyJoin(QueryParser.JoinInfo join,
+            List<Map<String, Map<String, Object>>> outerRows, Database database) {
+        List<Map<String, Map<String, Object>>> result = CrossApplyExecutor.execute(outerRows, join.tableName,
+                flatOuter -> resolveSubqueryRows(join, flatOuter, database));
+        checkResultRowLimit(result.size(), ErrorMessages.STAGE_JOIN);
+        return result;
+    }
+
+    private List<Map<String, Map<String, Object>>> executeOuterApplyJoin(QueryParser.JoinInfo join,
+            List<Map<String, Map<String, Object>>> outerRows, Database database, JoinContext ctx) {
+        List<String> declaredColumns = new ArrayList<>();
+        String prefix = join.tableName + ".";
+        for (String key : ctx.combinedColumnTypes.keySet()) {
+            if (key.startsWith(prefix)) {
+                declaredColumns.add(key.substring(prefix.length()));
+            }
+        }
+        List<Map<String, Map<String, Object>>> result = OuterApplyExecutor.execute(outerRows, join.tableName,
+                flatOuter -> resolveSubqueryRows(join, flatOuter, database), declaredColumns);
+        checkResultRowLimit(result.size(), ErrorMessages.STAGE_JOIN);
+        return result;
+    }
+
+    private List<Map<String, Object>> resolveSubqueryRows(QueryParser.JoinInfo join,
+            Map<String, Object> flatOuter, Database database) {
+        String resolvedSql = substituteLateralReferences(join.lateralSubQuery, flatOuter);
+        Object rawRows = database.executeQuery(resolvedSql, transactionId);
+        if (!(rawRows instanceof List<?> list)) {
+            throw new IllegalArgumentException("Correlated subquery must return a row set: " + resolvedSql);
+        }
+        List<Map<String, Object>> innerRows = new ArrayList<>(list.size());
+        for (Object raw : list) {
+            if (!(raw instanceof Map<?, ?>)) {
+                throw new IllegalArgumentException("Correlated subquery returned a non-row result: " + resolvedSql);
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> row = (Map<String, Object>) raw;
+            innerRows.add(row);
+        }
+        return innerRows;
     }
 
     private Map<String, List<QueryParser.Condition>> collectPushedJoinConditions(Map<String, Table> tables) {
@@ -2070,7 +2102,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             return false;
         }
         if (joins.stream().anyMatch(join -> isOuterJoin(join.joinType)
-                || join.joinType == QueryParser.JoinType.LATERAL)) {
+                || QueryParser.isCorrelatedSubqueryJoin(join.joinType))) {
             return false;
         }
         // Prompt 2: Enable streaming when result size exceeds max.inmemory.rows
@@ -5255,7 +5287,8 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                     .collect(Collectors.joining(" "))).append('\n');
         }
         if (join.lateralSubQuery != null) {
-            sb.append("    lateral subquery: ").append(join.lateralSubQuery).append('\n');
+            String label = join.joinType == QueryParser.JoinType.LATERAL ? "lateral" : "apply";
+            sb.append("    ").append(label).append(" subquery: ").append(join.lateralSubQuery).append('\n');
         }
         if (pushedJoinConditions != null) {
             List<QueryParser.Condition> pushed = pushedJoinConditions.get(join.tableName);
@@ -5275,7 +5308,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         for (QueryParser.JoinInfo join : joinsForDisplay) {
             Database owningDatabase = Objects.requireNonNull(mainTable.getDatabase(),
                     ErrorMessages.TABLE_PREFIX + mainTableName + ErrorMessages.NOT_ATTACHED_TO_DB);
-            Table joinTable = join.joinType == QueryParser.JoinType.LATERAL
+            Table joinTable = QueryParser.isCorrelatedSubqueryJoin(join.joinType)
                     ? owningDatabase.findTable(join.tableName)
                     : owningDatabase.getTable(join.tableName);
             appendPlanJoin(sb, join, joinTable, scanName, mainTable);
@@ -5416,6 +5449,12 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         }
         if (join.joinType == QueryParser.JoinType.LATERAL) {
             return "Nested Loop (lateral, per outer row)";
+        }
+        if (join.joinType == QueryParser.JoinType.CROSS_APPLY) {
+            return "Nested Loop (cross apply, per outer row)";
+        }
+        if (join.joinType == QueryParser.JoinType.OUTER_APPLY) {
+            return "Nested Loop (outer apply, per outer row)";
         }
         if (!canUseHashJoin(join)) {
             if (hasOrInOnConditions(join)) {

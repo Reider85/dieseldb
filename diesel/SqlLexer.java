@@ -59,7 +59,7 @@ public class SqlLexer {
             SqlKeywords.SELECT, SqlKeywords.FROM, SqlKeywords.WHERE, SqlKeywords.INSERT, SqlKeywords.INTO, SqlKeywords.VALUES, SqlKeywords.UPDATE, SqlKeywords.SET, SqlKeywords.DELETE,
             SqlKeywords.CREATE, SqlKeywords.TABLE, SqlKeywords.INDEX, SqlKeywords.HASH, SqlKeywords.UNIQUE, SqlKeywords.CLUSTERED, SqlKeywords.PRIMARY, SqlKeywords.KEY, SqlKeywords.SEQUENCE,
             SqlKeywords.AND, SqlKeywords.OR, SqlKeywords.NOT, SqlKeywords.LIKE, SqlKeywords.IN, SqlKeywords.IS, SqlKeywords.AS, SqlKeywords.JOIN,
-            SqlKeywords.INNER, SqlKeywords.LEFT, SqlKeywords.RIGHT, SqlKeywords.OUTER, SqlKeywords.FULL, SqlKeywords.CROSS, SqlKeywords.LATERAL, SqlKeywords.ON, SqlKeywords.GROUP, SqlKeywords.BY, SqlKeywords.ORDER,
+            SqlKeywords.INNER, SqlKeywords.LEFT, SqlKeywords.RIGHT, SqlKeywords.OUTER, SqlKeywords.FULL, SqlKeywords.CROSS, SqlKeywords.LATERAL, SqlKeywords.APPLY, SqlKeywords.ON, SqlKeywords.GROUP, SqlKeywords.BY, SqlKeywords.ORDER,
             SqlKeywords.HAVING, SqlKeywords.LIMIT, SqlKeywords.ASC, SqlKeywords.DESC, SqlKeywords.DISTINCT, SqlKeywords.BEGIN, SqlKeywords.TRANSACTION, SqlKeywords.COMMIT,
             SqlKeywords.ROLLBACK, SqlKeywords.ISOLATION, SqlKeywords.LEVEL, SqlKeywords.AUTOCOMMIT));
 
