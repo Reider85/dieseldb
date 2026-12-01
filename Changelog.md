@@ -1197,3 +1197,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.41 Window navigation functions LAG/LEAD/FIRST_VALUE/LAST_VALUE/NTH_VALUE (prompt4 #80)
 
 3.5.42 Window aggregates OVER + ROWS/RANGE frames (prompt4 #81)
+
+3.5.43 FULL OUTER JOIN with NULL-fill + LEFT/RIGHT OUTER fix (prompt4 #82)

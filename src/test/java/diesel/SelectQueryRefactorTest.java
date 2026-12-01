@@ -124,9 +124,13 @@ public class SelectQueryRefactorTest {
     }
 
     @Test
-    void applyJoinsLeftJoinRunsNestedLoop() {
+    void applyJoinsLeftJoinReturnsUnmatchedUser() {
         List<Map<String, Object>> rows = runSelect("SELECT ID, PROFILE_NAME FROM USERS LEFT JOIN PROFILES ON USERS.ID = PROFILES.USER_ID");
-        assertEquals(6, rows.size(), "LEFT JOIN must return the 6 matched rows");
+        assertEquals(7, rows.size(), "LEFT JOIN must return 6 matched rows plus the unmatched user");
+        assertEquals(6, rows.stream().filter(row -> row.get("PROFILE_NAME") != null).count(),
+                "exactly 6 rows must have a profile");
+        assertEquals(1, rows.stream().filter(row -> row.get("PROFILE_NAME") == null).count(),
+                "the unmatched user must have a NULL profile");
     }
 
     @Test

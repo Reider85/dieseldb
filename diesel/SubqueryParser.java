@@ -143,7 +143,7 @@ public class SubqueryParser {
                 .replaceAll(SubqueryConstants.WHITESPACE_PATTERN, SubqueryConstants.SINGLE_SPACE)
                 .replaceAll("([=><!])", " $1 ")
                 .replaceAll("(?i)\\s*\\(\\s*SELECT\\b", " (SELECT")
-                .replaceAll("(?i)(\\))\\s*(LIMIT|WHERE|ORDER\\s+BY|GROUP\\s+BY|HAVING|AS|INNER\\s+JOIN|LEFT\\s+JOIN|RIGHT\\s+JOIN|FULL\\s+JOIN|CROSS\\s+JOIN)", "$1 $2")
+                .replaceAll("(?i)(\\))\\s*(LIMIT|WHERE|ORDER\\s+BY|GROUP\\s+BY|HAVING|AS|LEFT\\s+OUTER\\s+JOIN|RIGHT\\s+OUTER\\s+JOIN|FULL\\s+OUTER\\s+JOIN|INNER\\s+JOIN|LEFT\\s+JOIN|RIGHT\\s+JOIN|FULL\\s+JOIN|CROSS\\s+JOIN)", "$1 $2")
                 .replaceAll("\\s*;", "")
                 .replaceAll(SubqueryConstants.WHITESPACE_PATTERN, SubqueryConstants.SINGLE_SPACE));
         LOGGER.trace("Normalized query: {}", normalized);
@@ -479,8 +479,9 @@ public class SubqueryParser {
      * keyword first.
      */
     private String matchJoinKeywordAt(String normalized, int pos) {
-        String[] keywords = {SqlKeywords.INNER_JOIN, SqlKeywords.LEFT_JOIN, SqlKeywords.RIGHT_JOIN,
-                SqlKeywords.FULL_JOIN, SqlKeywords.CROSS_JOIN, SqlKeywords.JOIN};
+        String[] keywords = {SqlKeywords.LEFT_OUTER_JOIN, SqlKeywords.RIGHT_OUTER_JOIN,
+                SqlKeywords.FULL_OUTER_JOIN, SqlKeywords.INNER_JOIN, SqlKeywords.LEFT_JOIN,
+                SqlKeywords.RIGHT_JOIN, SqlKeywords.FULL_JOIN, SqlKeywords.CROSS_JOIN, SqlKeywords.JOIN};
         for (String keyword : keywords) {
             if (pos + keyword.length() <= normalized.length()
                     && normalized.regionMatches(true, pos, keyword, 0, keyword.length())
@@ -595,7 +596,9 @@ public class SubqueryParser {
             case SqlKeywords.JOIN, SqlKeywords.INNER_JOIN -> QueryParser.JoinType.INNER;
             case SqlKeywords.LEFT_JOIN -> QueryParser.JoinType.LEFT_OUTER;
             case SqlKeywords.RIGHT_JOIN -> QueryParser.JoinType.RIGHT_OUTER;
-            case SqlKeywords.FULL_JOIN -> QueryParser.JoinType.FULL_OUTER;
+            case SqlKeywords.FULL_JOIN, SqlKeywords.FULL_OUTER_JOIN -> QueryParser.JoinType.FULL_OUTER;
+            case SqlKeywords.LEFT_OUTER_JOIN -> QueryParser.JoinType.LEFT_OUTER;
+            case SqlKeywords.RIGHT_OUTER_JOIN -> QueryParser.JoinType.RIGHT_OUTER;
             case SqlKeywords.CROSS_JOIN -> QueryParser.JoinType.CROSS;
             default -> throw new IllegalArgumentException("Unsupported join type: " + joinTypeStr);
         };

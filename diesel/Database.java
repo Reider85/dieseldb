@@ -3819,7 +3819,7 @@ catalog.createTableSchema(
             return;
         }
         String afterFrom = fromParts[1];
-        String[] joinSplit = afterFrom.split("(?i)(INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|WHERE)\\s+", 2);
+        String[] joinSplit = afterFrom.split("(?i)(LEFT OUTER JOIN|RIGHT OUTER JOIN|FULL OUTER JOIN|INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|WHERE)\\s+", 2);
         String firstTablePart = joinSplit[0].trim();
         if (!firstTablePart.isEmpty()) {
             String firstTable = firstIdentifier(firstTablePart.split("\\s+")[0]);
@@ -3831,11 +3831,26 @@ catalog.createTableSchema(
     }
 
     private void extractJoinTables(String remaining, Set<String> tables) {
+        Set<String> joinModifiers = Set.of("JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS");
         int pos = 0;
-        while ((pos = remaining.toUpperCase().indexOf(" JOIN", pos)) != -1) {
+        while ((pos = remaining.toUpperCase(Locale.ROOT).indexOf(" JOIN", pos)) != -1) {
             int joinStart = pos;
             while (joinStart > 0 && !Character.isWhitespace(remaining.charAt(joinStart - 1))) {
                 joinStart--;
+            }
+            while (true) {
+                int tokenEnd = joinStart;
+                while (tokenEnd < remaining.length() && !Character.isWhitespace(remaining.charAt(tokenEnd))) {
+                    tokenEnd++;
+                }
+                String token = remaining.substring(joinStart, tokenEnd).toUpperCase(Locale.ROOT);
+                if (!joinModifiers.contains(token)) {
+                    break;
+                }
+                joinStart = tokenEnd;
+                while (joinStart < remaining.length() && Character.isWhitespace(remaining.charAt(joinStart))) {
+                    joinStart++;
+                }
             }
             int tableEnd = joinStart;
             while (tableEnd < remaining.length() && 

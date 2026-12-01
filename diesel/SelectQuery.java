@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.BiPredicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.util.regex.Matcher;
@@ -46,6 +47,7 @@ import diesel.optimizer.JoinOrderEnumerator;
 import diesel.optimizer.PredicatePushDown;
 import diesel.window.WindowFunctionEvaluator;
 import diesel.window.WindowSpec;
+import diesel.join.FullOuterJoinExecutor;
 import diesel.ErrorMessages;
 
 /**
@@ -1540,6 +1542,110 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         }
     }
 
+    private static boolean isOuterJoin(QueryParser.JoinType joinType) {
+        return joinType == QueryParser.JoinType.LEFT_OUTER
+                || joinType == QueryParser.JoinType.RIGHT_OUTER
+                || joinType == QueryParser.JoinType.FULL_OUTER;
+    }
+
+    private static FullOuterJoinExecutor.OuterMode outerMode(QueryParser.JoinType joinType) {
+        return switch (joinType) {
+            case LEFT_OUTER -> FullOuterJoinExecutor.OuterMode.LEFT;
+            case RIGHT_OUTER -> FullOuterJoinExecutor.OuterMode.RIGHT;
+            case FULL_OUTER -> FullOuterJoinExecutor.OuterMode.FULL;
+            default -> FullOuterJoinExecutor.OuterMode.NONE;
+        };
+    }
+
+    private void emitOuterJoinUnmatched(String presentTableName, Map<String, Object> presentRow,
+            String nullTableName, Table nullTable,
+            List<Map<String, Map<String, Object>>> newJoinedRows, JoinContext ctx) {
+        Map<String, Map<String, Object>> newRow = HashMap.newHashMap(2);
+        newRow.put(presentTableName, presentRow);
+        Map<String, Object> nullRow = HashMap.newHashMap(nullTable.getColumnTypes().size());
+        for (String column : nullTable.getColumnTypes().keySet()) {
+            nullRow.put(column, null);
+        }
+        newRow.put(nullTableName, nullRow);
+        if (ctx.lastStream) {
+            Map<String, Object> flat = flattenJoinedRow(newRow);
+            spillFilteredRow(ctx.spill, ctx.spillActive, ctx.spillFallback, flat,
+                    ctx.whereConditions, ctx.combinedColumnTypes, ctx.tables);
+        } else {
+            checkResultRowLimit(newJoinedRows.size(), ErrorMessages.STAGE_JOIN);
+            newJoinedRows.add(newRow);
+        }
+    }
+
+    private List<Map<String, Map<String, Object>>> executeOuterJoin(QueryParser.JoinInfo join,
+            Table joinTable, List<Map<String, Object>> mainRows, JoinContext ctx,
+            FullOuterJoinExecutor.OuterMode mode) {
+        Table mainTable = ctx.tables.get(mainTableName);
+        Table buildTable = joinTable.rowCount() <= mainRows.size() ? joinTable : mainTable;
+        Table probeTable = buildTable == joinTable ? mainTable : joinTable;
+        String buildTableName = buildTable == joinTable ? join.tableName : mainTableName;
+        String probeTableName = probeTable == joinTable ? join.tableName : mainTableName;
+
+        QueryParser.Condition equalityCondition = join.onConditions.stream()
+                .filter(c -> c.operator == QueryParser.Operator.EQUALS && c.isColumnComparison())
+                .findFirst()
+                .orElse(null);
+        String buildColumnKey = null;
+        String probeColumnKey = null;
+        boolean onlyEquality = false;
+        if (equalityCondition != null) {
+            String buildColumn = resolveJoinColumn(equalityCondition, buildTableName);
+            String probeColumn = resolveJoinColumn(equalityCondition, probeTableName);
+            if (buildColumn != null && probeColumn != null) {
+                buildColumnKey = normalizeColumnKey(buildColumn, buildTableName);
+                probeColumnKey = normalizeColumnKey(probeColumn, probeTableName);
+                onlyEquality = join.onConditions.size() == 1 && !equalityCondition.not;
+            }
+        }
+
+        List<Map<String, Object>> joinRows = joinTable.getLiveRows();
+        List<Map<String, Object>> buildRows = buildTable == joinTable ? joinRows : mainTable.getLiveRows();
+        List<Map<String, Object>> probeRows = probeTable == joinTable ? joinRows : mainTable.getLiveRows();
+        for (int j = 0; j < joinRows.size(); j++) {
+            ReentrantReadWriteLock joinLock = joinTable.getRowLock(j);
+            joinLock.readLock().lock();
+            ctx.acquiredLocks.add(joinLock);
+        }
+
+        ctx.forJoin(join, onlyEquality, false, buildTableName, probeTableName);
+        boolean equalityOnly = onlyEquality;
+        BiPredicate<Map<String, Object>, Map<String, Object>> matches = (probeRow, buildRow) -> {
+            if (equalityOnly) {
+                return true;
+            }
+            Map<String, Object> flat = flattenJoinedPair(probeRow, probeTableName, buildRow, buildTableName);
+            return evaluateConditions(flat, join.onConditions, ctx.combinedColumnTypes, ctx.tables);
+        };
+        FullOuterJoinExecutor.Result result = FullOuterJoinExecutor.execute(
+                buildRows, buildColumnKey, probeRows, probeColumnKey, matches, mode);
+
+        List<Map<String, Map<String, Object>>> newJoinedRows = new ArrayList<>();
+        for (FullOuterJoinExecutor.MatchedPair pair : result.matched()) {
+            emitHashJoinMatch(pair.probeRow(), pair.buildRow(), newJoinedRows, ctx);
+        }
+        boolean probeIsMain = probeTableName.equals(mainTableName);
+        List<Map<String, Object>> unmatchedMain = probeIsMain ? result.unmatchedProbe() : result.unmatchedBuild();
+        List<Map<String, Object>> unmatchedJoin = probeIsMain ? result.unmatchedBuild() : result.unmatchedProbe();
+        if (mode == FullOuterJoinExecutor.OuterMode.LEFT || mode == FullOuterJoinExecutor.OuterMode.FULL) {
+            for (Map<String, Object> row : unmatchedMain) {
+                emitOuterJoinUnmatched(mainTableName, row, join.tableName, joinTable, newJoinedRows, ctx);
+            }
+        }
+        if (mode == FullOuterJoinExecutor.OuterMode.RIGHT || mode == FullOuterJoinExecutor.OuterMode.FULL) {
+            for (Map<String, Object> row : unmatchedJoin) {
+                emitOuterJoinUnmatched(join.tableName, row, mainTableName, mainTable, newJoinedRows, ctx);
+            }
+        }
+        LOGGER.debug("Outer join on {}: mode={}, matched={}, unmatchedMain={}, unmatchedJoin={}",
+                join.tableName, mode, result.matched().size(), unmatchedMain.size(), unmatchedJoin.size());
+        return newJoinedRows;
+    }
+
     // Prompt 29: applies every JOIN (hash / partitioned hash / block nested
     // loop / statistics-preferred nested loop) and returns the joined rows.
     private List<Map<String, Map<String, Object>>> applyJoins(
@@ -1576,6 +1682,14 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                     join.tableName, useHashJoin, hasOrConditions);
 
             ensureJoinColumnIndexes(ctx.tables, join);
+
+            FullOuterJoinExecutor.OuterMode outerMode = outerMode(join.joinType);
+            if (outerMode != FullOuterJoinExecutor.OuterMode.NONE) {
+                newJoinedRows = executeOuterJoin(join, joinTable, mainRows, ctx, outerMode);
+                joinedRows = newJoinedRows;
+                recordJoinAdaptiveMetrics(join, joinTable, true, newJoinedRows);
+                continue;
+            }
 
             if (useHashJoin) {
                 try {
@@ -1912,6 +2026,9 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
 
     private boolean shouldUseStreaming(Table table) {
         if (!windowFunctions.isEmpty()) {
+            return false;
+        }
+        if (joins.stream().anyMatch(join -> isOuterJoin(join.joinType))) {
             return false;
         }
         // Prompt 2: Enable streaming when result size exceeds max.inmemory.rows
@@ -5215,6 +5332,15 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * memory budget the plan shows the spill-to-disk partitioned variant.
      */
     private String describeJoinAlgorithm(QueryParser.JoinInfo join, Table joinTable, Table mainTable) {
+        if (join.joinType == QueryParser.JoinType.FULL_OUTER) {
+            return "Hash Join (full outer)";
+        }
+        if (join.joinType == QueryParser.JoinType.LEFT_OUTER) {
+            return "Hash Join (left outer)";
+        }
+        if (join.joinType == QueryParser.JoinType.RIGHT_OUTER) {
+            return "Hash Join (right outer)";
+        }
         if (join.joinType == QueryParser.JoinType.CROSS) {
             return "Nested Loop (cross join)";
         }
