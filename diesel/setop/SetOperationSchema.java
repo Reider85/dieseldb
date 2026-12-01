@@ -28,16 +28,20 @@ public final class SetOperationSchema {
     }
 
     public Map<String, Object> normalize(Map<String, Object> row, int branchIndex) {
+        return normalize(row, branchIndex, "UNION");
+    }
+
+    public Map<String, Object> normalize(Map<String, Object> row, int branchIndex, String operationLabel) {
         if (columns == null) {
             initialize(row);
         }
         if (row.size() != columns.size()) {
-            throw new IllegalArgumentException("UNION column count mismatch: first SELECT has "
+            throw new IllegalArgumentException(operationLabel + " column count mismatch: first SELECT has "
                     + columns.size() + " columns, SELECT " + (branchIndex + 1) + " has " + row.size());
         }
         int index = 0;
         for (Object value : row.values()) {
-            checkType(index, value, branchIndex);
+            checkType(index, value, branchIndex, operationLabel);
             index++;
         }
         boolean sameKeys = true;
@@ -80,7 +84,7 @@ public final class SetOperationSchema {
         }
     }
 
-    private void checkType(int index, Object value, int branchIndex) {
+    private void checkType(int index, Object value, int branchIndex, String operationLabel) {
         if (value == null) {
             return;
         }
@@ -100,7 +104,7 @@ public final class SetOperationSchema {
                 && (actual == String.class || actual == Character.class)) {
             return;
         }
-        throw new IllegalArgumentException("UNION type mismatch in SELECT " + (branchIndex + 1)
+        throw new IllegalArgumentException(operationLabel + " type mismatch in SELECT " + (branchIndex + 1)
                 + " at column '" + columns.get(index) + "': expected " + expected.getSimpleName()
                 + " but got " + actual.getSimpleName());
     }

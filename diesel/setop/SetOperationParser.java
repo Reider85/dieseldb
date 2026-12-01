@@ -1,6 +1,8 @@
 package diesel.setop;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -19,34 +21,52 @@ public final class SetOperationParser {
         if (startsWithKeyword(trimmed, "WITH")) {
             return false;
         }
-        return findTopLevelKeyword(trimmed, "UNION") >= 0;
+        return findTopLevelKeyword(trimmed, "UNION") >= 0
+                || findTopLevelKeyword(trimmed, "INTERSECT") >= 0
+                || findTopLevelKeyword(trimmed, "EXCEPT") >= 0;
     }
 
     public static ParsedSetOperation parse(String sql) {
         if (!containsSetOperation(sql)) {
-            throw new IllegalArgumentException("Query does not contain a top-level UNION");
+            throw new IllegalArgumentException("Query does not contain a top-level set operation");
         }
         String text = stripTrailingSemicolon(sql.trim());
-        List<Integer> positions = findAllTopLevelKeyword(text, "UNION");
+        List<SetOperationToken> tokens = new ArrayList<>();
+        for (SetOperator operator : SetOperator.values()) {
+            for (int position : findAllTopLevelKeyword(text, operator.name())) {
+                tokens.add(new SetOperationToken(position, operator));
+            }
+        }
+        tokens.sort(Comparator.comparingInt(SetOperationToken::position));
         List<String> branches = new ArrayList<>();
         List<Boolean> distinct = new ArrayList<>();
+        List<SetOperator> operators = new ArrayList<>();
         int cursor = 0;
         boolean branchDistinct = false;
-        for (int position : positions) {
-            String branch = text.substring(cursor, position).trim();
+        for (int tokenIndex = 0; tokenIndex < tokens.size(); tokenIndex++) {
+            SetOperationToken token = tokens.get(tokenIndex);
+            String branch = text.substring(cursor, token.position()).trim();
             if (branch.isEmpty()) {
-                throw new IllegalArgumentException("Empty SELECT before UNION in " + sql);
+                throw new IllegalArgumentException("Empty SELECT before " + token.operator() + " in " + sql);
             }
             branches.add(stripOuterParentheses(branch));
             distinct.add(branchDistinct);
-            int after = skipWhitespace(text, position + "UNION".length());
-            boolean all = matchesKeyword(text, after, "ALL");
-            branchDistinct = !all;
-            cursor = all ? after + "ALL".length() : after;
+            operators.add(tokenIndex == 0 ? null : tokens.get(tokenIndex - 1).operator());
+            int after = skipWhitespace(text, token.position() + token.operator().name().length());
+            if (matchesKeyword(text, after, "ALL")) {
+                branchDistinct = false;
+                cursor = after + "ALL".length();
+            } else if (matchesKeyword(text, after, "DISTINCT")) {
+                branchDistinct = true;
+                cursor = after + "DISTINCT".length();
+            } else {
+                branchDistinct = true;
+                cursor = after;
+            }
         }
         String tail = text.substring(cursor).trim();
         if (tail.isEmpty()) {
-            throw new IllegalArgumentException("Empty SELECT after UNION in " + sql);
+            throw new IllegalArgumentException("Empty SELECT after set operation in " + sql);
         }
 
         int orderIndex = findTwoWordKeyword(tail, "ORDER", "BY");
@@ -73,11 +93,13 @@ public final class SetOperationParser {
         }
         String lastBranch = peelFrom < tail.length() ? tail.substring(0, peelFrom).trim() : tail;
         if (lastBranch.isEmpty()) {
-            throw new IllegalArgumentException("Empty SELECT after UNION in " + sql);
+            throw new IllegalArgumentException("Empty SELECT after set operation in " + sql);
         }
         branches.add(stripOuterParentheses(lastBranch));
         distinct.add(branchDistinct);
-        return new ParsedSetOperation(branches, distinct, extractColumnNames(branches.get(0)), orderBy, limit, offset);
+        operators.add(tokens.isEmpty() ? null : tokens.get(tokens.size() - 1).operator());
+        return new ParsedSetOperation(branches, distinct, operators,
+                extractColumnNames(branches.get(0)), orderBy, limit, offset);
     }
 
     private static List<SortKey> parseOrderBy(String clause) {
@@ -326,21 +348,26 @@ public final class SetOperationParser {
         return Character.isLetterOrDigit(c) || c == '_';
     }
 
+    private record SetOperationToken(int position, SetOperator operator) {
+    }
+
     public record SortKey(String column, boolean ascending) {
     }
 
     public static final class ParsedSetOperation {
         private final List<String> branches;
         private final List<Boolean> distinct;
+        private final List<SetOperator> operators;
         private final List<String> columnNames;
         private final List<SortKey> orderBy;
         private final Integer limit;
         private final Integer offset;
 
-        private ParsedSetOperation(List<String> branches, List<Boolean> distinct, List<String> columnNames,
-                                   List<SortKey> orderBy, Integer limit, Integer offset) {
+        private ParsedSetOperation(List<String> branches, List<Boolean> distinct, List<SetOperator> operators,
+                                   List<String> columnNames, List<SortKey> orderBy, Integer limit, Integer offset) {
             this.branches = List.copyOf(branches);
             this.distinct = List.copyOf(distinct);
+            this.operators = Collections.unmodifiableList(new ArrayList<>(operators));
             this.columnNames = List.copyOf(columnNames);
             this.orderBy = List.copyOf(orderBy);
             this.limit = limit;
@@ -353,6 +380,10 @@ public final class SetOperationParser {
 
         public List<Boolean> getDistinct() {
             return distinct;
+        }
+
+        public List<SetOperator> getOperators() {
+            return operators;
         }
 
         public List<String> getColumnNames() {

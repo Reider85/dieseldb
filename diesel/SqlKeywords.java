@@ -36,6 +36,8 @@ public final class SqlKeywords {
     public static final String RECURSIVE = "RECURSIVE";
     public static final String MATERIALIZED = "MATERIALIZED";
     public static final String UNION = "UNION";
+    public static final String INTERSECT = "INTERSECT";
+    public static final String EXCEPT = "EXCEPT";
     public static final String ALL = "ALL";
     public static final String TRUE = "TRUE";
     public static final String FALSE = "FALSE";

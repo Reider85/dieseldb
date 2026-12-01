@@ -17,7 +17,7 @@ import diesel.cte.MaterializationHint;
 import diesel.optimizer.CteMaterializationPlanner;
 import diesel.window.WindowFrameSpec;
 import diesel.setop.SetOperationParser;
-import diesel.setop.UnionQuery;
+import diesel.setop.SetOperationQuery;
 import diesel.CreateTableQuery;
 import diesel.partition.PartitionManager;
 import diesel.PartitionInfo;
@@ -1308,7 +1308,7 @@ class QueryParser {
             throw new IllegalArgumentException(ErrorMessages.QUERY_NULL);
         }
         if (SetOperationParser.containsSetOperation(query)) {
-            return new UnionQuery(SetOperationParser.parse(query));
+            return SetOperationQuery.create(SetOperationParser.parse(query));
         }
         try {
             // Normalize and remove surrounding parentheses
