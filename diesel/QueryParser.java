@@ -80,7 +80,7 @@ class QueryParser {
     private static final Pattern WINDOW_PARTITION_PATTERN = Pattern.compile("(?i)^\\s*PARTITION\\s+BY\\s+(.+)$", Pattern.DOTALL);
     private static final Pattern SELECT_COLUMN_PATTERN = Pattern.compile(ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "" + QUALIFIED_IDENTIFIER_PATTERN + ")(?:\\s+(?:AS\\s+)?(" + IDENTIFIER_PATTERN + "))?$");
     private static final Pattern SELECT_SUBQUERY_PATTERN = Pattern.compile("(?i)^\\(\\s*SELECT\\s+[^()]*+\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*$");
-    private static final Pattern JOIN_CLAUSE_PATTERN = Pattern.compile("(?i)\\s*(JOIN|INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|(?:LEFT|RIGHT)\\s+(?:INNER|OUTER)\\s+JOIN|FULL\\s+OUTER\\s+JOIN)\\s+");
+    private static final Pattern JOIN_CLAUSE_PATTERN = Pattern.compile("(?i)\\s*(CROSS\\s+JOIN\\s+LATERAL|INNER\\s+JOIN\\s+LATERAL|JOIN\\s+LATERAL|JOIN|INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|(?:LEFT|RIGHT)\\s+(?:INNER|OUTER)\\s+JOIN|FULL\\s+OUTER\\s+JOIN)\\s+");
     private static final Pattern TABLE_CLAUSE_TRUNCATOR_PATTERN = Pattern.compile("(?i)\\b(?:WHERE|GROUP\\s+BY|ORDER\\s+BY|LIMIT|OFFSET|HAVING)\\b");
     private static final Pattern JOIN_PART_CLAUSE_PATTERN = Pattern.compile("(?i)\\s+(WHERE|LIMIT|OFFSET|ORDER BY|GROUP BY|$)\\b");
     private static final Pattern ORDER_BY_LIMIT_PATTERN = Pattern.compile("(?i)\\s*(?:LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?|OFFSET\\s+\\d+)\\s*$", Pattern.DOTALL);
@@ -223,7 +223,7 @@ class QueryParser {
     }
 
     enum JoinType {
-        INNER, LEFT_INNER, RIGHT_INNER, LEFT_OUTER, RIGHT_OUTER, FULL_OUTER, CROSS
+        INNER, LEFT_INNER, RIGHT_INNER, LEFT_OUTER, RIGHT_OUTER, FULL_OUTER, CROSS, LATERAL
     }
 
     // Вспомогательный класс для токенов
@@ -451,12 +451,17 @@ class QueryParser {
         String originalTable;
         JoinType joinType;
         List<Condition> onConditions;
+        String lateralSubQuery;
 
         JoinInfo(String originalTable, String tableName, String alias, String leftColumn, String rightColumn, JoinType joinType) {
-            this(originalTable, tableName, alias, leftColumn, rightColumn, joinType, new ArrayList<>());
+            this(originalTable, tableName, alias, leftColumn, rightColumn, joinType, new ArrayList<>(), null);
         }
 
         JoinInfo(String originalTable, String tableName, String alias, String leftColumn, String rightColumn, JoinType joinType, List<Condition> onConditions) {
+            this(originalTable, tableName, alias, leftColumn, rightColumn, joinType, onConditions, null);
+        }
+
+        JoinInfo(String originalTable, String tableName, String alias, String leftColumn, String rightColumn, JoinType joinType, List<Condition> onConditions, String lateralSubQuery) {
             Objects.requireNonNull(tableName, "JoinInfo tableName must not be null");
             Objects.requireNonNull(joinType, "JoinInfo joinType must not be null");
             Objects.requireNonNull(onConditions, "JoinInfo onConditions must not be null");
@@ -467,13 +472,15 @@ class QueryParser {
             this.rightColumn = rightColumn;
             this.joinType = joinType;
             this.onConditions = onConditions;
+            this.lateralSubQuery = lateralSubQuery;
         }
 
         @Override
         public String toString() {
             return "JoinInfo{originalTable=" + originalTable + ", table=" + tableName +
                     ", alias=" + alias + ", leftColumn=" + leftColumn + ", rightColumn=" + rightColumn +
-                    ", joinType=" + joinType + ", onConditions=" + onConditions + "}";
+                    ", joinType=" + joinType + ", onConditions=" + onConditions +
+                    (lateralSubQuery == null ? "" : ", lateralSubQuery=" + lateralSubQuery) + "}";
         }
     }
 
@@ -3498,6 +3505,27 @@ LOGGER.error("Несбалансированные скобки в запрос�
             String joinPart = joinParts.get(i + 1).trim();
 
             JoinType joinType = parseJoinType(joinTypeStr);
+            if (joinType == JoinType.LATERAL) {
+                int closeParen = findMatchingParenthesis(joinPart, 0);
+                String subQuery = joinPart.substring(1, closeParen).trim();
+                String rest = joinPart.substring(closeParen + 1).trim();
+                String[] restTokens = rest.split("\\s+");
+                String alias = null;
+                if (restTokens.length > 0) {
+                    String aliasToken = restTokens[0];
+                    if (aliasToken.equalsIgnoreCase(SqlKeywords.AS) && restTokens.length > 1) {
+                        aliasToken = restTokens[1];
+                    }
+                    alias = unquoteIdentifier(aliasToken.trim());
+                }
+                if (alias == null || alias.isEmpty()) {
+                    throw new IllegalArgumentException("LATERAL subquery requires an alias: " + joinPart);
+                }
+                tableAliases.put(alias, alias);
+                joins.add(new JoinInfo(tableName, alias, alias, null, null, joinType, new ArrayList<>(), subQuery));
+                tableName = alias;
+                continue;
+            }
             String joinTableName;
             String joinTableAlias = null;
             List<Condition> onConditions = new ArrayList<>();
@@ -3617,6 +3645,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
             case SqlKeywords.LEFT_INNER_JOIN -> JoinType.LEFT_INNER;
             case SqlKeywords.RIGHT_INNER_JOIN -> JoinType.RIGHT_INNER;
             case SqlKeywords.CROSS_JOIN -> JoinType.CROSS;
+            case SqlKeywords.CROSS_JOIN_LATERAL, SqlKeywords.INNER_JOIN_LATERAL, SqlKeywords.JOIN_LATERAL ->
+                    JoinType.LATERAL;
             default -> throw new IllegalArgumentException("Неподдерживаемый тип соединения: " + joinTypeStr);
         };
     }

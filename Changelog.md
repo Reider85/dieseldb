@@ -1199,3 +1199,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.42 Window aggregates OVER + ROWS/RANGE frames (prompt4 #81)
 
 3.5.43 FULL OUTER JOIN with NULL-fill + LEFT/RIGHT OUTER fix (prompt4 #82)
+
+3.5.44 LATERAL JOIN (correlated subquery in FROM) with per-outer-row nested-loop execution (prompt4 #83)

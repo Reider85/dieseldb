@@ -113,6 +113,7 @@ public final class SqlKeywords {
     public static final String OUTER = "OUTER";
     public static final String FULL = "FULL";
     public static final String CROSS = "CROSS";
+    public static final String LATERAL = "LATERAL";
     public static final String GROUP = "GROUP";
     public static final String BY = "BY";
     public static final String ORDER = "ORDER";
@@ -159,6 +160,9 @@ public final class SqlKeywords {
     public static final String LEFT_INNER_JOIN = "LEFT INNER JOIN";
     public static final String RIGHT_INNER_JOIN = "RIGHT INNER JOIN";
     public static final String CROSS_JOIN = "CROSS JOIN";
+    public static final String JOIN_LATERAL = "JOIN LATERAL";
+    public static final String CROSS_JOIN_LATERAL = "CROSS JOIN LATERAL";
+    public static final String INNER_JOIN_LATERAL = "INNER JOIN LATERAL";
 
     // Column types
     public static final String TYPE_STRING = "STRING";

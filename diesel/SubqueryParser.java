@@ -143,7 +143,7 @@ public class SubqueryParser {
                 .replaceAll(SubqueryConstants.WHITESPACE_PATTERN, SubqueryConstants.SINGLE_SPACE)
                 .replaceAll("([=><!])", " $1 ")
                 .replaceAll("(?i)\\s*\\(\\s*SELECT\\b", " (SELECT")
-                .replaceAll("(?i)(\\))\\s*(LIMIT|WHERE|ORDER\\s+BY|GROUP\\s+BY|HAVING|AS|LEFT\\s+OUTER\\s+JOIN|RIGHT\\s+OUTER\\s+JOIN|FULL\\s+OUTER\\s+JOIN|INNER\\s+JOIN|LEFT\\s+JOIN|RIGHT\\s+JOIN|FULL\\s+JOIN|CROSS\\s+JOIN)", "$1 $2")
+                .replaceAll("(?i)(\\))\\s*(LATERAL|CROSS\\s+JOIN\\s+LATERAL|INNER\\s+JOIN\\s+LATERAL|JOIN\\s+LATERAL|LIMIT|WHERE|ORDER\\s+BY|GROUP\\s+BY|HAVING|AS|LEFT\\s+OUTER\\s+JOIN|RIGHT\\s+OUTER\\s+JOIN|FULL\\s+OUTER\\s+JOIN|INNER\\s+JOIN|LEFT\\s+JOIN|RIGHT\\s+JOIN|FULL\\s+JOIN|CROSS\\s+JOIN)", "$1 $2")
                 .replaceAll("\\s*;", "")
                 .replaceAll(SubqueryConstants.WHITESPACE_PATTERN, SubqueryConstants.SINGLE_SPACE));
         LOGGER.trace("Normalized query: {}", normalized);
@@ -389,6 +389,10 @@ public class SubqueryParser {
         String onClause = extractOnClause(joinPart);
         LOGGER.trace("Extracted onClause: {}", onClause);
 
+        if (joinType == QueryParser.JoinType.LATERAL) {
+            return parseLateralJoin(joinPart, currentTableName, tableAliases, combinedColumnTypes, joins);
+        }
+
         String[] joinTableTokens = joinTablePart.split(SubqueryConstants.WHITESPACE_PATTERN);
         String joinTableName = unquoteIdentifier(joinTableTokens[0].trim());
         String joinTableAlias = null;
@@ -411,6 +415,42 @@ public class SubqueryParser {
 
         joins.add(new QueryParser.JoinInfo(currentTableName, joinTableName, joinTableAlias, null, null, joinType, onConditions));
         return joinTableName;
+    }
+
+    private String parseLateralJoin(String joinPart, String currentTableName, Map<String, String> tableAliases,
+                                    Map<String, Class<?>> combinedColumnTypes,
+                                    List<QueryParser.JoinInfo> joins) {
+        if (findOnClausePosition(joinPart) != -1) {
+            throw new IllegalArgumentException("LATERAL join does not support ON clause: " + joinPart);
+        }
+        int clauseEnd = findNextClausePosition(joinPart, 0);
+        String lateralPart = joinPart.substring(0, clauseEnd).trim();
+        String[] derived = parseDerivedTablePart(lateralPart);
+        String subQuery = derived[0];
+        String alias = derived[1];
+        if (alias == null) {
+            throw new IllegalArgumentException("LATERAL subquery requires an alias: " + lateralPart);
+        }
+        tableAliases.put(alias, alias);
+        registerLateralColumns(subQuery, alias, combinedColumnTypes);
+        joins.add(new QueryParser.JoinInfo(currentTableName, alias, alias, null, null,
+                QueryParser.JoinType.LATERAL, new ArrayList<>(), subQuery));
+        return alias;
+    }
+
+    private void registerLateralColumns(String subQuery, String alias, Map<String, Class<?>> combinedColumnTypes) {
+        int fromIndex = findMainFromClause(subQuery);
+        if (fromIndex < 0) {
+            return;
+        }
+        String selectPart = subQuery.substring(SqlKeywords.SELECT.length(), fromIndex).trim();
+        Pattern columnNamePattern = Pattern.compile("(?i)(?:AS\\s+)?([A-Za-z_]\\w*)\\s*$");
+        for (String item : resolver.splitCommaSeparatedItems(selectPart)) {
+            Matcher matcher = columnNamePattern.matcher(item.trim());
+            if (matcher.find()) {
+                combinedColumnTypes.put(alias + "." + matcher.group(1), Object.class);
+            }
+        }
     }
 
     private List<QueryParser.Condition> parseOnConditions(QueryParser.JoinType joinType, String onClause,
@@ -479,7 +519,8 @@ public class SubqueryParser {
      * keyword first.
      */
     private String matchJoinKeywordAt(String normalized, int pos) {
-        String[] keywords = {SqlKeywords.LEFT_OUTER_JOIN, SqlKeywords.RIGHT_OUTER_JOIN,
+        String[] keywords = {SqlKeywords.CROSS_JOIN_LATERAL, SqlKeywords.INNER_JOIN_LATERAL,
+                SqlKeywords.JOIN_LATERAL, SqlKeywords.LEFT_OUTER_JOIN, SqlKeywords.RIGHT_OUTER_JOIN,
                 SqlKeywords.FULL_OUTER_JOIN, SqlKeywords.INNER_JOIN, SqlKeywords.LEFT_JOIN,
                 SqlKeywords.RIGHT_JOIN, SqlKeywords.FULL_JOIN, SqlKeywords.CROSS_JOIN, SqlKeywords.JOIN};
         for (String keyword : keywords) {
@@ -600,6 +641,8 @@ public class SubqueryParser {
             case SqlKeywords.LEFT_OUTER_JOIN -> QueryParser.JoinType.LEFT_OUTER;
             case SqlKeywords.RIGHT_OUTER_JOIN -> QueryParser.JoinType.RIGHT_OUTER;
             case SqlKeywords.CROSS_JOIN -> QueryParser.JoinType.CROSS;
+            case SqlKeywords.CROSS_JOIN_LATERAL, SqlKeywords.INNER_JOIN_LATERAL, SqlKeywords.JOIN_LATERAL ->
+                    QueryParser.JoinType.LATERAL;
             default -> throw new IllegalArgumentException("Unsupported join type: " + joinTypeStr);
         };
     }
