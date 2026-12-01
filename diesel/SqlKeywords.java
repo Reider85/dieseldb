@@ -188,6 +188,16 @@ public final class SqlKeywords {
 
     // Constraint keywords
     public static final String PRIMARY_KEY = "PRIMARY KEY";
+    public static final String FOREIGN_KEY = "FOREIGN KEY";
+    public static final String FOREIGN = "FOREIGN";
+    public static final String REFERENCES = "REFERENCES";
+    public static final String CONSTRAINT = "CONSTRAINT";
+    public static final String ON_DELETE = "ON DELETE";
+    public static final String ON_UPDATE = "ON UPDATE";
+    public static final String CASCADE = "CASCADE";
+    public static final String SET_NULL = "SET NULL";
+    public static final String RESTRICT = "RESTRICT";
+    public static final String NO_ACTION = "NO ACTION";
 
     // Batch execution
     public static final String BATCH = "BATCH";

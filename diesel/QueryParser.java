@@ -9,6 +9,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import diesel.constraint.AlterTableAddForeignKeyQuery;
+import diesel.constraint.ForeignKeyConstraint;
 import diesel.expression.Expression;
 import diesel.expression.ExpressionParser;
 import diesel.cte.CommonTableExpression;
@@ -1967,6 +1969,12 @@ class QueryParser {
      */
     private Query<?> parseAlterTableStatement(String original) {
         String cleaned = original.trim().replaceAll(";\\s*$", "");
+        java.util.regex.Matcher foreignKey = ALTER_ADD_FOREIGN_KEY_PATTERN.matcher(cleaned);
+        if (foreignKey.matches()) {
+            String tableName = unquoteIdentifier(foreignKey.group("table"));
+            return new AlterTableAddForeignKeyQuery(
+                    buildForeignKey(foreignKey.group("name"), tableName, foreignKey));
+        }
         java.util.regex.Matcher exchange = ALTER_EXCHANGE_PATTERN.matcher(cleaned);
         if (exchange.matches()) {
             return buildAlterExchangePartitionQuery(exchange);
@@ -2011,6 +2019,61 @@ class QueryParser {
             "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+EXCHANGE\\s+PARTITION\\s+(?<partition>[^\\s,]+)"
             + "\\s+WITH\\s+TABLE\\s+(?<other>[^\\s,]+)\\s*;?\\s*$",
             java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern ALTER_ADD_FOREIGN_KEY_PATTERN = Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+ADD\\s+(?:CONSTRAINT\\s+(?<name>[\\w\"]+)\\s+)?"
+            + "FOREIGN\\s+KEY\\s*\\(\\s*(?<column>[^)\\s,]+)\\s*\\)\\s*REFERENCES\\s+(?<parent>[\\w\"]+)\\s*"
+            + "\\(\\s*(?<parentColumn>[^)\\s,]+)\\s*\\)(?<actions>.*)$",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern FOREIGN_KEY_DEFINITION_PATTERN = Pattern.compile(
+            "(?:CONSTRAINT\\s+(?<name>[\\w\"]+)\\s+)?FOREIGN\\s+KEY\\s*\\(\\s*(?<column>[^)]+)\\s*\\)"
+            + "\\s*REFERENCES\\s+(?<parent>[\\w\"]+)\\s*\\(\\s*(?<parentColumn>[^)]+)\\s*\\)(?<actions>[^,]*)",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern REFERENTIAL_ACTION_PATTERN = Pattern.compile(
+            "ON\\s+(?<kind>DELETE|UPDATE)\\s+(?<action>NO\\s+ACTION|RESTRICT|CASCADE|SET\\s+NULL)",
+            Pattern.CASE_INSENSITIVE);
+
+    private static ForeignKeyConstraint.ReferentialAction[] parseReferentialActions(String actions) {
+        ForeignKeyConstraint.ReferentialAction delete = ForeignKeyConstraint.ReferentialAction.RESTRICT;
+        ForeignKeyConstraint.ReferentialAction update = ForeignKeyConstraint.ReferentialAction.NO_ACTION;
+        if (actions == null || actions.isBlank()) {
+            return new ForeignKeyConstraint.ReferentialAction[]{delete, update};
+        }
+        String trimmed = actions.trim();
+        if (trimmed.toUpperCase(Locale.ROOT).contains("NOT VALID")) {
+            throw new SyntaxErrorException("ALTER TABLE ... ADD CONSTRAINT NOT VALID is not supported yet (prompt4 #90)");
+        }
+        Matcher matcher = REFERENTIAL_ACTION_PATTERN.matcher(trimmed);
+        while (matcher.find()) {
+            String token = matcher.group("action").toUpperCase(Locale.ROOT).replaceAll("\\s+", "_");
+            ForeignKeyConstraint.ReferentialAction action =
+                    ForeignKeyConstraint.ReferentialAction.valueOf(token);
+            if (matcher.group("kind").equalsIgnoreCase("DELETE")) {
+                delete = action;
+            } else {
+                update = action;
+            }
+        }
+        String leftover = matcher.replaceAll("").replaceAll("[\\s,]+", "");
+        if (!leftover.isEmpty()) {
+            throw new SyntaxErrorException("Invalid foreign key action: " + actions);
+        }
+        return new ForeignKeyConstraint.ReferentialAction[]{delete, update};
+    }
+
+    private static ForeignKeyConstraint buildForeignKey(String name, String table, Matcher matcher) {
+        String column = unquoteIdentifier(matcher.group("column").trim());
+        String parentColumn = unquoteIdentifier(matcher.group("parentColumn").trim());
+        if (column.contains(",") || parentColumn.contains(",")) {
+            throw new SyntaxErrorException("Composite foreign keys are not supported yet (prompt4 #88)");
+        }
+        ForeignKeyConstraint.ReferentialAction[] actions = parseReferentialActions(matcher.group("actions"));
+        return new ForeignKeyConstraint(
+                name, table, column, unquoteIdentifier(matcher.group("parent")), parentColumn,
+                actions[0], actions[1]);
+    }
 
     /** One {@code KEY=VALUE} ALTER option token. */
     private static final java.util.regex.Pattern ALTER_OPTION_PATTERN = java.util.regex.Pattern.compile(
@@ -2220,13 +2283,16 @@ class QueryParser {
     
     private Query<Void> parseCreateRegularTableQuery(String original) {
         int firstParen = original.indexOf('(');
-        int lastParen = original.lastIndexOf(')');
+        int lastParen = findMatchingParen(original, firstParen);
         if (firstParen == -1 || lastParen == -1 || lastParen < firstParen) {
             throw new IllegalArgumentException("Invalid CREATE TABLE query format: missing or mismatched parentheses");
         }
 
         String tableName = extractCreateTableName(original, firstParen);
-        String columnsPart = original.substring(firstParen + 1, lastParen).trim();
+        String definitionPart = original.substring(firstParen + 1, lastParen).trim();
+        ForeignKeyDefinitionParse foreignKeyParse = parseForeignKeyDefinitions(definitionPart, tableName);
+        String columnsPart = foreignKeyParse.columnsPart();
+        List<ForeignKeyConstraint> foreignKeys = foreignKeyParse.constraints();
 
         List<String> columnDefs = splitColumnDefinitions(columnsPart);
         List<String> columns = new ArrayList<>();
@@ -2265,7 +2331,8 @@ class QueryParser {
 
         LOGGER.info("Parsed CREATE TABLE query: table={}, columns={}, types={}, primaryKey={}, sequences={}", tableName, columns, columnTypes, primaryKeyColumn, sequences.keySet());
 
-        return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations);
+        return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn,
+                sequences, columnCollations, null, foreignKeys);
     }
     
     private Query<Void> parseCreatePartitionedTableQuery(String original) {
@@ -2657,6 +2724,51 @@ class QueryParser {
             case SqlKeywords.TYPE_DATETIME, SqlKeywords.TYPE_DATETIME_MS -> LocalDateTime.class;
             default -> throw new IllegalArgumentException("Unsupported column type: " + type);
         };
+    }
+
+    private static int findMatchingParen(String sql, int open) {
+        if (open < 0 || open >= sql.length()) {
+            return -1;
+        }
+        int depth = 0;
+        boolean inQuote = false;
+        for (int i = open; i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            if (c == '\'') {
+                inQuote = !inQuote;
+            } else if (!inQuote && c == '(') {
+                depth++;
+            } else if (!inQuote && c == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private record ForeignKeyDefinitionParse(List<ForeignKeyConstraint> constraints, String columnsPart) {
+    }
+
+    private static ForeignKeyDefinitionParse parseForeignKeyDefinitions(String definitions, String tableName) {
+        List<ForeignKeyConstraint> constraints = new ArrayList<>();
+        if (definitions == null || definitions.isBlank()) {
+            return new ForeignKeyDefinitionParse(constraints, definitions);
+        }
+        if (!definitions.toUpperCase(Locale.ROOT).contains("FOREIGN")) {
+            return new ForeignKeyDefinitionParse(constraints, definitions);
+        }
+        Matcher matcher = FOREIGN_KEY_DEFINITION_PATTERN.matcher(definitions);
+        while (matcher.find()) {
+            constraints.add(buildForeignKey(matcher.group("name"), tableName, matcher));
+        }
+        String remaining = matcher.replaceAll("");
+        if (remaining.toUpperCase(Locale.ROOT).contains("FOREIGN")
+                || remaining.toUpperCase(Locale.ROOT).contains("REFERENCES")) {
+            throw new SyntaxErrorException("Invalid table-level foreign key definition: " + definitions);
+        }
+        return new ForeignKeyDefinitionParse(constraints, remaining);
     }
 
     private List<String> splitColumnDefinitions(String columnsPart) {

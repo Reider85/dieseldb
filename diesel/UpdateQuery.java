@@ -105,6 +105,8 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             // tombstones left by MVCC deletes (index entries survive until
             // vacuum) and rows the reader may not see at all.
             filterRowsForReader(table, rowsToUpdate);
+            diesel.constraint.ConstraintValidator.forTable(table)
+                    .checkParentUpdate(table, rowsToUpdate, updates);
 
             // Phase 2: Acquire write locks
             for (int rowIndex : rowsToUpdate) {
@@ -317,6 +319,13 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             if (table.dualWriteActive()) {
                 row = new HashMap<>(row);
             }
+            Map<String, Object> prospective = new HashMap<>(row);
+            for (Map.Entry<String, Object> update : updates.entrySet()) {
+                Object convertedValue = EVAL.convertConditionValue(
+                        update.getValue(), update.getKey(), columnTypes.get(update.getKey()));
+                prospective.put(update.getKey(), convertedValue);
+            }
+            diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, prospective, row);
             for (Map.Entry<String, Object> update : updates.entrySet()) {
                 String column = update.getKey();
                 Object newValue = update.getValue();

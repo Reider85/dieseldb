@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.constraint.ForeignKeyConstraint;
 import diesel.optimizer.ColumnStatistics;
 import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
@@ -148,7 +149,7 @@ interface Index {
  */
 public class Table implements Serializable {
     private static final long serialVersionUID = 1L;
-    private static final int CURRENT_FORMAT_VERSION = 6;
+    private static final int CURRENT_FORMAT_VERSION = 7;
     private static final Logger LOGGER = LoggerFactory.getLogger(Table.class);
     private final String name;
     private transient List<String> columns;
@@ -212,6 +213,7 @@ public class Table implements Serializable {
     private transient Map<String, Sequence> sequences;
     private transient Map<String, String> indexDefinitions = new ConcurrentHashMap<>();
     private transient Map<String, String> namedUniqueConstraints = new ConcurrentHashMap<>();
+    private transient List<ForeignKeyConstraint> foreignKeys = new ArrayList<>();
 
     /**
      * Returns the index definitions for this table. Package-private for
@@ -558,6 +560,7 @@ public class Table implements Serializable {
         copy.indexDefinitions.putAll(this.indexDefinitions);
         copy.namedUniqueConstraints.putAll(this.namedUniqueConstraints);
         copy.coverColumnDefinitions.putAll(this.coverColumnDefinitions);
+        copy.addForeignKeys(getForeignKeys());
 
         // Copy per-column collations (prompt4 #49).
         copy.setColumnCollations(this.getColumnCollations());
@@ -1308,6 +1311,82 @@ public class Table implements Serializable {
             copy.putAll(collations);
         }
         return copy;
+    }
+
+    public List<ForeignKeyConstraint> getForeignKeys() {
+        List<ForeignKeyConstraint> keys = foreignKeys;
+        return keys == null ? List.of() : List.copyOf(keys);
+    }
+
+    public void addForeignKey(ForeignKeyConstraint constraint) {
+        if (foreignKeys == null) {
+            foreignKeys = new ArrayList<>();
+        }
+        if (constraint == null) {
+            return;
+        }
+        for (ForeignKeyConstraint existing : foreignKeys) {
+            if (existing.describe().equals(constraint.describe())) {
+                return;
+            }
+        }
+        foreignKeys.add(constraint);
+    }
+
+    public void addForeignKeys(List<ForeignKeyConstraint> constraints) {
+        if (constraints == null) {
+            return;
+        }
+        for (ForeignKeyConstraint constraint : constraints) {
+            addForeignKey(constraint);
+        }
+    }
+
+    public List<Integer> findRowsByValue(String column, Object value) {
+        List<Integer> result = new ArrayList<>();
+        if (column == null) {
+            return result;
+        }
+        Object converted;
+        try {
+            converted = new ConditionEvaluator().convertConditionValue(value, column, columnTypes.get(column));
+        } catch (RuntimeException e) {
+            converted = value;
+        }
+        Index index = findIndex(column);
+        if (index != null) {
+            try {
+                for (int rowIndex : index.search(converted)) {
+                    if (rowIndex >= 0 && rowIndex < rows.size() && isRowVisibleToReader(rowIndex)) {
+                        result.add(rowIndex);
+                    }
+                }
+                return result;
+            } catch (RuntimeException e) {
+                result.clear();
+            }
+        }
+        for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
+            Object rowValue = rows.get(rowIndex).get(column);
+            if (sameLookupValue(rowValue, converted) && isRowVisibleToReader(rowIndex)) {
+                result.add(rowIndex);
+            }
+        }
+        return result;
+    }
+
+    private static boolean sameLookupValue(Object left, Object right) {
+        if (left == null || right == null) {
+            return left == right;
+        }
+        if (left instanceof Number && right instanceof Number) {
+            try {
+                return new BigDecimal(left.toString()).compareTo(new BigDecimal(right.toString())) == 0;
+            } catch (NumberFormatException e) {
+                return Objects.equals(left, right);
+            }
+        }
+        return Objects.equals(left, right);
     }
 
     /**
@@ -3152,6 +3231,8 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             oos.writeLong(computeChecksum(clusteredIndex));
         }
         oos.writeObject(new HashMap<>(namedUniqueConstraints));
+        List<ForeignKeyConstraint> keys = foreignKeys;
+        oos.writeObject(keys == null || keys.isEmpty() ? List.of() : new ArrayList<>(keys));
         // Format v4: columns dropped by ALTER TABLE ... DROP COLUMN (prompt4 #39).
         // Always written last; readers of older files (formatVersion < 4) skip it.
         java.util.Set<String> dropped = droppedColumns;
@@ -3297,6 +3378,14 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                     this.namedUniqueConstraints.put(
                             entry.getKey().toUpperCase(Locale.ROOT), entry.getValue());
                 }
+            }
+        }
+        this.foreignKeys = new ArrayList<>();
+        if (formatVersion >= 7) {
+            @SuppressWarnings("unchecked")
+            List<ForeignKeyConstraint> readForeignKeys = (List<ForeignKeyConstraint>) ois.readObject();
+            if (readForeignKeys != null) {
+                this.foreignKeys.addAll(readForeignKeys);
             }
         }
         // Format v4+: hidden dropped-column keys still materialized in row maps

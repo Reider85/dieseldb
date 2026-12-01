@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.constraint.ForeignKeyConstraint;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,7 @@ class CreateTableQuery implements Query<Void> {
     private final Map<String, Sequence> sequences;
     private final Map<String, String> columnCollations;
     private final PartitionInfo partitionInfo;
+    private final List<ForeignKeyConstraint> foreignKeys;
 
     /**
      * Creates a CREATE TABLE query with the given schema (no collations).
@@ -64,6 +66,14 @@ class CreateTableQuery implements Query<Void> {
     public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
                             String primaryKeyColumn, Map<String, Sequence> sequences,
                             Map<String, String> columnCollations, PartitionInfo partitionInfo) {
+        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations,
+                partitionInfo, Collections.emptyList());
+    }
+
+    public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
+                            String primaryKeyColumn, Map<String, Sequence> sequences,
+                            Map<String, String> columnCollations, PartitionInfo partitionInfo,
+                            List<ForeignKeyConstraint> foreignKeys) {
         this.tableName = tableName;
         this.columns = columns;
         this.columnTypes = columnTypes;
@@ -71,6 +81,7 @@ class CreateTableQuery implements Query<Void> {
         this.sequences = sequences;
         this.columnCollations = columnCollations != null ? columnCollations : Collections.emptyMap();
         this.partitionInfo = partitionInfo;
+        this.foreignKeys = foreignKeys == null ? Collections.emptyList() : List.copyOf(foreignKeys);
     }
 
     /**
@@ -136,6 +147,10 @@ class CreateTableQuery implements Query<Void> {
         return partitionInfo;
     }
 
+    public List<ForeignKeyConstraint> getForeignKeys() {
+        return foreignKeys;
+    }
+
     /**
      * Returns true if this is a partitioned table.
      *
@@ -155,7 +170,8 @@ class CreateTableQuery implements Query<Void> {
     @Override
     public Void execute(Table table) {
         Database database = table.getDatabase(); // Assuming Table has a method to get the Database
-        database.createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations, partitionInfo);
+        database.createTable(tableName, columns, columnTypes, primaryKeyColumn,
+                columnCollations, partitionInfo, foreignKeys);
         for (Map.Entry<String, Sequence> entry : sequences.entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());
         }

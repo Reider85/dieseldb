@@ -70,6 +70,7 @@ class DeleteQuery implements Query<List<Map<String, Object>>> {
         // Reader visibility: index hits can carry MVCC tombstones (index
         // entries survive until vacuum) and rows the reader may not touch.
         filterRowsForReader(table, rowsToDelete);
+        diesel.constraint.ConstraintValidator.forTable(table).checkParentDelete(table, rowsToDelete);
         List<Map<String, Object>> returningRows = null;
         if (returningColumns != null) {
             returningRows = new ArrayList<>(rowsToDelete.size());

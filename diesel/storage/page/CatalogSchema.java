@@ -1,5 +1,6 @@
 package diesel.storage.page;
 
+import diesel.constraint.ForeignKeyConstraint;
 import diesel.storage.StorageType;
 import diesel.storage.json.JsonEvent;
 import diesel.storage.json.JsonStreamGenerator;
@@ -24,6 +25,7 @@ public final class CatalogSchema {
     private StorageType storageType;
     private final List<String> sequences = new ArrayList<>();
     private final List<IndexSchema> indices = new ArrayList<>();
+    private final List<ForeignKeySchema> foreignKeys = new ArrayList<>();
     private long schemaVersion = 1;
 
     public CatalogSchema() {
@@ -42,6 +44,23 @@ public final class CatalogSchema {
         }
         if (indices != null) {
             this.indices.addAll(indices);
+        }
+    }
+
+    public List<ForeignKeySchema> getForeignKeys() {
+        return foreignKeys;
+    }
+
+    public void setForeignKeys(List<ForeignKeyConstraint> constraints) {
+        foreignKeys.clear();
+        if (constraints == null) {
+            return;
+        }
+        for (ForeignKeyConstraint constraint : constraints) {
+            foreignKeys.add(new ForeignKeySchema(
+                    constraint.getName(), constraint.getChildColumn(), constraint.getParentTable(),
+                    constraint.getParentColumn(), constraint.getOnDelete().name(),
+                    constraint.getOnUpdate().name()));
         }
     }
 
@@ -164,6 +183,12 @@ public final class CatalogSchema {
             index.write(gen);
         }
         gen.writeEndArray();
+        gen.writeFieldName("foreignKeys");
+        gen.writeStartArray();
+        for (ForeignKeySchema foreignKey : foreignKeys) {
+            foreignKey.write(gen);
+        }
+        gen.writeEndArray();
         gen.writeEndObject();
     }
 
@@ -183,8 +208,9 @@ public final class CatalogSchema {
                         ? null : StorageType.fromString(text(parser, value, field));
                 case "columns" -> readColumns(parser, value, schema.columns);
                 case "sequences" -> readStrings(parser, value, schema.sequences);
-                case "indices" -> readIndices(parser, value, schema.indices);
-                default -> parser.skipChildren();
+                    case "indices" -> readIndices(parser, value, schema.indices);
+                    case "foreignKeys" -> readForeignKeys(parser, value, schema.foreignKeys);
+                    default -> parser.skipChildren();
             }
         }
         if (schema.tableName == null) {
@@ -216,6 +242,19 @@ public final class CatalogSchema {
         }
         if (parser.currentEvent() != JsonEvent.END_ARRAY) {
             throw new CatalogCorruptedException("unterminated indices array");
+        }
+    }
+
+    private static void readForeignKeys(JsonStreamParser parser, JsonEvent event, List<ForeignKeySchema> out)
+            throws IOException {
+        if (event != JsonEvent.START_ARRAY) {
+            throw new CatalogCorruptedException("foreignKeys must be a JSON array");
+        }
+        while (parser.nextToken() == JsonEvent.START_OBJECT) {
+            out.add(ForeignKeySchema.read(parser));
+        }
+        if (parser.currentEvent() != JsonEvent.END_ARRAY) {
+            throw new CatalogCorruptedException("unterminated foreignKeys array");
         }
     }
 
@@ -438,6 +477,91 @@ public final class CatalogSchema {
 
         public CatalogSchema build() {
             return new CatalogSchema(tableName, columns, primaryKey, storageType, sequences, indices);
+        }
+    }
+
+    public static final class ForeignKeySchema {
+        private String name;
+        private String childColumn;
+        private String parentTable;
+        private String parentColumn;
+        private String onDelete;
+        private String onUpdate;
+
+        public ForeignKeySchema() {
+        }
+
+        public ForeignKeySchema(String name, String childColumn, String parentTable,
+                                String parentColumn, String onDelete, String onUpdate) {
+            this.name = name;
+            this.childColumn = childColumn;
+            this.parentTable = parentTable;
+            this.parentColumn = parentColumn;
+            this.onDelete = onDelete;
+            this.onUpdate = onUpdate;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public String getChildColumn() {
+            return childColumn;
+        }
+
+        public String getParentTable() {
+            return parentTable;
+        }
+
+        public String getParentColumn() {
+            return parentColumn;
+        }
+
+        public String getOnDelete() {
+            return onDelete;
+        }
+
+        public String getOnUpdate() {
+            return onUpdate;
+        }
+
+        private void write(JsonStreamGenerator gen) throws IOException {
+            gen.writeStartObject();
+            gen.writeFieldName("name");
+            if (name == null) {
+                gen.writeNull();
+            } else {
+                gen.writeString(name);
+            }
+            gen.writeFieldName("childColumn");
+            gen.writeString(childColumn);
+            gen.writeFieldName("parentTable");
+            gen.writeString(parentTable);
+            gen.writeFieldName("parentColumn");
+            gen.writeString(parentColumn);
+            gen.writeFieldName("onDelete");
+            gen.writeString(onDelete);
+            gen.writeFieldName("onUpdate");
+            gen.writeString(onUpdate);
+            gen.writeEndObject();
+        }
+
+        private static ForeignKeySchema read(JsonStreamParser parser) throws IOException {
+            ForeignKeySchema fk = new ForeignKeySchema();
+            while (parser.nextToken() == JsonEvent.FIELD_NAME) {
+                String field = parser.currentName();
+                JsonEvent value = parser.nextToken();
+                switch (field) {
+                    case "name" -> fk.name = value == JsonEvent.VALUE_NULL ? null : text(parser, value, field);
+                    case "childColumn" -> fk.childColumn = text(parser, value, field);
+                    case "parentTable" -> fk.parentTable = text(parser, value, field);
+                    case "parentColumn" -> fk.parentColumn = text(parser, value, field);
+                    case "onDelete" -> fk.onDelete = text(parser, value, field);
+                    case "onUpdate" -> fk.onUpdate = text(parser, value, field);
+                    default -> parser.skipChildren();
+                }
+            }
+            return fk;
         }
     }
 }

@@ -1209,3 +1209,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.47 INTERSECT / EXCEPT with NULL semantics, ALL variants and left-to-right mixed chains (prompt4 #86)
 
 3.5.48 Set operation precedence and parentheses support (prompt4 #87)
+
+3.5.49 FOREIGN KEY + referential integrity: CREATE/ALTER TABLE FK, NO ACTION/RESTRICT enforcement, v7 persistence (prompt4 #88)

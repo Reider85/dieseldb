@@ -58,6 +58,7 @@ public class SqlLexer {
     private static final Set<String> KEYWORDS = new HashSet<>(Set.of(
             SqlKeywords.SELECT, SqlKeywords.FROM, SqlKeywords.WHERE, SqlKeywords.INSERT, SqlKeywords.INTO, SqlKeywords.VALUES, SqlKeywords.UPDATE, SqlKeywords.SET, SqlKeywords.DELETE,
             SqlKeywords.CREATE, SqlKeywords.TABLE, SqlKeywords.INDEX, SqlKeywords.HASH, SqlKeywords.UNIQUE, SqlKeywords.CLUSTERED, SqlKeywords.PRIMARY, SqlKeywords.KEY, SqlKeywords.SEQUENCE,
+            SqlKeywords.FOREIGN, SqlKeywords.REFERENCES, SqlKeywords.CONSTRAINT, SqlKeywords.CASCADE, SqlKeywords.RESTRICT,
             SqlKeywords.AND, SqlKeywords.OR, SqlKeywords.NOT, SqlKeywords.LIKE, SqlKeywords.IN, SqlKeywords.IS, SqlKeywords.AS, SqlKeywords.JOIN,
             SqlKeywords.INNER, SqlKeywords.LEFT, SqlKeywords.RIGHT, SqlKeywords.OUTER, SqlKeywords.FULL, SqlKeywords.CROSS, SqlKeywords.LATERAL, SqlKeywords.APPLY, SqlKeywords.ON, SqlKeywords.GROUP, SqlKeywords.BY, SqlKeywords.ORDER,
             SqlKeywords.HAVING, SqlKeywords.LIMIT, SqlKeywords.ASC, SqlKeywords.DESC, SqlKeywords.DISTINCT, SqlKeywords.BEGIN, SqlKeywords.TRANSACTION, SqlKeywords.COMMIT,

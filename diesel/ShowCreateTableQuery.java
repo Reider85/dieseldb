@@ -76,13 +76,27 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
             ddl.append(",\n");
         }
         
-        // Remove trailing comma and add closing parenthesis
-        if (table.getColumns().size() > 0) {
+        if (!table.getForeignKeys().isEmpty()) {
+            if (table.getColumns().size() > 0) {
+                ddl.setLength(ddl.length() - 2);
+            }
+            ddl.append(",\n");
+            for (int i = 0; i < table.getForeignKeys().size(); i++) {
+                diesel.constraint.ForeignKeyConstraint constraint = table.getForeignKeys().get(i);
+                String name = constraint.getName();
+                ddl.append("    ");
+                if (name != null) {
+                    ddl.append("CONSTRAINT ").append(name).append(' ');
+                }
+                ddl.append(constraint.describe());
+                ddl.append(i + 1 < table.getForeignKeys().size() ? ",\n" : "\n");
+            }
+        } else if (table.getColumns().size() > 0) {
             ddl.setLength(ddl.length() - 2);
             ddl.append("\n");
         }
         ddl.append(")");
-        
+
         return ddl.toString();
     }
 

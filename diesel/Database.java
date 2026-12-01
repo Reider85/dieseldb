@@ -1,5 +1,8 @@
 package diesel;
 
+import diesel.constraint.AlterTableAddForeignKeyQuery;
+import diesel.constraint.ConstraintValidator;
+import diesel.constraint.ForeignKeyConstraint;
 import diesel.optimizer.CboSettings;
 import diesel.optimizer.PlanCache;
 import diesel.optimizer.PlanCacheKey;
@@ -892,8 +895,15 @@ public class Database {
      *                                  primary key column is not part of the schema
      */
     public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, String> columnCollations, 
+                            String primaryKeyColumn, Map<String, String> columnCollations,
                             PartitionInfo partitionInfo) {
+        createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations,
+                partitionInfo, Collections.emptyList());
+    }
+
+    public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
+                            String primaryKeyColumn, Map<String, String> columnCollations,
+                            PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys) {
         if (tables.containsKey(tableName)) {
             throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + " already exists");
         }
@@ -903,6 +913,7 @@ public class Database {
         // Prompt 4 #49: collations are installed after construction (the Table
         // ctor has no collation parameter - many call sites use the 6-arg form).
         newTable.setColumnCollations(columnCollations);
+        installForeignKeys(newTable, foreignKeys, false);
         tables.put(tableName, newTable);
         invalidateCaches();
         for (Transaction transaction : activeTransactions.values()) {
@@ -945,6 +956,11 @@ catalog.createTableSchema(
                 sequences, 
                 indexSchemas
         );
+        CatalogSchema createdSchema = catalog.getTableSchema(tableName);
+        if (createdSchema != null && !newTable.getForeignKeys().isEmpty()) {
+            createdSchema.setForeignKeys(newTable.getForeignKeys());
+            catalog.updateTableSchema(createdSchema);
+        }
         } catch (IllegalStateException e) {
             LOGGER.warn("Failed to update catalog for table " + tableName, e);
 }
@@ -957,6 +973,106 @@ catalog.createTableSchema(
         }
     }
     
+    private void installForeignKeys(Table child, List<ForeignKeyConstraint> constraints,
+                                    boolean validateExisting) {
+        if (constraints == null || constraints.isEmpty()) {
+            return;
+        }
+        Set<String> names = new HashSet<>();
+        for (ForeignKeyConstraint constraint : constraints) {
+            Table parent = constraint.getParentTable().equalsIgnoreCase(child.getName())
+                    ? child : findTable(constraint.getParentTable());
+            if (parent == null) {
+                throw new IllegalArgumentException("Foreign key parent table does not exist: "
+                        + constraint.getParentTable());
+            }
+            if (!child.getColumnTypes().containsKey(constraint.getChildColumn())) {
+                throw new IllegalArgumentException("Foreign key column does not exist in "
+                        + child.getName() + ": " + constraint.getChildColumn());
+            }
+            if (!parent.getColumnTypes().containsKey(constraint.getParentColumn())) {
+                throw new IllegalArgumentException("Foreign key references unknown column in "
+                        + parent.getName() + ": " + constraint.getParentColumn());
+            }
+            if (!parent.isUniqueIndexOn(constraint.getParentColumn())) {
+                throw new IllegalArgumentException("Foreign key must reference a primary key or unique column: "
+                        + constraint.getParentTable() + "(" + constraint.getParentColumn() + ")");
+            }
+            Class<?> childType = child.getColumnTypes().get(constraint.getChildColumn());
+            Class<?> parentType = parent.getColumnTypes().get(constraint.getParentColumn());
+            if (!foreignKeyTypesCompatible(childType, parentType)) {
+                throw new IllegalArgumentException("Foreign key type mismatch: " + child.getName() + "."
+                        + constraint.getChildColumn() + " (" + childType.getSimpleName() + ") vs "
+                        + parent.getName() + "." + constraint.getParentColumn()
+                        + " (" + parentType.getSimpleName() + ")");
+            }
+            if (constraint.getName() != null && !names.add(constraint.getName())) {
+                throw new IllegalArgumentException("Duplicate foreign key constraint name: " + constraint.getName());
+            }
+            child.addForeignKey(constraint);
+            if (!child.hasIndexOn(constraint.getChildColumn())) {
+                child.createHashIndex(constraint.getChildColumn());
+            }
+        }
+        if (validateExisting) {
+            ConstraintValidator.forTable(child).checkAllChildRows(child);
+        }
+    }
+
+    private static boolean foreignKeyTypesCompatible(Class<?> childType, Class<?> parentType) {
+        if (childType == null || parentType == null) {
+            return false;
+        }
+        if (childType.equals(parentType)) {
+            return true;
+        }
+        boolean childNumber = Number.class.isAssignableFrom(childType);
+        boolean parentNumber = Number.class.isAssignableFrom(parentType);
+        return childNumber && parentNumber;
+    }
+
+    public void addForeignKey(Table child, ForeignKeyConstraint constraint, boolean validateExisting) {
+        if (child == null || constraint == null) {
+            throw new IllegalArgumentException("Foreign key and child table are required");
+        }
+        if (!constraint.getChildTable().equalsIgnoreCase(child.getName())) {
+            throw new IllegalArgumentException("Foreign key belongs to table " + constraint.getChildTable()
+                    + ", not " + child.getName());
+        }
+        child.getTableLock().writeLock().lock();
+        try {
+            installForeignKeys(child, List.of(constraint), validateExisting);
+            publishAlterCatalog(child.getName(), child);
+        } finally {
+            child.getTableLock().writeLock().unlock();
+        }
+    }
+
+    public static java.util.function.Function<String, Table> currentTableResolver(Table table) {
+        MvccReadContext.Context context = MvccReadContext.get();
+        Transaction transaction = context == null ? null : context.getTransaction();
+        Database database = table == null ? null : table.getDatabase();
+        return name -> {
+            if (transaction != null && transaction.isActive()
+                    && transaction.getModifiedTables().containsKey(name)) {
+                return transaction.getModifiedTables().get(name);
+            }
+            return database == null ? null : database.findTable(name);
+        };
+    }
+
+    public List<ForeignKeyConstraint> getForeignKeysReferencing(String parentTable) {
+        List<ForeignKeyConstraint> references = new ArrayList<>();
+        for (Table table : tables.values()) {
+            for (ForeignKeyConstraint constraint : table.getForeignKeys()) {
+                if (constraint.getParentTable().equalsIgnoreCase(parentTable)) {
+                    references.add(constraint);
+                }
+            }
+        }
+        return references;
+    }
+
     private void setupPartitioning(Table table, PartitionInfo partitionInfo) {
         // Initialize partition manager for this table
         LOGGER.info("Setting up partitioning for table {} on column {} with type {}", 
@@ -1470,7 +1586,8 @@ catalog.createTableSchema(
             parsedQuery instanceof RevokePrivilegeQuery || parsedQuery instanceof AlterUserQuery) {
             return Privilege.Action.ADMIN;
         }
-        if (parsedQuery instanceof AlterTableAddColumnQuery
+        if (parsedQuery instanceof AlterTableAddForeignKeyQuery
+                || parsedQuery instanceof AlterTableAddColumnQuery
                 || parsedQuery instanceof AlterTableDropColumnQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
                 || parsedQuery instanceof AlterStatusQuery) {
@@ -1779,6 +1896,9 @@ catalog.createTableSchema(
             dropTable(q.getTableName());
             return "Table dropped successfully";
         }
+        if (parsedQuery instanceof AlterTableAddForeignKeyQuery q) {
+            return dispatchAlterAddForeignKey(q);
+        }
         if (parsedQuery instanceof AlterTableAddColumnQuery q) {
             return executeAlterTableAddColumn(q);
         }
@@ -1908,7 +2028,8 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof DropTableQuery
                 || parsedQuery instanceof CreateIndexQueryBase || parsedQuery instanceof CreateCompositeIndexQuery
                 || parsedQuery instanceof CreateCoveringIndexQuery
-                || parsedQuery instanceof AlterTableExchangePartitionQuery) {
+                || parsedQuery instanceof AlterTableExchangePartitionQuery
+                || parsedQuery instanceof AlterTableAddForeignKeyQuery) {
             return "DDL";
         }
         return "OTHER";
@@ -2458,12 +2579,19 @@ catalog.createTableSchema(
 
     private Object executeCreateTable(CreateTableQuery createQuery) {
         createTable(createQuery.getTableName(), createQuery.getColumns(), createQuery.getColumnTypes(),
-                createQuery.getPrimaryKeyColumn(), createQuery.getColumnCollations(), createQuery.getPartitionInfo());
+                createQuery.getPrimaryKeyColumn(), createQuery.getColumnCollations(),
+                createQuery.getPartitionInfo(), createQuery.getForeignKeys());
         Table table = getTable(createQuery.getTableName());
         for (Map.Entry<String, Sequence> entry : createQuery.getSequences().entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());
         }
         return "Table created successfully";
+    }
+
+    private Object dispatchAlterAddForeignKey(AlterTableAddForeignKeyQuery query) {
+        Table table = getTable(query.getConstraint().getChildTable());
+        table.getDatabase().addForeignKey(table, query.getConstraint(), true);
+        return "Table altered successfully: added foreign key " + query.getConstraint().describe();
     }
 
     private Object executeAlterTableAddColumn(AlterTableAddColumnQuery alterQuery) {
@@ -2829,6 +2957,7 @@ catalog.createTableSchema(
                 new ArrayList<>() // indices not supported in step 1
         );
         catalogSchema.setSchemaVersion(table.getSchemaVersions().currentVersion());
+        catalogSchema.setForeignKeys(table.getForeignKeys());
         getCatalog().updateTableSchema(catalogSchema);
         // DDL contract: cached plans against the old schema are stale
         invalidateCaches();
