@@ -1207,3 +1207,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.46 UNION / UNION ALL with pull-based streaming merge, dedup, type compatibility and outer ORDER BY/LIMIT/OFFSET (prompt4 #85)
 
 3.5.47 INTERSECT / EXCEPT with NULL semantics, ALL variants and left-to-right mixed chains (prompt4 #86)
+
+3.5.48 Set operation precedence and parentheses support (prompt4 #87)

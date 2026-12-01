@@ -46,6 +46,17 @@ public final class SetOperationExecutor {
                                 Integer limit,
                                 Integer offset,
                                 long maxRows) {
+        this(branches, distinct, operators, new SetOperationSchema(declaredColumns), orderBy, limit, offset, maxRows);
+    }
+
+    public SetOperationExecutor(List<Supplier<Iterator<Map<String, Object>>>> branches,
+                                List<Boolean> distinct,
+                                List<SetOperator> operators,
+                                SetOperationSchema schema,
+                                List<SetOperationParser.SortKey> orderBy,
+                                Integer limit,
+                                Integer offset,
+                                long maxRows) {
         this.branches = List.copyOf(branches);
         this.distinct = List.copyOf(distinct);
         this.operators = Collections.unmodifiableList(new ArrayList<>(operators));
@@ -53,7 +64,7 @@ public final class SetOperationExecutor {
         this.limit = limit;
         this.offset = offset;
         this.maxRows = maxRows;
-        this.schema = new SetOperationSchema(declaredColumns);
+        this.schema = schema;
         this.anyDistinct = distinct.contains(true);
         SetOperator firstOperator = null;
         for (SetOperator operator : operators) {

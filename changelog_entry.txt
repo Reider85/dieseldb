@@ -1,1 +1,1 @@
-3.5.47 INTERSECT / EXCEPT with NULL semantics, ALL variants and left-to-right mixed chains (prompt4 #86)
+3.5.48 Set operation precedence and parentheses support (prompt4 #87)

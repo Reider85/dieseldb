@@ -17,32 +17,40 @@ public final class SetOperationParser {
         if (sql == null || sql.isBlank()) {
             return false;
         }
-        String trimmed = sql.trim();
-        if (startsWithKeyword(trimmed, "WITH")) {
+        String candidate = unwrapWholeExpression(stripTrailingSemicolon(sql.trim()));
+        if (startsWithKeyword(candidate, "WITH")) {
             return false;
         }
-        return findTopLevelKeyword(trimmed, "UNION") >= 0
-                || findTopLevelKeyword(trimmed, "INTERSECT") >= 0
-                || findTopLevelKeyword(trimmed, "EXCEPT") >= 0;
+        return findTopLevelKeyword(candidate, "UNION") >= 0
+                || findTopLevelKeyword(candidate, "INTERSECT") >= 0
+                || findTopLevelKeyword(candidate, "EXCEPT") >= 0;
     }
 
     public static ParsedSetOperation parse(String sql) {
         if (!containsSetOperation(sql)) {
             throw new IllegalArgumentException("Query does not contain a top-level set operation");
         }
-        String text = stripTrailingSemicolon(sql.trim());
+        String text = unwrapWholeExpression(stripTrailingSemicolon(sql.trim()));
         List<SetOperationToken> tokens = new ArrayList<>();
         for (SetOperator operator : SetOperator.values()) {
             for (int position : findAllTopLevelKeyword(text, operator.name())) {
-                tokens.add(new SetOperationToken(position, operator));
+                int after = skipWhitespace(text, position + operator.name().length());
+                boolean tokenDistinct = true;
+                if (matchesKeyword(text, after, "ALL")) {
+                    tokenDistinct = false;
+                    after += "ALL".length();
+                } else if (matchesKeyword(text, after, "DISTINCT")) {
+                    after += "DISTINCT".length();
+                }
+                tokens.add(new SetOperationToken(position, operator, tokenDistinct, after));
             }
         }
         tokens.sort(Comparator.comparingInt(SetOperationToken::position));
         List<String> branches = new ArrayList<>();
+        List<SetOperationPrecedence.Expression> expressions = new ArrayList<>();
         List<Boolean> distinct = new ArrayList<>();
         List<SetOperator> operators = new ArrayList<>();
         int cursor = 0;
-        boolean branchDistinct = false;
         for (int tokenIndex = 0; tokenIndex < tokens.size(); tokenIndex++) {
             SetOperationToken token = tokens.get(tokenIndex);
             String branch = text.substring(cursor, token.position()).trim();
@@ -50,19 +58,10 @@ public final class SetOperationParser {
                 throw new IllegalArgumentException("Empty SELECT before " + token.operator() + " in " + sql);
             }
             branches.add(stripOuterParentheses(branch));
-            distinct.add(branchDistinct);
+            expressions.add(parseOperand(branch));
+            distinct.add(tokenIndex == 0 ? false : tokens.get(tokenIndex - 1).distinct());
             operators.add(tokenIndex == 0 ? null : tokens.get(tokenIndex - 1).operator());
-            int after = skipWhitespace(text, token.position() + token.operator().name().length());
-            if (matchesKeyword(text, after, "ALL")) {
-                branchDistinct = false;
-                cursor = after + "ALL".length();
-            } else if (matchesKeyword(text, after, "DISTINCT")) {
-                branchDistinct = true;
-                cursor = after + "DISTINCT".length();
-            } else {
-                branchDistinct = true;
-                cursor = after;
-            }
+            cursor = token.cursorAfterModifier();
         }
         String tail = text.substring(cursor).trim();
         if (tail.isEmpty()) {
@@ -96,10 +95,23 @@ public final class SetOperationParser {
             throw new IllegalArgumentException("Empty SELECT after set operation in " + sql);
         }
         branches.add(stripOuterParentheses(lastBranch));
-        distinct.add(branchDistinct);
+        expressions.add(parseOperand(lastBranch));
+        distinct.add(tokens.isEmpty() ? false : tokens.get(tokens.size() - 1).distinct());
         operators.add(tokens.isEmpty() ? null : tokens.get(tokens.size() - 1).operator());
         return new ParsedSetOperation(branches, distinct, operators,
+                SetOperationPrecedence.build(expressions, operators, distinct),
                 extractColumnNames(branches.get(0)), orderBy, limit, offset);
+    }
+
+    private static SetOperationPrecedence.Expression parseOperand(String sql) {
+        String operand = stripOuterParentheses(sql);
+        if (operand.isEmpty()) {
+            throw new IllegalArgumentException("Empty SELECT in set operation: " + sql);
+        }
+        if (containsSetOperation(operand)) {
+            return parse(operand).getExpression();
+        }
+        return new SetOperationPrecedence.SelectOperand(operand);
     }
 
     private static List<SortKey> parseOrderBy(String clause) {
@@ -312,6 +324,74 @@ public final class SetOperationParser {
         return result;
     }
 
+    private static String unwrapWholeExpression(String sql) {
+        String result = sql;
+        while (true) {
+            String next = unwrapOnce(result);
+            if (next.equals(result)) {
+                return result;
+            }
+            result = next;
+        }
+    }
+
+    private static String unwrapOnce(String sql) {
+        String text = sql.trim();
+        if (!text.startsWith("(")) {
+            return text;
+        }
+        int depth = 0;
+        boolean singleQuote = false;
+        boolean doubleQuote = false;
+        int close = -1;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\'' && !doubleQuote) {
+                singleQuote = !singleQuote;
+                continue;
+            }
+            if (c == '"' && !singleQuote) {
+                doubleQuote = !doubleQuote;
+                continue;
+            }
+            if (singleQuote || doubleQuote) {
+                continue;
+            }
+            if (c == '-' && i + 1 < text.length() && text.charAt(i + 1) == '-') {
+                int newline = text.indexOf('\n', i + 2);
+                i = newline < 0 ? text.length() : newline;
+                continue;
+            }
+            if (c == '/' && i + 1 < text.length() && text.charAt(i + 1) == '*') {
+                int end = text.indexOf("*/", i + 2);
+                i = end < 0 ? text.length() : end + 1;
+                continue;
+            }
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    close = i;
+                    break;
+                }
+            }
+        }
+        if (close < 0) {
+            return text;
+        }
+        String suffix = text.substring(close + 1).trim();
+        if (!suffix.isEmpty() && !startsWithClauseKeyword(suffix)) {
+            return text;
+        }
+        return text.substring(1, close).trim() + (suffix.isEmpty() ? "" : " " + suffix);
+    }
+
+    private static boolean startsWithClauseKeyword(String sql) {
+        return startsWithKeyword(sql, "ORDER") || startsWithKeyword(sql, "LIMIT")
+                || startsWithKeyword(sql, "OFFSET");
+    }
+
     private static String stripOuterParentheses(String sql) {
         String result = sql.trim();
         while (result.startsWith("(") && result.endsWith(")")) {
@@ -348,7 +428,8 @@ public final class SetOperationParser {
         return Character.isLetterOrDigit(c) || c == '_';
     }
 
-    private record SetOperationToken(int position, SetOperator operator) {
+    private record SetOperationToken(int position, SetOperator operator, boolean distinct,
+                                     int cursorAfterModifier) {
     }
 
     public record SortKey(String column, boolean ascending) {
@@ -358,16 +439,19 @@ public final class SetOperationParser {
         private final List<String> branches;
         private final List<Boolean> distinct;
         private final List<SetOperator> operators;
+        private final SetOperationPrecedence.Expression expression;
         private final List<String> columnNames;
         private final List<SortKey> orderBy;
         private final Integer limit;
         private final Integer offset;
 
         private ParsedSetOperation(List<String> branches, List<Boolean> distinct, List<SetOperator> operators,
-                                   List<String> columnNames, List<SortKey> orderBy, Integer limit, Integer offset) {
+                                   SetOperationPrecedence.Expression expression, List<String> columnNames,
+                                   List<SortKey> orderBy, Integer limit, Integer offset) {
             this.branches = List.copyOf(branches);
             this.distinct = List.copyOf(distinct);
             this.operators = Collections.unmodifiableList(new ArrayList<>(operators));
+            this.expression = expression;
             this.columnNames = List.copyOf(columnNames);
             this.orderBy = List.copyOf(orderBy);
             this.limit = limit;
@@ -384,6 +468,10 @@ public final class SetOperationParser {
 
         public List<SetOperator> getOperators() {
             return operators;
+        }
+
+        public SetOperationPrecedence.Expression getExpression() {
+            return expression;
         }
 
         public List<String> getColumnNames() {

@@ -86,9 +86,23 @@ class IntersectTest {
     }
 
     @Test
-    void mixedChainIsEvaluatedLeftToRight() {
+    void mixedChainHonorsIntersectPrecedence() {
         List<Map<String, Object>> rows = select(
                 "SELECT id FROM IT_A UNION ALL SELECT id FROM IT_B INTERSECT SELECT id FROM IT_A WHERE id <= 60");
+
+        assertEquals(110, rows.size());
+        assertEquals(2, rows.stream()
+                .filter(row -> ((Number) row.get("id")).longValue() == 55L)
+                .count());
+        assertEquals(1, rows.stream()
+                .filter(row -> ((Number) row.get("id")).longValue() == 50L)
+                .count());
+    }
+
+    @Test
+    void explicitParenthesesForceLeftToRightEvaluation() {
+        List<Map<String, Object>> rows = select(
+                "(SELECT id FROM IT_A UNION ALL SELECT id FROM IT_B) INTERSECT SELECT id FROM IT_A WHERE id <= 60");
 
         assertEquals(60, rows.size());
         assertEquals(Set.of(1L, 60L), rows.stream()
