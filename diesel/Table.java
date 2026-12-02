@@ -1361,13 +1361,25 @@ public class Table implements Serializable {
                         result.add(rowIndex);
                     }
                 }
-                return result;
+                if (!result.isEmpty()) {
+                    return result;
+                }
+                result.clear();
             } catch (RuntimeException e) {
                 result.clear();
             }
         }
         for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
-            Object rowValue = rows.get(rowIndex).get(column);
+            Map<String, Object> row = rows.get(rowIndex);
+            Object rowValue = row.get(column);
+            if (rowValue == null && !row.containsKey(column)) {
+                for (Map.Entry<String, Object> entry : row.entrySet()) {
+                    if (entry.getKey().equalsIgnoreCase(column)) {
+                        rowValue = entry.getValue();
+                        break;
+                    }
+                }
+            }
             if (sameLookupValue(rowValue, converted) && isRowVisibleToReader(rowIndex)) {
                 result.add(rowIndex);
             }

@@ -6,6 +6,8 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.util.stream.IntStream;
+import diesel.constraint.CascadeExecutor;
+import diesel.constraint.ConstraintValidator;
 import diesel.storage.json.JsonParserConfig;
 
 /**
@@ -105,7 +107,7 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             // tombstones left by MVCC deletes (index entries survive until
             // vacuum) and rows the reader may not see at all.
             filterRowsForReader(table, rowsToUpdate);
-            diesel.constraint.ConstraintValidator.forTable(table)
+            List<CascadeExecutor.UpdateTask> cascadeTasks = ConstraintValidator.forTable(table)
                     .checkParentUpdate(table, rowsToUpdate, updates);
 
             // Phase 2: Acquire write locks
@@ -140,6 +142,8 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             } else {
                 applyPerRowUpdate(rows, rowsToUpdate, columnTypes, table);
             }
+
+            CascadeExecutor.executeUpdate(table, rowsToUpdate, cascadeTasks);
 
             // Phase 4: Statistics + version bump + logging
             if (affectedCount > 0) {

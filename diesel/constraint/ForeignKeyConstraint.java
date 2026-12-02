@@ -31,12 +31,6 @@ public final class ForeignKeyConstraint implements Serializable {
         this.parentColumn = normalizeIdentifier(parentColumn, "parent column");
         this.onDelete = onDelete == null ? ReferentialAction.RESTRICT : onDelete;
         this.onUpdate = onUpdate == null ? ReferentialAction.NO_ACTION : onUpdate;
-        if (this.onDelete == ReferentialAction.CASCADE || this.onDelete == ReferentialAction.SET_NULL
-                || this.onUpdate == ReferentialAction.CASCADE || this.onUpdate == ReferentialAction.SET_NULL) {
-            throw new IllegalArgumentException(
-                    "ON DELETE/UPDATE CASCADE and SET NULL are not supported yet (prompt4 #89): "
-                            + describe());
-        }
     }
 
     private static String normalizeName(String name) {

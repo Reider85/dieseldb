@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,13 +58,22 @@ class FkDdlTest {
     }
 
     @Test
-    void cascadeIsRejectedUntilPrompt89() {
-        assertThrows(IllegalArgumentException.class,
-                () -> database.executeQuery("CREATE TABLE D_CASCADE (id LONG PRIMARY KEY, parent_id LONG, "
-                        + "FOREIGN KEY (parent_id) REFERENCES D_PARENT(id) ON DELETE CASCADE)", null));
-        assertThrows(IllegalArgumentException.class,
-                () -> database.executeQuery("CREATE TABLE D_SETNULL (id LONG PRIMARY KEY, parent_id LONG, "
-                        + "FOREIGN KEY (parent_id) REFERENCES D_PARENT(id) ON DELETE SET NULL)", null));
+    void cascadeAndSetNullAreAccepted() {
+        database.executeQuery("CREATE TABLE D_CASCADE (id LONG PRIMARY KEY, parent_id LONG, "
+                + "FOREIGN KEY (parent_id) REFERENCES D_PARENT(id) ON DELETE CASCADE ON UPDATE CASCADE)", null);
+        database.executeQuery("CREATE TABLE D_SETNULL (id LONG PRIMARY KEY, parent_id LONG, "
+                + "FOREIGN KEY (parent_id) REFERENCES D_PARENT(id) ON DELETE SET NULL)", null);
+        database.executeQuery("INSERT INTO D_PARENT (id, code) VALUES (1, 1)", null);
+        database.executeQuery("INSERT INTO D_CASCADE (id, parent_id) VALUES (1, 1)", null);
+        database.executeQuery("INSERT INTO D_SETNULL (id, parent_id) VALUES (1, 1)", null);
+        database.executeQuery("DELETE FROM D_PARENT WHERE id = 1", null);
+        assertTrue(select("SELECT id FROM D_CASCADE").isEmpty());
+        assertNull(select("SELECT parent_id FROM D_SETNULL WHERE id = 1").get(0).get("parent_id"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> select(String sql) {
+        return (List<Map<String, Object>>) database.executeQuery(sql, null);
     }
 
     @Test
