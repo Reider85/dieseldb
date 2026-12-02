@@ -23,6 +23,7 @@ diesel/join/*.java		query,query-full
 diesel/setop/*.java		query,query-full
 diesel/constraint/*.java		query,query-full
 diesel/CascadeDmlBridge.java		query,query-full
+diesel/CheckConstraintEvaluator.java	query,query-full
 diesel/CteQuery.java		query,query-full
 diesel/UpdateQuery.java			query,query-full,network
 diesel/DeleteQuery.java			query,query-full

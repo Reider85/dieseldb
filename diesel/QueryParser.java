@@ -9,7 +9,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
+import diesel.constraint.CheckConstraint;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.constraint.ValidateConstraintQuery;
@@ -2007,6 +2009,12 @@ class QueryParser {
             return new AlterTableAddForeignKeyQuery(
                     buildForeignKey(foreignKey.group("name"), tableName, foreignKey));
         }
+        java.util.regex.Matcher check = ALTER_ADD_CHECK_PATTERN.matcher(cleaned);
+        if (check.matches()) {
+            String tableName = unquoteIdentifier(check.group("table"));
+            return new AlterTableAddCheckConstraintQuery(new CheckConstraint(
+                    check.group("name"), tableName, check.group("expr")));
+        }
         java.util.regex.Matcher exchange = ALTER_EXCHANGE_PATTERN.matcher(cleaned);
         if (exchange.matches()) {
             return buildAlterExchangePartitionQuery(exchange);
@@ -2025,8 +2033,9 @@ class QueryParser {
                 + " or ALTER TABLE <t> DROP COLUMN <c>"
                 + " [ALGORITHM=COPY|INPLACE] [, LOCK=NONE|SHARED|EXCLUSIVE]"
                 + " or ALTER TABLE <t> EXCHANGE PARTITION <p> WITH TABLE <other>"
-                + " or ALTER TABLE <t> ADD [CONSTRAINT <name>] FOREIGN KEY ... [NOT VALID]"
-                + " or ALTER TABLE <t> VALIDATE CONSTRAINT <name>"
+                    + " or ALTER TABLE <t> ADD [CONSTRAINT <name>] FOREIGN KEY ... [NOT VALID]"
+                    + " or ALTER TABLE <t> ADD [CONSTRAINT <name>] CHECK (<condition>)"
+                    + " or ALTER TABLE <t> VALIDATE CONSTRAINT <name>"
                 + " or ALTER TABLE <t> DROP CONSTRAINT <name>");
     }
 
@@ -2071,6 +2080,11 @@ class QueryParser {
             + "FOREIGN\\s+KEY\\s*\\(\\s*(?<column>[^)\\s,]+)\\s*\\)\\s*REFERENCES\\s+(?<parent>[\\w\"]+)\\s*"
             + "\\(\\s*(?<parentColumn>[^)\\s,]+)\\s*\\)(?<actions>.*)$",
             Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern ALTER_ADD_CHECK_PATTERN = Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+ADD\\s+(?:CONSTRAINT\\s+(?<name>[\\w\"]+)\\s+)?"
+            + "CHECK\\s*\\((?<expr>.*)\\)\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private static final Pattern FOREIGN_KEY_DEFINITION_PATTERN = Pattern.compile(
             "(?:CONSTRAINT\\s+(?<name>[\\w\"]+)\\s+)?FOREIGN\\s+KEY\\s*\\(\\s*(?<column>[^)]+)\\s*\\)"
@@ -2339,8 +2353,10 @@ class QueryParser {
         String tableName = extractCreateTableName(original, firstParen);
         String definitionPart = original.substring(firstParen + 1, lastParen).trim();
         ForeignKeyDefinitionParse foreignKeyParse = parseForeignKeyDefinitions(definitionPart, tableName);
-        String columnsPart = foreignKeyParse.columnsPart();
+        CheckDefinitionParse checkParse = parseCheckDefinitions(foreignKeyParse.columnsPart(), tableName);
+        String columnsPart = checkParse.columnsPart();
         List<ForeignKeyConstraint> foreignKeys = foreignKeyParse.constraints();
+        List<CheckConstraint> checkConstraints = new ArrayList<>(checkParse.constraints());
 
         List<String> columnDefs = splitColumnDefinitions(columnsPart);
         List<String> columns = new ArrayList<>();
@@ -2350,11 +2366,16 @@ class QueryParser {
         String primaryKeyColumn = null;
 
         for (String colDef : columnDefs) {
-            ColumnParseResult result = parseColumnDefinition(colDef);
+            InlineCheckParse inlineCheck = extractInlineCheck(colDef);
+            ColumnParseResult result = parseColumnDefinition(inlineCheck.definition());
             columns.add(result.colName);
+            if (inlineCheck.expression() != null) {
+                checkConstraints.add(new CheckConstraint(inlineCheck.name(), tableName, inlineCheck.expression()));
+            }
 
             if (result.hasSequence) {
-                parseSequenceColumn(result.colName, result.type, result.constraints, colDef, result.colParts, sequences, columnTypes);
+                parseSequenceColumn(result.colName, result.type, result.constraints, inlineCheck.definition(),
+                        result.colParts, sequences, columnTypes);
             } else {
                 columnTypes.put(result.colName, resolveColumnJavaType(result.type));
             }
@@ -2380,7 +2401,7 @@ class QueryParser {
         LOGGER.info("Parsed CREATE TABLE query: table={}, columns={}, types={}, primaryKey={}, sequences={}", tableName, columns, columnTypes, primaryKeyColumn, sequences.keySet());
 
         return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn,
-                sequences, columnCollations, null, foreignKeys);
+                sequences, columnCollations, null, foreignKeys, checkConstraints);
     }
     
     private Query<Void> parseCreatePartitionedTableQuery(String original) {
@@ -2431,8 +2452,10 @@ class QueryParser {
         LOGGER.debug("Partition clause for parsing: '{}'", partitionClause);
         
         PartitionInfo partitionInfo = parsePartitionClause(tableDef, tableName);
-        
-        List<String> columnDefs = splitColumnDefinitions(columnsPart);
+        CheckDefinitionParse checkParse = parseCheckDefinitions(columnsPart, tableName);
+        List<CheckConstraint> checkConstraints = new ArrayList<>(checkParse.constraints());
+
+        List<String> columnDefs = splitColumnDefinitions(checkParse.columnsPart());
         List<String> columns = new ArrayList<>();
         Map<String, Class<?>> columnTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Map<String, Sequence> sequences = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -2440,11 +2463,16 @@ class QueryParser {
         String primaryKeyColumn = null;
 
         for (String colDef : columnDefs) {
-            ColumnParseResult result = parseColumnDefinition(colDef);
+            InlineCheckParse inlineCheck = extractInlineCheck(colDef);
+            ColumnParseResult result = parseColumnDefinition(inlineCheck.definition());
             columns.add(result.colName);
+            if (inlineCheck.expression() != null) {
+                checkConstraints.add(new CheckConstraint(inlineCheck.name(), tableName, inlineCheck.expression()));
+            }
 
             if (result.hasSequence) {
-                parseSequenceColumn(result.colName, result.type, result.constraints, colDef, result.colParts, sequences, columnTypes);
+                parseSequenceColumn(result.colName, result.type, result.constraints, inlineCheck.definition(),
+                        result.colParts, sequences, columnTypes);
             } else {
                 columnTypes.put(result.colName, resolveColumnJavaType(result.type));
             }
@@ -2468,7 +2496,8 @@ class QueryParser {
         LOGGER.info("Parsed CREATE PARTITIONED TABLE query: table={}, columns={}, types={}, primaryKey={}, partitionType={}, partitionColumn={}", 
                 tableName, columns, columnTypes, primaryKeyColumn, partitionInfo.type, partitionInfo.column);
 
-        return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations, partitionInfo);
+        return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn, sequences,
+                columnCollations, partitionInfo, List.of(), checkConstraints);
     }
     
     private PartitionInfo parsePartitionClause(String tableDef, String tableName) {
@@ -2797,6 +2826,50 @@ class QueryParser {
     }
 
     private record ForeignKeyDefinitionParse(List<ForeignKeyConstraint> constraints, String columnsPart) {
+    }
+
+    private record CheckDefinitionParse(List<CheckConstraint> constraints, String columnsPart) {
+    }
+
+    private record InlineCheckParse(String definition, String expression, String name) {
+    }
+
+    private static final Pattern TABLE_CHECK_DEFINITION_PATTERN = Pattern.compile(
+            "^(?:CONSTRAINT\\s+(?<name>\"[^\"]+\"|[\\w]+)\\s+)?CHECK\\s*\\((?<expr>.*)\\)$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    private static final Pattern INLINE_CHECK_PATTERN = Pattern.compile(
+            "(?:^|\\s)(?:CONSTRAINT\\s+(?<name>\"[^\"]+\"|[\\w]+)\\s+)?CHECK\\s*\\((?<expr>.*)\\)\\s*$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    private CheckDefinitionParse parseCheckDefinitions(String definitions, String tableName) {
+        List<CheckConstraint> constraints = new ArrayList<>();
+        if (definitions == null || definitions.isBlank()) {
+            return new CheckDefinitionParse(constraints, definitions);
+        }
+        StringJoiner remaining = new StringJoiner(", ");
+        for (String part : splitTopLevelComma(definitions)) {
+            Matcher matcher = TABLE_CHECK_DEFINITION_PATTERN.matcher(part.trim());
+            if (matcher.matches()) {
+                constraints.add(new CheckConstraint(matcher.group("name"), tableName, matcher.group("expr")));
+            } else if (!part.isBlank()) {
+                remaining.add(part.trim());
+            }
+        }
+        return new CheckDefinitionParse(constraints, remaining.toString());
+    }
+
+    private static InlineCheckParse extractInlineCheck(String columnDefinition) {
+        if (columnDefinition == null || columnDefinition.isBlank()) {
+            return new InlineCheckParse(columnDefinition, null, null);
+        }
+        Matcher matcher = INLINE_CHECK_PATTERN.matcher(columnDefinition);
+        if (!matcher.find()) {
+            return new InlineCheckParse(columnDefinition, null, null);
+        }
+        String definition = columnDefinition.substring(0, matcher.start())
+                + columnDefinition.substring(matcher.end()).trim();
+        return new InlineCheckParse(definition.trim(), matcher.group("expr"), matcher.group("name"));
     }
 
     private static ForeignKeyDefinitionParse parseForeignKeyDefinitions(String definitions, String tableName) {
@@ -5020,6 +5093,54 @@ LOGGER.debug("No WHERE clause in DELETE query");
 
         List<Token> tokens = tokenizeConditions(trimmedConditionStr);
         return parseTokenizedConditions(tokens, ctx, null, false);
+    }
+
+    static List<Condition> parseCheckConditions(String expression, Table table) {
+        if (expression == null || expression.isBlank()) {
+            return List.of();
+        }
+        if (Pattern.compile("(?i)\\bSELECT\\b").matcher(expression).find()) {
+            throw new SyntaxErrorException("Subqueries are not supported in CHECK constraints");
+        }
+        Map<String, Class<?>> columnTypes = table.getColumnTypes();
+        ParseContext ctx = new ParseContext(table.getName(), table.getDatabase(), expression, false,
+                columnTypes == null ? Map.of() : columnTypes, Map.of(), Map.of());
+        List<Condition> conditions = new QueryParser().parseConditions(expression, ctx);
+        for (Condition condition : conditions) {
+            requireSimpleCheckCondition(condition);
+            stripCheckTablePrefix(condition, table.getName());
+        }
+        return conditions;
+    }
+
+    private static void requireSimpleCheckCondition(Condition condition) {
+        if (condition.subQuery != null) {
+            throw new SyntaxErrorException("Subqueries are not supported in CHECK constraints");
+        }
+        if (condition.subConditions != null) {
+            for (Condition sub : condition.subConditions) {
+                requireSimpleCheckCondition(sub);
+            }
+        }
+    }
+
+    private static void stripCheckTablePrefix(Condition condition, String tableName) {
+        if (condition == null) {
+            return;
+        }
+        String prefix = tableName + ".";
+        if (condition.column != null && condition.column.regionMatches(true, 0, prefix, 0, prefix.length())) {
+            condition.column = condition.column.substring(prefix.length());
+        }
+        if (condition.rightColumn != null
+                && condition.rightColumn.regionMatches(true, 0, prefix, 0, prefix.length())) {
+            condition.rightColumn = condition.rightColumn.substring(prefix.length());
+        }
+        if (condition.subConditions != null) {
+            for (Condition sub : condition.subConditions) {
+                stripCheckTablePrefix(sub, tableName);
+            }
+        }
     }
 
     // Обрезает строку до ключевых слов

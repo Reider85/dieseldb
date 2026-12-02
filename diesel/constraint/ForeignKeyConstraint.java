@@ -3,7 +3,7 @@ package diesel.constraint;
 import java.io.Serializable;
 import java.util.Locale;
 
-public final class ForeignKeyConstraint implements Serializable {
+public final class ForeignKeyConstraint implements Serializable, NamedConstraint {
     private static final long serialVersionUID = 1L;
 
     public enum ReferentialAction {

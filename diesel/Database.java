@@ -1,10 +1,14 @@
 package diesel;
 
+import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
+import diesel.constraint.CheckConstraint;
+import diesel.constraint.ConstraintRegistry;
 import diesel.constraint.ConstraintValidationJob;
 import diesel.constraint.ConstraintValidator;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
+import diesel.constraint.NamedConstraint;
 import diesel.constraint.ValidateConstraintQuery;
 import diesel.optimizer.CboSettings;
 import diesel.optimizer.PlanCache;
@@ -909,6 +913,14 @@ public class Database {
     public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
                             String primaryKeyColumn, Map<String, String> columnCollations,
                             PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys) {
+        createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations,
+                partitionInfo, foreignKeys, Collections.emptyList());
+    }
+
+    public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
+                            String primaryKeyColumn, Map<String, String> columnCollations,
+                            PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
+                            List<CheckConstraint> checkConstraints) {
         if (tables.containsKey(tableName)) {
             throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + " already exists");
         }
@@ -919,6 +931,7 @@ public class Database {
         // ctor has no collation parameter - many call sites use the 6-arg form).
         newTable.setColumnCollations(columnCollations);
         installForeignKeys(newTable, foreignKeys, false);
+        installCheckConstraints(newTable, checkConstraints);
         tables.put(tableName, newTable);
         invalidateCaches();
         for (Transaction transaction : activeTransactions.values()) {
@@ -962,9 +975,19 @@ catalog.createTableSchema(
                 indexSchemas
         );
         CatalogSchema createdSchema = catalog.getTableSchema(tableName);
-        if (createdSchema != null && !newTable.getForeignKeys().isEmpty()) {
-            createdSchema.setForeignKeys(newTable.getForeignKeys());
-            catalog.updateTableSchema(createdSchema);
+        if (createdSchema != null) {
+            boolean dirty = false;
+            if (!newTable.getForeignKeys().isEmpty()) {
+                createdSchema.setForeignKeys(newTable.getForeignKeys());
+                dirty = true;
+            }
+            if (!newTable.getCheckConstraints().isEmpty()) {
+                createdSchema.setCheckConstraints(newTable.getCheckConstraints());
+                dirty = true;
+            }
+            if (dirty) {
+                catalog.updateTableSchema(createdSchema);
+            }
         }
         } catch (IllegalStateException e) {
             LOGGER.warn("Failed to update catalog for table " + tableName, e);
@@ -1026,6 +1049,31 @@ catalog.createTableSchema(
             if (constraint.isValidated() && !child.hasIndexOn(constraint.getChildColumn())) {
                 child.createHashIndex(constraint.getChildColumn());
             }
+        }
+    }
+
+    private void installCheckConstraints(Table table, List<CheckConstraint> constraints) {
+        if (constraints == null || constraints.isEmpty()) {
+            return;
+        }
+        for (CheckConstraint constraint : constraints) {
+            if (constraint == null) {
+                continue;
+            }
+            QueryParser.parseCheckConditions(constraint.getExpression(), table);
+            ConstraintRegistry.requireUniqueName(table, constraint.getName());
+            CheckConstraintEvaluator.validateExistingRows(table, constraint);
+            table.addCheckConstraint(constraint);
+        }
+    }
+
+    public void addCheckConstraint(Table table, CheckConstraint constraint) {
+        table.getTableLock().writeLock().lock();
+        try {
+            installCheckConstraints(table, List.of(constraint));
+            publishAlterCatalog(table.getName(), table);
+        } finally {
+            table.getTableLock().writeLock().unlock();
         }
     }
 
@@ -1597,6 +1645,7 @@ catalog.createTableSchema(
             return Privilege.Action.ADMIN;
         }
         if (parsedQuery instanceof AlterTableAddForeignKeyQuery
+                || parsedQuery instanceof AlterTableAddCheckConstraintQuery
                 || parsedQuery instanceof ValidateConstraintQuery
                 || parsedQuery instanceof DropConstraintQuery
                 || parsedQuery instanceof AlterTableAddColumnQuery
@@ -1911,6 +1960,11 @@ catalog.createTableSchema(
         if (parsedQuery instanceof AlterTableAddForeignKeyQuery q) {
             return dispatchAlterAddForeignKey(q);
         }
+        if (parsedQuery instanceof AlterTableAddCheckConstraintQuery q) {
+            CheckConstraint constraint = q.getConstraint();
+            addCheckConstraint(getTable(constraint.getTableName()), constraint);
+            return "Table altered successfully: added check constraint " + constraint.describe();
+        }
         if (parsedQuery instanceof ValidateConstraintQuery q) {
             return dispatchValidateConstraint(q);
         }
@@ -2048,6 +2102,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof CreateCoveringIndexQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
                 || parsedQuery instanceof AlterTableAddForeignKeyQuery
+                || parsedQuery instanceof AlterTableAddCheckConstraintQuery
                 || parsedQuery instanceof ValidateConstraintQuery
                 || parsedQuery instanceof DropConstraintQuery) {
             return "DDL";
@@ -2601,7 +2656,8 @@ catalog.createTableSchema(
     private Object executeCreateTable(CreateTableQuery createQuery) {
         createTable(createQuery.getTableName(), createQuery.getColumns(), createQuery.getColumnTypes(),
                 createQuery.getPrimaryKeyColumn(), createQuery.getColumnCollations(),
-                createQuery.getPartitionInfo(), createQuery.getForeignKeys());
+                createQuery.getPartitionInfo(), createQuery.getForeignKeys(),
+                createQuery.getCheckConstraints());
         Table table = getTable(createQuery.getTableName());
         for (Map.Entry<String, Sequence> entry : createQuery.getSequences().entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());
@@ -2713,12 +2769,12 @@ catalog.createTableSchema(
         Table child = getTable(query.getTableName());
         child.getTableLock().writeLock().lock();
         try {
-            ForeignKeyConstraint constraint = findForeignKey(child, query.getConstraintName());
+            NamedConstraint constraint = ConstraintRegistry.find(child, query.getConstraintName());
             if (constraint == null) {
-                throw new IllegalArgumentException("Foreign key constraint not found on table "
+                throw new IllegalArgumentException("Constraint not found on table "
                         + child.getName() + ": " + query.getConstraintName());
             }
-            child.removeForeignKey(constraint.getName());
+            ConstraintRegistry.remove(child, constraint.getName());
             publishAlterCatalog(child.getName(), child);
             return "Constraint dropped successfully: " + constraint.getName();
         } finally {
@@ -3109,6 +3165,7 @@ catalog.createTableSchema(
         );
         catalogSchema.setSchemaVersion(table.getSchemaVersions().currentVersion());
         catalogSchema.setForeignKeys(table.getForeignKeys());
+        catalogSchema.setCheckConstraints(table.getCheckConstraints());
         getCatalog().updateTableSchema(catalogSchema);
         // DDL contract: cached plans against the old schema are stale
         invalidateCaches();

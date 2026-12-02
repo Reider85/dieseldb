@@ -330,6 +330,7 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
                 prospective.put(update.getKey(), convertedValue);
             }
             diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, prospective, row);
+            CheckConstraintEvaluator.validateRow(table, prospective);
             for (Map.Entry<String, Object> update : updates.entrySet()) {
                 String column = update.getKey();
                 Object newValue = update.getValue();

@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.constraint.CheckConstraint;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.optimizer.ColumnStatistics;
 import java.io.BufferedWriter;
@@ -149,7 +150,7 @@ interface Index {
  */
 public class Table implements Serializable {
     private static final long serialVersionUID = 1L;
-    private static final int CURRENT_FORMAT_VERSION = 7;
+    private static final int CURRENT_FORMAT_VERSION = 8;
     private static final Logger LOGGER = LoggerFactory.getLogger(Table.class);
     private final String name;
     private transient List<String> columns;
@@ -214,6 +215,7 @@ public class Table implements Serializable {
     private transient Map<String, String> indexDefinitions = new ConcurrentHashMap<>();
     private transient Map<String, String> namedUniqueConstraints = new ConcurrentHashMap<>();
     private transient List<ForeignKeyConstraint> foreignKeys = new ArrayList<>();
+    private transient List<CheckConstraint> checkConstraints = new ArrayList<>();
 
     /**
      * Returns the index definitions for this table. Package-private for
@@ -561,6 +563,7 @@ public class Table implements Serializable {
         copy.namedUniqueConstraints.putAll(this.namedUniqueConstraints);
         copy.coverColumnDefinitions.putAll(this.coverColumnDefinitions);
         copy.addForeignKeys(getForeignKeys());
+        copy.addCheckConstraints(getCheckConstraints());
 
         // Copy per-column collations (prompt4 #49).
         copy.setColumnCollations(this.getColumnCollations());
@@ -1368,6 +1371,49 @@ public class Table implements Serializable {
             ForeignKeyConstraint existing = foreignKeys.get(i);
             if (name.equalsIgnoreCase(existing.getName())) {
                 foreignKeys.remove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public List<CheckConstraint> getCheckConstraints() {
+        List<CheckConstraint> checks = checkConstraints;
+        return checks == null ? List.of() : List.copyOf(checks);
+    }
+
+    public void addCheckConstraint(CheckConstraint constraint) {
+        if (constraint == null) {
+            return;
+        }
+        if (checkConstraints == null) {
+            checkConstraints = new ArrayList<>();
+        }
+        for (CheckConstraint existing : checkConstraints) {
+            if (existing.describe().equals(constraint.describe())) {
+                return;
+            }
+        }
+        checkConstraints.add(constraint);
+    }
+
+    public void addCheckConstraints(List<CheckConstraint> constraints) {
+        if (constraints == null) {
+            return;
+        }
+        for (CheckConstraint constraint : constraints) {
+            addCheckConstraint(constraint);
+        }
+    }
+
+    public boolean removeCheckConstraint(String name) {
+        if (name == null || checkConstraints == null) {
+            return false;
+        }
+        for (int i = 0; i < checkConstraints.size(); i++) {
+            CheckConstraint existing = checkConstraints.get(i);
+            if (name.equalsIgnoreCase(existing.getName())) {
+                checkConstraints.remove(i);
                 return true;
             }
         }
@@ -3277,6 +3323,8 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         oos.writeObject(new HashMap<>(namedUniqueConstraints));
         List<ForeignKeyConstraint> keys = foreignKeys;
         oos.writeObject(keys == null || keys.isEmpty() ? List.of() : new ArrayList<>(keys));
+        List<CheckConstraint> checks = checkConstraints;
+        oos.writeObject(checks == null || checks.isEmpty() ? List.of() : new ArrayList<>(checks));
         // Format v4: columns dropped by ALTER TABLE ... DROP COLUMN (prompt4 #39).
         // Always written last; readers of older files (formatVersion < 4) skip it.
         java.util.Set<String> dropped = droppedColumns;
@@ -3430,6 +3478,14 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             List<ForeignKeyConstraint> readForeignKeys = (List<ForeignKeyConstraint>) ois.readObject();
             if (readForeignKeys != null) {
                 this.foreignKeys.addAll(readForeignKeys);
+            }
+        }
+        this.checkConstraints = new ArrayList<>();
+        if (formatVersion >= 8) {
+            @SuppressWarnings("unchecked")
+            List<CheckConstraint> readChecks = (List<CheckConstraint>) ois.readObject();
+            if (readChecks != null) {
+                this.checkConstraints.addAll(readChecks);
             }
         }
         // Format v4+: hidden dropped-column keys still materialized in row maps

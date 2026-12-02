@@ -76,13 +76,24 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
             ddl.append(",\n");
         }
         
-        if (!table.getForeignKeys().isEmpty()) {
+        List<diesel.constraint.CheckConstraint> checks = table.getCheckConstraints();
+        List<diesel.constraint.ForeignKeyConstraint> foreignKeys = table.getForeignKeys();
+        if (!checks.isEmpty() || !foreignKeys.isEmpty()) {
             if (table.getColumns().size() > 0) {
                 ddl.setLength(ddl.length() - 2);
             }
             ddl.append(",\n");
-            for (int i = 0; i < table.getForeignKeys().size(); i++) {
-                diesel.constraint.ForeignKeyConstraint constraint = table.getForeignKeys().get(i);
+            int total = checks.size() + foreignKeys.size();
+            int written = 0;
+            for (diesel.constraint.CheckConstraint constraint : checks) {
+                ddl.append("    ");
+                if (constraint.getName() != null) {
+                    ddl.append("CONSTRAINT ").append(constraint.getName()).append(' ');
+                }
+                ddl.append(constraint.describe());
+                ddl.append(++written < total ? ",\n" : "\n");
+            }
+            for (diesel.constraint.ForeignKeyConstraint constraint : foreignKeys) {
                 String name = constraint.getName();
                 ddl.append("    ");
                 if (name != null) {
@@ -92,7 +103,7 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
                 if (!constraint.isValidated()) {
                     ddl.append(" NOT VALID");
                 }
-                ddl.append(i + 1 < table.getForeignKeys().size() ? ",\n" : "\n");
+                ddl.append(++written < total ? ",\n" : "\n");
             }
         } else if (table.getColumns().size() > 0) {
             ddl.setLength(ddl.length() - 2);

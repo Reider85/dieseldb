@@ -191,6 +191,7 @@ public final class SqlKeywords {
     public static final String PRIMARY_KEY = "PRIMARY KEY";
     public static final String FOREIGN_KEY = "FOREIGN KEY";
     public static final String FOREIGN = "FOREIGN";
+    public static final String CHECK = "CHECK";
     public static final String REFERENCES = "REFERENCES";
     public static final String CONSTRAINT = "CONSTRAINT";
     public static final String ON_DELETE = "ON DELETE";

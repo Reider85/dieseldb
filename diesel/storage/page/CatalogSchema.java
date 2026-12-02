@@ -1,5 +1,6 @@
 package diesel.storage.page;
 
+import diesel.constraint.CheckConstraint;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.storage.StorageType;
 import diesel.storage.json.JsonEvent;
@@ -26,6 +27,7 @@ public final class CatalogSchema {
     private final List<String> sequences = new ArrayList<>();
     private final List<IndexSchema> indices = new ArrayList<>();
     private final List<ForeignKeySchema> foreignKeys = new ArrayList<>();
+    private final List<CheckConstraintSchema> checkConstraints = new ArrayList<>();
     private long schemaVersion = 1;
 
     public CatalogSchema() {
@@ -49,6 +51,21 @@ public final class CatalogSchema {
 
     public List<ForeignKeySchema> getForeignKeys() {
         return foreignKeys;
+    }
+
+    public List<CheckConstraintSchema> getCheckConstraints() {
+        return checkConstraints;
+    }
+
+    public void setCheckConstraints(List<CheckConstraint> constraints) {
+        checkConstraints.clear();
+        if (constraints == null) {
+            return;
+        }
+        for (CheckConstraint constraint : constraints) {
+            checkConstraints.add(new CheckConstraintSchema(
+                    constraint.getName(), constraint.getExpression()));
+        }
     }
 
     public void setForeignKeys(List<ForeignKeyConstraint> constraints) {
@@ -189,6 +206,12 @@ public final class CatalogSchema {
             foreignKey.write(gen);
         }
         gen.writeEndArray();
+        gen.writeFieldName("checkConstraints");
+        gen.writeStartArray();
+        for (CheckConstraintSchema check : checkConstraints) {
+            check.write(gen);
+        }
+        gen.writeEndArray();
         gen.writeEndObject();
     }
 
@@ -210,6 +233,7 @@ public final class CatalogSchema {
                 case "sequences" -> readStrings(parser, value, schema.sequences);
                     case "indices" -> readIndices(parser, value, schema.indices);
                     case "foreignKeys" -> readForeignKeys(parser, value, schema.foreignKeys);
+                    case "checkConstraints" -> readCheckConstraints(parser, value, schema.checkConstraints);
                     default -> parser.skipChildren();
             }
         }
@@ -255,6 +279,19 @@ public final class CatalogSchema {
         }
         if (parser.currentEvent() != JsonEvent.END_ARRAY) {
             throw new CatalogCorruptedException("unterminated foreignKeys array");
+        }
+    }
+
+    private static void readCheckConstraints(JsonStreamParser parser, JsonEvent event,
+                                             List<CheckConstraintSchema> out) throws IOException {
+        if (event != JsonEvent.START_ARRAY) {
+            throw new CatalogCorruptedException("checkConstraints must be a JSON array");
+        }
+        while (parser.nextToken() == JsonEvent.START_OBJECT) {
+            out.add(CheckConstraintSchema.read(parser));
+        }
+        if (parser.currentEvent() != JsonEvent.END_ARRAY) {
+            throw new CatalogCorruptedException("unterminated checkConstraints array");
         }
     }
 
@@ -477,6 +514,55 @@ public final class CatalogSchema {
 
         public CatalogSchema build() {
             return new CatalogSchema(tableName, columns, primaryKey, storageType, sequences, indices);
+        }
+    }
+
+    public static final class CheckConstraintSchema {
+        private String name;
+        private String expression;
+
+        public CheckConstraintSchema() {
+        }
+
+        public CheckConstraintSchema(String name, String expression) {
+            this.name = name;
+            this.expression = expression;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public String getExpression() {
+            return expression;
+        }
+
+        private void write(JsonStreamGenerator gen) throws IOException {
+            gen.writeStartObject();
+            gen.writeFieldName("name");
+            if (name == null) {
+                gen.writeNull();
+            } else {
+                gen.writeString(name);
+            }
+            gen.writeFieldName("expression");
+            gen.writeString(expression);
+            gen.writeEndObject();
+        }
+
+        private static CheckConstraintSchema read(JsonStreamParser parser) throws IOException {
+            CheckConstraintSchema check = new CheckConstraintSchema();
+            while (parser.nextToken() == JsonEvent.FIELD_NAME) {
+                String field = parser.currentName();
+                JsonEvent value = parser.nextToken();
+                switch (field) {
+                    case "name" -> check.name = value == JsonEvent.VALUE_NULL
+                            ? null : text(parser, value, field);
+                    case "expression" -> check.expression = text(parser, value, field);
+                    default -> parser.skipChildren();
+                }
+            }
+            return check;
         }
     }
 

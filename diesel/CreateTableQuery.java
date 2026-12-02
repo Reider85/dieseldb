@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.constraint.CheckConstraint;
 import diesel.constraint.ForeignKeyConstraint;
 import java.util.Collections;
 import java.util.List;
@@ -20,6 +21,7 @@ class CreateTableQuery implements Query<Void> {
     private final Map<String, String> columnCollations;
     private final PartitionInfo partitionInfo;
     private final List<ForeignKeyConstraint> foreignKeys;
+    private final List<CheckConstraint> checkConstraints;
 
     /**
      * Creates a CREATE TABLE query with the given schema (no collations).
@@ -74,6 +76,14 @@ class CreateTableQuery implements Query<Void> {
                             String primaryKeyColumn, Map<String, Sequence> sequences,
                             Map<String, String> columnCollations, PartitionInfo partitionInfo,
                             List<ForeignKeyConstraint> foreignKeys) {
+        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations,
+                partitionInfo, foreignKeys, Collections.emptyList());
+    }
+
+    public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
+                            String primaryKeyColumn, Map<String, Sequence> sequences,
+                            Map<String, String> columnCollations, PartitionInfo partitionInfo,
+                            List<ForeignKeyConstraint> foreignKeys, List<CheckConstraint> checkConstraints) {
         this.tableName = tableName;
         this.columns = columns;
         this.columnTypes = columnTypes;
@@ -82,6 +92,8 @@ class CreateTableQuery implements Query<Void> {
         this.columnCollations = columnCollations != null ? columnCollations : Collections.emptyMap();
         this.partitionInfo = partitionInfo;
         this.foreignKeys = foreignKeys == null ? Collections.emptyList() : List.copyOf(foreignKeys);
+        this.checkConstraints = checkConstraints == null
+                ? Collections.emptyList() : List.copyOf(checkConstraints);
     }
 
     /**
@@ -151,6 +163,10 @@ class CreateTableQuery implements Query<Void> {
         return foreignKeys;
     }
 
+    public List<CheckConstraint> getCheckConstraints() {
+        return checkConstraints;
+    }
+
     /**
      * Returns true if this is a partitioned table.
      *
@@ -171,7 +187,7 @@ class CreateTableQuery implements Query<Void> {
     public Void execute(Table table) {
         Database database = table.getDatabase(); // Assuming Table has a method to get the Database
         database.createTable(tableName, columns, columnTypes, primaryKeyColumn,
-                columnCollations, partitionInfo, foreignKeys);
+                columnCollations, partitionInfo, foreignKeys, checkConstraints);
         for (Map.Entry<String, Sequence> entry : sequences.entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());
         }

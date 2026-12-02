@@ -1215,3 +1215,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.50 FK CASCADE/SET NULL: multi-level cascade with cycle protection (prompt4 #89)
 
 3.5.51 FK NOT VALID: online ADD CONSTRAINT, background VALIDATE, DROP CONSTRAINT (prompt4 #90)
+
+3.5.52 CHECK constraints step 1/3 R3-026: CHECK in CREATE/ALTER TABLE, named constraints, 3VL enforcement on INSERT/UPDATE, DROP by name, v8 persistence + catalog + SHOW CREATE TABLE

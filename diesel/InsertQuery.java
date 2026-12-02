@@ -550,6 +550,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
     }
 
     private Map<String, Object> insertRow(Table table, Map<String, Object> row) {
+        CheckConstraintEvaluator.validateRow(table, row);
         diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, row, null);
         try {
             // MVCC: the dispatch installed the caller's context; an explicit
