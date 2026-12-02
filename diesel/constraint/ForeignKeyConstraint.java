@@ -20,10 +20,18 @@ public final class ForeignKeyConstraint implements Serializable {
     private final String parentColumn;
     private final ReferentialAction onDelete;
     private final ReferentialAction onUpdate;
+    private final Boolean validated;
 
     public ForeignKeyConstraint(String name, String childTable, String childColumn,
                                 String parentTable, String parentColumn,
                                 ReferentialAction onDelete, ReferentialAction onUpdate) {
+        this(name, childTable, childColumn, parentTable, parentColumn, onDelete, onUpdate, true);
+    }
+
+    public ForeignKeyConstraint(String name, String childTable, String childColumn,
+                                String parentTable, String parentColumn,
+                                ReferentialAction onDelete, ReferentialAction onUpdate,
+                                boolean validated) {
         this.name = normalizeName(name);
         this.childTable = normalizeIdentifier(childTable, "child table");
         this.childColumn = normalizeIdentifier(childColumn, "child column");
@@ -31,6 +39,7 @@ public final class ForeignKeyConstraint implements Serializable {
         this.parentColumn = normalizeIdentifier(parentColumn, "parent column");
         this.onDelete = onDelete == null ? ReferentialAction.RESTRICT : onDelete;
         this.onUpdate = onUpdate == null ? ReferentialAction.NO_ACTION : onUpdate;
+        this.validated = validated;
     }
 
     private static String normalizeName(String name) {
@@ -83,6 +92,18 @@ public final class ForeignKeyConstraint implements Serializable {
 
     public ReferentialAction getOnUpdate() {
         return onUpdate;
+    }
+
+    public boolean isValidated() {
+        return validated == null || validated;
+    }
+
+    public ForeignKeyConstraint withValidated(boolean newValidated) {
+        if (isValidated() == newValidated && validated != null) {
+            return this;
+        }
+        return new ForeignKeyConstraint(name, childTable, childColumn, parentTable, parentColumn,
+                onDelete, onUpdate, newValidated);
     }
 
     public String describe() {

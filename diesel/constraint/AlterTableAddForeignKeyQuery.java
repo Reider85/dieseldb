@@ -16,7 +16,7 @@ public final class AlterTableAddForeignKeyQuery implements Query<Void> {
 
     @Override
     public Void execute(Table table) {
-        table.getDatabase().addForeignKey(table, constraint, true);
+        table.getDatabase().addForeignKey(table, constraint, constraint.isValidated());
         return null;
     }
 }

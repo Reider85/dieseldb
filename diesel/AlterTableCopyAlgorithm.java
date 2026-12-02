@@ -305,6 +305,7 @@ final class AlterTableCopyAlgorithm implements Runnable {
             percent = (int) Math.min(100L, (copied * 100L) / total);
         }
         Map<String, Object> row = new HashMap<>();
+        row.put("OPERATION", "ALTER COPY");
         row.put("TABLE_NAME", tableName);
         row.put("STATE", state);
         row.put("PROGRESS_PERCENT", percent);

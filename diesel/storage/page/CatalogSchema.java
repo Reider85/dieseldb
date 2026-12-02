@@ -60,7 +60,7 @@ public final class CatalogSchema {
             foreignKeys.add(new ForeignKeySchema(
                     constraint.getName(), constraint.getChildColumn(), constraint.getParentTable(),
                     constraint.getParentColumn(), constraint.getOnDelete().name(),
-                    constraint.getOnUpdate().name()));
+                    constraint.getOnUpdate().name(), constraint.isValidated()));
         }
     }
 
@@ -487,18 +487,26 @@ public final class CatalogSchema {
         private String parentColumn;
         private String onDelete;
         private String onUpdate;
+        private boolean validated = true;
 
         public ForeignKeySchema() {
         }
 
         public ForeignKeySchema(String name, String childColumn, String parentTable,
                                 String parentColumn, String onDelete, String onUpdate) {
+            this(name, childColumn, parentTable, parentColumn, onDelete, onUpdate, true);
+        }
+
+        public ForeignKeySchema(String name, String childColumn, String parentTable,
+                                String parentColumn, String onDelete, String onUpdate,
+                                boolean validated) {
             this.name = name;
             this.childColumn = childColumn;
             this.parentTable = parentTable;
             this.parentColumn = parentColumn;
             this.onDelete = onDelete;
             this.onUpdate = onUpdate;
+            this.validated = validated;
         }
 
         public String getName() {
@@ -525,6 +533,10 @@ public final class CatalogSchema {
             return onUpdate;
         }
 
+        public boolean isValidated() {
+            return validated;
+        }
+
         private void write(JsonStreamGenerator gen) throws IOException {
             gen.writeStartObject();
             gen.writeFieldName("name");
@@ -543,6 +555,8 @@ public final class CatalogSchema {
             gen.writeString(onDelete);
             gen.writeFieldName("onUpdate");
             gen.writeString(onUpdate);
+            gen.writeFieldName("validated");
+            gen.writeBoolean(validated);
             gen.writeEndObject();
         }
 
@@ -558,6 +572,7 @@ public final class CatalogSchema {
                     case "parentColumn" -> fk.parentColumn = text(parser, value, field);
                     case "onDelete" -> fk.onDelete = text(parser, value, field);
                     case "onUpdate" -> fk.onUpdate = text(parser, value, field);
+                    case "validated" -> fk.validated = value != JsonEvent.VALUE_FALSE;
                     default -> parser.skipChildren();
                 }
             }

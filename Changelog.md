@@ -1213,3 +1213,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.49 FOREIGN KEY + referential integrity: CREATE/ALTER TABLE FK, NO ACTION/RESTRICT enforcement, v7 persistence (prompt4 #88)
 
 3.5.50 FK CASCADE/SET NULL: multi-level cascade with cycle protection (prompt4 #89)
+
+3.5.51 FK NOT VALID: online ADD CONSTRAINT, background VALIDATE, DROP CONSTRAINT (prompt4 #90)

@@ -10,7 +10,9 @@ import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
+import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
+import diesel.constraint.ValidateConstraintQuery;
 import diesel.expression.Expression;
 import diesel.expression.ExpressionParser;
 import diesel.cte.CommonTableExpression;
@@ -998,6 +1000,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.VALIDATE_CONSTRAINT);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseValidateConstraintQuery(n);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.ALTER_TABLE);
             }
             @Override
@@ -1963,12 +1976,31 @@ class QueryParser {
         return new AlterStatusQuery();
     }
 
+    private Query<?> parseValidateConstraintQuery(String normalized) {
+        Matcher matcher = VALIDATE_CONSTRAINT_PATTERN.matcher(normalized.trim());
+        if (!matcher.matches()) {
+            throw new SyntaxErrorException(
+                    "Invalid VALIDATE CONSTRAINT syntax: expected VALIDATE CONSTRAINT <name>");
+        }
+        return new ValidateConstraintQuery(null, unquoteIdentifier(matcher.group("name")));
+    }
+
     /**
      * Dispatcher for {@code ALTER TABLE} (prompt4 #39): routes to the ADD COLUMN
      * or DROP COLUMN parser based on the action keyword.
      */
     private Query<?> parseAlterTableStatement(String original) {
         String cleaned = original.trim().replaceAll(";\\s*$", "");
+        java.util.regex.Matcher validate = ALTER_VALIDATE_CONSTRAINT_PATTERN.matcher(cleaned);
+        if (validate.matches()) {
+            return new ValidateConstraintQuery(unquoteIdentifier(validate.group("table")),
+                    unquoteIdentifier(validate.group("name")));
+        }
+        java.util.regex.Matcher dropConstraint = ALTER_DROP_CONSTRAINT_PATTERN.matcher(cleaned);
+        if (dropConstraint.matches()) {
+            return new DropConstraintQuery(unquoteIdentifier(dropConstraint.group("table")),
+                    unquoteIdentifier(dropConstraint.group("name")));
+        }
         java.util.regex.Matcher foreignKey = ALTER_ADD_FOREIGN_KEY_PATTERN.matcher(cleaned);
         if (foreignKey.matches()) {
             String tableName = unquoteIdentifier(foreignKey.group("table"));
@@ -1992,7 +2024,10 @@ class QueryParser {
                 + " [ALGORITHM=COPY|INPLACE] [, LOCK=NONE|SHARED|EXCLUSIVE]"
                 + " or ALTER TABLE <t> DROP COLUMN <c>"
                 + " [ALGORITHM=COPY|INPLACE] [, LOCK=NONE|SHARED|EXCLUSIVE]"
-                + " or ALTER TABLE <t> EXCHANGE PARTITION <p> WITH TABLE <other>");
+                + " or ALTER TABLE <t> EXCHANGE PARTITION <p> WITH TABLE <other>"
+                + " or ALTER TABLE <t> ADD [CONSTRAINT <name>] FOREIGN KEY ... [NOT VALID]"
+                + " or ALTER TABLE <t> VALIDATE CONSTRAINT <name>"
+                + " or ALTER TABLE <t> DROP CONSTRAINT <name>");
     }
 
     /**
@@ -2020,6 +2055,17 @@ class QueryParser {
             + "\\s+WITH\\s+TABLE\\s+(?<other>[^\\s,]+)\\s*;?\\s*$",
             java.util.regex.Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern ALTER_VALIDATE_CONSTRAINT_PATTERN = Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+VALIDATE\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern ALTER_DROP_CONSTRAINT_PATTERN = Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+DROP\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern VALIDATE_CONSTRAINT_PATTERN = Pattern.compile(
+            "^VALIDATE\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)\\s*;?\\s*$", Pattern.CASE_INSENSITIVE);
+
     private static final Pattern ALTER_ADD_FOREIGN_KEY_PATTERN = Pattern.compile(
             "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+ADD\\s+(?:CONSTRAINT\\s+(?<name>[\\w\"]+)\\s+)?"
             + "FOREIGN\\s+KEY\\s*\\(\\s*(?<column>[^)\\s,]+)\\s*\\)\\s*REFERENCES\\s+(?<parent>[\\w\"]+)\\s*"
@@ -2035,16 +2081,16 @@ class QueryParser {
             "ON\\s+(?<kind>DELETE|UPDATE)\\s+(?<action>NO\\s+ACTION|RESTRICT|CASCADE|SET\\s+NULL)",
             Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern NOT_VALID_PATTERN = Pattern.compile("\\bNOT\\s+VALID\\b",
+            Pattern.CASE_INSENSITIVE);
+
     private static ForeignKeyConstraint.ReferentialAction[] parseReferentialActions(String actions) {
         ForeignKeyConstraint.ReferentialAction delete = ForeignKeyConstraint.ReferentialAction.RESTRICT;
         ForeignKeyConstraint.ReferentialAction update = ForeignKeyConstraint.ReferentialAction.NO_ACTION;
         if (actions == null || actions.isBlank()) {
             return new ForeignKeyConstraint.ReferentialAction[]{delete, update};
         }
-        String trimmed = actions.trim();
-        if (trimmed.toUpperCase(Locale.ROOT).contains("NOT VALID")) {
-            throw new SyntaxErrorException("ALTER TABLE ... ADD CONSTRAINT NOT VALID is not supported yet (prompt4 #90)");
-        }
+        String trimmed = NOT_VALID_PATTERN.matcher(actions.trim()).replaceAll("");
         Matcher matcher = REFERENTIAL_ACTION_PATTERN.matcher(trimmed);
         while (matcher.find()) {
             String token = matcher.group("action").toUpperCase(Locale.ROOT).replaceAll("\\s+", "_");
@@ -2069,10 +2115,12 @@ class QueryParser {
         if (column.contains(",") || parentColumn.contains(",")) {
             throw new SyntaxErrorException("Composite foreign keys are not supported yet (prompt4 #88)");
         }
-        ForeignKeyConstraint.ReferentialAction[] actions = parseReferentialActions(matcher.group("actions"));
+        String actionText = matcher.group("actions");
+        ForeignKeyConstraint.ReferentialAction[] actions = parseReferentialActions(actionText);
+        boolean notValid = actionText != null && NOT_VALID_PATTERN.matcher(actionText).find();
         return new ForeignKeyConstraint(
                 name, table, column, unquoteIdentifier(matcher.group("parent")), parentColumn,
-                actions[0], actions[1]);
+                actions[0], actions[1], !notValid);
     }
 
     /** One {@code KEY=VALUE} ALTER option token. */

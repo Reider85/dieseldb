@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongConsumer;
 
 public final class ConstraintValidator {
     private final Function<String, Table> resolver;
@@ -26,18 +28,26 @@ public final class ConstraintValidator {
 
     public void checkChildRow(Table child, Map<String, Object> row, Map<String, Object> oldRow) {
         for (ForeignKeyConstraint fk : child.getForeignKeys()) {
-            Object value = valueOf(row, fk.getChildColumn());
-            if (value == null) {
+            if (!fk.isValidated()) {
                 continue;
             }
-            if (oldRow != null && sameValue(valueOf(oldRow, fk.getChildColumn()), value)) {
-                continue;
-            }
-            Table parent = resolveParent(fk);
-            List<Integer> hits = parent.findRowsByValue(fk.getParentColumn(), value);
-            if (hits.isEmpty()) {
-                throw violation(child, fk, value);
-            }
+            checkChildRowAgainst(child, fk, row, oldRow);
+        }
+    }
+
+    private void checkChildRowAgainst(Table child, ForeignKeyConstraint fk, Map<String, Object> row,
+                                      Map<String, Object> oldRow) {
+        Object value = valueOf(row, fk.getChildColumn());
+        if (value == null) {
+            return;
+        }
+        if (oldRow != null && sameValue(valueOf(oldRow, fk.getChildColumn()), value)) {
+            return;
+        }
+        Table parent = resolveParent(fk);
+        List<Integer> hits = parent.findRowsByValue(fk.getParentColumn(), value);
+        if (hits.isEmpty()) {
+            throw violation(child, fk, value);
         }
     }
 
@@ -47,6 +57,28 @@ public final class ConstraintValidator {
             if (child.isRowVisibleToReader(i)) {
                 checkChildRow(child, rows.get(i), null);
             }
+        }
+    }
+
+    public void validateExistingRows(Table child, ForeignKeyConstraint constraint, LongConsumer progress,
+                                     BooleanSupplier cancelled) {
+        List<Map<String, Object>> rows = child.getRows();
+        for (int i = 0; i < rows.size(); i++) {
+            if (cancelled != null && cancelled.getAsBoolean()) {
+                throw new IllegalStateException("Constraint validation interrupted");
+            }
+            if (child.isRowVisibleToReader(i)) {
+                checkChildRowAgainst(child, constraint, rows.get(i), null);
+            }
+            if (progress != null && ((i & 511) == 511 || i == rows.size() - 1)) {
+                progress.accept((long) i + 1);
+            }
+            if ((i & 1023) == 1023) {
+                Thread.yield();
+            }
+        }
+        if (progress != null && rows.isEmpty()) {
+            progress.accept(0L);
         }
     }
 
@@ -60,6 +92,9 @@ public final class ConstraintValidator {
         ForeignKeyViolationException blocking = null;
         List<CascadeExecutor.DeleteTask> cascades = new ArrayList<>();
         for (ForeignKeyConstraint fk : database.getForeignKeysReferencing(parent.getName())) {
+            if (!fk.isValidated()) {
+                continue;
+            }
             Table child = resolver.apply(fk.getChildTable());
             if (child == null) {
                 continue;
@@ -114,7 +149,7 @@ public final class ConstraintValidator {
         }
         List<Map<String, Object>> parentRows = parent.getRows();
         for (ForeignKeyConstraint fk : database.getForeignKeysReferencing(parent.getName())) {
-            if (!containsKey(updates, fk.getParentColumn())) {
+            if (!fk.isValidated() || !containsKey(updates, fk.getParentColumn())) {
                 continue;
             }
             Map<Integer, Object> oldKeys = new HashMap<>();

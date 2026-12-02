@@ -89,6 +89,9 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
                     ddl.append("CONSTRAINT ").append(name).append(' ');
                 }
                 ddl.append(constraint.describe());
+                if (!constraint.isValidated()) {
+                    ddl.append(" NOT VALID");
+                }
                 ddl.append(i + 1 < table.getForeignKeys().size() ? ",\n" : "\n");
             }
         } else if (table.getColumns().size() > 0) {

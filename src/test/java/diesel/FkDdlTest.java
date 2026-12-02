@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -77,11 +78,13 @@ class FkDdlTest {
     }
 
     @Test
-    void notValidIsRejectedUntilPrompt90() {
+    void notValidSkipsExistingOrphans() {
         database.executeQuery("CREATE TABLE D_NOTVALID (id LONG PRIMARY KEY, parent_id LONG)", null);
-        assertThrows(diesel.SyntaxErrorException.class,
-                () -> database.executeQuery("ALTER TABLE D_NOTVALID ADD FOREIGN KEY (parent_id) "
-                        + "REFERENCES D_PARENT(id) NOT VALID", null));
+        database.executeQuery("INSERT INTO D_NOTVALID (id, parent_id) VALUES (1, 77)", null);
+        database.executeQuery("ALTER TABLE D_NOTVALID ADD CONSTRAINT fk_d_notvalid FOREIGN KEY (parent_id) "
+                + "REFERENCES D_PARENT(id) NOT VALID", null);
+        assertFalse(database.getCatalog().getTableSchema("D_NOTVALID").getForeignKeys().get(0).isValidated());
+        database.executeQuery("INSERT INTO D_NOTVALID (id, parent_id) VALUES (2, 78)", null);
     }
 
     @Test

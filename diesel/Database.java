@@ -1,8 +1,11 @@
 package diesel;
 
 import diesel.constraint.AlterTableAddForeignKeyQuery;
+import diesel.constraint.ConstraintValidationJob;
 import diesel.constraint.ConstraintValidator;
+import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
+import diesel.constraint.ValidateConstraintQuery;
 import diesel.optimizer.CboSettings;
 import diesel.optimizer.PlanCache;
 import diesel.optimizer.PlanCacheKey;
@@ -168,6 +171,8 @@ public class Database {
     private final java.util.ArrayDeque<Map<String, Object>> alterHistory = new java.util.ArrayDeque<>();
     private static final int ALTER_HISTORY_LIMIT = 32;
     private volatile java.util.concurrent.ExecutorService alterCopyExecutor;     // single daemon thread for background copies
+    private final Map<String, ConstraintValidationJob> activeConstraintValidations = new ConcurrentHashMap<>();
+    private volatile java.util.concurrent.ExecutorService constraintValidationExecutor;
     /** True while an audited top-level statement runs on this thread; subquery/batch re-entries skip their own audit record. */
     private static final ThreadLocal<Boolean> AUDIT_INNER = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private final ScheduledExecutorService walScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -1009,13 +1014,18 @@ catalog.createTableSchema(
             if (constraint.getName() != null && !names.add(constraint.getName())) {
                 throw new IllegalArgumentException("Duplicate foreign key constraint name: " + constraint.getName());
             }
-            child.addForeignKey(constraint);
-            if (!child.hasIndexOn(constraint.getChildColumn())) {
-                child.createHashIndex(constraint.getChildColumn());
-            }
         }
         if (validateExisting) {
-            ConstraintValidator.forTable(child).checkAllChildRows(child);
+            ConstraintValidator validator = ConstraintValidator.forTable(child);
+            for (ForeignKeyConstraint constraint : constraints) {
+                validator.validateExistingRows(child, constraint, null, null);
+            }
+        }
+        for (ForeignKeyConstraint constraint : constraints) {
+            child.addForeignKey(constraint);
+            if (constraint.isValidated() && !child.hasIndexOn(constraint.getChildColumn())) {
+                child.createHashIndex(constraint.getChildColumn());
+            }
         }
     }
 
@@ -1587,6 +1597,8 @@ catalog.createTableSchema(
             return Privilege.Action.ADMIN;
         }
         if (parsedQuery instanceof AlterTableAddForeignKeyQuery
+                || parsedQuery instanceof ValidateConstraintQuery
+                || parsedQuery instanceof DropConstraintQuery
                 || parsedQuery instanceof AlterTableAddColumnQuery
                 || parsedQuery instanceof AlterTableDropColumnQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
@@ -1899,6 +1911,12 @@ catalog.createTableSchema(
         if (parsedQuery instanceof AlterTableAddForeignKeyQuery q) {
             return dispatchAlterAddForeignKey(q);
         }
+        if (parsedQuery instanceof ValidateConstraintQuery q) {
+            return dispatchValidateConstraint(q);
+        }
+        if (parsedQuery instanceof DropConstraintQuery q) {
+            return dispatchDropConstraint(q);
+        }
         if (parsedQuery instanceof AlterTableAddColumnQuery q) {
             return executeAlterTableAddColumn(q);
         }
@@ -2029,7 +2047,9 @@ catalog.createTableSchema(
                 || parsedQuery instanceof CreateIndexQueryBase || parsedQuery instanceof CreateCompositeIndexQuery
                 || parsedQuery instanceof CreateCoveringIndexQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
-                || parsedQuery instanceof AlterTableAddForeignKeyQuery) {
+                || parsedQuery instanceof AlterTableAddForeignKeyQuery
+                || parsedQuery instanceof ValidateConstraintQuery
+                || parsedQuery instanceof DropConstraintQuery) {
             return "DDL";
         }
         return "OTHER";
@@ -2047,7 +2067,8 @@ catalog.createTableSchema(
         if (upper.startsWith("INSERT")) return "INSERT";
         if (upper.startsWith("UPDATE")) return "UPDATE";
         if (upper.startsWith("DELETE")) return "DELETE";
-        if (upper.startsWith("CREATE") || upper.startsWith("DROP") || upper.startsWith("ALTER")) return "DDL";
+        if (upper.startsWith("CREATE") || upper.startsWith("DROP") || upper.startsWith("ALTER")
+                || upper.startsWith("VALIDATE")) return "DDL";
         return "OTHER";
     }
 
@@ -2590,8 +2611,138 @@ catalog.createTableSchema(
 
     private Object dispatchAlterAddForeignKey(AlterTableAddForeignKeyQuery query) {
         Table table = getTable(query.getConstraint().getChildTable());
-        table.getDatabase().addForeignKey(table, query.getConstraint(), true);
+        table.getDatabase().addForeignKey(table, query.getConstraint(), query.getConstraint().isValidated());
         return "Table altered successfully: added foreign key " + query.getConstraint().describe();
+    }
+
+    private static ForeignKeyConstraint findForeignKey(Table table, String name) {
+        if (name == null) {
+            return null;
+        }
+        for (ForeignKeyConstraint constraint : table.getForeignKeys()) {
+            if (name.equalsIgnoreCase(constraint.getName())) {
+                return constraint;
+            }
+        }
+        return null;
+    }
+
+    private Object dispatchValidateConstraint(ValidateConstraintQuery query) {
+        Table child;
+        ForeignKeyConstraint constraint;
+        if (query.getTableName() != null) {
+            child = getTable(query.getTableName());
+            constraint = findForeignKey(child, query.getConstraintName());
+            if (constraint == null) {
+                throw new IllegalArgumentException("Foreign key constraint not found on table "
+                        + child.getName() + ": " + query.getConstraintName());
+            }
+        } else {
+            Table match = null;
+            ForeignKeyConstraint found = null;
+            for (Table table : tables.values()) {
+                ForeignKeyConstraint candidate = findForeignKey(table, query.getConstraintName());
+                if (candidate == null) {
+                    continue;
+                }
+                if (match != null) {
+                    throw new IllegalArgumentException("Constraint name is ambiguous; use ALTER TABLE <t> VALIDATE CONSTRAINT "
+                            + query.getConstraintName());
+                }
+                match = table;
+                found = candidate;
+            }
+            if (match == null) {
+                throw new IllegalArgumentException("Foreign key constraint not found: " + query.getConstraintName());
+            }
+            child = match;
+            constraint = found;
+        }
+        if (constraint.isValidated()) {
+            return "Constraint is already validated: " + constraint.getName();
+        }
+        String key = child.getName() + "." + constraint.getName();
+        if (activeConstraintValidations.containsKey(key)) {
+            throw new DieselException("Constraint validation already in progress: " + key);
+        }
+        ConstraintValidationJob job = new ConstraintValidationJob(child, constraint);
+        activeConstraintValidations.put(key, job);
+        try {
+            getConstraintValidationExecutor().execute(() -> finishConstraintValidation(key, job));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            activeConstraintValidations.remove(key, job);
+            throw new DieselException("Constraint validation could not be started: " + key, e);
+        }
+        return "Constraint validation started: " + key;
+    }
+
+    private void finishConstraintValidation(String key, ConstraintValidationJob job) {
+        try {
+            job.run();
+            if (job.succeeded()) {
+                Table child = job.getChild();
+                child.getTableLock().writeLock().lock();
+                try {
+                    ForeignKeyConstraint validated = job.getConstraint().withValidated(true);
+                    if (!child.hasIndexOn(validated.getChildColumn())) {
+                        child.createHashIndex(validated.getChildColumn());
+                    }
+                    if (child.replaceForeignKey(job.getConstraintName(), validated)) {
+                        publishAlterCatalog(child.getName(), child);
+                    } else {
+                        job.fail("Foreign key constraint no longer exists: " + job.getConstraintName());
+                    }
+                } finally {
+                    child.getTableLock().writeLock().unlock();
+                }
+            }
+        } catch (RuntimeException e) {
+            job.fail(String.valueOf(e.getMessage()));
+        } finally {
+            activeConstraintValidations.remove(key, job);
+            synchronized (alterHistory) {
+                alterHistory.addFirst(job.statusRow());
+                while (alterHistory.size() > ALTER_HISTORY_LIMIT) {
+                    alterHistory.removeLast();
+                }
+            }
+        }
+    }
+
+    private Object dispatchDropConstraint(DropConstraintQuery query) {
+        Table child = getTable(query.getTableName());
+        child.getTableLock().writeLock().lock();
+        try {
+            ForeignKeyConstraint constraint = findForeignKey(child, query.getConstraintName());
+            if (constraint == null) {
+                throw new IllegalArgumentException("Foreign key constraint not found on table "
+                        + child.getName() + ": " + query.getConstraintName());
+            }
+            child.removeForeignKey(constraint.getName());
+            publishAlterCatalog(child.getName(), child);
+            return "Constraint dropped successfully: " + constraint.getName();
+        } finally {
+            child.getTableLock().writeLock().unlock();
+        }
+    }
+
+    /** Single daemon worker for background FK validation (prompt4 #90). */
+    private java.util.concurrent.ExecutorService getConstraintValidationExecutor() {
+        java.util.concurrent.ExecutorService executor = constraintValidationExecutor;
+        if (executor == null) {
+            synchronized (this) {
+                executor = constraintValidationExecutor;
+                if (executor == null) {
+                    executor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                        Thread t = new Thread(r, "diesel-constraint-validation");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    constraintValidationExecutor = executor;
+                }
+            }
+        }
+        return executor;
     }
 
     private Object executeAlterTableAddColumn(AlterTableAddColumnQuery alterQuery) {
@@ -2990,6 +3141,9 @@ catalog.createTableSchema(
      */
     List<Map<String, Object>> executeAlterStatus() {
         List<Map<String, Object>> rows = new ArrayList<>();
+        for (ConstraintValidationJob job : activeConstraintValidations.values()) {
+            rows.add(job.statusRow());
+        }
         for (AlterTableCopyAlgorithm algorithm : activeAlters.values()) {
             rows.add(algorithm.statusRow());
         }
@@ -4591,6 +4745,19 @@ catalog.createTableSchema(
                 Thread.currentThread().interrupt();
             }
             activeAlters.clear();
+        }
+
+        java.util.concurrent.ExecutorService validations = constraintValidationExecutor;
+        if (validations != null) {
+            validations.shutdownNow();
+            try {
+                if (!validations.awaitTermination(5, TimeUnit.SECONDS)) {
+                    LOGGER.warn("Constraint validation workers did not terminate within 5s");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            activeConstraintValidations.clear();
         }
 
         // Stop the SQL audit consumer first (prompt4 #33): its final drain

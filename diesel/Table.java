@@ -1325,8 +1325,12 @@ public class Table implements Serializable {
         if (constraint == null) {
             return;
         }
-        for (ForeignKeyConstraint existing : foreignKeys) {
+        for (int i = 0; i < foreignKeys.size(); i++) {
+            ForeignKeyConstraint existing = foreignKeys.get(i);
             if (existing.describe().equals(constraint.describe())) {
+                if (existing.isValidated() != constraint.isValidated()) {
+                    foreignKeys.set(i, constraint);
+                }
                 return;
             }
         }
@@ -1340,6 +1344,34 @@ public class Table implements Serializable {
         for (ForeignKeyConstraint constraint : constraints) {
             addForeignKey(constraint);
         }
+    }
+
+    public boolean replaceForeignKey(String name, ForeignKeyConstraint constraint) {
+        if (name == null || constraint == null || foreignKeys == null) {
+            return false;
+        }
+        for (int i = 0; i < foreignKeys.size(); i++) {
+            ForeignKeyConstraint existing = foreignKeys.get(i);
+            if (name.equalsIgnoreCase(existing.getName())) {
+                foreignKeys.set(i, constraint);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean removeForeignKey(String name) {
+        if (name == null || foreignKeys == null) {
+            return false;
+        }
+        for (int i = 0; i < foreignKeys.size(); i++) {
+            ForeignKeyConstraint existing = foreignKeys.get(i);
+            if (name.equalsIgnoreCase(existing.getName())) {
+                foreignKeys.remove(i);
+                return true;
+            }
+        }
+        return false;
     }
 
     public List<Integer> findRowsByValue(String column, Object value) {
