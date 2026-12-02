@@ -24,6 +24,9 @@ diesel/setop/*.java		query,query-full
 diesel/constraint/*.java		query,query-full
 diesel/CascadeDmlBridge.java		query,query-full
 diesel/CheckConstraintEvaluator.java	query,query-full
+diesel/NotNullEvaluator.java		query,query-full
+diesel/DefaultExpressionEvaluator.java	query,query-full
+diesel/CurrentUserContext.java	query,query-full,network
 diesel/CteQuery.java		query,query-full
 diesel/UpdateQuery.java			query,query-full,network
 diesel/DeleteQuery.java			query,query-full

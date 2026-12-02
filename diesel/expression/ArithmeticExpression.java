@@ -17,8 +17,14 @@ public final class ArithmeticExpression implements Expression {
 
     @Override
     public Object evaluate(Map<String, Object> existingRow, Map<String, Object> excludedRow) {
-        Object leftValue = left.evaluate(existingRow, excludedRow);
-        Object rightValue = right.evaluate(existingRow, excludedRow);
+        return evaluate(existingRow, excludedRow, EvaluationContext.EMPTY);
+    }
+
+    @Override
+    public Object evaluate(Map<String, Object> existingRow, Map<String, Object> excludedRow,
+                           EvaluationContext context) {
+        Object leftValue = left.evaluate(existingRow, excludedRow, context);
+        Object rightValue = right.evaluate(existingRow, excludedRow, context);
         if (leftValue == null || rightValue == null) {
             throw new IllegalArgumentException("Arithmetic operator '" + operator
                     + "' cannot be applied to NULL in an UPSERT SET expression");

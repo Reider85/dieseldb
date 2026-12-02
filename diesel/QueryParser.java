@@ -2363,12 +2363,20 @@ class QueryParser {
         Map<String, Class<?>> columnTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Map<String, Sequence> sequences = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Map<String, String> columnCollations = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Set<String> notNullColumns = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, String> defaultExpressions = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         String primaryKeyColumn = null;
 
         for (String colDef : columnDefs) {
             InlineCheckParse inlineCheck = extractInlineCheck(colDef);
             ColumnParseResult result = parseColumnDefinition(inlineCheck.definition());
             columns.add(result.colName);
+            if (result.notNull) {
+                notNullColumns.add(result.colName);
+            }
+            if (result.defaultExpression != null) {
+                defaultExpressions.put(result.colName, result.defaultExpression);
+            }
             if (inlineCheck.expression() != null) {
                 checkConstraints.add(new CheckConstraint(inlineCheck.name(), tableName, inlineCheck.expression()));
             }
@@ -2398,10 +2406,12 @@ class QueryParser {
             }
         }
 
+        validateDefaultExpressions(defaultExpressions, columnTypes);
         LOGGER.info("Parsed CREATE TABLE query: table={}, columns={}, types={}, primaryKey={}, sequences={}", tableName, columns, columnTypes, primaryKeyColumn, sequences.keySet());
 
         return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn,
-                sequences, columnCollations, null, foreignKeys, checkConstraints);
+                sequences, columnCollations, null, foreignKeys, checkConstraints,
+                notNullColumns, defaultExpressions);
     }
     
     private Query<Void> parseCreatePartitionedTableQuery(String original) {
@@ -2460,12 +2470,20 @@ class QueryParser {
         Map<String, Class<?>> columnTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Map<String, Sequence> sequences = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Map<String, String> columnCollations = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Set<String> notNullColumns = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, String> defaultExpressions = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         String primaryKeyColumn = null;
 
         for (String colDef : columnDefs) {
             InlineCheckParse inlineCheck = extractInlineCheck(colDef);
             ColumnParseResult result = parseColumnDefinition(inlineCheck.definition());
             columns.add(result.colName);
+            if (result.notNull) {
+                notNullColumns.add(result.colName);
+            }
+            if (result.defaultExpression != null) {
+                defaultExpressions.put(result.colName, result.defaultExpression);
+            }
             if (inlineCheck.expression() != null) {
                 checkConstraints.add(new CheckConstraint(inlineCheck.name(), tableName, inlineCheck.expression()));
             }
@@ -2493,11 +2511,13 @@ class QueryParser {
             }
         }
 
+        validateDefaultExpressions(defaultExpressions, columnTypes);
         LOGGER.info("Parsed CREATE PARTITIONED TABLE query: table={}, columns={}, types={}, primaryKey={}, partitionType={}, partitionColumn={}", 
                 tableName, columns, columnTypes, primaryKeyColumn, partitionInfo.type, partitionInfo.column);
 
         return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn, sequences,
-                columnCollations, partitionInfo, List.of(), checkConstraints);
+                columnCollations, partitionInfo, List.of(), checkConstraints,
+                notNullColumns, defaultExpressions);
     }
     
     private PartitionInfo parsePartitionClause(String tableDef, String tableName) {
@@ -2683,26 +2703,133 @@ class QueryParser {
         return tableName;
     }
 
+    private static final Pattern NOT_NULL_PATTERN =
+            Pattern.compile("(?:^|\\s)NOT\\s+NULL(?=\\s|$)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DEFAULT_OPTION_PATTERN =
+            Pattern.compile("(?:^|\\s)DEFAULT\\s+", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DEFAULT_TERMINATOR_PATTERN = Pattern.compile(
+            "^(?:NOT\\s+NULL|PRIMARY\\s+KEY|SEQUENCE|COLLATE|CHECK|UNIQUE|REFERENCES|CONSTRAINT)\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern DEFAULT_SUBQUERY_PATTERN =
+            Pattern.compile("\\bSELECT\\b", Pattern.CASE_INSENSITIVE);
+
     private ColumnParseResult parseColumnDefinition(String colDef) {
         String[] colParts = colDef.trim().split("\\s+", 3);
         if (colParts.length < 2) {
             throw new IllegalArgumentException("Invalid column definition: " + colDef);
         }
         String colName = unquoteIdentifier(colParts[0]);
-        String type = colParts[1].toUpperCase();
-        
+        String type = colParts[1].toUpperCase(Locale.ROOT);
+
         // Clean up type by removing trailing characters like commas and parentheses
         type = type.replaceAll("[,\\)]+$", "");
-        
+
         // Extract base type without parentheses (e.g., "DECIMAL(10,2)" -> "DECIMAL")
         String baseType = type.split("\\(")[0];
-        
-        String constraints = colParts.length > 2 ? colParts[2].toUpperCase() : "";
+
+        String tail = colParts.length > 2 ? colParts[2] : "";
+        String constraints = tail.toUpperCase(Locale.ROOT);
         boolean isPrimaryKey = constraints.contains(SqlKeywords.PRIMARY_KEY);
         boolean hasSequence = constraints.contains(SqlKeywords.SEQUENCE) || baseType.endsWith("_SEQUENCE");
         // Prompt 4 #49: COLLATE <name> column option; only CASE_INSENSITIVE today.
         String collation = extractCollation(constraints, baseType, colDef);
-        return new ColumnParseResult(colName, baseType, constraints, colParts, isPrimaryKey, hasSequence, collation);
+        boolean notNull = hasNotNullOption(tail);
+        String defaultExpression = extractDefaultExpression(tail, colDef);
+        if (notNull && defaultExpression != null
+                && defaultExpression.equalsIgnoreCase(SqlKeywords.NULL)) {
+            throw new IllegalArgumentException("NOT NULL column cannot have DEFAULT NULL: " + colDef);
+        }
+        return new ColumnParseResult(colName, baseType, constraints, colParts,
+                isPrimaryKey, hasSequence, collation, notNull, defaultExpression);
+    }
+
+    private boolean hasNotNullOption(String tail) {
+        Matcher matcher = NOT_NULL_PATTERN.matcher(tail);
+        while (matcher.find()) {
+            if (isOutsideQuotes(tail, matcher.start())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String extractDefaultExpression(String tail, String colDef) {
+        Matcher matcher = DEFAULT_OPTION_PATTERN.matcher(tail);
+        if (!matcher.find() || !isOutsideQuotes(tail, matcher.start())) {
+            return null;
+        }
+        int start = matcher.end();
+        int end = tail.length();
+        boolean singleQuote = false;
+        boolean doubleQuote = false;
+        int depth = 0;
+        for (int i = start; i < tail.length(); i++) {
+            char current = tail.charAt(i);
+            if (current == '\\' && singleQuote && i + 1 < tail.length()) {
+                i++;
+                continue;
+            }
+            if (current == '\'') {
+                if (singleQuote && i + 1 < tail.length() && tail.charAt(i + 1) == '\'') {
+                    i++;
+                } else {
+                    singleQuote = !singleQuote;
+                }
+                continue;
+            }
+            if (current == '"') {
+                doubleQuote = !doubleQuote;
+                continue;
+            }
+            if (singleQuote || doubleQuote) {
+                continue;
+            }
+            if (current == '(') {
+                depth++;
+            } else if (current == ')') {
+                depth = Math.max(0, depth - 1);
+            } else if (depth == 0 && Character.isWhitespace(current)
+                    && DEFAULT_TERMINATOR_PATTERN.matcher(tail.substring(i + 1).stripLeading()).find()) {
+                end = i;
+                break;
+            }
+        }
+        String expression = tail.substring(start, end).trim();
+        if (expression.isEmpty()) {
+            throw new IllegalArgumentException("Empty DEFAULT expression in column: " + colDef);
+        }
+        if (DEFAULT_SUBQUERY_PATTERN.matcher(expression).find()) {
+            throw new IllegalArgumentException("Subqueries are not supported in DEFAULT expressions: " + colDef);
+        }
+        return expression;
+    }
+
+    private boolean isOutsideQuotes(String text, int index) {
+        boolean singleQuote = false;
+        boolean doubleQuote = false;
+        for (int i = 0; i < index; i++) {
+            char current = text.charAt(i);
+            if (current == '\\' && singleQuote && i + 1 < index) {
+                i++;
+            } else if (current == '\'' && !doubleQuote) {
+                singleQuote = !singleQuote;
+            } else if (current == '"' && !singleQuote) {
+                doubleQuote = !doubleQuote;
+            }
+        }
+        return !singleQuote && !doubleQuote;
+    }
+
+    private void validateDefaultExpressions(Map<String, String> defaults,
+                                            Map<String, Class<?>> columnTypes) {
+        for (Map.Entry<String, String> entry : defaults.entrySet()) {
+            Class<?> columnType = columnTypes.get(entry.getKey());
+            if (columnType == null) {
+                throw new IllegalArgumentException("Unknown column in DEFAULT expression: " + entry.getKey());
+            }
+            new ExpressionParser(columnTypes, QueryParser::parseDefaultLiteral, true)
+                    .parse(entry.getValue(), columnType);
+        }
     }
 
     /**
@@ -2747,9 +2874,12 @@ class QueryParser {
         final boolean hasSequence;
         /** COLLATE option (prompt4 #49): CASE_INSENSITIVE or null for the default. */
         final String collation;
+        final boolean notNull;
+        final String defaultExpression;
 
         ColumnParseResult(String colName, String type, String constraints, String[] colParts,
-                          boolean isPrimaryKey, boolean hasSequence, String collation) {
+                          boolean isPrimaryKey, boolean hasSequence, String collation,
+                          boolean notNull, String defaultExpression) {
             this.colName = colName;
             this.type = type;
             this.constraints = constraints;
@@ -2757,6 +2887,8 @@ class QueryParser {
             this.isPrimaryKey = isPrimaryKey;
             this.hasSequence = hasSequence;
             this.collation = collation;
+            this.notNull = notNull;
+            this.defaultExpression = defaultExpression;
         }
     }
 
@@ -4961,6 +5093,10 @@ LOGGER.debug("No WHERE clause in DELETE query");
         }
         String name = matcher.group(1);
         return new ReleaseSavepointQuery(name);
+    }
+
+    static Object parseDefaultLiteral(String valueStr, Class<?> columnType) {
+        return new QueryParser().parseConditionValue(valueStr, columnType);
     }
 
     private Object parseConditionValue(String valueStr, Class<?> columnType) {

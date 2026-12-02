@@ -1,24 +1,34 @@
 package diesel.expression;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
 
 public final class ExpressionParser {
     private final Map<String, Class<?>> columnTypes;
     private final BiFunction<String, Class<?>, Object> literalParser;
+    private final boolean functionsEnabled;
     private String input;
     private int position;
     private Class<?> columnType;
 
     public ExpressionParser(Map<String, Class<?>> columnTypes,
                             BiFunction<String, Class<?>, Object> literalParser) {
+        this(columnTypes, literalParser, false);
+    }
+
+    public ExpressionParser(Map<String, Class<?>> columnTypes,
+                            BiFunction<String, Class<?>, Object> literalParser,
+                            boolean functionsEnabled) {
         this.columnTypes = columnTypes;
         this.literalParser = literalParser;
+        this.functionsEnabled = functionsEnabled;
     }
 
     public Expression parse(String text, Class<?> targetType) {
         if (text == null || text.isBlank()) {
-            throw new IllegalArgumentException("Empty UPSERT SET expression");
+            throw new IllegalArgumentException("Empty " + contextLabel());
         }
         this.input = text.trim();
         this.position = 0;
@@ -26,10 +36,14 @@ public final class ExpressionParser {
         Expression expression = parseAdditive();
         skipWhitespace();
         if (position < input.length()) {
-            throw new IllegalArgumentException("Unexpected token in UPSERT SET expression at position "
+            throw new IllegalArgumentException("Unexpected token in " + contextLabel() + " at position "
                     + position + ": " + input.substring(position));
         }
         return expression;
+    }
+
+    private String contextLabel() {
+        return functionsEnabled ? "DEFAULT expression" : "UPSERT SET expression";
     }
 
     private Expression parseAdditive() {
@@ -67,7 +81,7 @@ public final class ExpressionParser {
     private Expression parsePrimary() {
         skipWhitespace();
         if (position >= input.length()) {
-            throw new IllegalArgumentException("Incomplete UPSERT SET expression");
+            throw new IllegalArgumentException("Incomplete " + contextLabel());
         }
         char current = input.charAt(position);
         if (current == '(') {
@@ -75,7 +89,7 @@ public final class ExpressionParser {
             Expression inner = parseAdditive();
             skipWhitespace();
             if (position >= input.length() || input.charAt(position) != ')') {
-                throw new IllegalArgumentException("Missing ')' in UPSERT SET expression");
+                throw new IllegalArgumentException("Missing ')' in " + contextLabel());
             }
             position++;
             return inner;
@@ -96,6 +110,18 @@ public final class ExpressionParser {
         if (Character.isLetter(current) || current == '_') {
             String identifier = readIdentifier();
             skipWhitespace();
+            if (functionsEnabled && position < input.length() && input.charAt(position) == '(') {
+                return parseFunction(identifier);
+            }
+            if (functionsEnabled) {
+                if (identifier.equalsIgnoreCase("CURRENT_USER") || identifier.equalsIgnoreCase("CURRENT_TIMESTAMP")) {
+                    return new FunctionExpression(identifier, List.of(), columnType);
+                }
+                if (identifier.equalsIgnoreCase("NULL") || identifier.equalsIgnoreCase("TRUE")
+                        || identifier.equalsIgnoreCase("FALSE")) {
+                    return literal(identifier);
+                }
+            }
             if (position < input.length() && input.charAt(position) == '.') {
                 position++;
                 skipWhitespace();
@@ -107,8 +133,65 @@ public final class ExpressionParser {
             }
             return new ColumnReference(resolveColumn(identifier));
         }
-        throw new IllegalArgumentException("Unexpected token in UPSERT SET expression at position "
+        throw new IllegalArgumentException("Unexpected token in " + contextLabel() + " at position "
                 + position + ": " + input.substring(position));
+    }
+
+    private Expression parseFunction(String name) {
+        position++;
+        List<Expression> arguments = new ArrayList<>();
+        skipWhitespace();
+        if (position < input.length() && input.charAt(position) == ')') {
+            position++;
+            return new FunctionExpression(name, arguments, columnType);
+        }
+        while (true) {
+            if (name.equalsIgnoreCase("NEXTVAL")) {
+                arguments.add(readSequenceName());
+            } else {
+                arguments.add(parseAdditive());
+            }
+            skipWhitespace();
+            if (position >= input.length()) {
+                throw new IllegalArgumentException("Missing ')' in " + contextLabel());
+            }
+            char separator = input.charAt(position++);
+            if (separator == ')') {
+                return new FunctionExpression(name, arguments, columnType);
+            }
+            if (separator != ',') {
+                throw new IllegalArgumentException("Unexpected token in " + contextLabel()
+                        + " at position " + (position - 1) + ": " + input.substring(position - 1));
+            }
+        }
+    }
+
+    private Expression readSequenceName() {
+        skipWhitespace();
+        if (position < input.length() && input.charAt(position) == '\'') {
+            return new LiteralExpression(readStringToken().replace("''", "'"));
+        }
+        if (position < input.length() && input.charAt(position) == '"') {
+            return new LiteralExpression(readQuotedIdentifier());
+        }
+        return new LiteralExpression(readIdentifier());
+    }
+
+    private String readStringToken() {
+        int start = position++;
+        while (position < input.length()) {
+            char current = input.charAt(position);
+            if (current == '\'') {
+                if (position + 1 < input.length() && input.charAt(position + 1) == '\'') {
+                    position += 2;
+                    continue;
+                }
+                position++;
+                return input.substring(start + 1, position - 1);
+            }
+            position++;
+        }
+        throw new IllegalArgumentException("Unterminated string literal in " + contextLabel());
     }
 
     private Expression literal(String token) {
@@ -133,7 +216,7 @@ public final class ExpressionParser {
             }
             position++;
         }
-        throw new IllegalArgumentException("Unterminated string literal in UPSERT SET expression");
+        throw new IllegalArgumentException("Unterminated string literal in " + contextLabel());
     }
 
     private String readNumber() {
@@ -172,7 +255,7 @@ public final class ExpressionParser {
             }
             position++;
         }
-        throw new IllegalArgumentException("Unterminated quoted identifier in UPSERT SET expression");
+        throw new IllegalArgumentException("Unterminated quoted identifier in " + contextLabel());
     }
 
     private String resolveColumn(String name) {
@@ -181,7 +264,7 @@ public final class ExpressionParser {
                 return column;
             }
         }
-        throw new IllegalArgumentException("Unknown column in UPSERT SET expression: " + name);
+        throw new IllegalArgumentException("Unknown column in " + contextLabel() + ": " + name);
     }
 
     private void skipWhitespace() {

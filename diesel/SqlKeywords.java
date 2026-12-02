@@ -200,6 +200,15 @@ public final class SqlKeywords {
     public static final String SET_NULL = "SET NULL";
     public static final String RESTRICT = "RESTRICT";
     public static final String NO_ACTION = "NO ACTION";
+    public static final String NOT_NULL = "NOT NULL";
+    public static final String DEFAULT = "DEFAULT";
+
+    // DEFAULT expression functions (prompt4 #92)
+    public static final String NOW = "NOW";
+    public static final String CURRENT_TIMESTAMP = "CURRENT_TIMESTAMP";
+    public static final String CURRENT_DATE = "CURRENT_DATE";
+    public static final String CURRENT_USER = "CURRENT_USER";
+    public static final String NEXTVAL = "NEXTVAL";
 
     // Batch execution
     public static final String BATCH = "BATCH";

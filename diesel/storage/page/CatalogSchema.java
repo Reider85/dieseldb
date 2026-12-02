@@ -322,15 +322,22 @@ public final class CatalogSchema {
         private String type;
         private boolean nullable;
         private boolean unique;
+        private String defaultExpression;
 
         public ColumnSchema() {
         }
 
         public ColumnSchema(String name, String type, boolean nullable, boolean unique) {
+            this(name, type, nullable, unique, null);
+        }
+
+        public ColumnSchema(String name, String type, boolean nullable, boolean unique,
+                            String defaultExpression) {
             this.name = name;
             this.type = type;
             this.nullable = nullable;
             this.unique = unique;
+            this.defaultExpression = defaultExpression;
         }
 
         public String getName() {
@@ -365,6 +372,14 @@ public final class CatalogSchema {
             this.unique = unique;
         }
 
+        public String getDefaultExpression() {
+            return defaultExpression;
+        }
+
+        public void setDefaultExpression(String defaultExpression) {
+            this.defaultExpression = defaultExpression;
+        }
+
         private void write(JsonStreamGenerator gen) throws IOException {
             gen.writeStartObject();
             gen.writeFieldName("name");
@@ -375,6 +390,10 @@ public final class CatalogSchema {
             gen.writeBoolean(nullable);
             gen.writeFieldName("unique");
             gen.writeBoolean(unique);
+            if (defaultExpression != null) {
+                gen.writeFieldName("defaultExpression");
+                gen.writeString(defaultExpression);
+            }
             gen.writeEndObject();
         }
 
@@ -388,6 +407,11 @@ public final class CatalogSchema {
                     case "type" -> column.type = text(parser, value, field);
                     case "nullable" -> column.nullable = bool(parser, value, field);
                     case "unique" -> column.unique = bool(parser, value, field);
+                    case "defaultExpression" -> {
+                        if (value != JsonEvent.VALUE_NULL) {
+                            column.defaultExpression = text(parser, value, field);
+                        }
+                    }
                     default -> parser.skipChildren();
                 }
             }

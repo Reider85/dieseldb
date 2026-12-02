@@ -150,7 +150,7 @@ interface Index {
  */
 public class Table implements Serializable {
     private static final long serialVersionUID = 1L;
-    private static final int CURRENT_FORMAT_VERSION = 8;
+    private static final int CURRENT_FORMAT_VERSION = 9;
     private static final Logger LOGGER = LoggerFactory.getLogger(Table.class);
     private final String name;
     private transient List<String> columns;
@@ -216,6 +216,10 @@ public class Table implements Serializable {
     private transient Map<String, String> namedUniqueConstraints = new ConcurrentHashMap<>();
     private transient List<ForeignKeyConstraint> foreignKeys = new ArrayList<>();
     private transient List<CheckConstraint> checkConstraints = new ArrayList<>();
+    private transient volatile Set<String> notNullColumns =
+            new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    private transient volatile Map<String, String> columnDefaults =
+            new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
     /**
      * Returns the index definitions for this table. Package-private for
@@ -564,6 +568,8 @@ public class Table implements Serializable {
         copy.coverColumnDefinitions.putAll(this.coverColumnDefinitions);
         copy.addForeignKeys(getForeignKeys());
         copy.addCheckConstraints(getCheckConstraints());
+        copy.setNotNullColumns(getNotNullColumns());
+        copy.setColumnDefaults(getColumnDefaults());
 
         // Copy per-column collations (prompt4 #49).
         copy.setColumnCollations(this.getColumnCollations());
@@ -1380,6 +1386,37 @@ public class Table implements Serializable {
     public List<CheckConstraint> getCheckConstraints() {
         List<CheckConstraint> checks = checkConstraints;
         return checks == null ? List.of() : List.copyOf(checks);
+    }
+
+    void setNotNullColumns(Set<String> columns) {
+        Set<String> target = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        if (columns != null) {
+            target.addAll(columns);
+        }
+        this.notNullColumns = target;
+    }
+
+    Set<String> getNotNullColumns() {
+        Set<String> columns = notNullColumns;
+        return columns == null ? Set.of() : Collections.unmodifiableSet(columns);
+    }
+
+    void setColumnDefaults(Map<String, String> defaults) {
+        Map<String, String> target = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (defaults != null) {
+            target.putAll(defaults);
+        }
+        this.columnDefaults = target;
+    }
+
+    Map<String, String> getColumnDefaults() {
+        Map<String, String> defaults = columnDefaults;
+        return defaults == null ? Map.of() : Collections.unmodifiableMap(defaults);
+    }
+
+    String getDefaultExpression(String column) {
+        Map<String, String> defaults = columnDefaults;
+        return defaults == null ? null : defaults.get(column);
     }
 
     public void addCheckConstraint(CheckConstraint constraint) {
@@ -3305,6 +3342,16 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         oos.writeObject(coverColumnDefinitions);
         oos.writeObject(sequences);
         oos.writeObject(deletedRows != null ? deletedRows : new BitSet());
+        // Format v9: NOT NULL columns and column DEFAULT expressions (prompt4 #92).
+        Set<String> notNull = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        if (notNullColumns != null) {
+            notNull.addAll(notNullColumns);
+        }
+        oos.writeObject(notNull);
+        Map<String, String> defaults = columnDefaults == null ? Map.of() : columnDefaults;
+        Map<String, String> defaultsCopy = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        defaultsCopy.putAll(defaults);
+        oos.writeObject(defaultsCopy);
         // Serialize secondary indexes with checksums for integrity validation.
         oos.writeInt(indexes.size());
         for (Map.Entry<String, Index> entry : indexes.entrySet()) {
@@ -3400,7 +3447,21 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         } catch (Exception e) {
             this.deletedRows = new BitSet();
         }
-        
+        this.notNullColumns = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        this.columnDefaults = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (formatVersion >= 9) {
+            @SuppressWarnings("unchecked")
+            Set<String> readNotNull = (Set<String>) ois.readObject();
+            if (readNotNull != null) {
+                this.notNullColumns.addAll(readNotNull);
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, String> readDefaults = (Map<String, String>) ois.readObject();
+            if (readDefaults != null) {
+                this.columnDefaults.putAll(readDefaults);
+            }
+        }
+
         // Reset load counters
         this.indexesRestoredOnLoad = 0;
         this.indexesRebuiltOnLoad = 0;

@@ -921,6 +921,15 @@ public class Database {
                             String primaryKeyColumn, Map<String, String> columnCollations,
                             PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
                             List<CheckConstraint> checkConstraints) {
+        createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations,
+                partitionInfo, foreignKeys, checkConstraints, Set.of(), Map.of());
+    }
+
+    public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
+                            String primaryKeyColumn, Map<String, String> columnCollations,
+                            PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
+                            List<CheckConstraint> checkConstraints, Set<String> notNullColumns,
+                            Map<String, String> defaultExpressions) {
         if (tables.containsKey(tableName)) {
             throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + " already exists");
         }
@@ -930,6 +939,8 @@ public class Database {
         // Prompt 4 #49: collations are installed after construction (the Table
         // ctor has no collation parameter - many call sites use the 6-arg form).
         newTable.setColumnCollations(columnCollations);
+        newTable.setNotNullColumns(notNullColumns);
+        newTable.setColumnDefaults(defaultExpressions);
         installForeignKeys(newTable, foreignKeys, false);
         installCheckConstraints(newTable, checkConstraints);
         tables.put(tableName, newTable);
@@ -951,10 +962,11 @@ public class Database {
             for (String column : columns) {
                 Class<?> type = columnTypes.get(column);
                 columnSchemas.add(new CatalogSchema.ColumnSchema(
-                    column, 
-                    type.getSimpleName(), 
-                    true, // nullable by default
-                    column.equals(primaryKeyColumn) // unique if primary key
+                    column,
+                    type.getSimpleName(),
+                    !containsIgnoreCase(notNullColumns, column),
+                    column.equals(primaryKeyColumn),
+                    findIgnoreCase(defaultExpressions, column)
                 ));
             }
             
@@ -1001,6 +1013,24 @@ catalog.createTableSchema(
         }
     }
     
+    private static boolean containsIgnoreCase(Set<String> values, String value) {
+        for (String candidate : values) {
+            if (candidate.equalsIgnoreCase(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String findIgnoreCase(Map<String, String> values, String key) {
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(key)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
     private void installForeignKeys(Table child, List<ForeignKeyConstraint> constraints,
                                     boolean validateExisting) {
         if (constraints == null || constraints.isEmpty()) {
@@ -1496,27 +1526,33 @@ catalog.createTableSchema(
         }
         String user = session != null ? session.getUserName() : AuditRecord.USER_EMBEDDED;
         String ip = session != null ? session.getSourceIp() : AuditRecord.USER_EMBEDDED;
-        // The authorize() call sits inside the audited body (prompt4 #33) so
-        // AccessDeniedException rejections are recorded as ERROR audit events
-        // — denied attempts are the most security-relevant records.
-        Object result = audited(user, ip, query, () -> {
-            if (session != null) {
-                authorize(session, query);
-            }
-            return executeQueryInternal(query, transactionId);
-        });
+        String previousUser = CurrentUserContext.get();
+        CurrentUserContext.set(session != null ? user : null);
+        try {
+            // The authorize() call sits inside the audited body (prompt4 #33) so
+            // AccessDeniedException rejections are recorded as ERROR audit events
+            // — denied attempts are the most security-relevant records.
+            Object result = audited(user, ip, query, () -> {
+                if (session != null) {
+                    authorize(session, query);
+                }
+                return executeQueryInternal(query, transactionId);
+            });
 
-        // A successful own-account password change clears the must-change flag
-        // on the live session (prompt4 #32): the flag inside the password hash
-        // was already rewritten by UserStore.updatePassword, but Session keeps
-        // its own volatile copy that must follow suit.
-        if (session != null && session.isMustChangePassword() && AlterUserQuery.isAlterUser(query)) {
-            String target = AlterUserQuery.targetUserName(query);
-            if (target != null && target.equalsIgnoreCase(session.getUserName())) {
-                session.setMustChangePassword(false);
+            // A successful own-account password change clears the must-change flag
+            // on the live session (prompt4 #32): the flag inside the password hash
+            // was already rewritten by UserStore.updatePassword, but Session keeps
+            // its own volatile copy that must follow suit.
+            if (session != null && session.isMustChangePassword() && AlterUserQuery.isAlterUser(query)) {
+                String target = AlterUserQuery.targetUserName(query);
+                if (target != null && target.equalsIgnoreCase(session.getUserName())) {
+                    session.setMustChangePassword(false);
+                }
             }
+            return result;
+        } finally {
+            CurrentUserContext.set(previousUser);
         }
-        return result;
     }
 
     /**
@@ -1862,16 +1898,22 @@ catalog.createTableSchema(
         }
         String user = session != null ? session.getUserName() : AuditRecord.USER_EMBEDDED;
         String ip = session != null ? session.getSourceIp() : AuditRecord.USER_EMBEDDED;
-        // authorize() inside the audited body so denied prepared executions
-        // are recorded as ERROR audit events (prompt4 #33).
-        return audited(user, ip, concreteSql, () -> {
-            // Authorizer check first (prompt4 #32): never execute before the
-            // privilege decision.
-            if (session != null) {
-                authorize(session, concreteSql);
-            }
-            return executeParsedPrepared(parsedQuery, concreteSql, transactionId);
-        });
+        String previousUser = CurrentUserContext.get();
+        CurrentUserContext.set(session != null ? user : null);
+        try {
+            // authorize() inside the audited body so denied prepared executions
+            // are recorded as ERROR audit events (prompt4 #33).
+            return audited(user, ip, concreteSql, () -> {
+                // Authorizer check first (prompt4 #32): never execute before the
+                // privilege decision.
+                if (session != null) {
+                    authorize(session, concreteSql);
+                }
+                return executeParsedPrepared(parsedQuery, concreteSql, transactionId);
+            });
+        } finally {
+            CurrentUserContext.set(previousUser);
+        }
     }
 
     /**
@@ -2657,7 +2699,8 @@ catalog.createTableSchema(
         createTable(createQuery.getTableName(), createQuery.getColumns(), createQuery.getColumnTypes(),
                 createQuery.getPrimaryKeyColumn(), createQuery.getColumnCollations(),
                 createQuery.getPartitionInfo(), createQuery.getForeignKeys(),
-                createQuery.getCheckConstraints());
+                createQuery.getCheckConstraints(), createQuery.getNotNullColumns(),
+                createQuery.getDefaultExpressions());
         Table table = getTable(createQuery.getTableName());
         for (Map.Entry<String, Sequence> entry : createQuery.getSequences().entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());

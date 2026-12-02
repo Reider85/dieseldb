@@ -210,6 +210,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
                 }
                 built.put(column, convertValue(valueFor(sourceRow, column), column, expectedType));
             }
+            applyDefaults(table, built);
             return built;
         }
         for (Map.Entry<String, Object> entry : sourceRow.entrySet()) {
@@ -229,7 +230,26 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
             }
             built.put(column, convertValue(entry.getValue(), column, expectedType));
         }
+        applyDefaults(table, built);
         return built;
+    }
+
+    private void applyDefaults(Table table, Map<String, Object> row) {
+        Set<String> present = new HashSet<>();
+        for (String key : row.keySet()) {
+            present.add(key.toUpperCase(Locale.ROOT));
+        }
+        for (String column : table.getColumns()) {
+            if (present.contains(column.toUpperCase(Locale.ROOT))
+                    || !DefaultExpressionEvaluator.hasDefault(table, column)) {
+                continue;
+            }
+            Object value = DefaultExpressionEvaluator.evaluate(table, column, row,
+                    CurrentUserContext.currentUser());
+            Class<?> expectedType = table.getColumnTypes().get(column);
+            row.put(column, convertValue(value, column, expectedType));
+            present.add(column.toUpperCase(Locale.ROOT));
+        }
     }
 
     private static Object valueFor(Map<String, Object> row, String column) {
@@ -412,6 +432,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
             }
             row.put(column, convertValue(value, column, expectedType));
         }
+        applyDefaults(table, row);
         return row;
     }
 
@@ -550,6 +571,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
     }
 
     private Map<String, Object> insertRow(Table table, Map<String, Object> row) {
+        NotNullEvaluator.validateRow(table, row);
         CheckConstraintEvaluator.validateRow(table, row);
         diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, row, null);
         try {

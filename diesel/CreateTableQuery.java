@@ -5,6 +5,7 @@ import diesel.constraint.ForeignKeyConstraint;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Executes a CREATE TABLE statement: creates the table through the database
@@ -22,6 +23,8 @@ class CreateTableQuery implements Query<Void> {
     private final PartitionInfo partitionInfo;
     private final List<ForeignKeyConstraint> foreignKeys;
     private final List<CheckConstraint> checkConstraints;
+    private final Set<String> notNullColumns;
+    private final Map<String, String> defaultExpressions;
 
     /**
      * Creates a CREATE TABLE query with the given schema (no collations).
@@ -84,6 +87,15 @@ class CreateTableQuery implements Query<Void> {
                             String primaryKeyColumn, Map<String, Sequence> sequences,
                             Map<String, String> columnCollations, PartitionInfo partitionInfo,
                             List<ForeignKeyConstraint> foreignKeys, List<CheckConstraint> checkConstraints) {
+        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations,
+                partitionInfo, foreignKeys, checkConstraints, Collections.emptySet(), Collections.emptyMap());
+    }
+
+    public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
+                            String primaryKeyColumn, Map<String, Sequence> sequences,
+                            Map<String, String> columnCollations, PartitionInfo partitionInfo,
+                            List<ForeignKeyConstraint> foreignKeys, List<CheckConstraint> checkConstraints,
+                            Set<String> notNullColumns, Map<String, String> defaultExpressions) {
         this.tableName = tableName;
         this.columns = columns;
         this.columnTypes = columnTypes;
@@ -94,6 +106,10 @@ class CreateTableQuery implements Query<Void> {
         this.foreignKeys = foreignKeys == null ? Collections.emptyList() : List.copyOf(foreignKeys);
         this.checkConstraints = checkConstraints == null
                 ? Collections.emptyList() : List.copyOf(checkConstraints);
+        this.notNullColumns = notNullColumns == null
+                ? Collections.emptySet() : Set.copyOf(notNullColumns);
+        this.defaultExpressions = defaultExpressions == null
+                ? Collections.emptyMap() : Map.copyOf(defaultExpressions);
     }
 
     /**
@@ -167,6 +183,14 @@ class CreateTableQuery implements Query<Void> {
         return checkConstraints;
     }
 
+    public Set<String> getNotNullColumns() {
+        return notNullColumns;
+    }
+
+    public Map<String, String> getDefaultExpressions() {
+        return defaultExpressions;
+    }
+
     /**
      * Returns true if this is a partitioned table.
      *
@@ -187,7 +211,8 @@ class CreateTableQuery implements Query<Void> {
     public Void execute(Table table) {
         Database database = table.getDatabase(); // Assuming Table has a method to get the Database
         database.createTable(tableName, columns, columnTypes, primaryKeyColumn,
-                columnCollations, partitionInfo, foreignKeys, checkConstraints);
+                columnCollations, partitionInfo, foreignKeys, checkConstraints,
+                notNullColumns, defaultExpressions);
         for (Map.Entry<String, Sequence> entry : sequences.entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());
         }

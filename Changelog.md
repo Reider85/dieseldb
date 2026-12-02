@@ -1217,3 +1217,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.51 FK NOT VALID: online ADD CONSTRAINT, background VALIDATE, DROP CONSTRAINT (prompt4 #90)
 
 3.5.52 CHECK constraints step 1/3 R3-026: CHECK in CREATE/ALTER TABLE, named constraints, 3VL enforcement on INSERT/UPDATE, DROP by name, v8 persistence + catalog + SHOW CREATE TABLE
+
+3.5.53 NOT NULL + DEFAULT expressions step 2/3 R3-026 (prompt4 #92): column constraints, function-aware ExpressionParser, session CURRENT_USER, Table v9 + catalog

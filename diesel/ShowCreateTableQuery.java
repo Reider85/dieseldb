@@ -72,7 +72,15 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
                 ddl.append(sequence.getStartValue()).append(" ");
                 ddl.append(sequence.getIncrement()).append(")");
             }
-            
+
+            if (table.getNotNullColumns().contains(column)) {
+                ddl.append(" NOT NULL");
+            }
+            String defaultExpression = table.getDefaultExpression(column);
+            if (defaultExpression != null) {
+                ddl.append(" DEFAULT ").append(defaultExpression);
+            }
+
             ddl.append(",\n");
         }
         
