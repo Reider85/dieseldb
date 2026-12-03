@@ -1289,20 +1289,27 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
         
         DatabaseServer server = new DatabaseServer(localPort, -1, legacyPort, database);
         AtomicBoolean shutdownStarted = new AtomicBoolean(false);
+        CountDownLatch shutdownFinished = new CountDownLatch(1);
         Runnable gracefulStop = () -> {
             if (!shutdownStarted.compareAndSet(false, true)) {
                 return;
             }
-            LOGGER.info("Shutdown hook triggered, stopping server gracefully");
             try {
-                if (server.serverSocket != null && !server.serverSocket.isClosed()) {
-                    server.serverSocket.close();
-                    LOGGER.info("ServerSocket closed, no longer accepting new connections");
+                LOGGER.info("Shutdown hook triggered, stopping server gracefully");
+                try {
+                    if (server.serverSocket != null && !server.serverSocket.isClosed()) {
+                        server.serverSocket.close();
+                        LOGGER.info("ServerSocket closed, no longer accepting new connections");
+                    }
+                } catch (IOException e) {
+                    LOGGER.error("Error closing ServerSocket in shutdown hook: {}", e.getMessage());
                 }
-            } catch (IOException e) {
-                LOGGER.error("Error closing ServerSocket in shutdown hook: {}", e.getMessage());
+                server.stop();
+            } finally {
+                // Unblock main()'s post-start() await, whether we came from the
+                // SIGTERM handler (System.exit follows) or a shutdown hook.
+                shutdownFinished.countDown();
             }
-            server.stop();
         };
         Runtime.getRuntime().addShutdownHook(new Thread(gracefulStop, "shutdown-hook"));
         // On Unix, catch SIGTERM so a graceful stop exits with status 0. Relying
@@ -1313,13 +1320,27 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
         // shutdown hook is a no-op because the flag is already set.
         try {
             sun.misc.Signal.handle(new sun.misc.Signal("TERM"), sig -> {
-                gracefulStop.run();
-                System.exit(0);
+                try {
+                    gracefulStop.run();
+                } finally {
+                    System.exit(0);
+                }
             });
         } catch (IllegalArgumentException | UnsupportedOperationException | LinkageError e) {
             LOGGER.debug("SIGTERM handler unavailable on this platform: {}", e.getMessage());
         }
         server.start();
+        // Closing the ServerSocket in stop() makes the accept loop in start()
+        // return, so main() can fall out and the JVM can halt before the signal
+        // handler finishes stop() and flushes "Database server stopped". When a
+        // stop is already in flight, wait for it to complete before returning.
+        if (shutdownStarted.get()) {
+            try {
+                shutdownFinished.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
     
     /**
