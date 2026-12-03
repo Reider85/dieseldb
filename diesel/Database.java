@@ -190,6 +190,16 @@ public class Database {
      * "data" subdirectory.
      */
     public Database() {
+        // The no-arg constructor defaults to dataDir="data", but (unlike
+        // Database(String)) it used to skip creating it. On a fresh CI checkout
+        // data/ does not exist, so PageManager.open and every CSV save failed
+        // with NoSuchFileException (AllTestsSampleTest cascade). Create it here
+        // before anything touches the directory.
+        File dir = new File(this.dataDir);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        Table.flushPendingPersistsForDataDir(this.dataDir);
         this.catalog = new CatalogTable(null);
         try {
             createPageManager();

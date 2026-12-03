@@ -5,6 +5,7 @@ import java.net.*;
 import java.security.GeneralSecurityException;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -1287,7 +1288,11 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
         int legacyPort = ConfigLoader.getInt("legacy.port", 0);
         
         DatabaseServer server = new DatabaseServer(localPort, -1, legacyPort, database);
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+        AtomicBoolean shutdownStarted = new AtomicBoolean(false);
+        Runnable gracefulStop = () -> {
+            if (!shutdownStarted.compareAndSet(false, true)) {
+                return;
+            }
             LOGGER.info("Shutdown hook triggered, stopping server gracefully");
             try {
                 if (server.serverSocket != null && !server.serverSocket.isClosed()) {
@@ -1298,7 +1303,22 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
                 LOGGER.error("Error closing ServerSocket in shutdown hook: {}", e.getMessage());
             }
             server.stop();
-        }, "shutdown-hook"));
+        };
+        Runtime.getRuntime().addShutdownHook(new Thread(gracefulStop, "shutdown-hook"));
+        // On Unix, catch SIGTERM so a graceful stop exits with status 0. Relying
+        // on the JVM's default SIGTERM disposition runs the shutdown hook but
+        // still reports 128+15=143, which GracefulShutdownTest/Prompt70 treat as
+        // a hard failure. The handler stops the server while logging is still
+        // alive (so "Database server stopped" is flushed) and then exits 0; the
+        // shutdown hook is a no-op because the flag is already set.
+        try {
+            sun.misc.Signal.handle(new sun.misc.Signal("TERM"), sig -> {
+                gracefulStop.run();
+                System.exit(0);
+            });
+        } catch (IllegalArgumentException | UnsupportedOperationException | LinkageError e) {
+            LOGGER.debug("SIGTERM handler unavailable on this platform: {}", e.getMessage());
+        }
         server.start();
     }
     

@@ -10,7 +10,16 @@
 set -uo pipefail
 
 MAX_ATTEMPTS="${MVN_RETRY_ATTEMPTS:-5}"
-RETRY_PATTERN='status code: 429|Too Many Requests|HTTP Status: 429|Unresolveable build extension|Could not transfer artifact|Could not transfer metadata|Failed to read artifact descriptor|Connection reset|Connection timed out|Read timed out'
+# Transient transport failures only. "Could not transfer metadata" is
+# deliberately absent: the nightly build emits it as a harmless WARNING for
+# the retired jvnet-nexus-releases repo (PKIX cert failure) on every run, and
+# retrying that WARN turned any real test failure into 5 full suite runs and a
+# 30-min job timeout.
+RETRY_PATTERN='status code: 429|Too Many Requests|HTTP Status: 429|Unresolveable build extension|Could not transfer artifact|Failed to read artifact descriptor|Connection reset|Connection timed out|Read timed out'
+# Deterministic failures must never be retried: retrying a 7-min network test
+# run 5x is exactly what pushed profile-stability past its 30-min cap. A real
+# red build should surface once, fast.
+NON_RETRYABLE_PATTERN='There are test failures|COMPILATION ERROR|invalid target release|Tests run: [0-9]+, Failures: [1-9]|Tests run: [0-9]+, Failures: [0-9]+, Errors: [1-9]'
 DELAYS=(30 60 120 180)
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
@@ -34,7 +43,9 @@ while true; do
   if [ "$rc" -eq 0 ]; then
     exit 0
   fi
-  if [ "$attempt" -ge "$MAX_ATTEMPTS" ] || ! grep -Eqi "$RETRY_PATTERN" "$LOG"; then
+  if [ "$attempt" -ge "$MAX_ATTEMPTS" ] \
+      || grep -Eqi "$NON_RETRYABLE_PATTERN" "$LOG" \
+      || ! grep -Eqi "$RETRY_PATTERN" "$LOG"; then
     exit "$rc"
   fi
   idx=$((attempt - 1))

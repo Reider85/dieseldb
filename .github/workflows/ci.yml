@@ -557,7 +557,11 @@ jobs:
   profile-stability:
     name: stability-${{ matrix.profile }}-${{ matrix.os }}-${{ matrix.jdk }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # NOTE: the 3x loop makes this the longest job: one network run is ~7.5 min
+    # (TLS/mTLS/SNI/handshake classes), so 3 runs + setup land just under 30 min
+    # on a settled runner and can creep over on a loaded one. 45 keeps a green
+    # run from being cancelled while the retry script no longer amplifies red.
+    timeout-minutes: 45
     if: github.event_name == 'schedule'
     env:
       MAVEN_OPTS: -Xmx2g -XX:+UseG1GC
