@@ -1225,3 +1225,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.55 DROP CONSTRAINT with dependency check + CASCADE, named NOT NULL/DEFAULT, Table v10 (prompt4 #93)
 
 3.5.56 CI: keep network stability green (SIGTERM shutdown latch, drop brittle log asserts, prompt69 timeout tolerance)
+
+3.5.57 Materialized views: CREATE MATERIALIZED VIEW + manual REFRESH (prompt4 #94)

@@ -16,6 +16,8 @@ import diesel.constraint.ConstraintNames;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.constraint.ValidateConstraintQuery;
+import diesel.materializedview.CreateMaterializedViewQuery;
+import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.expression.Expression;
 import diesel.expression.ExpressionParser;
 import diesel.cte.CommonTableExpression;
@@ -1076,6 +1078,28 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateMaterializedViewQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseRefreshMaterializedViewQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX);
             }
             @Override
@@ -1325,12 +1349,16 @@ class QueryParser {
         if (query == null) {
             throw new IllegalArgumentException(ErrorMessages.QUERY_NULL);
         }
-        if (SetOperationParser.containsSetOperation(query)) {
+        String leading = toUpperCasePreservingQuotedIdentifiers(query.trim());
+        boolean materializedViewStatement = leading != null
+                && (leading.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW)
+                    || leading.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW));
+        if (!materializedViewStatement && SetOperationParser.containsSetOperation(query)) {
             return SetOperationQuery.create(SetOperationParser.parse(query));
         }
         try {
             // Normalize and remove surrounding parentheses
-            String normalized = toUpperCasePreservingQuotedIdentifiers(query.trim());
+            String normalized = leading;
             // Prompt 37 (java:S2259): toUpperCasePreservingQuotedIdentifiers
             // returns null for null input; guard against that.
             if (normalized == null) {
@@ -2320,6 +2348,86 @@ class QueryParser {
         String tableName = tableAndColumn.substring(0, tableAndColumn.indexOf("(")).trim();
         String columnName = tableAndColumn.substring(tableAndColumn.indexOf("(") + 1, tableAndColumn.indexOf(")")).trim();
         return new CreateUniqueClusteredIndexQuery(tableName, columnName);
+    }
+
+    private Query<?> parseCreateMaterializedViewQuery(String original) {
+        String normalized = toUpperCasePreservingQuotedIdentifiers(original.trim());
+        if (normalized == null || !normalized.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW)) {
+            throw new IllegalArgumentException("Invalid CREATE MATERIALIZED VIEW query");
+        }
+        int pos = skipWhitespace(normalized, SqlKeywords.CREATE_MATERIALIZED_VIEW.length());
+        int nameEnd = parseMaterializedViewNameEnd(normalized, pos);
+        if (nameEnd <= pos) {
+            throw new IllegalArgumentException("Missing materialized view name");
+        }
+        String viewName = unquoteIdentifier(original.substring(pos, nameEnd));
+        pos = skipWhitespace(normalized, nameEnd);
+        if (!normalized.regionMatches(pos, SqlKeywords.AS, 0, SqlKeywords.AS.length())
+                || (pos + SqlKeywords.AS.length() < normalized.length()
+                    && !Character.isWhitespace(normalized.charAt(pos + SqlKeywords.AS.length())))) {
+            throw new IllegalArgumentException("CREATE MATERIALIZED VIEW requires AS SELECT");
+        }
+        pos = skipWhitespace(normalized, pos + SqlKeywords.AS.length());
+        String selectSql = stripTrailingSemicolon(original.substring(pos).trim());
+        if (!toUpperCasePreservingQuotedIdentifiers(selectSql).startsWith(SqlKeywords.SELECT)) {
+            throw new IllegalArgumentException("CREATE MATERIALIZED VIEW requires a SELECT statement");
+        }
+        return new CreateMaterializedViewQuery(viewName, selectSql);
+    }
+
+    private Query<?> parseRefreshMaterializedViewQuery(String original) {
+        String normalized = toUpperCasePreservingQuotedIdentifiers(original.trim());
+        if (normalized == null || !normalized.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW)) {
+            throw new IllegalArgumentException("Invalid REFRESH MATERIALIZED VIEW query");
+        }
+        int pos = skipWhitespace(normalized, SqlKeywords.REFRESH_MATERIALIZED_VIEW.length());
+        int nameEnd = parseMaterializedViewNameEnd(normalized, pos);
+        if (nameEnd <= pos) {
+            throw new IllegalArgumentException("Missing materialized view name");
+        }
+        String viewName = unquoteIdentifier(original.substring(pos, nameEnd));
+        String rest = stripTrailingSemicolon(normalized.substring(nameEnd).trim());
+        if (!rest.isEmpty()) {
+            throw new IllegalArgumentException("Unexpected text after REFRESH MATERIALIZED VIEW: " + rest);
+        }
+        return new RefreshMaterializedViewQuery(viewName);
+    }
+
+    private static int parseMaterializedViewNameEnd(String normalized, int start) {
+        if (start >= normalized.length()) {
+            return start;
+        }
+        if (normalized.charAt(start) == '"') {
+            int pos = start + 1;
+            while (pos < normalized.length()) {
+                if (normalized.charAt(pos) == '"') {
+                    if (pos + 1 < normalized.length() && normalized.charAt(pos + 1) == '"') {
+                        pos += 2;
+                        continue;
+                    }
+                    return pos + 1;
+                }
+                pos++;
+            }
+            return normalized.length();
+        }
+        int pos = start;
+        while (pos < normalized.length()) {
+            char c = normalized.charAt(pos);
+            if (!(Character.isLetterOrDigit(c) || c == '_' || c == '$')) {
+                break;
+            }
+            pos++;
+        }
+        return pos;
+    }
+
+    private static String stripTrailingSemicolon(String sql) {
+        String result = sql.trim();
+        while (result.endsWith(";")) {
+            result = result.substring(0, result.length() - 1).trim();
+        }
+        return result;
     }
 
     private Query<Void> parseCreateTableQuery(String original) {

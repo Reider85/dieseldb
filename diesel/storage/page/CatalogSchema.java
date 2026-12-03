@@ -29,6 +29,8 @@ public final class CatalogSchema {
     private final List<ForeignKeySchema> foreignKeys = new ArrayList<>();
     private final List<CheckConstraintSchema> checkConstraints = new ArrayList<>();
     private long schemaVersion = 1;
+    private boolean materializedView;
+    private String materializedViewDefinition;
 
     public CatalogSchema() {
     }
@@ -128,6 +130,24 @@ public final class CatalogSchema {
         this.schemaVersion = schemaVersion;
     }
 
+    /** True when this table physically stores a materialized view (prompt4 #94). */
+    public boolean isMaterializedView() {
+        return materializedView;
+    }
+
+    public void setMaterializedView(boolean materializedView) {
+        this.materializedView = materializedView;
+    }
+
+    /** The defining SELECT of a materialized view, {@code null} for plain tables. */
+    public String getMaterializedViewDefinition() {
+        return materializedViewDefinition;
+    }
+
+    public void setMaterializedViewDefinition(String materializedViewDefinition) {
+        this.materializedViewDefinition = materializedViewDefinition;
+    }
+
     /** Appends an index definition if one with the same name is not present yet. */
     public void addIndex(IndexSchema index) {
         if (index == null) {
@@ -212,6 +232,14 @@ public final class CatalogSchema {
             check.write(gen);
         }
         gen.writeEndArray();
+        gen.writeFieldName("isMaterializedView");
+        gen.writeBoolean(materializedView);
+        gen.writeFieldName("materializedViewDefinition");
+        if (materializedViewDefinition == null) {
+            gen.writeNull();
+        } else {
+            gen.writeString(materializedViewDefinition);
+        }
         gen.writeEndObject();
     }
 
@@ -234,6 +262,9 @@ public final class CatalogSchema {
                     case "indices" -> readIndices(parser, value, schema.indices);
                     case "foreignKeys" -> readForeignKeys(parser, value, schema.foreignKeys);
                     case "checkConstraints" -> readCheckConstraints(parser, value, schema.checkConstraints);
+                    case "isMaterializedView" -> schema.materializedView = bool(parser, value, field);
+                    case "materializedViewDefinition" -> schema.materializedViewDefinition = value == JsonEvent.VALUE_NULL
+                            ? null : text(parser, value, field);
                     default -> parser.skipChildren();
             }
         }
@@ -549,6 +580,8 @@ public final class CatalogSchema {
         private StorageType storageType;
         private final List<String> sequences = new ArrayList<>();
         private final List<IndexSchema> indices = new ArrayList<>();
+        private boolean materializedView;
+        private String materializedViewDefinition;
 
         public Builder tableName(String tableName) {
             this.tableName = tableName;
@@ -580,8 +613,21 @@ public final class CatalogSchema {
             return this;
         }
 
+        public Builder materializedView(boolean materializedView) {
+            this.materializedView = materializedView;
+            return this;
+        }
+
+        public Builder materializedViewDefinition(String materializedViewDefinition) {
+            this.materializedViewDefinition = materializedViewDefinition;
+            return this;
+        }
+
         public CatalogSchema build() {
-            return new CatalogSchema(tableName, columns, primaryKey, storageType, sequences, indices);
+            CatalogSchema schema = new CatalogSchema(tableName, columns, primaryKey, storageType, sequences, indices);
+            schema.setMaterializedView(materializedView);
+            schema.setMaterializedViewDefinition(materializedViewDefinition);
+            return schema;
         }
     }
 

@@ -22,6 +22,7 @@ diesel/window/*.java		query,query-full
 diesel/join/*.java		query,query-full
 diesel/setop/*.java		query,query-full
 diesel/constraint/*.java		query,query-full
+diesel/materializedview/*.java	query,query-full
 diesel/CascadeDmlBridge.java		query,query-full
 diesel/CheckConstraintEvaluator.java	query,query-full
 diesel/NotNullEvaluator.java		query,query-full

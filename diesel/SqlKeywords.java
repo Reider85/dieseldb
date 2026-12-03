@@ -77,6 +77,10 @@ public final class SqlKeywords {
     public static final String COMMIT_TRANSACTION = "COMMIT TRANSACTION";
     public static final String ROLLBACK_TRANSACTION = "ROLLBACK TRANSACTION";
     public static final String CREATE_TABLE = "CREATE TABLE";
+    public static final String CREATE_MATERIALIZED_VIEW = "CREATE MATERIALIZED VIEW";
+    public static final String REFRESH_MATERIALIZED_VIEW = "REFRESH MATERIALIZED VIEW";
+    public static final String VIEW = "VIEW";
+    public static final String REFRESH = "REFRESH";
     public static final String DROP_TABLE = "DROP TABLE";
     public static final String CREATE_INDEX = "CREATE INDEX";
     public static final String CREATE_UNIQUE_INDEX = "CREATE UNIQUE INDEX";

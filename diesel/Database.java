@@ -12,6 +12,10 @@ import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.constraint.NamedConstraint;
 import diesel.constraint.ValidateConstraintQuery;
+import diesel.materializedview.CreateMaterializedViewQuery;
+import diesel.materializedview.MaterializedViewManager;
+import diesel.materializedview.MaterializedViewRefresher;
+import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.optimizer.CboSettings;
 import diesel.optimizer.PlanCache;
 import diesel.optimizer.PlanCacheKey;
@@ -180,6 +184,8 @@ public class Database {
     private final Map<String, ConstraintValidationJob> activeConstraintValidations = new ConcurrentHashMap<>();
     private final Map<String, java.util.concurrent.Future<?>> constraintValidationFutures = new ConcurrentHashMap<>();
     private volatile java.util.concurrent.ExecutorService constraintValidationExecutor;
+    /** Materialized view definitions, restored from the catalog on startup (prompt4 #94). */
+    private final MaterializedViewManager materializedViewManager = new MaterializedViewManager();
     /** True while an audited top-level statement runs on this thread; subquery/batch re-entries skip their own audit record. */
     private static final ThreadLocal<Boolean> AUDIT_INNER = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private final ScheduledExecutorService walScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -1380,6 +1386,7 @@ catalog.createTableSchema(
                 new ArrayList<>() // indices not supported in step 1
             );
             catalogSchema.setSchemaVersion(table.getSchemaVersions().currentVersion());
+            preserveMaterializedViewMetadata(tableName, catalogSchema);
             // Update catalog with the new schema version (full CatalogSchema overload
             // so the version is preserved — the field-by-field overload resets it)
             getCatalog().updateTableSchema(catalogSchema);
@@ -1684,7 +1691,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof InsertQuery) return Privilege.Action.INSERT;
         if (parsedQuery instanceof UpdateQuery) return Privilege.Action.UPDATE;
         if (parsedQuery instanceof DeleteQuery) return Privilege.Action.DELETE;
-        if (parsedQuery instanceof CreateTableQuery) return Privilege.Action.CREATE;
+        if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery) {
+            return Privilege.Action.CREATE;
+        }
         if (parsedQuery instanceof DropTableQuery) return Privilege.Action.DROP;
         if (parsedQuery instanceof CreateIndexQueryBase
                 || parsedQuery instanceof CreateCompositeIndexQuery
@@ -1703,8 +1712,9 @@ catalog.createTableSchema(
                 || parsedQuery instanceof DropConstraintQuery
                 || parsedQuery instanceof AlterTableAddColumnQuery
                 || parsedQuery instanceof AlterTableDropColumnQuery
-                || parsedQuery instanceof AlterTableExchangePartitionQuery
-                || parsedQuery instanceof AlterStatusQuery) {
+                    || parsedQuery instanceof AlterTableExchangePartitionQuery
+                    || parsedQuery instanceof AlterStatusQuery
+                    || parsedQuery instanceof RefreshMaterializedViewQuery) {
             return Privilege.Action.ALTER;
         }
         return Privilege.Action.SELECT; // Default for unknown query types
@@ -2012,6 +2022,12 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateTableQuery q) {
             return executeCreateTable(q);
         }
+        if (parsedQuery instanceof CreateMaterializedViewQuery q) {
+            return createMaterializedView(q);
+        }
+        if (parsedQuery instanceof RefreshMaterializedViewQuery q) {
+            return refreshMaterializedView(q);
+        }
         if (parsedQuery instanceof DropTableQuery q) {
             dropTable(q.getTableName());
             return "Table dropped successfully";
@@ -2157,6 +2173,7 @@ catalog.createTableSchema(
         if (parsedQuery instanceof UpdateQuery) return "UPDATE";
         if (parsedQuery instanceof DeleteQuery) return "DELETE";
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof DropTableQuery
+                || parsedQuery instanceof CreateMaterializedViewQuery || parsedQuery instanceof RefreshMaterializedViewQuery
                 || parsedQuery instanceof CreateIndexQueryBase || parsedQuery instanceof CreateCompositeIndexQuery
                 || parsedQuery instanceof CreateCoveringIndexQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
@@ -2182,7 +2199,7 @@ catalog.createTableSchema(
         if (upper.startsWith("UPDATE")) return "UPDATE";
         if (upper.startsWith("DELETE")) return "DELETE";
         if (upper.startsWith("CREATE") || upper.startsWith("DROP") || upper.startsWith("ALTER")
-                || upper.startsWith("VALIDATE")) return "DDL";
+                || upper.startsWith("VALIDATE") || upper.startsWith("REFRESH")) return "DDL";
         return "OTHER";
     }
 
@@ -2196,7 +2213,19 @@ catalog.createTableSchema(
         registry.histogram(MetricsRegistry.QUERY_DURATION_SECONDS, "type", type).recordNanos(execNanos);
     }
 
+    private static boolean isMaterializedViewStatement(String query) {
+        String upper = Optional.ofNullable(
+                QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        return upper.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW)
+                || upper.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW);
+    }
+
     private Query<?> parse(String query) {
+        // Materialized-view DDL carries an inner SELECT; route it straight to
+        // QueryParser so set-operation and subquery detection cannot hijack it.
+        if (isMaterializedViewStatement(query)) {
+            return new QueryParser().parse(query, this);
+        }
         // EXPLAIN must be handled before the subquery check: SubqueryParser would
         // mistake the inner statement's (SELECT ...) for its own input, whereas
         // QueryParser.parseExplainQuery parses the inner statement with the full
@@ -2724,6 +2753,77 @@ catalog.createTableSchema(
             table.getSequences().put(entry.getKey(), entry.getValue());
         }
         return "Table created successfully";
+    }
+
+    /** Column names of an empty materialized-view SELECT, taken from its plan. */
+    public List<String> inferMaterializedViewColumns(String selectSql) {
+        try {
+            if (new QueryParser().parse(selectSql, this) instanceof SelectQuery select) {
+                List<String> columns = select.getColumns();
+                if (!columns.isEmpty()) {
+                    return new ArrayList<>(columns);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to the generic column below.
+        }
+        return List.of("RESULT");
+    }
+
+    /**
+     * Prompt4 #94: materializes the defining SELECT into an ordinary table and
+     * records the view metadata in the catalog.
+     */
+    public Object createMaterializedView(CreateMaterializedViewQuery query) {
+        String viewName = query.getViewName();
+        if (tables.containsKey(viewName)) {
+            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + viewName + " already exists");
+        }
+        MaterializedViewRefresher refresher = new MaterializedViewRefresher(this);
+        List<Map<String, Object>> rows = refresher.collectRows(query.getSelectSql());
+        List<String> columns = refresher.inferColumns(query.getSelectSql(), rows);
+        Map<String, Class<?>> types = MaterializedViewRefresher.inferTypes(rows, columns);
+        createTable(viewName, columns, types, null, Map.of(), null,
+                List.of(), List.of(), Set.of(), Map.of(), Map.of(), Map.of());
+        CatalogSchema schema = catalog.getTableSchema(viewName);
+        if (schema != null) {
+            schema.setMaterializedView(true);
+            schema.setMaterializedViewDefinition(query.getSelectSql());
+            catalog.updateTableSchema(schema);
+        }
+        materializedViewManager.register(viewName, query.getSelectSql());
+        replaceMaterializedViewRows(getTable(viewName), rows);
+        return "Materialized view created successfully";
+    }
+
+    /** Prompt4 #94: recomputes a materialized view under an exclusive reader gate. */
+    public Object refreshMaterializedView(RefreshMaterializedViewQuery query) {
+        String viewName = query.getViewName();
+        String definition = materializedViewManager.getDefinition(viewName);
+        if (definition == null) {
+            throw new IllegalArgumentException(viewName + " is not a materialized view");
+        }
+        Table table = getTable(viewName);
+        List<Map<String, Object>> rows = new MaterializedViewRefresher(this).collectRows(definition);
+        replaceMaterializedViewRows(table, rows);
+        return "Materialized view refreshed successfully";
+    }
+
+    private void replaceMaterializedViewRows(Table table, List<Map<String, Object>> rows) {
+        diesel.schema.AlterLockMode mode = diesel.schema.AlterLockMode.EXCLUSIVE;
+        table.beginAlterGate(mode);
+        try {
+            table.getTableLock().writeLock().lock();
+            try {
+                table.replaceRowsAtomically(MaterializedViewRefresher.mapToTableColumns(rows, table));
+                table.markAlterPersistDirty();
+            } finally {
+                table.getTableLock().writeLock().unlock();
+            }
+        } finally {
+            table.endAlterGate(mode);
+        }
+        invalidateCaches();
     }
 
     private Object dispatchAlterAddForeignKey(AlterTableAddForeignKeyQuery query) {
@@ -3273,6 +3373,14 @@ catalog.createTableSchema(
         return columnSchemas;
     }
 
+    private void preserveMaterializedViewMetadata(String tableName, CatalogSchema schema) {
+        CatalogSchema existing = catalog.getTableSchema(tableName);
+        if (existing != null && existing.isMaterializedView()) {
+            schema.setMaterializedView(true);
+            schema.setMaterializedViewDefinition(existing.getMaterializedViewDefinition());
+        }
+    }
+
     void publishAlterCatalog(String tableName, Table table) {
         CatalogSchema catalogSchema = new CatalogSchema(
                 tableName,
@@ -3285,6 +3393,7 @@ catalog.createTableSchema(
         catalogSchema.setSchemaVersion(table.getSchemaVersions().currentVersion());
         catalogSchema.setForeignKeys(table.getForeignKeys());
         catalogSchema.setCheckConstraints(table.getCheckConstraints());
+        preserveMaterializedViewMetadata(tableName, catalogSchema);
         getCatalog().updateTableSchema(catalogSchema);
         // DDL contract: cached plans against the old schema are stale
         invalidateCaches();
@@ -4162,6 +4271,12 @@ catalog.createTableSchema(
         if (normalized.startsWith(SqlKeywords.DELETE_FROM)) {
             return extractTableFromDelete(normalized);
         }
+        if (normalized.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW)) {
+            return extractMaterializedViewName(normalized, SqlKeywords.CREATE_MATERIALIZED_VIEW);
+        }
+        if (normalized.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW)) {
+            return extractMaterializedViewName(normalized, SqlKeywords.REFRESH_MATERIALIZED_VIEW);
+        }
         if (normalized.startsWith(SqlKeywords.CREATE_TABLE)) {
             return extractTableFromCreateTable(normalized);
         }
@@ -4191,6 +4306,28 @@ catalog.createTableSchema(
             return extractTableFromShowCreateIndexes(normalized);
         }
         throw new IllegalArgumentException("Cannot extract table name from query: unsupported query type");
+    }
+
+    private String extractMaterializedViewName(String normalized, String keyword) {
+        String rest = normalized.substring(keyword.length()).trim();
+        if (rest.startsWith("\"")) {
+            int end = rest.indexOf('"', 1);
+            if (end < 0) {
+                return null;
+            }
+            String quoted = rest.substring(0, end + 1);
+            String name = QueryParser.unquoteIdentifier(quoted);
+            return name == null || name.isEmpty() ? null : name;
+        }
+        int end = 0;
+        while (end < rest.length()) {
+            char c = rest.charAt(end);
+            if (!(Character.isLetterOrDigit(c) || c == '_' || c == '$')) {
+                break;
+            }
+            end++;
+        }
+        return end > 0 ? rest.substring(0, end) : null;
     }
 
     private String extractTableFromShowCreateTable(String normalized) {
@@ -4612,6 +4749,7 @@ catalog.createTableSchema(
         if (tables.remove(tableName) == null) {
             throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
         }
+        materializedViewManager.remove(tableName);
         invalidateCaches();
         deleteTableFiles(tableName);
         for (Transaction transaction : activeTransactions.values()) {
@@ -4776,6 +4914,13 @@ catalog.createTableSchema(
             } catch (Exception e) {
                 LOGGER.warn("Failed to load table {} from disk, skipping: {}",
                         tableName, e.getMessage());
+            }
+        }
+        if (catalog != null) {
+            for (CatalogSchema schema : catalog.getAllSchemas()) {
+                if (schema.isMaterializedView() && schema.getMaterializedViewDefinition() != null) {
+                    materializedViewManager.register(schema.getTableName(), schema.getMaterializedViewDefinition());
+                }
             }
         }
         invalidateCaches();

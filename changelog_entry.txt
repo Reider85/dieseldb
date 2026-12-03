@@ -1,1 +1,1 @@
-3.5.56 CI: keep network stability green (SIGTERM shutdown latch, drop brittle log asserts, prompt69 timeout tolerance)
+3.5.57 Materialized views: CREATE MATERIALIZED VIEW + manual REFRESH (prompt4 #94)

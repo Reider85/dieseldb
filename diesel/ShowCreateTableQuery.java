@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.storage.page.CatalogSchema;
 import java.util.List;
 import java.util.Map;
 
@@ -31,8 +32,16 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
             throw new IllegalArgumentException("Table not found: " + tableName);
         }
 
-        // Generate CREATE TABLE DDL
-        String ddl = generateCreateTableDdl(t);
+        CatalogSchema catalogSchema = database.getCatalog().getTableSchema(tableName);
+        String ddl;
+        if (catalogSchema != null && catalogSchema.isMaterializedView()
+                && catalogSchema.getMaterializedViewDefinition() != null) {
+            ddl = "CREATE MATERIALIZED VIEW " + tableName + " AS "
+                    + catalogSchema.getMaterializedViewDefinition();
+        } else {
+            // Generate CREATE TABLE DDL
+            ddl = generateCreateTableDdl(t);
+        }
         
         // Return as list with "table" and "create_table" columns
         java.util.List<Map<String, Object>> results = new java.util.ArrayList<>();
