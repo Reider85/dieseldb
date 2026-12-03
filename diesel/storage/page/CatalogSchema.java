@@ -323,6 +323,8 @@ public final class CatalogSchema {
         private boolean nullable;
         private boolean unique;
         private String defaultExpression;
+        private String notNullConstraintName;
+        private String defaultConstraintName;
 
         public ColumnSchema() {
         }
@@ -333,11 +335,19 @@ public final class CatalogSchema {
 
         public ColumnSchema(String name, String type, boolean nullable, boolean unique,
                             String defaultExpression) {
+            this(name, type, nullable, unique, defaultExpression, null, null);
+        }
+
+        public ColumnSchema(String name, String type, boolean nullable, boolean unique,
+                            String defaultExpression, String notNullConstraintName,
+                            String defaultConstraintName) {
             this.name = name;
             this.type = type;
             this.nullable = nullable;
             this.unique = unique;
             this.defaultExpression = defaultExpression;
+            this.notNullConstraintName = notNullConstraintName;
+            this.defaultConstraintName = defaultConstraintName;
         }
 
         public String getName() {
@@ -380,6 +390,22 @@ public final class CatalogSchema {
             this.defaultExpression = defaultExpression;
         }
 
+        public String getNotNullConstraintName() {
+            return notNullConstraintName;
+        }
+
+        public void setNotNullConstraintName(String notNullConstraintName) {
+            this.notNullConstraintName = notNullConstraintName;
+        }
+
+        public String getDefaultConstraintName() {
+            return defaultConstraintName;
+        }
+
+        public void setDefaultConstraintName(String defaultConstraintName) {
+            this.defaultConstraintName = defaultConstraintName;
+        }
+
         private void write(JsonStreamGenerator gen) throws IOException {
             gen.writeStartObject();
             gen.writeFieldName("name");
@@ -393,6 +419,14 @@ public final class CatalogSchema {
             if (defaultExpression != null) {
                 gen.writeFieldName("defaultExpression");
                 gen.writeString(defaultExpression);
+            }
+            if (notNullConstraintName != null) {
+                gen.writeFieldName("notNullConstraintName");
+                gen.writeString(notNullConstraintName);
+            }
+            if (defaultConstraintName != null) {
+                gen.writeFieldName("defaultConstraintName");
+                gen.writeString(defaultConstraintName);
             }
             gen.writeEndObject();
         }
@@ -410,6 +444,16 @@ public final class CatalogSchema {
                     case "defaultExpression" -> {
                         if (value != JsonEvent.VALUE_NULL) {
                             column.defaultExpression = text(parser, value, field);
+                        }
+                    }
+                    case "notNullConstraintName" -> {
+                        if (value != JsonEvent.VALUE_NULL) {
+                            column.notNullConstraintName = text(parser, value, field);
+                        }
+                    }
+                    case "defaultConstraintName" -> {
+                        if (value != JsonEvent.VALUE_NULL) {
+                            column.defaultConstraintName = text(parser, value, field);
                         }
                     }
                     default -> parser.skipChildren();

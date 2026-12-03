@@ -1221,3 +1221,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.53 NOT NULL + DEFAULT expressions step 2/3 R3-026 (prompt4 #92): column constraints, function-aware ExpressionParser, session CURRENT_USER, Table v9 + catalog
 
 3.5.54 CI: fix nightly stability-network timeouts (no retry on test failures, Database() creates data dir, SIGTERM exits 0, stability timeout 45m)
+
+3.5.55 DROP CONSTRAINT with dependency check + CASCADE, named NOT NULL/DEFAULT, Table v10 (prompt4 #93)

@@ -74,10 +74,18 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
             }
 
             if (table.getNotNullColumns().contains(column)) {
+                String name = table.getNotNullConstraintNames().get(column);
+                if (name != null) {
+                    ddl.append(" CONSTRAINT ").append(name);
+                }
                 ddl.append(" NOT NULL");
             }
             String defaultExpression = table.getDefaultExpression(column);
             if (defaultExpression != null) {
+                String name = table.getDefaultConstraintNames().get(column);
+                if (name != null) {
+                    ddl.append(" CONSTRAINT ").append(name);
+                }
                 ddl.append(" DEFAULT ").append(defaultExpression);
             }
 

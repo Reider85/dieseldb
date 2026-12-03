@@ -3,8 +3,10 @@ package diesel;
 import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
 import diesel.constraint.CheckConstraint;
+import diesel.constraint.ConstraintDependencyException;
 import diesel.constraint.ConstraintRegistry;
 import diesel.constraint.ConstraintValidationJob;
+import diesel.constraint.DependencyChecker;
 import diesel.constraint.ConstraintValidator;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
@@ -176,6 +178,7 @@ public class Database {
     private static final int ALTER_HISTORY_LIMIT = 32;
     private volatile java.util.concurrent.ExecutorService alterCopyExecutor;     // single daemon thread for background copies
     private final Map<String, ConstraintValidationJob> activeConstraintValidations = new ConcurrentHashMap<>();
+    private final Map<String, java.util.concurrent.Future<?>> constraintValidationFutures = new ConcurrentHashMap<>();
     private volatile java.util.concurrent.ExecutorService constraintValidationExecutor;
     /** True while an audited top-level statement runs on this thread; subquery/batch re-entries skip their own audit record. */
     private static final ThreadLocal<Boolean> AUDIT_INNER = ThreadLocal.withInitial(() -> Boolean.FALSE);
@@ -940,6 +943,18 @@ public class Database {
                             PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
                             List<CheckConstraint> checkConstraints, Set<String> notNullColumns,
                             Map<String, String> defaultExpressions) {
+        createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations,
+                partitionInfo, foreignKeys, checkConstraints, notNullColumns, defaultExpressions,
+                Map.of(), Map.of());
+    }
+
+    public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
+                            String primaryKeyColumn, Map<String, String> columnCollations,
+                            PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
+                            List<CheckConstraint> checkConstraints, Set<String> notNullColumns,
+                            Map<String, String> defaultExpressions,
+                            Map<String, String> notNullConstraintNames,
+                            Map<String, String> defaultConstraintNames) {
         if (tables.containsKey(tableName)) {
             throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + " already exists");
         }
@@ -951,6 +966,8 @@ public class Database {
         newTable.setColumnCollations(columnCollations);
         newTable.setNotNullColumns(notNullColumns);
         newTable.setColumnDefaults(defaultExpressions);
+        newTable.setNotNullConstraintNames(notNullConstraintNames);
+        newTable.setDefaultConstraintNames(defaultConstraintNames);
         installForeignKeys(newTable, foreignKeys, false);
         installCheckConstraints(newTable, checkConstraints);
         tables.put(tableName, newTable);
@@ -968,17 +985,7 @@ public class Database {
         
         // Update catalog
         try {
-            List<CatalogSchema.ColumnSchema> columnSchemas = new ArrayList<>();
-            for (String column : columns) {
-                Class<?> type = columnTypes.get(column);
-                columnSchemas.add(new CatalogSchema.ColumnSchema(
-                    column,
-                    type.getSimpleName(),
-                    !containsIgnoreCase(notNullColumns, column),
-                    column.equals(primaryKeyColumn),
-                    findIgnoreCase(defaultExpressions, column)
-                ));
-            }
+            List<CatalogSchema.ColumnSchema> columnSchemas = buildCatalogColumns(newTable);
             
             List<String> sequences = new ArrayList<>();
             for (Map.Entry<String, Sequence> entry : newTable.getSequences().entrySet()) {
@@ -2710,7 +2717,8 @@ catalog.createTableSchema(
                 createQuery.getPrimaryKeyColumn(), createQuery.getColumnCollations(),
                 createQuery.getPartitionInfo(), createQuery.getForeignKeys(),
                 createQuery.getCheckConstraints(), createQuery.getNotNullColumns(),
-                createQuery.getDefaultExpressions());
+                createQuery.getDefaultExpressions(), createQuery.getNotNullConstraintNames(),
+                createQuery.getDefaultConstraintNames());
         Table table = getTable(createQuery.getTableName());
         for (Map.Entry<String, Sequence> entry : createQuery.getSequences().entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());
@@ -2777,7 +2785,9 @@ catalog.createTableSchema(
         ConstraintValidationJob job = new ConstraintValidationJob(child, constraint);
         activeConstraintValidations.put(key, job);
         try {
-            getConstraintValidationExecutor().execute(() -> finishConstraintValidation(key, job));
+            java.util.concurrent.Future<?> future = getConstraintValidationExecutor()
+                    .submit(() -> finishConstraintValidation(key, job));
+            constraintValidationFutures.put(key, future);
         } catch (java.util.concurrent.RejectedExecutionException e) {
             activeConstraintValidations.remove(key, job);
             throw new DieselException("Constraint validation could not be started: " + key, e);
@@ -2809,6 +2819,8 @@ catalog.createTableSchema(
             job.fail(String.valueOf(e.getMessage()));
         } finally {
             activeConstraintValidations.remove(key, job);
+            constraintValidationFutures.remove(key);
+            Thread.interrupted();
             synchronized (alterHistory) {
                 alterHistory.addFirst(job.statusRow());
                 while (alterHistory.size() > ALTER_HISTORY_LIMIT) {
@@ -2818,21 +2830,64 @@ catalog.createTableSchema(
         }
     }
 
+    /** Cancels a running background validation when its FK is dropped (#93). */
+    private void cancelConstraintValidation(String tableName, String constraintName) {
+        String key = tableName + "." + constraintName;
+        java.util.concurrent.Future<?> future = constraintValidationFutures.remove(key);
+        if (future != null) {
+            future.cancel(true);
+        }
+        activeConstraintValidations.remove(key);
+    }
+
     private Object dispatchDropConstraint(DropConstraintQuery query) {
-        Table child = getTable(query.getTableName());
-        child.getTableLock().writeLock().lock();
+        Table table = getTable(query.getTableName());
+        NamedConstraint constraint;
+        List<DependencyChecker.Dependent> dependents;
+        table.getTableLock().writeLock().lock();
         try {
-            NamedConstraint constraint = ConstraintRegistry.find(child, query.getConstraintName());
+            constraint = ConstraintRegistry.find(table, query.getConstraintName());
             if (constraint == null) {
                 throw new IllegalArgumentException("Constraint not found on table "
-                        + child.getName() + ": " + query.getConstraintName());
+                        + table.getName() + ": " + query.getConstraintName());
             }
-            ConstraintRegistry.remove(child, constraint.getName());
-            publishAlterCatalog(child.getName(), child);
-            return "Constraint dropped successfully: " + constraint.getName();
+            dependents = DependencyChecker.findDependents(this, table, constraint);
+            if (!dependents.isEmpty() && !query.isCascade()) {
+                throw new ConstraintDependencyException("Cannot drop constraint "
+                        + constraint.getName() + " on table " + table.getName()
+                        + ": dependent foreign key(s) " + DependencyChecker.describe(dependents)
+                        + "; use CASCADE");
+            }
+            for (DependencyChecker.Dependent dependent : dependents) {
+                Table child = dependent.child();
+                if (child == table) {
+                    cancelConstraintValidation(child.getName(), dependent.constraint().getName());
+                    child.removeForeignKey(dependent.constraint().getName());
+                } else {
+                    child.getTableLock().writeLock().lock();
+                    try {
+                        cancelConstraintValidation(child.getName(), dependent.constraint().getName());
+                        child.removeForeignKey(dependent.constraint().getName());
+                    } finally {
+                        child.getTableLock().writeLock().unlock();
+                    }
+                }
+            }
+            cancelConstraintValidation(table.getName(), constraint.getName());
+            ConstraintRegistry.remove(table, constraint.getName());
         } finally {
-            child.getTableLock().writeLock().unlock();
+            table.getTableLock().writeLock().unlock();
         }
+        publishAlterCatalog(table.getName(), table);
+        table.markAlterPersistDirty();
+        for (DependencyChecker.Dependent dependent : dependents) {
+            Table child = dependent.child();
+            if (child != table) {
+                publishAlterCatalog(child.getName(), child);
+                child.markAlterPersistDirty();
+            }
+        }
+        return "Constraint dropped successfully: " + constraint.getName();
     }
 
     /** Single daemon worker for background FK validation (prompt4 #90). */
@@ -3197,24 +3252,35 @@ catalog.createTableSchema(
      * (shared by the step-1 metadata-only path and the ALGORITHM=COPY
      * finalize). Caller must hold the table write lock.
      */
-    void publishAlterCatalog(String tableName, Table table) {
+    /** Builds catalog column metadata from live table state (prompt4 #93). */
+    private List<CatalogSchema.ColumnSchema> buildCatalogColumns(Table table) {
         List<CatalogSchema.ColumnSchema> columnSchemas = new ArrayList<>();
-        for (Map.Entry<String, Class<?>> entry : table.getColumnTypes().entrySet()) {
+        Map<String, String> notNullNames = table.getNotNullConstraintNames();
+        Map<String, String> defaultNames = table.getDefaultConstraintNames();
+        Set<String> notNullColumns = table.getNotNullColumns();
+        for (String column : table.getColumns()) {
+            Class<?> type = table.getColumnTypes().get(column);
             columnSchemas.add(new CatalogSchema.ColumnSchema(
-                    entry.getKey(),
-                    entry.getValue().getSimpleName(),
-                    true, // nullable by default for ADD COLUMN
-                    entry.getKey().equals(table.getPrimaryKeyColumn()) // unique if primary key
+                    column,
+                    type == null ? Object.class.getSimpleName() : type.getSimpleName(),
+                    !notNullColumns.contains(column),
+                    column.equals(table.getPrimaryKeyColumn()),
+                    table.getDefaultExpression(column),
+                    notNullNames.get(column),
+                    defaultNames.get(column)
             ));
         }
+        return columnSchemas;
+    }
 
+    void publishAlterCatalog(String tableName, Table table) {
         CatalogSchema catalogSchema = new CatalogSchema(
                 tableName,
-                columnSchemas,
+                buildCatalogColumns(table),
                 table.getPrimaryKeyColumn(),
                 table.getStorageType(),
                 new ArrayList<>(table.getSequences().keySet()),
-                new ArrayList<>() // indices not supported in step 1
+                new ArrayList<>()
         );
         catalogSchema.setSchemaVersion(table.getSchemaVersions().currentVersion());
         catalogSchema.setForeignKeys(table.getForeignKeys());

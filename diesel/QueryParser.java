@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
 import diesel.constraint.CheckConstraint;
+import diesel.constraint.ConstraintNames;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.constraint.ValidateConstraintQuery;
@@ -2000,8 +2001,10 @@ class QueryParser {
         }
         java.util.regex.Matcher dropConstraint = ALTER_DROP_CONSTRAINT_PATTERN.matcher(cleaned);
         if (dropConstraint.matches()) {
+            String behavior = dropConstraint.group("behavior");
+            boolean cascade = behavior != null && behavior.equalsIgnoreCase("CASCADE");
             return new DropConstraintQuery(unquoteIdentifier(dropConstraint.group("table")),
-                    unquoteIdentifier(dropConstraint.group("name")));
+                    unquoteIdentifier(dropConstraint.group("name")), cascade);
         }
         java.util.regex.Matcher foreignKey = ALTER_ADD_FOREIGN_KEY_PATTERN.matcher(cleaned);
         if (foreignKey.matches()) {
@@ -2036,7 +2039,7 @@ class QueryParser {
                     + " or ALTER TABLE <t> ADD [CONSTRAINT <name>] FOREIGN KEY ... [NOT VALID]"
                     + " or ALTER TABLE <t> ADD [CONSTRAINT <name>] CHECK (<condition>)"
                     + " or ALTER TABLE <t> VALIDATE CONSTRAINT <name>"
-                + " or ALTER TABLE <t> DROP CONSTRAINT <name>");
+                + " or ALTER TABLE <t> DROP CONSTRAINT <name> [CASCADE|RESTRICT]");
     }
 
     /**
@@ -2069,7 +2072,8 @@ class QueryParser {
             Pattern.CASE_INSENSITIVE);
 
     private static final Pattern ALTER_DROP_CONSTRAINT_PATTERN = Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+DROP\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)\\s*;?\\s*$",
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+DROP\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)"
+            + "(?:\\s+(?<behavior>CASCADE|RESTRICT))?\\s*;?\\s*$",
             Pattern.CASE_INSENSITIVE);
 
     private static final Pattern VALIDATE_CONSTRAINT_PATTERN = Pattern.compile(
@@ -2365,17 +2369,21 @@ class QueryParser {
         Map<String, String> columnCollations = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Set<String> notNullColumns = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         Map<String, String> defaultExpressions = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, String> notNullNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, String> defaultNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         String primaryKeyColumn = null;
 
         for (String colDef : columnDefs) {
             InlineCheckParse inlineCheck = extractInlineCheck(colDef);
-            ColumnParseResult result = parseColumnDefinition(inlineCheck.definition());
+            ColumnParseResult result = parseColumnDefinition(inlineCheck.definition(), tableName);
             columns.add(result.colName);
             if (result.notNull) {
                 notNullColumns.add(result.colName);
+                notNullNames.put(result.colName, result.notNullName);
             }
             if (result.defaultExpression != null) {
                 defaultExpressions.put(result.colName, result.defaultExpression);
+                defaultNames.put(result.colName, result.defaultName);
             }
             if (inlineCheck.expression() != null) {
                 checkConstraints.add(new CheckConstraint(inlineCheck.name(), tableName, inlineCheck.expression()));
@@ -2411,7 +2419,7 @@ class QueryParser {
 
         return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn,
                 sequences, columnCollations, null, foreignKeys, checkConstraints,
-                notNullColumns, defaultExpressions);
+                notNullColumns, defaultExpressions, notNullNames, defaultNames);
     }
     
     private Query<Void> parseCreatePartitionedTableQuery(String original) {
@@ -2472,17 +2480,21 @@ class QueryParser {
         Map<String, String> columnCollations = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Set<String> notNullColumns = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         Map<String, String> defaultExpressions = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, String> notNullNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, String> defaultNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         String primaryKeyColumn = null;
 
         for (String colDef : columnDefs) {
             InlineCheckParse inlineCheck = extractInlineCheck(colDef);
-            ColumnParseResult result = parseColumnDefinition(inlineCheck.definition());
+            ColumnParseResult result = parseColumnDefinition(inlineCheck.definition(), tableName);
             columns.add(result.colName);
             if (result.notNull) {
                 notNullColumns.add(result.colName);
+                notNullNames.put(result.colName, result.notNullName);
             }
             if (result.defaultExpression != null) {
                 defaultExpressions.put(result.colName, result.defaultExpression);
+                defaultNames.put(result.colName, result.defaultName);
             }
             if (inlineCheck.expression() != null) {
                 checkConstraints.add(new CheckConstraint(inlineCheck.name(), tableName, inlineCheck.expression()));
@@ -2517,7 +2529,7 @@ class QueryParser {
 
         return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn, sequences,
                 columnCollations, partitionInfo, List.of(), checkConstraints,
-                notNullColumns, defaultExpressions);
+                notNullColumns, defaultExpressions, notNullNames, defaultNames);
     }
     
     private PartitionInfo parsePartitionClause(String tableDef, String tableName) {
@@ -2712,8 +2724,14 @@ class QueryParser {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern DEFAULT_SUBQUERY_PATTERN =
             Pattern.compile("\\bSELECT\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NAMED_NOT_NULL_PATTERN = Pattern.compile(
+            "(?:^|\\s)(?:CONSTRAINT\\s+(?<name>\"[^\"]*\"|[\\w]+)\\s+)?NOT\\s+NULL(?=\\s|$)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern NAMED_DEFAULT_PATTERN = Pattern.compile(
+            "(?:^|\\s)(?:CONSTRAINT\\s+(?<name>\"[^\"]*\"|[\\w]+)\\s+)?DEFAULT\\s+",
+            Pattern.CASE_INSENSITIVE);
 
-    private ColumnParseResult parseColumnDefinition(String colDef) {
+    private ColumnParseResult parseColumnDefinition(String colDef, String tableName) {
         String[] colParts = colDef.trim().split("\\s+", 3);
         if (colParts.length < 2) {
             throw new IllegalArgumentException("Invalid column definition: " + colDef);
@@ -2739,8 +2757,29 @@ class QueryParser {
                 && defaultExpression.equalsIgnoreCase(SqlKeywords.NULL)) {
             throw new IllegalArgumentException("NOT NULL column cannot have DEFAULT NULL: " + colDef);
         }
+        String notNullName = notNull ? ConstraintNames.normalize(
+                extractNamedOptionName(tail, NAMED_NOT_NULL_PATTERN)) : null;
+        if (notNullName == null && notNull) {
+            notNullName = ConstraintNames.implicitNotNull(tableName, colName);
+        }
+        String defaultName = defaultExpression == null ? null : ConstraintNames.normalize(
+                extractNamedOptionName(tail, NAMED_DEFAULT_PATTERN));
+        if (defaultName == null && defaultExpression != null) {
+            defaultName = ConstraintNames.implicitDefault(tableName, colName);
+        }
         return new ColumnParseResult(colName, baseType, constraints, colParts,
-                isPrimaryKey, hasSequence, collation, notNull, defaultExpression);
+                isPrimaryKey, hasSequence, collation, notNull, defaultExpression,
+                notNullName, defaultName);
+    }
+
+    private String extractNamedOptionName(String tail, Pattern pattern) {
+        Matcher matcher = pattern.matcher(tail);
+        while (matcher.find()) {
+            if (isOutsideQuotes(tail, matcher.start())) {
+                return unquoteIdentifier(matcher.group("name"));
+            }
+        }
+        return null;
     }
 
     private boolean hasNotNullOption(String tail) {
@@ -2876,10 +2915,13 @@ class QueryParser {
         final String collation;
         final boolean notNull;
         final String defaultExpression;
+        final String notNullName;
+        final String defaultName;
 
         ColumnParseResult(String colName, String type, String constraints, String[] colParts,
                           boolean isPrimaryKey, boolean hasSequence, String collation,
-                          boolean notNull, String defaultExpression) {
+                          boolean notNull, String defaultExpression,
+                          String notNullName, String defaultName) {
             this.colName = colName;
             this.type = type;
             this.constraints = constraints;
@@ -2889,6 +2931,8 @@ class QueryParser {
             this.collation = collation;
             this.notNull = notNull;
             this.defaultExpression = defaultExpression;
+            this.notNullName = notNullName;
+            this.defaultName = defaultName;
         }
     }
 

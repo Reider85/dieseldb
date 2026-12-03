@@ -9,7 +9,7 @@ public final class NotNullConstraint implements NamedConstraint {
     private final String column;
 
     public NotNullConstraint(String name, String tableName, String column) {
-        this.name = name;
+        this.name = ConstraintNames.normalize(name);
         this.tableName = tableName;
         this.column = column;
     }

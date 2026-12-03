@@ -3,6 +3,7 @@ package diesel.constraint;
 import diesel.Table;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 public final class ConstraintRegistry {
     private ConstraintRegistry() {
@@ -22,6 +23,21 @@ public final class ConstraintRegistry {
                 return check;
             }
         }
+        for (Map.Entry<String, String> unique : table.getNamedUniqueConstraints().entrySet()) {
+            if (name.equalsIgnoreCase(unique.getKey())) {
+                return new UniqueConstraint(unique.getKey(), table.getName(), unique.getValue());
+            }
+        }
+        for (NotNullConstraint notNull : table.getNotNullConstraints()) {
+            if (name.equalsIgnoreCase(notNull.getName())) {
+                return notNull;
+            }
+        }
+        for (DefaultExpression defaults : table.getDefaultConstraints()) {
+            if (name.equalsIgnoreCase(defaults.getName())) {
+                return defaults;
+            }
+        }
         return null;
     }
 
@@ -32,7 +48,16 @@ public final class ConstraintRegistry {
         if (table.removeForeignKey(name)) {
             return true;
         }
-        return table.removeCheckConstraint(name);
+        if (table.removeCheckConstraint(name)) {
+            return true;
+        }
+        if (table.removeUniqueConstraint(name)) {
+            return true;
+        }
+        if (table.removeNotNullConstraint(name)) {
+            return true;
+        }
+        return table.removeDefaultConstraint(name);
     }
 
     public static void requireUniqueName(Table table, String name) {
@@ -51,6 +76,11 @@ public final class ConstraintRegistry {
         }
         result.addAll(table.getForeignKeys());
         result.addAll(table.getCheckConstraints());
+        for (Map.Entry<String, String> unique : table.getNamedUniqueConstraints().entrySet()) {
+            result.add(new UniqueConstraint(unique.getKey(), table.getName(), unique.getValue()));
+        }
+        result.addAll(table.getNotNullConstraints());
+        result.addAll(table.getDefaultConstraints());
         return result;
     }
 }

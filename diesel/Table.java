@@ -1,7 +1,10 @@
 package diesel;
 
 import diesel.constraint.CheckConstraint;
+import diesel.constraint.ConstraintNames;
+import diesel.constraint.DefaultExpression;
 import diesel.constraint.ForeignKeyConstraint;
+import diesel.constraint.NotNullConstraint;
 import diesel.optimizer.ColumnStatistics;
 import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
@@ -150,7 +153,7 @@ interface Index {
  */
 public class Table implements Serializable {
     private static final long serialVersionUID = 1L;
-    private static final int CURRENT_FORMAT_VERSION = 9;
+    private static final int CURRENT_FORMAT_VERSION = 10;
     private static final Logger LOGGER = LoggerFactory.getLogger(Table.class);
     private final String name;
     private transient List<String> columns;
@@ -219,6 +222,11 @@ public class Table implements Serializable {
     private transient volatile Set<String> notNullColumns =
             new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private transient volatile Map<String, String> columnDefaults =
+            new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    /** Constraint names keyed by column (prompt4 #93, format v10). */
+    private transient volatile Map<String, String> notNullConstraintNames =
+            new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    private transient volatile Map<String, String> defaultConstraintNames =
             new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
     /**
@@ -570,6 +578,8 @@ public class Table implements Serializable {
         copy.addCheckConstraints(getCheckConstraints());
         copy.setNotNullColumns(getNotNullColumns());
         copy.setColumnDefaults(getColumnDefaults());
+        copy.setNotNullConstraintNames(getNotNullConstraintNames());
+        copy.setDefaultConstraintNames(getDefaultConstraintNames());
 
         // Copy per-column collations (prompt4 #49).
         copy.setColumnCollations(this.getColumnCollations());
@@ -1417,6 +1427,113 @@ public class Table implements Serializable {
     String getDefaultExpression(String column) {
         Map<String, String> defaults = columnDefaults;
         return defaults == null ? null : defaults.get(column);
+    }
+
+    void setNotNullConstraintNames(Map<String, String> names) {
+        Map<String, String> target = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (names != null) {
+            target.putAll(names);
+        }
+        this.notNullConstraintNames = target;
+    }
+
+    public Map<String, String> getNotNullConstraintNames() {
+        Map<String, String> names = notNullConstraintNames;
+        return names == null ? Map.of() : Collections.unmodifiableMap(names);
+    }
+
+    void setDefaultConstraintNames(Map<String, String> names) {
+        Map<String, String> target = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (names != null) {
+            target.putAll(names);
+        }
+        this.defaultConstraintNames = target;
+    }
+
+    public Map<String, String> getDefaultConstraintNames() {
+        Map<String, String> names = defaultConstraintNames;
+        return names == null ? Map.of() : Collections.unmodifiableMap(names);
+    }
+
+    /** Named NOT NULL constraints derived from the column flag map (prompt4 #93). */
+    public List<NotNullConstraint> getNotNullConstraints() {
+        List<NotNullConstraint> result = new ArrayList<>();
+        Set<String> columns = getNotNullColumns();
+        Map<String, String> names = getNotNullConstraintNames();
+        for (String column : columns) {
+            String name = names.get(column);
+            result.add(new NotNullConstraint(
+                    name == null ? ConstraintNames.implicitNotNull(getName(), column) : name,
+                    getName(), column));
+        }
+        return result;
+    }
+
+    /** Named DEFAULT constraints derived from the column expression map (prompt4 #93). */
+    public List<DefaultExpression> getDefaultConstraints() {
+        List<DefaultExpression> result = new ArrayList<>();
+        Map<String, String> defaults = getColumnDefaults();
+        Map<String, String> names = getDefaultConstraintNames();
+        for (Map.Entry<String, String> entry : defaults.entrySet()) {
+            String name = names.get(entry.getKey());
+            result.add(new DefaultExpression(
+                    name == null ? ConstraintNames.implicitDefault(getName(), entry.getKey()) : name,
+                    entry.getKey(), entry.getValue()));
+        }
+        return result;
+    }
+
+    public boolean removeNotNullConstraint(String name) {
+        String normalized = ConstraintNames.normalize(name);
+        if (normalized == null) {
+            return false;
+        }
+        for (NotNullConstraint constraint : getNotNullConstraints()) {
+            if (normalized.equalsIgnoreCase(constraint.getName())) {
+                notNullConstraintNames.remove(constraint.getColumn());
+                notNullColumns.remove(constraint.getColumn());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean removeDefaultConstraint(String name) {
+        String normalized = ConstraintNames.normalize(name);
+        if (normalized == null) {
+            return false;
+        }
+        for (DefaultExpression constraint : getDefaultConstraints()) {
+            if (normalized.equalsIgnoreCase(constraint.getName())) {
+                defaultConstraintNames.remove(constraint.getColumn());
+                columnDefaults.remove(constraint.getColumn());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Named unique constraints (created via CREATE UNIQUE INDEX name), prompt4 #93. */
+    public Map<String, String> getNamedUniqueConstraints() {
+        return Map.copyOf(namedUniqueConstraints);
+    }
+
+    /** Removes a named unique index and its metadata (prompt4 #93 DROP CONSTRAINT CASCADE). */
+    public boolean removeUniqueConstraint(String name) {
+        if (name == null) {
+            return false;
+        }
+        String normalized = ConstraintNames.normalize(name);
+        String column = namedUniqueConstraints.get(normalized);
+        if (column == null) {
+            return false;
+        }
+        namedUniqueConstraints.remove(normalized);
+        indexes.keySet().removeIf(key -> key.equalsIgnoreCase(column));
+        indexDefinitions.keySet().removeIf(key -> key.equalsIgnoreCase(column));
+        coverColumnDefinitions.keySet().removeIf(key -> key.equalsIgnoreCase(column));
+        LOGGER.info("Dropped named unique constraint {} on column {} of table {}", normalized, column, getName());
+        return true;
     }
 
     public void addCheckConstraint(CheckConstraint constraint) {
@@ -3352,6 +3469,17 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         Map<String, String> defaultsCopy = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         defaultsCopy.putAll(defaults);
         oos.writeObject(defaultsCopy);
+        // Format v10: constraint names for NOT NULL / DEFAULT (prompt4 #93).
+        Map<String, String> nnNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (notNullConstraintNames != null) {
+            nnNames.putAll(notNullConstraintNames);
+        }
+        oos.writeObject(nnNames);
+        Map<String, String> dfNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (defaultConstraintNames != null) {
+            dfNames.putAll(defaultConstraintNames);
+        }
+        oos.writeObject(dfNames);
         // Serialize secondary indexes with checksums for integrity validation.
         oos.writeInt(indexes.size());
         for (Map.Entry<String, Index> entry : indexes.entrySet()) {
@@ -3459,6 +3587,27 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             Map<String, String> readDefaults = (Map<String, String>) ois.readObject();
             if (readDefaults != null) {
                 this.columnDefaults.putAll(readDefaults);
+            }
+        }
+        this.notNullConstraintNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        this.defaultConstraintNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (formatVersion >= 10) {
+            @SuppressWarnings("unchecked")
+            Map<String, String> readNnNames = (Map<String, String>) ois.readObject();
+            if (readNnNames != null) {
+                this.notNullConstraintNames.putAll(readNnNames);
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, String> readDfNames = (Map<String, String>) ois.readObject();
+            if (readDfNames != null) {
+                this.defaultConstraintNames.putAll(readDfNames);
+            }
+        } else {
+            for (String column : this.notNullColumns) {
+                this.notNullConstraintNames.put(column, ConstraintNames.implicitNotNull(name, column));
+            }
+            for (String column : this.columnDefaults.keySet()) {
+                this.defaultConstraintNames.put(column, ConstraintNames.implicitDefault(name, column));
             }
         }
 
