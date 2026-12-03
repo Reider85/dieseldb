@@ -19,7 +19,9 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@Tag("query-full")
+// 1M-row materialized view: needs the large profile's 4g heap. Running it in
+// core (2g, 2 forks, parallel classes) OOMs while serializing the view table.
+@Tag("large")
 @Isolated
 class CreateMvTest {
 

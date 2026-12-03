@@ -1227,3 +1227,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.56 CI: keep network stability green (SIGTERM shutdown latch, drop brittle log asserts, prompt69 timeout tolerance)
 
 3.5.57 Materialized views: CREATE MATERIALIZED VIEW + manual REFRESH (prompt4 #94)
+
+3.5.58 CI: move 1M-row CreateMvTest to large profile (fix core OOM in Hybrid CI)
