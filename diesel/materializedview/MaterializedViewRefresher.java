@@ -22,7 +22,12 @@ public final class MaterializedViewRefresher {
 
     /** Runs the defining SELECT and returns fresh rows without mutating the view. */
     public List<Map<String, Object>> collectRows(String selectSql) {
-        Object result = database.executeQuery(selectSql, null);
+        return collectRows(selectSql, null);
+    }
+
+    /** Runs the defining SELECT in the given transaction so its writes are visible. */
+    public List<Map<String, Object>> collectRows(String selectSql, java.util.UUID transactionId) {
+        Object result = database.executeQuery(selectSql, transactionId);
         if (result == null) {
             return List.of();
         }

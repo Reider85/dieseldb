@@ -1229,3 +1229,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.57 Materialized views: CREATE MATERIALIZED VIEW + manual REFRESH (prompt4 #94)
 
 3.5.58 CI: move 1M-row CreateMvTest to large profile (fix core OOM in Hybrid CI)
+
+3.5.59 Prompt4 #95: MV REFRESH ON COMMIT / EVERY scheduler, CONCURRENTLY shadow swap and incremental delta journal

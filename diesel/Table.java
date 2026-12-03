@@ -2098,6 +2098,42 @@ public class Table implements Serializable {
         }
     }
 
+    /** Builds a fully indexed shadow for a concurrent materialized view refresh. */
+    Table createMvShadow(List<Map<String, Object>> rows) {
+        Map<String, Class<?>> types = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        types.putAll(columnTypes);
+        Table shadow = new Table(database, name, new ArrayList<>(columns), types, primaryKeyColumn);
+        shadow.indexDefinitions.putAll(indexDefinitions);
+        shadow.namedUniqueConstraints.putAll(namedUniqueConstraints);
+        shadow.coverColumnDefinitions.putAll(coverColumnDefinitions);
+        shadow.hasClusteredIndex = hasClusteredIndex;
+        shadow.clusteredIndexColumn = clusteredIndexColumn;
+        shadow.replaceRowsAtomically(rows);
+        return shadow;
+    }
+
+    /** Publishes a pre-built shadow under the write lock without an alter gate. */
+    void adoptMvShadow(Table shadow) {
+        tableLock.writeLock().lock();
+        try {
+            this.rows = shadow.rows;
+            RowStorage.callWith(storage, s -> s.setRows(shadow.rows));
+            this.deletedRows = shadow.deletedRows == null ? new BitSet() : (BitSet) shadow.deletedRows.clone();
+            this.rowVersions = shadow.rowVersions == null
+                    ? new ConcurrentHashMap<>() : new ConcurrentHashMap<>(shadow.rowVersions);
+            this.uncommittedMvccRows = shadow.uncommittedMvccRows == null
+                    ? ConcurrentHashMap.newKeySet() : new HashSet<>(shadow.uncommittedMvccRows);
+            this.rowCount = shadow.rowCount;
+            this.indexes = shadow.indexes;
+            this.clusteredIndex = shadow.clusteredIndex;
+            version.incrementAndGet();
+            markStatsDirty();
+            markAlterPersistDirty();
+        } finally {
+            tableLock.writeLock().unlock();
+        }
+    }
+
     /**
      * Installs the shadow's row/MVCC structures into the live table (caller
      * holds the table write lock). The live table keeps its own schema
@@ -2265,6 +2301,83 @@ public class Table implements Serializable {
         } finally {
             if (token != null) {
                 coordinator.endMutation(token, event);
+            }
+        }
+    }
+
+    /**
+     * Applies a diff-based materialized view refresh (prompt4 #95) without
+     * rewriting the whole row file. Row indices are resolved by the caller
+     * against a single key snapshot, so all work is proportional to the change.
+     */
+    void applyMvDelta(List<Integer> deleteIndexes, Map<Integer, Map<String, Object>> updates,
+                      List<Map<String, Object>> inserts) {
+        tableLock.writeLock().lock();
+        boolean bulk = !inserts.isEmpty();
+        if (bulk) {
+            beginBulkUpdate();
+        }
+        try {
+            for (Integer rowIndex : deleteIndexes) {
+                if (rowIndex == null || rowIndex < 0 || rowIndex >= rows.size()) {
+                    continue;
+                }
+                Map<String, Object> old = rows.get(rowIndex);
+                removeMvIndexEntries(rowIndex, old);
+                markDeleted(rowIndex);
+            }
+            for (Map.Entry<Integer, Map<String, Object>> entry : updates.entrySet()) {
+                int rowIndex = entry.getKey();
+                if (rowIndex < 0 || rowIndex >= rows.size()) {
+                    continue;
+                }
+                Map<String, Object> old = rows.get(rowIndex);
+                Map<String, Object> updated = entry.getValue();
+                if (indexes != null && old != null) {
+                    Set<String> columns = new HashSet<>(old.keySet());
+                    columns.addAll(updated.keySet());
+                    for (String column : columns) {
+                        Object oldValue = old.get(column);
+                        Object newValue = updated.get(column);
+                        if (Objects.equals(oldValue, newValue)) {
+                            continue;
+                        }
+                        Index index = indexes.get(column);
+                        if (index == null) {
+                            continue;
+                        }
+                        if (oldValue != null) {
+                            index.remove(oldValue, rowIndex);
+                        }
+                        if (newValue != null) {
+                            evictDeadUniqueEntries(column, newValue);
+                            index.insert(newValue, rowIndex);
+                        }
+                    }
+                }
+                updateRowInPlace(rowIndex, updated);
+            }
+            for (Map<String, Object> row : inserts) {
+                addRowWithIndex(row);
+            }
+            markStatsDirty();
+            markAlterPersistDirty();
+        } finally {
+            if (bulk) {
+                endBulkUpdate();
+            }
+            tableLock.writeLock().unlock();
+        }
+    }
+
+    private void removeMvIndexEntries(int rowIndex, Map<String, Object> row) {
+        if (indexes == null || row == null) {
+            return;
+        }
+        for (Map.Entry<String, Index> entry : indexes.entrySet()) {
+            Object value = row.get(entry.getKey());
+            if (value != null) {
+                entry.getValue().remove(value, rowIndex);
             }
         }
     }
@@ -2477,6 +2590,16 @@ public class Table implements Serializable {
      *
      * @return the row list
      */
+    /** In-memory row mirror without a storage scan, for O(changed) MV deltas. */
+    List<Map<String, Object>> rowMirror() {
+        tableLock.readLock().lock();
+        try {
+            return rows;
+        } finally {
+            tableLock.readLock().unlock();
+        }
+    }
+
     public List<Map<String, Object>> getRows() {
         tableLock.readLock().lock();
         try {

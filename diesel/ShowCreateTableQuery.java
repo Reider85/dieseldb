@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.materializedview.RefreshPolicy;
 import diesel.storage.page.CatalogSchema;
 import java.util.List;
 import java.util.Map;
@@ -36,8 +37,16 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
         String ddl;
         if (catalogSchema != null && catalogSchema.isMaterializedView()
                 && catalogSchema.getMaterializedViewDefinition() != null) {
-            ddl = "CREATE MATERIALIZED VIEW " + tableName + " AS "
-                    + catalogSchema.getMaterializedViewDefinition();
+            StringBuilder builder = new StringBuilder("CREATE MATERIALIZED VIEW ").append(tableName);
+            RefreshPolicy policy = RefreshPolicy.fromCatalog(catalogSchema.getMaterializedViewRefreshPolicy());
+            if (policy == RefreshPolicy.ON_COMMIT) {
+                builder.append(" REFRESH ON COMMIT");
+            } else if (policy == RefreshPolicy.EVERY
+                    && catalogSchema.getMaterializedViewRefreshInterval() != null) {
+                builder.append(" REFRESH EVERY '").append(catalogSchema.getMaterializedViewRefreshInterval())
+                        .append('\'');
+            }
+            ddl = builder.append(" AS ").append(catalogSchema.getMaterializedViewDefinition()).toString();
         } else {
             // Generate CREATE TABLE DDL
             ddl = generateCreateTableDdl(t);

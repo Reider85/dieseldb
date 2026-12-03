@@ -13,9 +13,13 @@ import diesel.constraint.ForeignKeyConstraint;
 import diesel.constraint.NamedConstraint;
 import diesel.constraint.ValidateConstraintQuery;
 import diesel.materializedview.CreateMaterializedViewQuery;
+import diesel.materializedview.MaterializedViewDefinition;
+import diesel.materializedview.MaterializedViewDeltaJournal;
 import diesel.materializedview.MaterializedViewManager;
 import diesel.materializedview.MaterializedViewRefresher;
+import diesel.materializedview.MaterializedViewRefreshScheduler;
 import diesel.materializedview.RefreshMaterializedViewQuery;
+import diesel.materializedview.RefreshPolicy;
 import diesel.optimizer.CboSettings;
 import diesel.optimizer.PlanCache;
 import diesel.optimizer.PlanCacheKey;
@@ -186,6 +190,14 @@ public class Database {
     private volatile java.util.concurrent.ExecutorService constraintValidationExecutor;
     /** Materialized view definitions, restored from the catalog on startup (prompt4 #94). */
     private final MaterializedViewManager materializedViewManager = new MaterializedViewManager();
+    /** Row-level change journal consumed by diff-based MV refresh (prompt4 #95). */
+    private final MaterializedViewDeltaJournal materializedViewDeltaJournal =
+            new MaterializedViewDeltaJournal(this);
+    /** Periodic REFRESH EVERY scheduler (prompt4 #95). */
+    private final MaterializedViewRefreshScheduler materializedViewRefreshScheduler =
+            new MaterializedViewRefreshScheduler(this::refreshScheduledView);
+    /** Guards against recursive MV refresh from a refresh's own writes. */
+    private static final ThreadLocal<Boolean> MV_REFRESHING = ThreadLocal.withInitial(() -> Boolean.FALSE);
     /** True while an audited top-level statement runs on this thread; subquery/batch re-entries skip their own audit record. */
     private static final ThreadLocal<Boolean> AUDIT_INNER = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private final ScheduledExecutorService walScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -2435,6 +2447,8 @@ catalog.createTableSchema(
             }
         }
         persistModifiedTables(currentTransaction.getModifiedTables(), true);
+        recordMaterializedViewDeltas(currentTransaction, commitCsn);
+        refreshMaterializedViewsOnCommit(currentTransaction, transactionId);
         // Stamp every changed row with the commit CSN so snapshot readers can
         // tell committed-before-snapshot from committed-after (read-your-writes
         // stays intact: the owning transaction sees current values anyway).
@@ -2779,6 +2793,8 @@ catalog.createTableSchema(
         if (tables.containsKey(viewName)) {
             throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + viewName + " already exists");
         }
+        MaterializedViewDefinition definition = new MaterializedViewDefinition(
+                viewName, query.getSelectSql(), query.getPolicy(), query.getRefreshInterval());
         MaterializedViewRefresher refresher = new MaterializedViewRefresher(this);
         List<Map<String, Object>> rows = refresher.collectRows(query.getSelectSql());
         List<String> columns = refresher.inferColumns(query.getSelectSql(), rows);
@@ -2789,24 +2805,221 @@ catalog.createTableSchema(
         if (schema != null) {
             schema.setMaterializedView(true);
             schema.setMaterializedViewDefinition(query.getSelectSql());
+            schema.setMaterializedViewRefreshPolicy(definition.getPolicy().name());
+            schema.setMaterializedViewRefreshInterval(definition.getRefreshInterval());
             catalog.updateTableSchema(schema);
         }
-        materializedViewManager.register(viewName, query.getSelectSql());
+        materializedViewManager.register(definition);
+        if (definition.getPolicy() == RefreshPolicy.EVERY) {
+            materializedViewRefreshScheduler.schedule(viewName, definition.getRefreshInterval());
+        }
         replaceMaterializedViewRows(getTable(viewName), rows);
         return "Materialized view created successfully";
     }
 
-    /** Prompt4 #94: recomputes a materialized view under an exclusive reader gate. */
+    /** Prompt4 #94/#95: recomputes a materialized view, optionally without blocking readers. */
     public Object refreshMaterializedView(RefreshMaterializedViewQuery query) {
+        return refreshMaterializedView(query, null);
+    }
+
+    private Object refreshMaterializedView(RefreshMaterializedViewQuery query, UUID transactionId) {
         String viewName = query.getViewName();
-        String definition = materializedViewManager.getDefinition(viewName);
+        MaterializedViewDefinition definition = materializedViewManager.getView(viewName);
         if (definition == null) {
             throw new IllegalArgumentException(viewName + " is not a materialized view");
         }
         Table table = getTable(viewName);
-        List<Map<String, Object>> rows = new MaterializedViewRefresher(this).collectRows(definition);
+        if (query.isConcurrent()) {
+            return refreshMaterializedViewConcurrent(definition, table, true);
+        }
+        List<Map<String, Object>> rows = new MaterializedViewRefresher(this)
+                .collectRows(definition.getSelectSql(), transactionId);
         replaceMaterializedViewRows(table, rows);
+        materializedViewManager.setLastRefreshCsn(viewName,
+                materializedViewDeltaJournal.latestSeq(definition.getSourceTables()));
         return "Materialized view refreshed successfully";
+    }
+
+    private Object refreshMaterializedViewConcurrent(MaterializedViewDefinition definition,
+                                                      Table table, boolean preferIncremental) {
+        if (preferIncremental) {
+            IncrementalRefresher incremental =
+                    new IncrementalRefresher(this, materializedViewManager, materializedViewDeltaJournal);
+            if (incremental.refresh(definition, table)) {
+                return "Materialized view refreshed incrementally";
+            }
+        }
+        List<Map<String, Object>> rows = new MaterializedViewRefresher(this)
+                .collectRows(definition.getSelectSql());
+        List<Map<String, Object>> mapped = MaterializedViewRefresher.mapToTableColumns(rows, table);
+        Table shadow = table.createMvShadow(mapped);
+        pauseBeforeMvSwap();
+        table.adoptMvShadow(shadow);
+        invalidateCaches();
+        materializedViewManager.setLastRefreshCsn(definition.getViewName(),
+                materializedViewDeltaJournal.latestSeq(definition.getSourceTables()));
+        updateMaterializedViewCursor(definition.getViewName(), definition.getLastRefreshCsn());
+        return "Materialized view refreshed successfully";
+    }
+
+    private static void pauseBeforeMvSwap() {
+        String delay = System.getProperty("diesel.mv.refresh.delay.ms");
+        if (delay != null) {
+            try {
+                Thread.sleep(Long.parseLong(delay));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** Updates the persisted delta cursor of a materialized view. */
+    public void updateMaterializedViewCursor(String viewName, long csn) {
+        CatalogSchema schema = catalog.getTableSchema(viewName);
+        if (schema != null) {
+            schema.setMaterializedViewLastRefreshCsn(csn);
+            catalog.updateTableSchema(schema);
+        }
+    }
+
+    private void recordMaterializedViewDeltas(Transaction transaction, long csn) {
+        List<MaterializedViewDefinition> views = materializedViewManager.getAllViews();
+        if (views.isEmpty() || MV_REFRESHING.get()) {
+            return;
+        }
+        Set<String> watched = new HashSet<>();
+        for (MaterializedViewDefinition view : views) {
+            watched.addAll(view.getSourceTables());
+        }
+        Map<String, Map<Integer, Map<String, Object>>> beforeByTable = new HashMap<>();
+        for (UndoLog.UndoRecord record : transaction.getUndoLog().snapshotRecords()) {
+            if (record instanceof UndoLog.UpdateUndo update && update.getTableName() != null) {
+                beforeByTable.computeIfAbsent(update.getTableName().toUpperCase(Locale.ROOT), k -> new HashMap<>())
+                        .put(update.getRowIndex(), update.getOldValues());
+            }
+        }
+        for (Map.Entry<String, Set<Integer>> entry : transaction.getModifiedRows().entrySet()) {
+            if (!watched.contains(entry.getKey().toUpperCase(Locale.ROOT))) {
+                continue;
+            }
+            Table table = getTableForCommit(entry.getKey(), transaction);
+            if (table == null) {
+                continue;
+            }
+            Map<Integer, Map<String, Object>> beforeRows =
+                    beforeByTable.getOrDefault(entry.getKey().toUpperCase(Locale.ROOT), Map.of());
+            for (Integer rowIndex : entry.getValue()) {
+                Map<String, Object> after = rowAt(table, rowIndex);
+                if (after == null) {
+                    continue;
+                }
+                Map<String, Object> before = beforeRows.get(rowIndex);
+                materializedViewDeltaJournal.append(csn, entry.getKey(),
+                        before == null ? "INSERT" : "UPDATE", rowKey(table, rowIndex, after), before, after);
+            }
+        }
+        for (Map.Entry<String, Set<Integer>> entry : transaction.getDeletedRows().entrySet()) {
+            if (!watched.contains(entry.getKey().toUpperCase(Locale.ROOT))) {
+                continue;
+            }
+            Table table = getTableForCommit(entry.getKey(), transaction);
+            if (table == null) {
+                continue;
+            }
+            for (Integer rowIndex : entry.getValue()) {
+                Map<String, Object> before = rowAt(table, rowIndex);
+                if (before == null) {
+                    continue;
+                }
+                materializedViewDeltaJournal.append(csn, entry.getKey(), "DELETE",
+                        rowKey(table, rowIndex, before), before, null);
+            }
+        }
+    }
+
+    private static Map<String, Object> rowAt(Table table, int rowIndex) {
+        List<Map<String, Object>> rows = table.rowMirror();
+        if (rowIndex < 0 || rowIndex >= rows.size()) {
+            return null;
+        }
+        return rows.get(rowIndex);
+    }
+
+    private static String rowKey(Table table, int rowIndex, Map<String, Object> row) {
+        String primaryKey = table.getPrimaryKeyColumn();
+        if (primaryKey != null && row.get(primaryKey) != null) {
+            return String.valueOf(row.get(primaryKey));
+        }
+        return "row:" + rowIndex;
+    }
+
+    private void recordAutoCommitDeltas(String tableName, Table table, int oldSize) {
+        if (MV_REFRESHING.get() || materializedViewManager.viewsForTable(tableName).isEmpty()) {
+            return;
+        }
+        List<Map<String, Object>> rows = table.rowMirror();
+        for (int i = oldSize; i < rows.size(); i++) {
+            Map<String, Object> row = rows.get(i);
+            if (row != null) {
+                materializedViewDeltaJournal.append(0, tableName, "INSERT",
+                        rowKey(table, i, row), null, row);
+            }
+        }
+    }
+
+    private void refreshMaterializedViewsOnCommit(Transaction transaction, UUID transactionId) {
+        if (MV_REFRESHING.get()) {
+            return;
+        }
+        Set<String> changed = new HashSet<>();
+        changed.addAll(transaction.getModifiedRows().keySet());
+        changed.addAll(transaction.getDeletedRows().keySet());
+        for (MaterializedViewDefinition view : materializedViewManager.getAllViews()) {
+            if (view.getPolicy() != RefreshPolicy.ON_COMMIT) {
+                continue;
+            }
+            boolean affected = changed.stream().anyMatch(view::readsTable);
+            if (!affected) {
+                continue;
+            }
+            MV_REFRESHING.set(Boolean.TRUE);
+            try {
+                refreshMaterializedView(new RefreshMaterializedViewQuery(view.getViewName()), transactionId);
+            } finally {
+                MV_REFRESHING.set(Boolean.FALSE);
+            }
+        }
+    }
+
+    private void refreshMaterializedViewsAfterAutoCommit(String tableName) {
+        if (MV_REFRESHING.get()) {
+            return;
+        }
+        for (MaterializedViewDefinition view : materializedViewManager.viewsForTable(tableName)) {
+            if (view.getPolicy() != RefreshPolicy.ON_COMMIT) {
+                continue;
+            }
+            MV_REFRESHING.set(Boolean.TRUE);
+            try {
+                refreshMaterializedView(new RefreshMaterializedViewQuery(view.getViewName()));
+            } finally {
+                MV_REFRESHING.set(Boolean.FALSE);
+            }
+        }
+    }
+
+    /** Number of views currently registered with the periodic scheduler. */
+    int scheduledMaterializedViewCount() {
+        return materializedViewRefreshScheduler.size();
+    }
+
+    /** Callback used by the periodic REFRESH EVERY scheduler. */
+    void refreshScheduledView(String viewName) {
+        MaterializedViewDefinition definition = materializedViewManager.getView(viewName);
+        if (definition == null || definition.getPolicy() != RefreshPolicy.EVERY) {
+            return;
+        }
+        refreshMaterializedViewConcurrent(definition, getTable(viewName), true);
     }
 
     private void replaceMaterializedViewRows(Table table, List<Map<String, Object>> rows) {
@@ -3378,6 +3591,9 @@ catalog.createTableSchema(
         if (existing != null && existing.isMaterializedView()) {
             schema.setMaterializedView(true);
             schema.setMaterializedViewDefinition(existing.getMaterializedViewDefinition());
+            schema.setMaterializedViewRefreshPolicy(existing.getMaterializedViewRefreshPolicy());
+            schema.setMaterializedViewRefreshInterval(existing.getMaterializedViewRefreshInterval());
+            schema.setMaterializedViewLastRefreshCsn(existing.getMaterializedViewLastRefreshCsn());
         }
     }
 
@@ -4161,10 +4377,13 @@ catalog.createTableSchema(
 
     private Object executeAutoCommitDml(Query<?> parsedQuery, Table table, String tableName) {
         Transaction implicitTransaction = new Transaction(this, defaultIsolationLevel);
+        int oldSize = table.rowMirror().size();
         try {
             Object implicitResult = parsedQuery.execute(table);
             implicitTransaction.registerModifiedTable(tableName, table);
             persistModifiedTables(implicitTransaction.getModifiedTables(), false);
+            recordAutoCommitDeltas(tableName, table, oldSize);
+            refreshMaterializedViewsAfterAutoCommit(tableName);
             return implicitResult;
         } finally {
             implicitTransaction.setInactive();
@@ -4750,6 +4969,7 @@ catalog.createTableSchema(
             throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
         }
         materializedViewManager.remove(tableName);
+        materializedViewRefreshScheduler.unschedule(tableName);
         invalidateCaches();
         deleteTableFiles(tableName);
         for (Transaction transaction : activeTransactions.values()) {
@@ -4919,7 +5139,17 @@ catalog.createTableSchema(
         if (catalog != null) {
             for (CatalogSchema schema : catalog.getAllSchemas()) {
                 if (schema.isMaterializedView() && schema.getMaterializedViewDefinition() != null) {
-                    materializedViewManager.register(schema.getTableName(), schema.getMaterializedViewDefinition());
+                    MaterializedViewDefinition definition = new MaterializedViewDefinition(
+                            schema.getTableName(), schema.getMaterializedViewDefinition(),
+                            RefreshPolicy.fromCatalog(schema.getMaterializedViewRefreshPolicy()),
+                            schema.getMaterializedViewRefreshInterval());
+                    definition.setLastRefreshCsn(schema.getMaterializedViewLastRefreshCsn());
+                    materializedViewManager.register(definition);
+                    if (definition.getPolicy() == RefreshPolicy.EVERY
+                            && definition.getRefreshInterval() != null) {
+                        materializedViewRefreshScheduler.schedule(
+                                definition.getViewName(), definition.getRefreshInterval());
+                    }
                 }
             }
         }
@@ -5119,6 +5349,7 @@ catalog.createTableSchema(
         }
         
         vacuumManager.stop();
+        materializedViewRefreshScheduler.stop();
         saveTablesToDisk();
         
         // Close catalog page manager if available

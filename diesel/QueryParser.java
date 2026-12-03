@@ -18,6 +18,8 @@ import diesel.constraint.ForeignKeyConstraint;
 import diesel.constraint.ValidateConstraintQuery;
 import diesel.materializedview.CreateMaterializedViewQuery;
 import diesel.materializedview.RefreshMaterializedViewQuery;
+import diesel.materializedview.RefreshInterval;
+import diesel.materializedview.RefreshPolicy;
 import diesel.expression.Expression;
 import diesel.expression.ExpressionParser;
 import diesel.cte.CommonTableExpression;
@@ -2362,6 +2364,31 @@ class QueryParser {
         }
         String viewName = unquoteIdentifier(original.substring(pos, nameEnd));
         pos = skipWhitespace(normalized, nameEnd);
+        RefreshPolicy policy = RefreshPolicy.MANUAL;
+        String refreshInterval = null;
+        if (matchesMvKeyword(normalized, pos, SqlKeywords.REFRESH)) {
+            int policyPos = skipWhitespace(normalized, pos + SqlKeywords.REFRESH.length());
+            if (matchesMvKeyword(normalized, policyPos, SqlKeywords.ON_COMMIT)) {
+                policy = RefreshPolicy.ON_COMMIT;
+                policyPos += SqlKeywords.ON_COMMIT.length();
+            } else if (matchesMvKeyword(normalized, policyPos, SqlKeywords.EVERY)) {
+                policy = RefreshPolicy.EVERY;
+                policyPos = skipWhitespace(normalized, policyPos + SqlKeywords.EVERY.length());
+                if (policyPos >= original.length() || original.charAt(policyPos) != '\'') {
+                    throw new IllegalArgumentException("REFRESH EVERY requires a quoted interval literal");
+                }
+                int quoteEnd = original.indexOf('\'', policyPos + 1);
+                if (quoteEnd < 0) {
+                    throw new IllegalArgumentException("Unterminated REFRESH EVERY interval literal");
+                }
+                refreshInterval = original.substring(policyPos + 1, quoteEnd);
+                RefreshInterval.toMillis(refreshInterval);
+                policyPos = quoteEnd + 1;
+            } else {
+                throw new IllegalArgumentException("Expected ON COMMIT or EVERY after REFRESH");
+            }
+            pos = skipWhitespace(normalized, policyPos);
+        }
         if (!normalized.regionMatches(pos, SqlKeywords.AS, 0, SqlKeywords.AS.length())
                 || (pos + SqlKeywords.AS.length() < normalized.length()
                     && !Character.isWhitespace(normalized.charAt(pos + SqlKeywords.AS.length())))) {
@@ -2372,7 +2399,7 @@ class QueryParser {
         if (!toUpperCasePreservingQuotedIdentifiers(selectSql).startsWith(SqlKeywords.SELECT)) {
             throw new IllegalArgumentException("CREATE MATERIALIZED VIEW requires a SELECT statement");
         }
-        return new CreateMaterializedViewQuery(viewName, selectSql);
+        return new CreateMaterializedViewQuery(viewName, selectSql, policy, refreshInterval);
     }
 
     private Query<?> parseRefreshMaterializedViewQuery(String original) {
@@ -2387,10 +2414,24 @@ class QueryParser {
         }
         String viewName = unquoteIdentifier(original.substring(pos, nameEnd));
         String rest = stripTrailingSemicolon(normalized.substring(nameEnd).trim());
-        if (!rest.isEmpty()) {
+        boolean concurrent = false;
+        if (matchesMvKeyword(rest, 0, SqlKeywords.CONCURRENTLY)
+                && rest.length() == SqlKeywords.CONCURRENTLY.length()) {
+            concurrent = true;
+        } else if (!rest.isEmpty()) {
             throw new IllegalArgumentException("Unexpected text after REFRESH MATERIALIZED VIEW: " + rest);
         }
-        return new RefreshMaterializedViewQuery(viewName);
+        return new RefreshMaterializedViewQuery(viewName, concurrent);
+    }
+
+    /** Case-sensitive keyword match with an identifier boundary (MV clauses). */
+    private static boolean matchesMvKeyword(String text, int pos, String keyword) {
+        if (pos < 0 || !text.regionMatches(pos, keyword, 0, keyword.length())) {
+            return false;
+        }
+        int after = pos + keyword.length();
+        return after == text.length()
+                || (!Character.isLetterOrDigit(text.charAt(after)) && text.charAt(after) != '_');
     }
 
     private static int parseMaterializedViewNameEnd(String normalized, int start) {

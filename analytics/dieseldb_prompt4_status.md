@@ -184,7 +184,7 @@
 | 92 | R3-026 | NOT NULL + DEFAULT expressions | MISSING | — | — | CreateTableQuery не имеет NOT NULL/DEFAULT (только sequence) |
 | 93 | R3-026 | DROP CONSTRAINT + dependency | MISSING | — | — | Нет `DROP CONSTRAINT` |
 | 94 | R3-027 | CREATE MATERIALIZED VIEW + REFRESH MANUAL | DONE | 3.5.57 | — | CREATE/REFRESH MATERIALIZED VIEW, catalog-флаг, ручной refresh |
-| 95 | R3-027 | REFRESH ON COMMIT / EVERY / CONCURRENTLY | MISSING | — | — | Нет `REFRESH` |
+| 95 | R3-027 | REFRESH ON COMMIT / EVERY / CONCURRENTLY | DONE | 3.5.59 | — | REFRESH-политики в CREATE MV, фоновый scheduler, concurrent shadow-swap, delta-журнал |
 | 96 | R3-027 | Query rewrite (CBO uses MV) | MISSING | — | — | Зависит от #94 |
 | 97 | R3-028 | BEFORE triggers | MISSING | — | — | Нет Trigger класса, нет `TRIGGER` токена |
 | 98 | R3-028 | AFTER triggers | MISSING | — | — | То же |

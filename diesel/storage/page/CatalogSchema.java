@@ -31,6 +31,9 @@ public final class CatalogSchema {
     private long schemaVersion = 1;
     private boolean materializedView;
     private String materializedViewDefinition;
+    private String materializedViewRefreshPolicy;
+    private String materializedViewRefreshInterval;
+    private long materializedViewLastRefreshCsn;
 
     public CatalogSchema() {
     }
@@ -148,6 +151,33 @@ public final class CatalogSchema {
         this.materializedViewDefinition = materializedViewDefinition;
     }
 
+    /** Refresh policy name of a materialized view (prompt4 #95). */
+    public String getMaterializedViewRefreshPolicy() {
+        return materializedViewRefreshPolicy;
+    }
+
+    public void setMaterializedViewRefreshPolicy(String materializedViewRefreshPolicy) {
+        this.materializedViewRefreshPolicy = materializedViewRefreshPolicy;
+    }
+
+    /** Quoted interval text of a {@code REFRESH EVERY} view. */
+    public String getMaterializedViewRefreshInterval() {
+        return materializedViewRefreshInterval;
+    }
+
+    public void setMaterializedViewRefreshInterval(String materializedViewRefreshInterval) {
+        this.materializedViewRefreshInterval = materializedViewRefreshInterval;
+    }
+
+    /** CSN cursor of the last refresh, used by the delta journal. */
+    public long getMaterializedViewLastRefreshCsn() {
+        return materializedViewLastRefreshCsn;
+    }
+
+    public void setMaterializedViewLastRefreshCsn(long materializedViewLastRefreshCsn) {
+        this.materializedViewLastRefreshCsn = materializedViewLastRefreshCsn;
+    }
+
     /** Appends an index definition if one with the same name is not present yet. */
     public void addIndex(IndexSchema index) {
         if (index == null) {
@@ -240,6 +270,20 @@ public final class CatalogSchema {
         } else {
             gen.writeString(materializedViewDefinition);
         }
+        gen.writeFieldName("materializedViewRefreshPolicy");
+        if (materializedViewRefreshPolicy == null) {
+            gen.writeNull();
+        } else {
+            gen.writeString(materializedViewRefreshPolicy);
+        }
+        gen.writeFieldName("materializedViewRefreshInterval");
+        if (materializedViewRefreshInterval == null) {
+            gen.writeNull();
+        } else {
+            gen.writeString(materializedViewRefreshInterval);
+        }
+        gen.writeFieldName("materializedViewLastRefreshCsn");
+        gen.writeNumber(materializedViewLastRefreshCsn);
         gen.writeEndObject();
     }
 
@@ -265,6 +309,12 @@ public final class CatalogSchema {
                     case "isMaterializedView" -> schema.materializedView = bool(parser, value, field);
                     case "materializedViewDefinition" -> schema.materializedViewDefinition = value == JsonEvent.VALUE_NULL
                             ? null : text(parser, value, field);
+                    case "materializedViewRefreshPolicy" -> schema.materializedViewRefreshPolicy = value == JsonEvent.VALUE_NULL
+                            ? null : text(parser, value, field);
+                    case "materializedViewRefreshInterval" -> schema.materializedViewRefreshInterval = value == JsonEvent.VALUE_NULL
+                            ? null : text(parser, value, field);
+                    case "materializedViewLastRefreshCsn" -> schema.materializedViewLastRefreshCsn = value == JsonEvent.VALUE_NULL
+                            ? 0L : parser.getLongValue();
                     default -> parser.skipChildren();
             }
         }
@@ -582,6 +632,9 @@ public final class CatalogSchema {
         private final List<IndexSchema> indices = new ArrayList<>();
         private boolean materializedView;
         private String materializedViewDefinition;
+        private String materializedViewRefreshPolicy;
+        private String materializedViewRefreshInterval;
+        private long materializedViewLastRefreshCsn;
 
         public Builder tableName(String tableName) {
             this.tableName = tableName;
@@ -623,10 +676,28 @@ public final class CatalogSchema {
             return this;
         }
 
+        public Builder materializedViewRefreshPolicy(String materializedViewRefreshPolicy) {
+            this.materializedViewRefreshPolicy = materializedViewRefreshPolicy;
+            return this;
+        }
+
+        public Builder materializedViewRefreshInterval(String materializedViewRefreshInterval) {
+            this.materializedViewRefreshInterval = materializedViewRefreshInterval;
+            return this;
+        }
+
+        public Builder materializedViewLastRefreshCsn(long materializedViewLastRefreshCsn) {
+            this.materializedViewLastRefreshCsn = materializedViewLastRefreshCsn;
+            return this;
+        }
+
         public CatalogSchema build() {
             CatalogSchema schema = new CatalogSchema(tableName, columns, primaryKey, storageType, sequences, indices);
             schema.setMaterializedView(materializedView);
             schema.setMaterializedViewDefinition(materializedViewDefinition);
+            schema.setMaterializedViewRefreshPolicy(materializedViewRefreshPolicy);
+            schema.setMaterializedViewRefreshInterval(materializedViewRefreshInterval);
+            schema.setMaterializedViewLastRefreshCsn(materializedViewLastRefreshCsn);
             return schema;
         }
     }

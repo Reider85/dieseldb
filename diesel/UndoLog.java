@@ -297,6 +297,11 @@ public class UndoLog {
         this.inMemoryBytes = new AtomicLong(0);
     }
 
+    /** Snapshot of in-memory undo records, used by materialized-view delta capture. */
+    public java.util.List<UndoRecord> snapshotRecords() {
+        return new java.util.ArrayList<>(inMemoryRecords);
+    }
+
     /**
      * Adds an undo record to the log.
      */
