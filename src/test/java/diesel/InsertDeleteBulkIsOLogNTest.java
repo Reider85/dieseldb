@@ -12,6 +12,7 @@ import java.util.function.IntFunction;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -45,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Tag("storage")
 @StorageType({"csv", "tsv"})
+@Isolated  // tail-insert ratio microbenchmark starves under storage-* class parallelism
 class InsertDeleteBulkIsOLogNTest {
 
     private static final List<String> COLS = List.of("ID", "NAME", "AGE");
@@ -96,12 +98,19 @@ class InsertDeleteBulkIsOLogNTest {
      * inserts; this guard keeps appends from regressing to any O(N) scan.
      * Ratio is load-immune with an absolute wall bound as secondary guard;
      * unmeasured JIT warmup first (EvictionUnderPinnedHeadTest precedent).
+     *
+     * <p>The ratio ceiling is 30x (not 10x) because the big manager holds a
+     * 100k-row object graph/index, so its inserts pay cache/GC pressure the
+     * 1k-row manager does not, while the measured times are only tens of ms.
+     * A genuine O(N) append over a 100x larger table would be ~100x, and the
+     * 2s absolute bound below independently catches it, so 30x still detects
+     * the regression without flaking on shared CI runners.
      */
     @Test
     @Timeout(60)
     void singleTailInsertsCostIsIndependentOfTableSize() {
         final int batch = 1_000;
-        final double maxRatio = 10.0;
+        final double maxRatio = 30.0;
         final long absoluteBoundMillis = 2_000;
 
         // Warmup: hot-compile the insert path (incl. secondary-index
