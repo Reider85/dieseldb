@@ -329,10 +329,13 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
                         update.getValue(), update.getKey(), columnTypes.get(update.getKey()));
                 prospective.put(update.getKey(), convertedValue);
             }
+            Map<String, Object> triggerUpdates = TriggerDmlBridge.fireBeforeUpdate(table, row, prospective);
+            Map<String, Object> effectiveUpdates = new LinkedHashMap<>(updates);
+            effectiveUpdates.putAll(triggerUpdates);
             diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, prospective, row);
             CheckConstraintEvaluator.validateRow(table, prospective);
             NotNullEvaluator.validateRow(table, prospective);
-            for (Map.Entry<String, Object> update : updates.entrySet()) {
+            for (Map.Entry<String, Object> update : effectiveUpdates.entrySet()) {
                 String column = update.getKey();
                 Object newValue = update.getValue();
                 Class<?> columnType = columnTypes.get(column);

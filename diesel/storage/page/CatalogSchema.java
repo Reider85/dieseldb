@@ -2,13 +2,19 @@ package diesel.storage.page;
 
 import diesel.constraint.CheckConstraint;
 import diesel.constraint.ForeignKeyConstraint;
+import diesel.trigger.Trigger;
 import diesel.storage.StorageType;
 import diesel.storage.json.JsonEvent;
 import diesel.storage.json.JsonStreamGenerator;
 import diesel.storage.json.JsonStreamParser;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.StringJoiner;
 
 /**
  * Schema of a single user table as stored by {@link CatalogTable} in the
@@ -28,6 +34,7 @@ public final class CatalogSchema {
     private final List<IndexSchema> indices = new ArrayList<>();
     private final List<ForeignKeySchema> foreignKeys = new ArrayList<>();
     private final List<CheckConstraintSchema> checkConstraints = new ArrayList<>();
+    private final List<TriggerSchema> triggers = new ArrayList<>();
     private long schemaVersion = 1;
     private boolean materializedView;
     private String materializedViewDefinition;
@@ -60,6 +67,20 @@ public final class CatalogSchema {
 
     public List<CheckConstraintSchema> getCheckConstraints() {
         return checkConstraints;
+    }
+
+    public List<TriggerSchema> getTriggers() {
+        return triggers;
+    }
+
+    public void setTriggers(Collection<Trigger> definitions) {
+        triggers.clear();
+        if (definitions == null) {
+            return;
+        }
+        for (Trigger definition : definitions) {
+            triggers.add(TriggerSchema.from(definition));
+        }
     }
 
     public void setCheckConstraints(List<CheckConstraint> constraints) {
@@ -262,6 +283,12 @@ public final class CatalogSchema {
             check.write(gen);
         }
         gen.writeEndArray();
+        gen.writeFieldName("triggers");
+        gen.writeStartArray();
+        for (TriggerSchema trigger : triggers) {
+            trigger.write(gen);
+        }
+        gen.writeEndArray();
         gen.writeFieldName("isMaterializedView");
         gen.writeBoolean(materializedView);
         gen.writeFieldName("materializedViewDefinition");
@@ -306,6 +333,7 @@ public final class CatalogSchema {
                     case "indices" -> readIndices(parser, value, schema.indices);
                     case "foreignKeys" -> readForeignKeys(parser, value, schema.foreignKeys);
                     case "checkConstraints" -> readCheckConstraints(parser, value, schema.checkConstraints);
+                    case "triggers" -> readTriggers(parser, value, schema.triggers);
                     case "isMaterializedView" -> schema.materializedView = bool(parser, value, field);
                     case "materializedViewDefinition" -> schema.materializedViewDefinition = value == JsonEvent.VALUE_NULL
                             ? null : text(parser, value, field);
@@ -373,6 +401,19 @@ public final class CatalogSchema {
         }
         if (parser.currentEvent() != JsonEvent.END_ARRAY) {
             throw new CatalogCorruptedException("unterminated checkConstraints array");
+        }
+    }
+
+    private static void readTriggers(JsonStreamParser parser, JsonEvent event,
+                                     List<TriggerSchema> out) throws IOException {
+        if (event != JsonEvent.START_ARRAY) {
+            throw new CatalogCorruptedException("triggers must be a JSON array");
+        }
+        while (parser.nextToken() == JsonEvent.START_OBJECT) {
+            out.add(TriggerSchema.read(parser));
+        }
+        if (parser.currentEvent() != JsonEvent.END_ARRAY) {
+            throw new CatalogCorruptedException("unterminated triggers array");
         }
     }
 
@@ -699,6 +740,94 @@ public final class CatalogSchema {
             schema.setMaterializedViewRefreshInterval(materializedViewRefreshInterval);
             schema.setMaterializedViewLastRefreshCsn(materializedViewLastRefreshCsn);
             return schema;
+        }
+    }
+
+    public static final class TriggerSchema {
+        private String name;
+        private String events;
+        private String bodySql;
+
+        public TriggerSchema() {
+        }
+
+        public TriggerSchema(String name, String events, String bodySql) {
+            this.name = name;
+            this.events = events;
+            this.bodySql = bodySql;
+        }
+
+        static TriggerSchema from(Trigger trigger) {
+            StringJoiner joiner = new StringJoiner(",");
+            for (Trigger.Event event : trigger.getEvents()) {
+                joiner.add(event.name());
+            }
+            return new TriggerSchema(trigger.getName(), joiner.toString(), trigger.getBodySql());
+        }
+
+        public Trigger toTrigger(String tableName) {
+            Set<Trigger.Event> parsed = EnumSet.noneOf(Trigger.Event.class);
+            if (events != null) {
+                for (String event : events.split(",")) {
+                    if (!event.isBlank()) {
+                        parsed.add(Trigger.Event.valueOf(event.trim().toUpperCase(Locale.ROOT)));
+                    }
+                }
+            }
+            return new Trigger(name, tableName, parsed, bodySql);
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public String getEvents() {
+            return events;
+        }
+
+        public String getBodySql() {
+            return bodySql;
+        }
+
+        private void write(JsonStreamGenerator gen) throws IOException {
+            gen.writeStartObject();
+            gen.writeFieldName("name");
+            if (name == null) {
+                gen.writeNull();
+            } else {
+                gen.writeString(name);
+            }
+            gen.writeFieldName("events");
+            if (events == null) {
+                gen.writeNull();
+            } else {
+                gen.writeString(events);
+            }
+            gen.writeFieldName("bodySql");
+            if (bodySql == null) {
+                gen.writeNull();
+            } else {
+                gen.writeString(bodySql);
+            }
+            gen.writeEndObject();
+        }
+
+        private static TriggerSchema read(JsonStreamParser parser) throws IOException {
+            TriggerSchema trigger = new TriggerSchema();
+            while (parser.nextToken() == JsonEvent.FIELD_NAME) {
+                String field = parser.currentName();
+                JsonEvent value = parser.nextToken();
+                switch (field) {
+                    case "name" -> trigger.name = value == JsonEvent.VALUE_NULL
+                            ? null : text(parser, value, field);
+                    case "events" -> trigger.events = value == JsonEvent.VALUE_NULL
+                            ? null : text(parser, value, field);
+                    case "bodySql" -> trigger.bodySql = value == JsonEvent.VALUE_NULL
+                            ? null : text(parser, value, field);
+                    default -> parser.skipChildren();
+                }
+            }
+            return trigger;
         }
     }
 

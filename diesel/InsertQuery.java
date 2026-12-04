@@ -453,7 +453,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         CONVERTERS = Collections.unmodifiableMap(converters);
     }
 
-    private Object convertValue(Object value, String column, Class<?> expectedType) {
+    static Object convertValue(Object value, String column, Class<?> expectedType) {
         if (value == null) {
             return null;
         }
@@ -565,12 +565,13 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         }
     }
 
-    private Object throwInvalid(Object value, String column, String typeName) {
+    private static Object throwInvalid(Object value, String column, String typeName) {
         throw new IllegalArgumentException(
                 String.format("Invalid value '%s' for column %s: expected %s", value, column, typeName));
     }
 
     private Map<String, Object> insertRow(Table table, Map<String, Object> row) {
+        TriggerDmlBridge.fireBeforeInsert(table, row);
         NotNullEvaluator.validateRow(table, row);
         CheckConstraintEvaluator.validateRow(table, row);
         diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, row, null);

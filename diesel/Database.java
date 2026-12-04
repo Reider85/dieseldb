@@ -21,6 +21,10 @@ import diesel.materializedview.QueryRewriter;
 import diesel.materializedview.MaterializedViewRefreshScheduler;
 import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.materializedview.RefreshPolicy;
+import diesel.trigger.CreateTriggerQuery;
+import diesel.trigger.DropTriggerQuery;
+import diesel.trigger.Trigger;
+import diesel.trigger.TriggerManager;
 import diesel.optimizer.CboSettings;
 import diesel.optimizer.PlanCache;
 import diesel.optimizer.PlanCacheKey;
@@ -58,6 +62,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import diesel.recovery.CheckpointRecord;
 import diesel.recovery.CheckpointStrategy;
@@ -189,6 +195,8 @@ public class Database {
     private final Map<String, ConstraintValidationJob> activeConstraintValidations = new ConcurrentHashMap<>();
     private final Map<String, java.util.concurrent.Future<?>> constraintValidationFutures = new ConcurrentHashMap<>();
     private volatile java.util.concurrent.ExecutorService constraintValidationExecutor;
+    /** Row-level BEFORE trigger definitions, restored from the catalog on startup (prompt4 #97). */
+    private final TriggerManager triggerManager = new TriggerManager();
     /** Materialized view definitions, restored from the catalog on startup (prompt4 #94). */
     private final MaterializedViewManager materializedViewManager = new MaterializedViewManager();
     /** Row-level change journal consumed by diff-based MV refresh (prompt4 #95). */
@@ -1714,10 +1722,13 @@ catalog.createTableSchema(
         if (parsedQuery instanceof InsertQuery) return Privilege.Action.INSERT;
         if (parsedQuery instanceof UpdateQuery) return Privilege.Action.UPDATE;
         if (parsedQuery instanceof DeleteQuery) return Privilege.Action.DELETE;
-        if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery) {
+        if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery
+                || parsedQuery instanceof CreateTriggerQuery) {
             return Privilege.Action.CREATE;
         }
-        if (parsedQuery instanceof DropTableQuery) return Privilege.Action.DROP;
+        if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery) {
+            return Privilege.Action.DROP;
+        }
         if (parsedQuery instanceof CreateIndexQueryBase
                 || parsedQuery instanceof CreateCompositeIndexQuery
                 || parsedQuery instanceof CreateCoveringIndexQuery) {
@@ -2048,6 +2059,12 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateMaterializedViewQuery q) {
             return createMaterializedView(q);
         }
+        if (parsedQuery instanceof CreateTriggerQuery q) {
+            return createTrigger(q);
+        }
+        if (parsedQuery instanceof DropTriggerQuery q) {
+            return dropTrigger(q);
+        }
         if (parsedQuery instanceof RefreshMaterializedViewQuery q) {
             return refreshMaterializedView(q);
         }
@@ -2203,7 +2220,8 @@ catalog.createTableSchema(
                 || parsedQuery instanceof AlterTableAddForeignKeyQuery
                 || parsedQuery instanceof AlterTableAddCheckConstraintQuery
                 || parsedQuery instanceof ValidateConstraintQuery
-                || parsedQuery instanceof DropConstraintQuery) {
+                || parsedQuery instanceof DropConstraintQuery
+                || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof DropTriggerQuery) {
             return "DDL";
         }
         return "OTHER";
@@ -2246,7 +2264,7 @@ catalog.createTableSchema(
     private Query<?> parse(String query) {
         // Materialized-view DDL carries an inner SELECT; route it straight to
         // QueryParser so set-operation and subquery detection cannot hijack it.
-        if (isMaterializedViewStatement(query)) {
+        if (isMaterializedViewStatement(query) || isTriggerStatement(query)) {
             return new QueryParser().parse(query, this);
         }
         // EXPLAIN must be handled before the subquery check: SubqueryParser would
@@ -2263,6 +2281,12 @@ catalog.createTableSchema(
         return subqueryParser.containsSubquery(query)
                 ? subqueryParser.parse(query, this)
                 : new QueryParser().parse(query, this);
+    }
+
+    private static boolean isTriggerStatement(String query) {
+        String upper = Optional.ofNullable(
+                QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        return upper.startsWith(SqlKeywords.CREATE_TRIGGER) || upper.startsWith(SqlKeywords.DROP_TRIGGER);
     }
 
     /** Matches the {@code /* MAX_ROWS=N *&#47;} result-limit override hint. */
@@ -2851,6 +2875,54 @@ catalog.createTableSchema(
         replaceMaterializedViewRows(getTable(viewName), rows);
         invalidateCaches();
         return "Materialized view created successfully";
+    }
+
+    /** Prompt4 #97: registers a row-level BEFORE trigger and persists it in the catalog. */
+    public Object createTrigger(CreateTriggerQuery query) {
+        String tableName = query.getTableName();
+        Table table = tables.get(tableName);
+        if (table == null) {
+            for (String candidate : tables.keySet()) {
+                if (candidate.equalsIgnoreCase(tableName)) {
+                    tableName = candidate;
+                    table = tables.get(candidate);
+                    break;
+                }
+            }
+        }
+        if (table == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + query.getTableName()
+                    + ErrorMessages.DOES_NOT_EXIST);
+        }
+        String name = query.getName();
+        for (Trigger existing : triggerManager.forTable(tableName)) {
+            if (existing.getName().equalsIgnoreCase(name)) {
+                throw new IllegalArgumentException("Trigger " + name + " already exists on table " + tableName);
+            }
+        }
+        triggerManager.register(new Trigger(name, tableName, query.getEvents(), query.getBodySql()));
+        persistTriggers(tableName);
+        invalidateCaches();
+        return "Trigger created successfully";
+    }
+
+    /** Prompt4 #97: drops a trigger definition from the registry and the catalog. */
+    public Object dropTrigger(DropTriggerQuery query) {
+        Trigger removed = triggerManager.drop(query.getTableName(), query.getName(), query.isIfExists());
+        if (removed == null) {
+            return "Trigger dropped successfully";
+        }
+        persistTriggers(removed.getTableName());
+        invalidateCaches();
+        return "Trigger dropped successfully";
+    }
+
+    private void persistTriggers(String tableName) {
+        CatalogSchema schema = catalog.getTableSchema(tableName);
+        if (schema != null) {
+            schema.setTriggers(triggerManager.forTable(tableName));
+            catalog.updateTableSchema(schema);
+        }
     }
 
     /** Prompt4 #94/#95: recomputes a materialized view, optionally without blocking readers. */
@@ -3645,6 +3717,7 @@ catalog.createTableSchema(
         catalogSchema.setSchemaVersion(table.getSchemaVersions().currentVersion());
         catalogSchema.setForeignKeys(table.getForeignKeys());
         catalogSchema.setCheckConstraints(table.getCheckConstraints());
+        catalogSchema.setTriggers(triggerManager.forTable(tableName));
         preserveMaterializedViewMetadata(tableName, catalogSchema);
         getCatalog().updateTableSchema(catalogSchema);
         // DDL contract: cached plans against the old schema are stale
@@ -4508,6 +4581,19 @@ catalog.createTableSchema(
         return tables.get(tableName);
     }
 
+    private static final Pattern CREATE_TRIGGER_TARGET = Pattern.compile(
+            "^CREATE\\s+TRIGGER\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+BEFORE\\s+"
+                    + "((?:INSERT|UPDATE)(?:\\s+OR\\s+(?:INSERT|UPDATE))?)\\s+ON\\s+"
+                    + "(\"[^\"]*\"|[A-Za-z_]\\w*)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DROP_TRIGGER_TARGET = Pattern.compile(
+            "^DROP\\s+TRIGGER\\s+(?:IF\\s+EXISTS\\s+)?(\"[^\"]*\"|[A-Za-z_]\\w*)"
+                    + "(?:\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*))?$", Pattern.CASE_INSENSITIVE);
+
+    private static String unquoteTriggerName(String name) {
+        return name.length() > 1 && name.startsWith("\"") && name.endsWith("\"")
+                ? name.substring(1, name.length() - 1) : name;
+    }
+
     /** Extracts the name of the table a query operates on from the normalized query text. */
     private String extractTableName(String query) {
         // Prompt 38 (java:S2259): toUpperCasePreservingQuotedIdentifiers can
@@ -4531,6 +4617,15 @@ catalog.createTableSchema(
         }
         if (normalized.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW)) {
             return extractMaterializedViewName(normalized, SqlKeywords.REFRESH_MATERIALIZED_VIEW);
+        }
+        if (normalized.startsWith(SqlKeywords.CREATE_TRIGGER)) {
+            Matcher matcher = CREATE_TRIGGER_TARGET.matcher(normalized);
+            return matcher.find() ? unquoteTriggerName(matcher.group(3)) : null;
+        }
+        if (normalized.startsWith(SqlKeywords.DROP_TRIGGER)) {
+            Matcher matcher = DROP_TRIGGER_TARGET.matcher(normalized);
+            return matcher.find() && matcher.group(2) != null
+                    ? unquoteTriggerName(matcher.group(2)) : null;
         }
         if (normalized.startsWith(SqlKeywords.CREATE_TABLE)) {
             return extractTableFromCreateTable(normalized);
@@ -4934,6 +5029,11 @@ catalog.createTableSchema(
      * @return the registered table
      * @throws IllegalArgumentException if no such table exists
      */
+    /** Row-level BEFORE trigger registry (prompt4 #97). */
+    public TriggerManager getTriggerManager() {
+        return triggerManager;
+    }
+
     public Table getTable(String tableName) {
         Table cteTable = CteRegistry.resolveTable(tableName);
         if (cteTable != null) {
@@ -5006,6 +5106,7 @@ catalog.createTableSchema(
         }
         materializedViewManager.remove(tableName);
         materializedViewRefreshScheduler.unschedule(tableName);
+        triggerManager.clearTable(tableName);
         invalidateCaches();
         deleteTableFiles(tableName);
         for (Transaction transaction : activeTransactions.values()) {
@@ -5186,6 +5287,9 @@ catalog.createTableSchema(
                         materializedViewRefreshScheduler.schedule(
                                 definition.getViewName(), definition.getRefreshInterval());
                     }
+                }
+                for (CatalogSchema.TriggerSchema triggerSchema : schema.getTriggers()) {
+                    triggerManager.register(triggerSchema.toTrigger(schema.getTableName()));
                 }
             }
         }

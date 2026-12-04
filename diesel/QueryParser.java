@@ -18,6 +18,9 @@ import diesel.constraint.ForeignKeyConstraint;
 import diesel.constraint.ValidateConstraintQuery;
 import diesel.materializedview.CreateMaterializedViewQuery;
 import diesel.materializedview.RefreshMaterializedViewQuery;
+import diesel.trigger.CreateTriggerQuery;
+import diesel.trigger.DropTriggerQuery;
+import diesel.trigger.Trigger;
 import diesel.materializedview.RefreshInterval;
 import diesel.materializedview.RefreshPolicy;
 import diesel.expression.Expression;
@@ -76,6 +79,15 @@ class QueryParser {
     private static final String SIMPLE_IDENTIFIER_PATTERN = "[a-zA-Z_]\\w*";
     private static final String IDENTIFIER_PATTERN = "(?:" + QUOTED_IDENTIFIER_PATTERN + "|" + SIMPLE_IDENTIFIER_PATTERN + ")";
     private static final String QUALIFIED_IDENTIFIER_PATTERN = IDENTIFIER_PATTERN + "(?:\\." + IDENTIFIER_PATTERN + ")*+";
+    private static final Pattern CREATE_TRIGGER_PATTERN = Pattern.compile(
+            "^CREATE\\s+TRIGGER\\s+(" + IDENTIFIER_PATTERN + ")\\s+BEFORE\\s+(INSERT|UPDATE)"
+                    + "(?:\\s+OR\\s+(INSERT|UPDATE))?\\s+ON\\s+(" + IDENTIFIER_PATTERN + ")"
+                    + "\\s+FOR\\s+EACH\\s+ROW\\s+EXECUTE\\s+(.+?)\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern DROP_TRIGGER_PATTERN = Pattern.compile(
+            "^DROP\\s+TRIGGER\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
+                    + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     // Precompiled patterns (hoisted from per-call sites to cut parse overhead).
     private static final Pattern SET_AUTOCOMMIT_PATTERN = Pattern.compile("^SET\\s+(?:SESSION\\s+)?AUTOCOMMIT\\s*(?:=\\s*|\\s+)(ON|OFF|TRUE|FALSE|1|0)\\s*;?$");
@@ -1091,6 +1103,28 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_TRIGGER);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateTriggerQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.DROP_TRIGGER);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseDropTriggerQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW);
             }
             @Override
@@ -1354,7 +1388,9 @@ class QueryParser {
         String leading = toUpperCasePreservingQuotedIdentifiers(query.trim());
         boolean materializedViewStatement = leading != null
                 && (leading.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW)
-                    || leading.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW));
+                    || leading.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW)
+                    || leading.startsWith(SqlKeywords.CREATE_TRIGGER)
+                    || leading.startsWith(SqlKeywords.DROP_TRIGGER));
         if (!materializedViewStatement && SetOperationParser.containsSetOperation(query)) {
             return SetOperationQuery.create(SetOperationParser.parse(query));
         }
@@ -2400,6 +2436,45 @@ class QueryParser {
             throw new IllegalArgumentException("CREATE MATERIALIZED VIEW requires a SELECT statement");
         }
         return new CreateMaterializedViewQuery(viewName, selectSql, policy, refreshInterval);
+    }
+
+    private Query<?> parseCreateTriggerQuery(String original) {
+        Matcher matcher = CREATE_TRIGGER_PATTERN.matcher(original.trim());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Invalid CREATE TRIGGER query: " + original);
+        }
+        String name = unquoteIdentifier(matcher.group(1));
+        Trigger.Event first = Trigger.Event.valueOf(matcher.group(2).toUpperCase(Locale.ROOT));
+        String secondText = matcher.group(3);
+        String tableName = unquoteIdentifier(matcher.group(4));
+        String body = stripTrailingSemicolon(matcher.group(5).trim());
+        String upperBody = toUpperCasePreservingQuotedIdentifiers(body);
+        if (upperBody == null || !(upperBody.startsWith(SqlKeywords.SELECT)
+                || upperBody.startsWith(SqlKeywords.INSERT_INTO)
+                || upperBody.startsWith(SqlKeywords.UPDATE)
+                || upperBody.startsWith(SqlKeywords.DELETE))) {
+            throw new IllegalArgumentException(
+                    "CREATE TRIGGER body must be one SELECT, INSERT, UPDATE or DELETE statement");
+        }
+        EnumSet<Trigger.Event> events = EnumSet.of(first);
+        if (secondText != null) {
+            Trigger.Event second = Trigger.Event.valueOf(secondText.toUpperCase(Locale.ROOT));
+            if (second == first) {
+                throw new IllegalArgumentException("Duplicate trigger event: " + first);
+            }
+            events.add(second);
+        }
+        return new CreateTriggerQuery(name, tableName, events, body);
+    }
+
+    private Query<?> parseDropTriggerQuery(String original) {
+        Matcher matcher = DROP_TRIGGER_PATTERN.matcher(original.trim());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Invalid DROP TRIGGER query: " + original);
+        }
+        String tableName = matcher.group(2) == null ? null : unquoteIdentifier(matcher.group(2));
+        return new DropTriggerQuery(unquoteIdentifier(matcher.group(1)), tableName,
+                original.toUpperCase(Locale.ROOT).contains("IF EXISTS"));
     }
 
     private Query<?> parseRefreshMaterializedViewQuery(String original) {
