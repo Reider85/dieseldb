@@ -40,7 +40,8 @@ public final class AfterTriggerExecutor {
         }
         List<Trigger> triggers = new ArrayList<>();
         for (Trigger trigger : database.getTriggerManager().forTable(table.getName())) {
-            if (trigger.getTiming() == Trigger.Timing.AFTER && trigger.firesOn(event)) {
+            if (trigger.getTiming() == Trigger.Timing.AFTER && !trigger.isStatementLevel()
+                    && trigger.firesOn(event)) {
                 triggers.add(trigger);
             }
         }

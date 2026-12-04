@@ -1243,3 +1243,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.64 CI: make DieselAsyncAppenderTest flush-timeout discard assertion deterministic (blocking async target instead of 10MB wall-clock race)
 
 3.5.65 Prompt4 #98: AFTER row triggers with priority ordering, OLD/NEW side effects and catalog persistence
+
+3.5.66 Prompt4 #99: FOR EACH STATEMENT triggers with metadata tokens, priority and catalog persistence

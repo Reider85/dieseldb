@@ -1,6 +1,8 @@
 package diesel;
 
 import diesel.trigger.AfterTriggerExecutor;
+import diesel.trigger.StatementTriggerExecutor;
+import diesel.trigger.Trigger;
 import diesel.trigger.TriggerExecutor;
 import java.util.Map;
 import java.util.function.BiFunction;
@@ -47,6 +49,20 @@ public final class TriggerDmlBridge {
         Database database = table.getDatabase();
         if (database != null) {
             AfterTriggerExecutor.fireDelete(database, table, oldRow);
+        }
+    }
+
+    public static void fireBeforeStatement(Table table, Trigger.Event event) {
+        Database database = table.getDatabase();
+        if (database != null) {
+            StatementTriggerExecutor.fireBefore(database, table, event);
+        }
+    }
+
+    public static void fireAfterStatement(Table table, Trigger.Event event, int affectedRows) {
+        Database database = table.getDatabase();
+        if (database != null) {
+            StatementTriggerExecutor.fireAfter(database, table, event, affectedRows);
         }
     }
 

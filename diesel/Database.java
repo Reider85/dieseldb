@@ -2901,7 +2901,7 @@ catalog.createTableSchema(
             }
         }
         triggerManager.register(new Trigger(name, tableName, query.getEvents(), query.getBodySql(),
-                query.getTiming(), query.getPriority()));
+                query.getTiming(), query.getPriority(), query.getGranularity()));
         persistTriggers(tableName);
         invalidateCaches();
         return "Trigger created successfully";

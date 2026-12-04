@@ -9,6 +9,7 @@ import java.util.stream.IntStream;
 import diesel.constraint.CascadeExecutor;
 import diesel.constraint.ConstraintValidator;
 import diesel.storage.json.JsonParserConfig;
+import diesel.trigger.Trigger;
 
 /**
  * Executes an UPDATE statement: for every row matching the WHERE conditions,
@@ -98,6 +99,7 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
      */
     @Override
     public List<Map<String, Object>> execute(Table table) {
+        TriggerDmlBridge.fireBeforeStatement(table, Trigger.Event.UPDATE);
         List<Map<String, Object>> rows = table.getRows();
         Map<String, Class<?>> columnTypes = table.getColumnTypes();
         List<ReentrantReadWriteLock> acquiredLocks = new ArrayList<>();
@@ -178,6 +180,7 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
         for (AfterUpdateRow pair : afterUpdateRows) {
             TriggerDmlBridge.fireAfterUpdate(table, pair.oldRow(), pair.newRow());
         }
+        TriggerDmlBridge.fireAfterStatement(table, Trigger.Event.UPDATE, (int) getLastAffectedRows());
         return result;
     }
 

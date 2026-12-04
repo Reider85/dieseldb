@@ -64,7 +64,8 @@ public final class TriggerExecutor {
             return merged;
         }
         for (Trigger trigger : database.getTriggerManager().forTable(table.getName())) {
-            if (!trigger.firesOn(event) || trigger.getTiming() != Trigger.Timing.BEFORE) {
+            if (!trigger.firesOn(event) || trigger.getTiming() != Trigger.Timing.BEFORE
+                    || trigger.isStatementLevel()) {
                 continue;
             }
             String body = trigger.getBodySql().trim();

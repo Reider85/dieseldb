@@ -749,6 +749,7 @@ public final class CatalogSchema {
         private String bodySql;
         private String timing;
         private int priority;
+        private String granularity;
 
         public TriggerSchema() {
         }
@@ -758,11 +759,17 @@ public final class CatalogSchema {
         }
 
         public TriggerSchema(String name, String events, String bodySql, String timing, int priority) {
+            this(name, events, bodySql, timing, priority, Trigger.Granularity.ROW.name());
+        }
+
+        public TriggerSchema(String name, String events, String bodySql, String timing, int priority,
+                             String granularity) {
             this.name = name;
             this.events = events;
             this.bodySql = bodySql;
             this.timing = timing;
             this.priority = priority;
+            this.granularity = granularity;
         }
 
         static TriggerSchema from(Trigger trigger) {
@@ -771,7 +778,7 @@ public final class CatalogSchema {
                 joiner.add(event.name());
             }
             return new TriggerSchema(trigger.getName(), joiner.toString(), trigger.getBodySql(),
-                    trigger.getTiming().name(), trigger.getPriority());
+                    trigger.getTiming().name(), trigger.getPriority(), trigger.getGranularity().name());
         }
 
         public Trigger toTrigger(String tableName) {
@@ -786,7 +793,11 @@ public final class CatalogSchema {
             Trigger.Timing triggerTiming = timing == null || timing.isBlank()
                     ? Trigger.Timing.BEFORE
                     : Trigger.Timing.valueOf(timing.trim().toUpperCase(Locale.ROOT));
-            return new Trigger(name, tableName, parsed, bodySql, triggerTiming, priority);
+            Trigger.Granularity triggerGranularity = granularity == null || granularity.isBlank()
+                    ? Trigger.Granularity.ROW
+                    : Trigger.Granularity.valueOf(granularity.trim().toUpperCase(Locale.ROOT));
+            return new Trigger(name, tableName, parsed, bodySql, triggerTiming, priority,
+                    triggerGranularity);
         }
 
         public String getName() {
@@ -807,6 +818,10 @@ public final class CatalogSchema {
 
         public int getPriority() {
             return priority;
+        }
+
+        public String getGranularity() {
+            return granularity;
         }
 
         private void write(JsonStreamGenerator gen) throws IOException {
@@ -837,6 +852,12 @@ public final class CatalogSchema {
             }
             gen.writeFieldName("priority");
             gen.writeNumber(priority);
+            gen.writeFieldName("granularity");
+            if (granularity == null) {
+                gen.writeNull();
+            } else {
+                gen.writeString(granularity);
+            }
             gen.writeEndObject();
         }
 
@@ -856,6 +877,8 @@ public final class CatalogSchema {
                             ? null : text(parser, value, field);
                     case "priority" -> trigger.priority = value == JsonEvent.VALUE_NULL
                             ? 0 : (int) parser.getLongValue();
+                    case "granularity" -> trigger.granularity = value == JsonEvent.VALUE_NULL
+                            ? null : text(parser, value, field);
                     default -> parser.skipChildren();
                 }
             }

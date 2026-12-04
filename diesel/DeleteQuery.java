@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import diesel.storage.json.JsonParserConfig;
+import diesel.trigger.Trigger;
 
 /**
  * Executes a DELETE statement: removes every row matching the WHERE
@@ -62,6 +63,7 @@ class DeleteQuery implements Query<List<Map<String, Object>>> {
      */
     @Override
     public List<Map<String, Object>> execute(Table table) {
+        TriggerDmlBridge.fireBeforeStatement(table, Trigger.Event.DELETE);
         LOGGER.debug("Executing DeleteQuery for table: {}", table.getName());
         validateInput();
         List<Map<String, Object>> rows = table.getRows();
@@ -106,6 +108,7 @@ class DeleteQuery implements Query<List<Map<String, Object>>> {
         for (Map<String, Object> oldRow : oldRows) {
             TriggerDmlBridge.fireAfterDelete(table, oldRow);
         }
+        TriggerDmlBridge.fireAfterStatement(table, Trigger.Event.DELETE, rowsToDelete.size());
         LOGGER.info("Deleted {} rows from table {}", rowsToDelete.size(), table.getName());
         lastAffectedRows = rowsToDelete.size();
         return returningRows;

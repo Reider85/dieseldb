@@ -82,10 +82,11 @@ class QueryParser {
     private static final Pattern CREATE_TRIGGER_PATTERN = Pattern.compile(
             "^CREATE\\s+TRIGGER\\s+(" + IDENTIFIER_PATTERN + ")\\s+(BEFORE|AFTER)\\s+"
                     + "((?:INSERT|UPDATE|DELETE)(?:\\s+OR\\s+(?:INSERT|UPDATE|DELETE))*)\\s+ON\\s+"
-                    + "(" + IDENTIFIER_PATTERN + ")\\s+FOR\\s+EACH\\s+ROW"
+                    + "(" + IDENTIFIER_PATTERN + ")\\s+FOR\\s+EACH\\s+(ROW|STATEMENT)"
                     + "(?:\\s+PRIORITY\\s+(\\d+))?\\s+EXECUTE\\s+(.+?)\\s*;?\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern TRIGGER_EVENT_SEPARATOR = Pattern.compile("(?i)\\s+OR\\s+");
+    private static final Pattern TRIGGER_ROW_REFERENCE = Pattern.compile("(?i)\\b(?:OLD|NEW)\\.");
     private static final Pattern DROP_TRIGGER_PATTERN = Pattern.compile(
             "^DROP\\s+TRIGGER\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
                     + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
@@ -2454,19 +2455,27 @@ class QueryParser {
                 throw new IllegalArgumentException("Duplicate trigger event: " + event);
             }
         }
-        if (timing == Trigger.Timing.BEFORE && events.contains(Trigger.Event.DELETE)) {
-            throw new IllegalArgumentException("BEFORE DELETE triggers are not supported");
+        Trigger.Granularity granularity = Trigger.Granularity.valueOf(
+                matcher.group(5).toUpperCase(Locale.ROOT));
+        if (granularity == Trigger.Granularity.ROW
+                && timing == Trigger.Timing.BEFORE && events.contains(Trigger.Event.DELETE)) {
+            throw new IllegalArgumentException("BEFORE DELETE row triggers are not supported");
         }
         String tableName = unquoteIdentifier(matcher.group(4));
         int priority = 0;
-        if (matcher.group(5) != null) {
+        if (matcher.group(6) != null) {
             try {
-                priority = Integer.parseInt(matcher.group(5));
+                priority = Integer.parseInt(matcher.group(6));
             } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("Invalid trigger priority: " + matcher.group(5), e);
+                throw new IllegalArgumentException("Invalid trigger priority: " + matcher.group(6), e);
             }
         }
-        String body = stripTrailingSemicolon(matcher.group(6).trim());
+        String body = stripTrailingSemicolon(matcher.group(7).trim());
+        if (granularity == Trigger.Granularity.STATEMENT
+                && TRIGGER_ROW_REFERENCE.matcher(body).find()) {
+            throw new IllegalArgumentException(
+                    "Statement-level triggers cannot reference OLD or NEW rows");
+        }
         String upperBody = toUpperCasePreservingQuotedIdentifiers(body);
         if (upperBody == null || !(upperBody.startsWith(SqlKeywords.SELECT)
                 || upperBody.startsWith(SqlKeywords.INSERT_INTO)
@@ -2475,7 +2484,7 @@ class QueryParser {
             throw new IllegalArgumentException(
                     "CREATE TRIGGER body must be one SELECT, INSERT, UPDATE or DELETE statement");
         }
-        return new CreateTriggerQuery(name, tableName, events, body, timing, priority);
+        return new CreateTriggerQuery(name, tableName, events, body, timing, priority, granularity);
     }
 
     private Query<?> parseDropTriggerQuery(String original) {

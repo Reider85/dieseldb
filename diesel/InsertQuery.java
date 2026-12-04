@@ -7,6 +7,7 @@ import java.util.*;
 import java.util.concurrent.locks.Lock;
 import java.util.function.BiFunction;
 import diesel.expression.Expression;
+import diesel.trigger.Trigger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -165,19 +166,22 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
      */
     @Override
     public List<Map<String, Object>> execute(Table table) {
+        TriggerDmlBridge.fireBeforeStatement(table, Trigger.Event.INSERT);
+        List<Map<String, Object>> result;
         if (sourceSql != null) {
-            return executeSelectSource(table);
-        }
-        if (onConflict != null) {
-            return executeWithConflict(table);
-        }
-        if (valueRows == null) {
+            result = executeSelectSource(table);
+        } else if (onConflict != null) {
+            result = executeWithConflict(table);
+        } else if (valueRows == null) {
             validateInput();
             Map<String, Object> row = buildRow(table);
             Map<String, Object> storedRow = insertRow(table, row);
-            return returningRows(table, List.of(storedRow));
+            result = returningRows(table, List.of(storedRow));
+        } else {
+            result = executeMultiRow(table);
         }
-        return executeMultiRow(table);
+        TriggerDmlBridge.fireAfterStatement(table, Trigger.Event.INSERT, (int) getLastAffectedRows());
+        return result;
     }
 
     /** Executes the SELECT source and inserts each returned row into the target table. */

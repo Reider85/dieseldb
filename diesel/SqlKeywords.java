@@ -85,6 +85,7 @@ public final class SqlKeywords {
     public static final String TRIGGER = "TRIGGER";
     public static final String EXECUTE = "EXECUTE";
     public static final String FOR_EACH_ROW = "FOR EACH ROW";
+    public static final String FOR_EACH_STATEMENT = "FOR EACH STATEMENT";
     public static final String NEW = "NEW";
     public static final String OLD = "OLD";
     public static final String REFRESH_MATERIALIZED_VIEW = "REFRESH MATERIALIZED VIEW";
