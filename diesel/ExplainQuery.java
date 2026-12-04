@@ -8,6 +8,7 @@ import diesel.partition.PartitionPruningIntegration;
 import diesel.partition.RangePartition;
 import diesel.partition.ListPartition;
 import diesel.partition.Subpartition;
+import diesel.storage.page.CatalogSchema;
 
 /**
  * Executes an EXPLAIN statement: renders a textual execution-plan tree for a
@@ -75,6 +76,18 @@ class ExplainQuery implements Query<String> {
 
     private String executeSelect(SelectQuery select, Table table) {
         StringBuilder sb = new StringBuilder(select.describePlan(table, verbose));
+        CatalogSchema schema = table.getDatabase().getCatalog().getTableSchema(table.getName());
+        if (schema != null && schema.isMaterializedView()) {
+            int scan = sb.indexOf("  Scan ");
+            if (scan >= 0) {
+                int end = sb.indexOf("\n", scan);
+                if (end < 0) {
+                    end = sb.length();
+                }
+                sb.replace(scan, end, "  MaterializedView Scan " + table.getName()
+                        + " (estimated rows: " + table.rowCount() + ")");
+            }
+        }
 
         // Add partition pruning information if the table is partitioned
         addPartitionPruningInfo(sb, table, select);

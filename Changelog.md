@@ -1235,3 +1235,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.60 CI: move 1M-row IncrementalRefreshTest to large profile (fix second core OOM)
 
 3.5.61 CI: robustify nightly timing tests (incremental refresh ceiling, delimited IO best-of-3, metrics overhead ops/1.5% ceiling, tail-insert @Isolated+ratio, Windows group-commit thresholds, WAL readAll 1.5x slack)
+
+3.5.62 Prompt4 #96: MV query rewrite in CBO with subset matching, freshness gate and EXPLAIN MV scan

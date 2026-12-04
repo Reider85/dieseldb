@@ -96,6 +96,37 @@ public class ConfigLoader {
     static final boolean DEFAULT_ENABLE_CBO = true;
     private static volatile Boolean enableCboFileValue;
 
+    private static final String MV_QUERY_REWRITE = "materialized_view.query_rewrite";
+    private static final String MV_QUERY_REWRITE_ALLOW_STALE = "materialized_view.query_rewrite.allow_stale";
+    private static volatile Boolean mvQueryRewriteFileValue;
+    private static volatile Boolean mvQueryRewriteAllowStaleFileValue;
+
+    public static boolean getMaterializedViewQueryRewrite() {
+        String property = System.getProperty(MV_QUERY_REWRITE);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property.trim());
+        }
+        Boolean cached = mvQueryRewriteFileValue;
+        if (cached == null) {
+            cached = getBoolean(MV_QUERY_REWRITE, true);
+            mvQueryRewriteFileValue = cached;
+        }
+        return cached;
+    }
+
+    public static boolean getMaterializedViewRewriteAllowStale() {
+        String property = System.getProperty(MV_QUERY_REWRITE_ALLOW_STALE);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property.trim());
+        }
+        Boolean cached = mvQueryRewriteAllowStaleFileValue;
+        if (cached == null) {
+            cached = getBoolean(MV_QUERY_REWRITE_ALLOW_STALE, false);
+            mvQueryRewriteAllowStaleFileValue = cached;
+        }
+        return cached;
+    }
+
     public static boolean getEnableCbo() {
         String property = System.getProperty(ENABLE_CBO);
         if (property != null && !property.isBlank()) {

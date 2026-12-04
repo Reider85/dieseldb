@@ -27,7 +27,7 @@ public final class MaterializedViewRefresher {
 
     /** Runs the defining SELECT in the given transaction so its writes are visible. */
     public List<Map<String, Object>> collectRows(String selectSql, java.util.UUID transactionId) {
-        Object result = database.executeQuery(selectSql, transactionId);
+        Object result = database.executeMaterializedViewDefinitionQuery(selectSql, transactionId);
         if (result == null) {
             return List.of();
         }

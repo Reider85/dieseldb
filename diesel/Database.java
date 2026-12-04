@@ -17,6 +17,7 @@ import diesel.materializedview.MaterializedViewDefinition;
 import diesel.materializedview.MaterializedViewDeltaJournal;
 import diesel.materializedview.MaterializedViewManager;
 import diesel.materializedview.MaterializedViewRefresher;
+import diesel.materializedview.QueryRewriter;
 import diesel.materializedview.MaterializedViewRefreshScheduler;
 import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.materializedview.RefreshPolicy;
@@ -198,6 +199,8 @@ public class Database {
             new MaterializedViewRefreshScheduler(this::refreshScheduledView);
     /** Guards against recursive MV refresh from a refresh's own writes. */
     private static final ThreadLocal<Boolean> MV_REFRESHING = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<Boolean> MV_QUERY_REWRITE_SUPPRESSED =
+            ThreadLocal.withInitial(() -> Boolean.FALSE);
     /** True while an audited top-level statement runs on this thread; subquery/batch re-entries skip their own audit record. */
     private static final ThreadLocal<Boolean> AUDIT_INNER = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private final ScheduledExecutorService walScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -1451,6 +1454,14 @@ catalog.createTableSchema(
         }
         Long maxRowsHint = parseMaxRowsHint(query);
         String cleanQuery = stripMaxRowsHint(query);
+        if (CboSettings.enabled() && ConfigLoader.getMaterializedViewQueryRewrite()
+                && !MV_QUERY_REWRITE_SUPPRESSED.get()) {
+            QueryRewriter.Rewrite rewrite = new QueryRewriter(materializedViewManager,
+                    this::materializedViewColumns, this::isMaterializedViewUsable).rewrite(cleanQuery);
+            if (rewrite != null) {
+                cleanQuery = rewrite.sql();
+            }
+        }
 
         // Prompt 16: plain SELECTs are served from the query-plan cache when
         // the normalized (literal-free) structure and the actual literal
@@ -2769,6 +2780,27 @@ catalog.createTableSchema(
         return "Table created successfully";
     }
 
+    /** Runs a view's defining SELECT without rewriting it back onto the view. */
+    public Object executeMaterializedViewDefinitionQuery(String selectSql, UUID transactionId) {
+        MV_QUERY_REWRITE_SUPPRESSED.set(Boolean.TRUE);
+        try {
+            return executeQuery(selectSql, transactionId);
+        } finally {
+            MV_QUERY_REWRITE_SUPPRESSED.set(Boolean.FALSE);
+        }
+    }
+
+    private List<String> materializedViewColumns(String viewName) {
+        Table table = getTable(viewName);
+        return table == null ? List.of() : table.getColumns();
+    }
+
+    private boolean isMaterializedViewUsable(MaterializedViewDefinition definition) {
+        return ConfigLoader.getMaterializedViewRewriteAllowStale()
+                || !materializedViewDeltaJournal.hasPending(definition.getSourceTables(),
+                        definition.getLastRefreshCsn());
+    }
+
     /** Column names of an empty materialized-view SELECT, taken from its plan. */
     public List<String> inferMaterializedViewColumns(String selectSql) {
         try {
@@ -2810,10 +2842,14 @@ catalog.createTableSchema(
             catalog.updateTableSchema(schema);
         }
         materializedViewManager.register(definition);
+        long refreshCsn = materializedViewDeltaJournal.latestSeq(definition.getSourceTables());
+        definition.setLastRefreshCsn(refreshCsn);
+        updateMaterializedViewCursor(viewName, refreshCsn);
         if (definition.getPolicy() == RefreshPolicy.EVERY) {
             materializedViewRefreshScheduler.schedule(viewName, definition.getRefreshInterval());
         }
         replaceMaterializedViewRows(getTable(viewName), rows);
+        invalidateCaches();
         return "Materialized view created successfully";
     }
 
