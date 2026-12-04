@@ -24,7 +24,7 @@ public final class ViewExpander {
     }
 
     public Rewrite expand(String sql) {
-        if (sql == null || registry.isEmpty()) {
+        if (sql == null || (registry.isEmpty() && !registry.hasDroppedViews())) {
             return null;
         }
         String prefix = "";
@@ -43,7 +43,13 @@ public final class ViewExpander {
             return null;
         }
         TableName source = readTable(candidate, from + SqlKeywords.FROM.length());
-        if (source == null || !registry.isView(source.name())) {
+        if (source == null) {
+            return null;
+        }
+        if (!registry.isView(source.name())) {
+            if (registry.isDropped(source.name())) {
+                throw new ViewNotFoundException("View " + source.name() + " does not exist");
+            }
             return null;
         }
         ViewDefinition definition = registry.getView(source.name());

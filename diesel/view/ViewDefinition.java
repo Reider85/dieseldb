@@ -14,14 +14,17 @@ public final class ViewDefinition {
     private final String viewName;
     private final String selectSql;
     private final Set<String> sourceTables;
+    private final boolean checkOption;
 
     public ViewDefinition(String viewName, String selectSql) {
         if (viewName == null || viewName.isBlank() || selectSql == null || selectSql.isBlank()) {
             throw new IllegalArgumentException("VIEW requires a name and a SELECT statement");
         }
+        ViewSql.CheckOption parsed = ViewSql.stripCheckOption(selectSql);
         this.viewName = viewName;
-        this.selectSql = selectSql;
-        this.sourceTables = extractSourceTables(selectSql);
+        this.selectSql = parsed.sql();
+        this.checkOption = parsed.enabled();
+        this.sourceTables = extractSourceTables(this.selectSql);
     }
 
     public String getViewName() {
@@ -34,6 +37,14 @@ public final class ViewDefinition {
 
     public Set<String> getSourceTables() {
         return sourceTables;
+    }
+
+    public boolean hasCheckOption() {
+        return checkOption;
+    }
+
+    public String persistedSelectSql() {
+        return checkOption ? selectSql + " WITH CHECK OPTION" : selectSql;
     }
 
     public String key() {

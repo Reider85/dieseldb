@@ -10,6 +10,7 @@ import diesel.constraint.CascadeExecutor;
 import diesel.constraint.ConstraintValidator;
 import diesel.storage.json.JsonParserConfig;
 import diesel.trigger.Trigger;
+import diesel.view.CheckOptionValidator;
 
 /**
  * Executes an UPDATE statement: for every row matching the WHERE conditions,
@@ -348,6 +349,7 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, prospective, row);
             CheckConstraintEvaluator.validateRow(table, prospective);
             NotNullEvaluator.validateRow(table, prospective);
+            CheckOptionValidator.validate(table, prospective);
             for (Map.Entry<String, Object> update : effectiveUpdates.entrySet()) {
                 String column = update.getKey();
                 Object newValue = update.getValue();

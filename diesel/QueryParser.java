@@ -21,6 +21,7 @@ import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
 import diesel.view.CreateViewQuery;
+import diesel.view.DropViewQuery;
 import diesel.trigger.Trigger;
 import diesel.materializedview.RefreshInterval;
 import diesel.materializedview.RefreshPolicy;
@@ -1119,6 +1120,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.DROP_VIEW);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseDropViewQuery(n);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_TRIGGER);
             }
             @Override
@@ -1725,7 +1737,30 @@ class QueryParser {
             throw new IllegalArgumentException("DROP TABLE requires a table name");
         }
         String tableName = rest.split("\\s+")[0];
-        return new DropTableQuery(unquoteIdentifier(tableName));
+        boolean cascade = Pattern.compile("(?i)\\bCASCADE\\b")
+                .matcher(rest.substring(tableName.length())).find();
+        return new DropTableQuery(unquoteIdentifier(tableName), cascade);
+    }
+
+    private Query<?> parseDropViewQuery(String normalized) {
+        String rest = stripLeadingKeyword(normalized, SqlKeywords.DROP_VIEW).trim();
+        if (rest.endsWith(";")) {
+            rest = rest.substring(0, rest.length() - 1).trim();
+        }
+        boolean ifExists = false;
+        if (rest.matches("(?i)^IF\\s+EXISTS\\b.*")) {
+            ifExists = true;
+            rest = rest.replaceFirst("(?i)^IF\\s+EXISTS\\s+", "").trim();
+        }
+        if (rest.isEmpty()) {
+            throw new IllegalArgumentException("DROP VIEW requires a view name");
+        }
+        String viewName = rest.split("\\s+")[0];
+        String tail = rest.substring(viewName.length()).trim();
+        if (!tail.isEmpty() && !tail.equalsIgnoreCase("CASCADE") && !tail.equalsIgnoreCase("RESTRICT")) {
+            throw new IllegalArgumentException("Invalid DROP VIEW query: " + normalized);
+        }
+        return new DropViewQuery(unquoteIdentifier(viewName), ifExists);
     }
 
     /**

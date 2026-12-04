@@ -82,6 +82,7 @@ public final class SqlKeywords {
     public static final String CREATE_OR_REPLACE_VIEW = "CREATE OR REPLACE VIEW";
     public static final String CREATE_TRIGGER = "CREATE TRIGGER";
     public static final String DROP_TRIGGER = "DROP TRIGGER";
+    public static final String DROP_VIEW = "DROP VIEW";
     public static final String BEFORE = "BEFORE";
     public static final String AFTER = "AFTER";
     public static final String TRIGGER = "TRIGGER";

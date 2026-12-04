@@ -8,6 +8,7 @@ import java.util.concurrent.locks.Lock;
 import java.util.function.BiFunction;
 import diesel.expression.Expression;
 import diesel.trigger.Trigger;
+import diesel.view.CheckOptionValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -578,6 +579,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         TriggerDmlBridge.fireBeforeInsert(table, row);
         NotNullEvaluator.validateRow(table, row);
         CheckConstraintEvaluator.validateRow(table, row);
+        CheckOptionValidator.validate(table, row);
         diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, row, null);
         try {
             // MVCC: the dispatch installed the caller's context; an explicit

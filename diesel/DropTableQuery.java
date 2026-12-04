@@ -7,23 +7,28 @@ package diesel;
  */
 class DropTableQuery implements Query<Void> {
     private final String tableName;
+    private final boolean cascade;
 
-    /**
-     * Creates a DROP TABLE query with the given table name.
-     *
-     * @param tableName the table name to drop
-     */
     public DropTableQuery(String tableName) {
+        this(tableName, false);
+    }
+
+    public DropTableQuery(String tableName, boolean cascade) {
         this.tableName = tableName;
+        this.cascade = cascade;
     }
 
     public String getTableName() {
         return tableName;
     }
 
+    public boolean isCascade() {
+        return cascade;
+    }
+
     @Override
     public Void execute(Table table) {
-        table.getDatabase().dropTable(tableName);
+        table.getDatabase().dropTable(tableName, cascade);
         return null;
     }
 }

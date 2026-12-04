@@ -3,6 +3,7 @@ package diesel.view;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class ViewRegistry {
@@ -12,9 +13,11 @@ public final class ViewRegistry {
     public static final String VIEW_SQL_COLUMN = "VIEW_SQL";
 
     private final Map<String, ViewDefinition> definitions = new ConcurrentHashMap<>();
+    private final Set<String> dropped = ConcurrentHashMap.newKeySet();
 
     public void register(ViewDefinition definition) {
         definitions.put(definition.key(), definition);
+        dropped.remove(definition.key());
     }
 
     public ViewDefinition getView(String viewName) {
@@ -32,8 +35,20 @@ public final class ViewRegistry {
 
     public void remove(String viewName) {
         if (viewName != null) {
-            definitions.remove(ViewDefinition.key(viewName));
+            String key = ViewDefinition.key(viewName);
+            definitions.remove(key);
+            if (!key.isEmpty()) {
+                dropped.add(key);
+            }
         }
+    }
+
+    public boolean isDropped(String viewName) {
+        return viewName != null && dropped.contains(ViewDefinition.key(viewName));
+    }
+
+    public boolean hasDroppedViews() {
+        return !dropped.isEmpty();
     }
 
     public List<ViewDefinition> getAllViews() {

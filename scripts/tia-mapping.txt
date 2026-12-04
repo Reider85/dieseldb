@@ -29,6 +29,7 @@ diesel/TriggerDmlBridge.java	query,query-full
 diesel/IncrementalRefresher.java	query,query-full
 diesel/CascadeDmlBridge.java		query,query-full
 diesel/CheckConstraintEvaluator.java	query,query-full
+diesel/ViewConditionEvaluator.java	query,query-full
 diesel/NotNullEvaluator.java		query,query-full
 diesel/DefaultExpressionEvaluator.java	query,query-full
 diesel/CurrentUserContext.java	query,query-full,network

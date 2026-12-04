@@ -2,7 +2,29 @@ package diesel.view;
 
 final class ViewSql {
 
+    record CheckOption(String sql, boolean enabled) {}
+
     private ViewSql() {
+    }
+
+    static CheckOption stripCheckOption(String sql) {
+        if (sql == null) {
+            return new CheckOption(null, false);
+        }
+        String candidate = stripTerminator(sql);
+        int pos = findTopLevel(candidate, "WITH");
+        while (pos >= 0) {
+            int check = skipWhitespace(candidate, pos + "WITH".length());
+            if (isKeywordAt(candidate, check, "CHECK")) {
+                int option = skipWhitespace(candidate, check + "CHECK".length());
+                if (isKeywordAt(candidate, option, "OPTION")
+                        && skipWhitespace(candidate, option + "OPTION".length()) == candidate.length()) {
+                    return new CheckOption(candidate.substring(0, pos).trim(), true);
+                }
+            }
+            pos = findTopLevel(candidate, pos + "WITH".length(), "WITH");
+        }
+        return new CheckOption(candidate, false);
     }
 
     static String stripTerminator(String sql) {

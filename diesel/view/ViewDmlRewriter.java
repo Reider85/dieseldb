@@ -2,7 +2,7 @@ package diesel.view;
 
 public final class ViewDmlRewriter {
 
-    public record Rewrite(String sql, String viewName) {}
+    public record Rewrite(String sql, String viewName, String baseTable, String where, boolean checkOption) {}
 
     private enum Kind { INSERT, UPDATE, DELETE }
 
@@ -40,7 +40,8 @@ public final class ViewDmlRewriter {
                 && structure.where() != null && !structure.where().isBlank()) {
             rewritten = mergeViewWhere(rewritten, structure.where());
         }
-        return new Rewrite(rewritten, definition.getViewName());
+        return new Rewrite(rewritten, definition.getViewName(), structure.baseTable(),
+                structure.where(), definition.hasCheckOption());
     }
 
     private static Target parseTarget(String sql) {

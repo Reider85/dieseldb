@@ -1249,3 +1249,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.67 Prompt4 #100: non-materialized CREATE VIEW / CREATE OR REPLACE VIEW with DIESEL_VIEWS persistence and SELECT expansion
 
 3.5.68 Prompt4 #101: updatable non-materialized views with INSERT/UPDATE/DELETE rewrite and simple-view checker
+
+3.5.69 Prompt4 #102: view WITH CHECK OPTION, DROP VIEW and DROP TABLE CASCADE dependencies

@@ -23,8 +23,13 @@ import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.materializedview.RefreshPolicy;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
+import diesel.view.CheckOptionValidator;
 import diesel.view.CreateViewQuery;
+import diesel.view.DropViewQuery;
 import diesel.view.ViewDefinition;
+import diesel.view.ViewDependencyChecker;
+import diesel.view.ViewDependencyException;
+import diesel.view.ViewNotFoundException;
 import diesel.view.ViewDmlRewriter;
 import diesel.view.ViewExpander;
 import diesel.view.ViewRegistry;
@@ -1557,6 +1562,11 @@ catalog.createTableSchema(
         // latency histogram. The duration mirrors QueryProfiler semantics
         // (dispatch wall time; parsing is timed separately above).
         String metricType = queryTypeOf(parsedQuery);
+        CheckOptionValidator.Check previousCheck = CheckOptionValidator.current();
+        CheckOptionValidator.arm(viewDmlRewrite != null && viewDmlRewrite.checkOption()
+                ? new CheckOptionValidator.Check(viewDmlRewrite.viewName(), viewDmlRewrite.baseTable(),
+                        viewDmlRewrite.where())
+                : null);
         try {
             Object result = dispatch(parsedQuery, cleanQuery, currentTransaction, transactionId);
             if (cachedPlan == null && planCacheKey != null && parsedQuery instanceof SelectQuery select) {
@@ -1576,6 +1586,8 @@ catalog.createTableSchema(
             recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
             recordQueryMetrics(metricType, false, System.nanoTime() - execStart);
             throw e;
+        } finally {
+            CheckOptionValidator.arm(previousCheck);
         }
     }
 
@@ -1741,7 +1753,8 @@ catalog.createTableSchema(
                 || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery) {
             return Privilege.Action.CREATE;
         }
-        if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery) {
+        if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
+                || parsedQuery instanceof DropViewQuery) {
             return Privilege.Action.DROP;
         }
         if (parsedQuery instanceof CreateIndexQueryBase
@@ -2087,8 +2100,11 @@ catalog.createTableSchema(
             return refreshMaterializedView(q);
         }
         if (parsedQuery instanceof DropTableQuery q) {
-            dropTable(q.getTableName());
+            dropTable(q.getTableName(), q.isCascade());
             return "Table dropped successfully";
+        }
+        if (parsedQuery instanceof DropViewQuery q) {
+            return dropView(q);
         }
         if (parsedQuery instanceof AlterTableAddForeignKeyQuery q) {
             return dispatchAlterAddForeignKey(q);
@@ -2240,7 +2256,8 @@ catalog.createTableSchema(
                 || parsedQuery instanceof AlterTableAddCheckConstraintQuery
                 || parsedQuery instanceof ValidateConstraintQuery
                 || parsedQuery instanceof DropConstraintQuery
-                || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof DropTriggerQuery) {
+                || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof DropTriggerQuery
+                || parsedQuery instanceof DropViewQuery) {
             return "DDL";
         }
         return "OTHER";
@@ -2311,7 +2328,8 @@ catalog.createTableSchema(
     private static boolean isViewStatement(String query) {
         String upper = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
-        return upper.startsWith(SqlKeywords.CREATE_VIEW) || upper.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW);
+        return upper.startsWith(SqlKeywords.CREATE_VIEW) || upper.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW)
+                || upper.startsWith(SqlKeywords.DROP_VIEW);
     }
 
     /** Matches the {@code /* MAX_ROWS=N *&#47;} result-limit override hint. */
@@ -2926,6 +2944,20 @@ catalog.createTableSchema(
         return query.isOrReplace() ? "View replaced successfully" : "View created successfully";
     }
 
+    public Object dropView(DropViewQuery query) {
+        String key = ViewDefinition.key(query.getViewName());
+        if (!viewRegistry.isView(key)) {
+            if (query.isIfExists()) {
+                return "View does not exist: " + query.getViewName();
+            }
+            throw new ViewNotFoundException("View " + query.getViewName() + " does not exist");
+        }
+        viewRegistry.remove(key);
+        persistViews();
+        invalidateCaches();
+        return "View dropped successfully";
+    }
+
     private boolean viewDependsOn(String viewName, String target, Set<String> visiting) {
         String key = ViewDefinition.key(viewName);
         if (key.equals(target)) {
@@ -2968,7 +3000,7 @@ catalog.createTableSchema(
         for (ViewDefinition definition : viewRegistry.getAllViews()) {
             Map<String, Object> row = new HashMap<>();
             row.put(ViewRegistry.VIEW_NAME_COLUMN, definition.key());
-            row.put(ViewRegistry.VIEW_SQL_COLUMN, definition.getSelectSql());
+            row.put(ViewRegistry.VIEW_SQL_COLUMN, definition.persistedSelectSql());
             rows.add(row);
         }
         views.replaceRowsAtomically(rows);
@@ -4753,6 +4785,13 @@ catalog.createTableSchema(
         if (normalized.startsWith(SqlKeywords.DROP_TABLE)) {
             return extractTableFromDropTable(normalized);
         }
+        if (normalized.startsWith(SqlKeywords.DROP_VIEW)) {
+            String rest = normalized.substring(SqlKeywords.DROP_VIEW.length()).trim();
+            if (rest.matches("(?i)^IF\\s+EXISTS\\b.*")) {
+                rest = rest.replaceFirst("(?i)^IF\\s+EXISTS\\s+", "").trim();
+            }
+            return firstIdentifier(rest.split("\\s+")[0]);
+        }
         if (normalized.startsWith(SqlKeywords.CREATE_INDEX) || normalized.startsWith(SqlKeywords.CREATE_HASH_INDEX)
                 || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_INDEX) || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX)) {
             return extractTableFromCreateIndex(normalized);
@@ -5213,9 +5252,20 @@ catalog.createTableSchema(
      * @throws IllegalArgumentException if no such table exists
      */
     public void dropTable(String tableName) {
+        dropTable(tableName, false);
+    }
+
+    public void dropTable(String tableName, boolean cascade) {
         if (tableName != null && tableName.toUpperCase(Locale.ROOT).startsWith("DIESEL_")) {
             throw new IllegalArgumentException(
                     "Cannot drop system table " + tableName + ": the diesel_ prefix is reserved");
+        }
+        Set<ViewDefinition> dependentViews = new ViewDependencyChecker(viewRegistry).findDependents(tableName);
+        if (!dependentViews.isEmpty() && !cascade) {
+            String names = dependentViews.stream().map(ViewDefinition::getViewName)
+                    .collect(java.util.stream.Collectors.joining(", "));
+            throw new ViewDependencyException("Cannot drop table " + tableName + ": dependent view(s) "
+                    + names + "; use CASCADE to drop them as well");
         }
         if (activeAlters.containsKey(tableName)) {
             throw new DieselException(
@@ -5223,6 +5273,12 @@ catalog.createTableSchema(
         }
         if (tables.remove(tableName) == null) {
             throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
+        }
+        if (!dependentViews.isEmpty()) {
+            for (ViewDefinition definition : dependentViews) {
+                viewRegistry.remove(definition.getViewName());
+            }
+            persistViews();
         }
         materializedViewManager.remove(tableName);
         materializedViewRefreshScheduler.unschedule(tableName);
