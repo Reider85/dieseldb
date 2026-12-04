@@ -1247,3 +1247,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.66 Prompt4 #99: FOR EACH STATEMENT triggers with metadata tokens, priority and catalog persistence
 
 3.5.67 Prompt4 #100: non-materialized CREATE VIEW / CREATE OR REPLACE VIEW with DIESEL_VIEWS persistence and SELECT expansion
+
+3.5.68 Prompt4 #101: updatable non-materialized views with INSERT/UPDATE/DELETE rewrite and simple-view checker

@@ -1,0 +1,110 @@
+package diesel.view;
+
+final class ViewSql {
+
+    private ViewSql() {
+    }
+
+    static String stripTerminator(String sql) {
+        String result = sql.trim();
+        while (result.endsWith(";")) {
+            result = result.substring(0, result.length() - 1).trim();
+        }
+        return result;
+    }
+
+    static int findTopLevel(String sql, String keyword) {
+        return findTopLevel(sql, 0, keyword);
+    }
+
+    static int findTopLevel(String sql, int from, String keyword) {
+        int depth = 0;
+        char quote = 0;
+        for (int i = Math.max(0, from); i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            if (quote != 0) {
+                if (c == quote) {
+                    if (quote == '\'' && i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
+                        i++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+                continue;
+            }
+            if (c == '\'' || c == '"') {
+                quote = c;
+            } else if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+            } else if (depth == 0 && isKeywordAt(sql, i, keyword)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    static boolean isKeywordAt(String sql, int index, String keyword) {
+        if (index < 0 || index > 0
+                && (Character.isLetterOrDigit(sql.charAt(index - 1)) || sql.charAt(index - 1) == '_')) {
+            return false;
+        }
+        int end = index + keyword.length();
+        if (end > sql.length() || !sql.regionMatches(true, index, keyword, 0, keyword.length())) {
+            return false;
+        }
+        return end == sql.length()
+                || !(Character.isLetterOrDigit(sql.charAt(end)) || sql.charAt(end) == '_');
+    }
+
+    static int skipWhitespace(String sql, int pos) {
+        while (pos < sql.length() && Character.isWhitespace(sql.charAt(pos))) {
+            pos++;
+        }
+        return pos;
+    }
+
+    static int readIdentifierEnd(String sql, int start) {
+        if (start >= sql.length()) {
+            return start;
+        }
+        if (sql.charAt(start) == '"') {
+            int i = start + 1;
+            while (i < sql.length()) {
+                if (sql.charAt(i) == '"') {
+                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') {
+                        i += 2;
+                        continue;
+                    }
+                    return i + 1;
+                }
+                i++;
+            }
+            return start;
+        }
+        int i = start;
+        while (i < sql.length() && (Character.isLetterOrDigit(sql.charAt(i))
+                || sql.charAt(i) == '_' || sql.charAt(i) == '$')) {
+            i++;
+        }
+        return i;
+    }
+
+    static String readIdentifier(String sql, int start) {
+        int end = readIdentifierEnd(sql, start);
+        if (end <= start) {
+            return null;
+        }
+        String token = sql.substring(start, end);
+        return token.startsWith("\"") ? token.substring(1, token.length() - 1) : token;
+    }
+
+    static boolean startsWithKeyword(String sql, String keyword) {
+        return sql.length() >= keyword.length()
+                && sql.regionMatches(true, 0, keyword, 0, keyword.length())
+                && (sql.length() == keyword.length()
+                    || !(Character.isLetterOrDigit(sql.charAt(keyword.length()))
+                        || sql.charAt(keyword.length()) == '_'));
+    }
+}

@@ -25,6 +25,7 @@ import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
 import diesel.view.CreateViewQuery;
 import diesel.view.ViewDefinition;
+import diesel.view.ViewDmlRewriter;
 import diesel.view.ViewExpander;
 import diesel.view.ViewRegistry;
 import diesel.trigger.Trigger;
@@ -1479,6 +1480,10 @@ catalog.createTableSchema(
         ViewExpander.Rewrite viewRewrite = new ViewExpander(viewRegistry).expand(cleanQuery);
         if (viewRewrite != null) {
             cleanQuery = viewRewrite.sql();
+        }
+        ViewDmlRewriter.Rewrite viewDmlRewrite = new ViewDmlRewriter(viewRegistry).rewrite(cleanQuery);
+        if (viewDmlRewrite != null) {
+            cleanQuery = viewDmlRewrite.sql();
         }
 
         // Prompt 16: plain SELECTs are served from the query-plan cache when
