@@ -23,6 +23,10 @@ import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.materializedview.RefreshPolicy;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
+import diesel.view.CreateViewQuery;
+import diesel.view.ViewDefinition;
+import diesel.view.ViewExpander;
+import diesel.view.ViewRegistry;
 import diesel.trigger.Trigger;
 import diesel.trigger.TriggerManager;
 import diesel.optimizer.CboSettings;
@@ -199,6 +203,8 @@ public class Database {
     private final TriggerManager triggerManager = new TriggerManager();
     /** Materialized view definitions, restored from the catalog on startup (prompt4 #94). */
     private final MaterializedViewManager materializedViewManager = new MaterializedViewManager();
+    /** Non-materialized view definitions, restored from DIESEL_VIEWS on startup (prompt4 #100). */
+    private final ViewRegistry viewRegistry = new ViewRegistry();
     /** Row-level change journal consumed by diff-based MV refresh (prompt4 #95). */
     private final MaterializedViewDeltaJournal materializedViewDeltaJournal =
             new MaterializedViewDeltaJournal(this);
@@ -1470,6 +1476,10 @@ catalog.createTableSchema(
                 cleanQuery = rewrite.sql();
             }
         }
+        ViewExpander.Rewrite viewRewrite = new ViewExpander(viewRegistry).expand(cleanQuery);
+        if (viewRewrite != null) {
+            cleanQuery = viewRewrite.sql();
+        }
 
         // Prompt 16: plain SELECTs are served from the query-plan cache when
         // the normalized (literal-free) structure and the actual literal
@@ -1723,7 +1733,7 @@ catalog.createTableSchema(
         if (parsedQuery instanceof UpdateQuery) return Privilege.Action.UPDATE;
         if (parsedQuery instanceof DeleteQuery) return Privilege.Action.DELETE;
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery
-                || parsedQuery instanceof CreateTriggerQuery) {
+                || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery) {
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery) {
@@ -2059,6 +2069,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateMaterializedViewQuery q) {
             return createMaterializedView(q);
         }
+        if (parsedQuery instanceof CreateViewQuery q) {
+            return createView(q);
+        }
         if (parsedQuery instanceof CreateTriggerQuery q) {
             return createTrigger(q);
         }
@@ -2214,6 +2227,7 @@ catalog.createTableSchema(
         if (parsedQuery instanceof DeleteQuery) return "DELETE";
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof DropTableQuery
                 || parsedQuery instanceof CreateMaterializedViewQuery || parsedQuery instanceof RefreshMaterializedViewQuery
+                || parsedQuery instanceof CreateViewQuery
                 || parsedQuery instanceof CreateIndexQueryBase || parsedQuery instanceof CreateCompositeIndexQuery
                 || parsedQuery instanceof CreateCoveringIndexQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
@@ -2264,7 +2278,7 @@ catalog.createTableSchema(
     private Query<?> parse(String query) {
         // Materialized-view DDL carries an inner SELECT; route it straight to
         // QueryParser so set-operation and subquery detection cannot hijack it.
-        if (isMaterializedViewStatement(query) || isTriggerStatement(query)) {
+        if (isMaterializedViewStatement(query) || isTriggerStatement(query) || isViewStatement(query)) {
             return new QueryParser().parse(query, this);
         }
         // EXPLAIN must be handled before the subquery check: SubqueryParser would
@@ -2287,6 +2301,12 @@ catalog.createTableSchema(
         String upper = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
         return upper.startsWith(SqlKeywords.CREATE_TRIGGER) || upper.startsWith(SqlKeywords.DROP_TRIGGER);
+    }
+
+    private static boolean isViewStatement(String query) {
+        String upper = Optional.ofNullable(
+                QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        return upper.startsWith(SqlKeywords.CREATE_VIEW) || upper.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW);
     }
 
     /** Matches the {@code /* MAX_ROWS=N *&#47;} result-limit override hint. */
@@ -2875,6 +2895,94 @@ catalog.createTableSchema(
         replaceMaterializedViewRows(getTable(viewName), rows);
         invalidateCaches();
         return "Materialized view created successfully";
+    }
+
+    /** Prompt4 #100: registers a non-materialized view and persists its SQL in DIESEL_VIEWS. */
+    public Object createView(CreateViewQuery query) {
+        String viewName = query.getViewName();
+        String key = ViewDefinition.key(viewName);
+        for (String existing : tables.keySet()) {
+            if (existing.equalsIgnoreCase(viewName)) {
+                throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + viewName + " already exists");
+            }
+        }
+        ViewDefinition definition = new ViewDefinition(viewName, query.getSelectSql());
+        if (viewRegistry.isView(viewName) && !query.isOrReplace()) {
+            throw new IllegalArgumentException("View " + viewName + " already exists");
+        }
+        for (String source : definition.getSourceTables()) {
+            if (source.equals(key) || viewDependsOn(source, key, new HashSet<>())) {
+                throw new IllegalArgumentException("CREATE VIEW " + viewName + " would create a view cycle");
+            }
+        }
+        viewRegistry.register(definition);
+        persistViews();
+        invalidateCaches();
+        return query.isOrReplace() ? "View replaced successfully" : "View created successfully";
+    }
+
+    private boolean viewDependsOn(String viewName, String target, Set<String> visiting) {
+        String key = ViewDefinition.key(viewName);
+        if (key.equals(target)) {
+            return true;
+        }
+        if (!visiting.add(key)) {
+            return false;
+        }
+        ViewDefinition definition = viewRegistry.getView(key);
+        if (definition == null) {
+            return false;
+        }
+        for (String source : definition.getSourceTables()) {
+            if (viewRegistry.isView(source) && viewDependsOn(source, target, visiting)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Table ensureViewsTable() {
+        Table views = tables.get(ViewRegistry.VIEWS_TABLE);
+        if (views == null) {
+            synchronized (this) {
+                views = tables.get(ViewRegistry.VIEWS_TABLE);
+                if (views == null) {
+                    ensureSystemTable(ViewRegistry.VIEWS_TABLE,
+                            List.of(ViewRegistry.VIEW_NAME_COLUMN, ViewRegistry.VIEW_SQL_COLUMN),
+                            ViewRegistry.VIEW_NAME_COLUMN);
+                    views = tables.get(ViewRegistry.VIEWS_TABLE);
+                }
+            }
+        }
+        return views;
+    }
+
+    private void persistViews() {
+        Table views = ensureViewsTable();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (ViewDefinition definition : viewRegistry.getAllViews()) {
+            Map<String, Object> row = new HashMap<>();
+            row.put(ViewRegistry.VIEW_NAME_COLUMN, definition.key());
+            row.put(ViewRegistry.VIEW_SQL_COLUMN, definition.getSelectSql());
+            rows.add(row);
+        }
+        views.replaceRowsAtomically(rows);
+        views.saveToFile(ViewRegistry.VIEWS_TABLE);
+    }
+
+    private void loadViewsFromSystemTable() {
+        Table views = tables.get(ViewRegistry.VIEWS_TABLE);
+        if (views == null) {
+            return;
+        }
+        for (Map<String, Object> row : views.getLiveRows()) {
+            Object name = row.get(ViewRegistry.VIEW_NAME_COLUMN);
+            Object sql = row.get(ViewRegistry.VIEW_SQL_COLUMN);
+            if (name instanceof String viewName && sql instanceof String selectSql
+                    && !viewName.isEmpty() && !selectSql.isEmpty()) {
+                viewRegistry.register(new ViewDefinition(viewName, selectSql));
+            }
+        }
     }
 
     /** Prompt4 #97: registers a row-level BEFORE trigger and persists it in the catalog. */
@@ -4613,6 +4721,12 @@ catalog.createTableSchema(
         if (normalized.startsWith(SqlKeywords.DELETE_FROM)) {
             return extractTableFromDelete(normalized);
         }
+        if (normalized.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW)) {
+            return extractMaterializedViewName(normalized, SqlKeywords.CREATE_OR_REPLACE_VIEW);
+        }
+        if (normalized.startsWith(SqlKeywords.CREATE_VIEW)) {
+            return extractMaterializedViewName(normalized, SqlKeywords.CREATE_VIEW);
+        }
         if (normalized.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW)) {
             return extractMaterializedViewName(normalized, SqlKeywords.CREATE_MATERIALIZED_VIEW);
         }
@@ -5294,6 +5408,7 @@ catalog.createTableSchema(
                 }
             }
         }
+        loadViewsFromSystemTable();
         invalidateCaches();
     }
 

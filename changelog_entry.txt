@@ -1,1 +1,1 @@
-3.5.66 Prompt4 #99: FOR EACH STATEMENT triggers with metadata tokens, priority and catalog persistence
+3.5.67 Prompt4 #100: non-materialized CREATE VIEW / CREATE OR REPLACE VIEW with DIESEL_VIEWS persistence and SELECT expansion

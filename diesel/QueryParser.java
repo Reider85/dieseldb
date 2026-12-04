@@ -20,6 +20,7 @@ import diesel.materializedview.CreateMaterializedViewQuery;
 import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
+import diesel.view.CreateViewQuery;
 import diesel.trigger.Trigger;
 import diesel.materializedview.RefreshInterval;
 import diesel.materializedview.RefreshPolicy;
@@ -1106,6 +1107,18 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW)
+                        || n.startsWith(SqlKeywords.CREATE_VIEW);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateViewQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_TRIGGER);
             }
             @Override
@@ -1392,6 +1405,8 @@ class QueryParser {
         boolean materializedViewStatement = leading != null
                 && (leading.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW)
                     || leading.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW)
+                    || leading.startsWith(SqlKeywords.CREATE_VIEW)
+                    || leading.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW)
                     || leading.startsWith(SqlKeywords.CREATE_TRIGGER)
                     || leading.startsWith(SqlKeywords.DROP_TRIGGER));
         if (!materializedViewStatement && SetOperationParser.containsSetOperation(query)) {
@@ -2439,6 +2454,35 @@ class QueryParser {
             throw new IllegalArgumentException("CREATE MATERIALIZED VIEW requires a SELECT statement");
         }
         return new CreateMaterializedViewQuery(viewName, selectSql, policy, refreshInterval);
+    }
+
+    private Query<?> parseCreateViewQuery(String original) {
+        String normalized = toUpperCasePreservingQuotedIdentifiers(original.trim());
+        boolean orReplace = normalized != null
+                && normalized.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW);
+        String keyword = orReplace ? SqlKeywords.CREATE_OR_REPLACE_VIEW : SqlKeywords.CREATE_VIEW;
+        if (normalized == null || !normalized.startsWith(keyword)) {
+            throw new IllegalArgumentException("Invalid CREATE VIEW query");
+        }
+        int pos = skipWhitespace(normalized, keyword.length());
+        int nameEnd = parseMaterializedViewNameEnd(normalized, pos);
+        if (nameEnd <= pos) {
+            throw new IllegalArgumentException("Missing view name");
+        }
+        String viewName = unquoteIdentifier(original.substring(pos, nameEnd));
+        pos = skipWhitespace(normalized, nameEnd);
+        if (!normalized.regionMatches(pos, SqlKeywords.AS, 0, SqlKeywords.AS.length())
+                || (pos + SqlKeywords.AS.length() < normalized.length()
+                    && !Character.isWhitespace(normalized.charAt(pos + SqlKeywords.AS.length())))) {
+            throw new IllegalArgumentException("CREATE VIEW requires AS SELECT");
+        }
+        pos = skipWhitespace(normalized, pos + SqlKeywords.AS.length());
+        String selectSql = stripTrailingSemicolon(original.substring(pos).trim());
+        String upperSelect = toUpperCasePreservingQuotedIdentifiers(selectSql);
+        if (upperSelect == null || !upperSelect.startsWith(SqlKeywords.SELECT)) {
+            throw new IllegalArgumentException("CREATE VIEW requires a SELECT statement");
+        }
+        return new CreateViewQuery(viewName, selectSql, orReplace);
     }
 
     private Query<?> parseCreateTriggerQuery(String original) {

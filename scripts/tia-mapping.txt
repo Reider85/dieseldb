@@ -23,6 +23,7 @@ diesel/join/*.java		query,query-full
 diesel/setop/*.java		query,query-full
 diesel/constraint/*.java		query,query-full
 diesel/materializedview/*.java	query,query-full
+diesel/view/*.java		query,query-full
 diesel/trigger/*.java		query,query-full
 diesel/TriggerDmlBridge.java	query,query-full
 diesel/IncrementalRefresher.java	query,query-full

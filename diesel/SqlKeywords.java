@@ -78,6 +78,8 @@ public final class SqlKeywords {
     public static final String ROLLBACK_TRANSACTION = "ROLLBACK TRANSACTION";
     public static final String CREATE_TABLE = "CREATE TABLE";
     public static final String CREATE_MATERIALIZED_VIEW = "CREATE MATERIALIZED VIEW";
+    public static final String CREATE_VIEW = "CREATE VIEW";
+    public static final String CREATE_OR_REPLACE_VIEW = "CREATE OR REPLACE VIEW";
     public static final String CREATE_TRIGGER = "CREATE TRIGGER";
     public static final String DROP_TRIGGER = "DROP TRIGGER";
     public static final String BEFORE = "BEFORE";
