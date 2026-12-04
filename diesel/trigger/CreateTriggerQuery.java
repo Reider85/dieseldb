@@ -5,18 +5,27 @@ import diesel.Query;
 import diesel.Table;
 import java.util.Set;
 
-/** Parsed {@code CREATE TRIGGER ... BEFORE ... FOR EACH ROW EXECUTE ...} (prompt4 #97). */
+/** Parsed {@code CREATE TRIGGER ... FOR EACH ROW EXECUTE ...} (prompt4 #97/#98). */
 public final class CreateTriggerQuery implements Query<Void> {
     private final String name;
     private final String tableName;
     private final Set<Trigger.Event> events;
     private final String bodySql;
+    private final Trigger.Timing timing;
+    private final int priority;
 
     public CreateTriggerQuery(String name, String tableName, Set<Trigger.Event> events, String bodySql) {
+        this(name, tableName, events, bodySql, Trigger.Timing.BEFORE, 0);
+    }
+
+    public CreateTriggerQuery(String name, String tableName, Set<Trigger.Event> events, String bodySql,
+                              Trigger.Timing timing, int priority) {
         this.name = name;
         this.tableName = tableName;
         this.events = events;
         this.bodySql = bodySql;
+        this.timing = timing;
+        this.priority = priority;
     }
 
     public String getName() {
@@ -33,6 +42,14 @@ public final class CreateTriggerQuery implements Query<Void> {
 
     public String getBodySql() {
         return bodySql;
+    }
+
+    public Trigger.Timing getTiming() {
+        return timing;
+    }
+
+    public int getPriority() {
+        return priority;
     }
 
     @Override

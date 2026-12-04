@@ -1,1 +1,1 @@
-3.5.64 CI: make DieselAsyncAppenderTest flush-timeout discard assertion deterministic (blocking async target instead of 10MB wall-clock race)
+3.5.65 Prompt4 #98: AFTER row triggers with priority ordering, OLD/NEW side effects and catalog persistence

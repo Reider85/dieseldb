@@ -33,7 +33,11 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
     private final Map<String, Object> updates;
     private final List<QueryParser.Condition> conditions;
     private final List<String> returningColumns;
+    private final List<AfterUpdateRow> afterUpdateRows = new ArrayList<>();
     private long lastAffectedRows;
+
+    private record AfterUpdateRow(Map<String, Object> oldRow, Map<String, Object> newRow) {
+    }
 
     /**
      * Returns the SET column to new-value assignments.
@@ -99,6 +103,8 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
         List<ReentrantReadWriteLock> acquiredLocks = new ArrayList<>();
         List<Integer> rowsToUpdate = new ArrayList<>();
         Map<Integer, Map<String, Object>> returningBefore = null;
+        afterUpdateRows.clear();
+        List<Map<String, Object>> result = null;
 
         try {
             // Phase 1: Identify rows to update (index-accelerated or full scan)
@@ -152,24 +158,27 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             table.markStatsDirty();
             LOGGER.info("Updated {} rows in table {}", affectedCount, table.getName());
             lastAffectedRows = affectedCount;
-            if (returningBefore == null) {
-                return null;
-            }
-            List<Map<String, Object>> returningRows = new ArrayList<>(returningBefore.size());
-            for (Map.Entry<Integer, Map<String, Object>> entry : returningBefore.entrySet()) {
-                Map<String, Object> after = entry.getValue();
-                Map<String, Object> storedRow = rows.get(entry.getKey());
-                for (String column : updates.keySet()) {
-                    after.put(column, storedRow.get(column));
+            if (returningBefore != null) {
+                List<Map<String, Object>> returningRows = new ArrayList<>(returningBefore.size());
+                for (Map.Entry<Integer, Map<String, Object>> entry : returningBefore.entrySet()) {
+                    Map<String, Object> after = entry.getValue();
+                    Map<String, Object> storedRow = rows.get(entry.getKey());
+                    for (String column : updates.keySet()) {
+                        after.put(column, storedRow.get(column));
+                    }
+                    returningRows.add(ReturningProjection.project(after, returningColumns, table));
                 }
-                returningRows.add(ReturningProjection.project(after, returningColumns, table));
+                result = returningRows;
             }
-            return returningRows;
         } finally {
             for (ReentrantReadWriteLock lock : acquiredLocks) {
                 lock.writeLock().unlock();
             }
         }
+        for (AfterUpdateRow pair : afterUpdateRows) {
+            TriggerDmlBridge.fireAfterUpdate(table, pair.oldRow(), pair.newRow());
+        }
+        return result;
     }
 
     /**
@@ -323,6 +332,7 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             if (table.dualWriteActive()) {
                 row = new HashMap<>(row);
             }
+            Map<String, Object> beforeRow = new HashMap<>(row);
             Map<String, Object> prospective = new HashMap<>(row);
             for (Map.Entry<String, Object> update : updates.entrySet()) {
                 Object convertedValue = EVAL.convertConditionValue(
@@ -358,6 +368,7 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
                     row.put(column, convertedValue);
                 }
             }
+            afterUpdateRows.add(new AfterUpdateRow(beforeRow, new HashMap<>(row)));
             return row;
         } finally {
             table.getTableLock().readLock().unlock();

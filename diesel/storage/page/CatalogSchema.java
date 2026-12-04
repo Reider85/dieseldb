@@ -747,14 +747,22 @@ public final class CatalogSchema {
         private String name;
         private String events;
         private String bodySql;
+        private String timing;
+        private int priority;
 
         public TriggerSchema() {
         }
 
         public TriggerSchema(String name, String events, String bodySql) {
+            this(name, events, bodySql, Trigger.Timing.BEFORE.name(), 0);
+        }
+
+        public TriggerSchema(String name, String events, String bodySql, String timing, int priority) {
             this.name = name;
             this.events = events;
             this.bodySql = bodySql;
+            this.timing = timing;
+            this.priority = priority;
         }
 
         static TriggerSchema from(Trigger trigger) {
@@ -762,7 +770,8 @@ public final class CatalogSchema {
             for (Trigger.Event event : trigger.getEvents()) {
                 joiner.add(event.name());
             }
-            return new TriggerSchema(trigger.getName(), joiner.toString(), trigger.getBodySql());
+            return new TriggerSchema(trigger.getName(), joiner.toString(), trigger.getBodySql(),
+                    trigger.getTiming().name(), trigger.getPriority());
         }
 
         public Trigger toTrigger(String tableName) {
@@ -774,7 +783,10 @@ public final class CatalogSchema {
                     }
                 }
             }
-            return new Trigger(name, tableName, parsed, bodySql);
+            Trigger.Timing triggerTiming = timing == null || timing.isBlank()
+                    ? Trigger.Timing.BEFORE
+                    : Trigger.Timing.valueOf(timing.trim().toUpperCase(Locale.ROOT));
+            return new Trigger(name, tableName, parsed, bodySql, triggerTiming, priority);
         }
 
         public String getName() {
@@ -787,6 +799,14 @@ public final class CatalogSchema {
 
         public String getBodySql() {
             return bodySql;
+        }
+
+        public String getTiming() {
+            return timing;
+        }
+
+        public int getPriority() {
+            return priority;
         }
 
         private void write(JsonStreamGenerator gen) throws IOException {
@@ -809,6 +829,14 @@ public final class CatalogSchema {
             } else {
                 gen.writeString(bodySql);
             }
+            gen.writeFieldName("timing");
+            if (timing == null) {
+                gen.writeNull();
+            } else {
+                gen.writeString(timing);
+            }
+            gen.writeFieldName("priority");
+            gen.writeNumber(priority);
             gen.writeEndObject();
         }
 
@@ -824,6 +852,10 @@ public final class CatalogSchema {
                             ? null : text(parser, value, field);
                     case "bodySql" -> trigger.bodySql = value == JsonEvent.VALUE_NULL
                             ? null : text(parser, value, field);
+                    case "timing" -> trigger.timing = value == JsonEvent.VALUE_NULL
+                            ? null : text(parser, value, field);
+                    case "priority" -> trigger.priority = value == JsonEvent.VALUE_NULL
+                            ? 0 : (int) parser.getLongValue();
                     default -> parser.skipChildren();
                 }
             }

@@ -2900,7 +2900,8 @@ catalog.createTableSchema(
                 throw new IllegalArgumentException("Trigger " + name + " already exists on table " + tableName);
             }
         }
-        triggerManager.register(new Trigger(name, tableName, query.getEvents(), query.getBodySql()));
+        triggerManager.register(new Trigger(name, tableName, query.getEvents(), query.getBodySql(),
+                query.getTiming(), query.getPriority()));
         persistTriggers(tableName);
         invalidateCaches();
         return "Trigger created successfully";
@@ -4582,8 +4583,8 @@ catalog.createTableSchema(
     }
 
     private static final Pattern CREATE_TRIGGER_TARGET = Pattern.compile(
-            "^CREATE\\s+TRIGGER\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+BEFORE\\s+"
-                    + "((?:INSERT|UPDATE)(?:\\s+OR\\s+(?:INSERT|UPDATE))?)\\s+ON\\s+"
+            "^CREATE\\s+TRIGGER\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+(?:BEFORE|AFTER)\\s+"
+                    + "((?:INSERT|UPDATE|DELETE)(?:\\s+OR\\s+(?:INSERT|UPDATE|DELETE))*)\\s+ON\\s+"
                     + "(\"[^\"]*\"|[A-Za-z_]\\w*)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DROP_TRIGGER_TARGET = Pattern.compile(
             "^DROP\\s+TRIGGER\\s+(?:IF\\s+EXISTS\\s+)?(\"[^\"]*\"|[A-Za-z_]\\w*)"

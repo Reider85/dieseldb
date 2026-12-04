@@ -71,6 +71,11 @@ class DeleteQuery implements Query<List<Map<String, Object>>> {
         // entries survive until vacuum) and rows the reader may not touch.
         filterRowsForReader(table, rowsToDelete);
         diesel.constraint.ConstraintValidator.forTable(table).checkParentDelete(table, rowsToDelete);
+        List<Map<String, Object>> oldRows = new ArrayList<>(rowsToDelete.size());
+        for (int rowIndex : rowsToDelete) {
+            Map<String, Object> visible = table.getVisibleRowForReader(rowIndex, rows.get(rowIndex));
+            oldRows.add(visible == null ? Map.of() : new HashMap<>(visible));
+        }
         List<Map<String, Object>> returningRows = null;
         if (returningColumns != null) {
             returningRows = new ArrayList<>(rowsToDelete.size());
@@ -97,6 +102,9 @@ class DeleteQuery implements Query<List<Map<String, Object>>> {
         } finally {
             table.endBulkUpdate();
             releaseLock(locks);
+        }
+        for (Map<String, Object> oldRow : oldRows) {
+            TriggerDmlBridge.fireAfterDelete(table, oldRow);
         }
         LOGGER.info("Deleted {} rows from table {}", rowsToDelete.size(), table.getName());
         lastAffectedRows = rowsToDelete.size();

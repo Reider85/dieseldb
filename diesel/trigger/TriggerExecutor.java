@@ -29,6 +29,24 @@ public final class TriggerExecutor {
         throw new AssertionError("Utility class, do not instantiate");
     }
 
+    static boolean inBody() {
+        return Boolean.TRUE.equals(IN_BODY.get());
+    }
+
+    static void runInBody(Runnable body) {
+        Boolean previous = IN_BODY.get();
+        IN_BODY.set(true);
+        try {
+            body.run();
+        } finally {
+            if (previous == null) {
+                IN_BODY.remove();
+            } else {
+                IN_BODY.set(previous);
+            }
+        }
+    }
+
     public static void fireInsert(Database database, Table table, Map<String, Object> row) {
         fire(database, table, Trigger.Event.INSERT, row, null);
     }
@@ -46,7 +64,7 @@ public final class TriggerExecutor {
             return merged;
         }
         for (Trigger trigger : database.getTriggerManager().forTable(table.getName())) {
-            if (!trigger.firesOn(event)) {
+            if (!trigger.firesOn(event) || trigger.getTiming() != Trigger.Timing.BEFORE) {
                 continue;
             }
             String body = trigger.getBodySql().trim();
@@ -54,12 +72,7 @@ public final class TriggerExecutor {
             if (keyword.equals("SELECT")) {
                 merged.putAll(project(table, body.substring(6), newRow, oldRow));
             } else if (keyword.equals("INSERT") || keyword.equals("UPDATE") || keyword.equals("DELETE")) {
-                IN_BODY.set(true);
-                try {
-                    database.executeQuery(body, null);
-                } finally {
-                    IN_BODY.remove();
-                }
+                runInBody(() -> database.executeQuery(body, null));
             } else {
                 throw new IllegalArgumentException("Unsupported trigger body for " + trigger.getName()
                         + ": " + body);

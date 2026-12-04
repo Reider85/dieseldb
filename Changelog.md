@@ -1241,3 +1241,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.63 Prompt4 #97: BEFORE INSERT/UPDATE row triggers with SQL-only bodies, catalog persistence and DROP TRIGGER
 
 3.5.64 CI: make DieselAsyncAppenderTest flush-timeout discard assertion deterministic (blocking async target instead of 10MB wall-clock race)
+
+3.5.65 Prompt4 #98: AFTER row triggers with priority ordering, OLD/NEW side effects and catalog persistence

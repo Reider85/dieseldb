@@ -591,7 +591,8 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
                 rowIndex = table.addRowWithIndex(row);
             }
             Map<String, Object> storedRow = table.getVisibleRowForReader(rowIndex);
-            
+            TriggerDmlBridge.fireAfterInsert(table, storedRow == null ? row : storedRow);
+
             lastAffectedRows = 1;
             LOGGER.debug("Inserted row into table {}: {}", table.getName(), row);
             return storedRow == null ? row : storedRow;

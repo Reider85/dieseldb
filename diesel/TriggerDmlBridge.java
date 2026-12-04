@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.trigger.AfterTriggerExecutor;
 import diesel.trigger.TriggerExecutor;
 import java.util.Map;
 import java.util.function.BiFunction;
@@ -25,6 +26,28 @@ public final class TriggerDmlBridge {
         Database database = table.getDatabase();
         return database == null ? Map.of()
                 : TriggerExecutor.fireUpdate(database, table, current, prospective);
+    }
+
+    public static void fireAfterInsert(Table table, Map<String, Object> row) {
+        Database database = table.getDatabase();
+        if (database != null) {
+            AfterTriggerExecutor.fireInsert(database, table, row);
+        }
+    }
+
+    public static void fireAfterUpdate(Table table, Map<String, Object> current,
+                                       Map<String, Object> updated) {
+        Database database = table.getDatabase();
+        if (database != null) {
+            AfterTriggerExecutor.fireUpdate(database, table, current, updated);
+        }
+    }
+
+    public static void fireAfterDelete(Table table, Map<String, Object> oldRow) {
+        Database database = table.getDatabase();
+        if (database != null) {
+            AfterTriggerExecutor.fireDelete(database, table, oldRow);
+        }
     }
 
     public static Object coerceValue(Object value, String column, Class<?> expectedType) {

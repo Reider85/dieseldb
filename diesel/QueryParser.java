@@ -80,10 +80,12 @@ class QueryParser {
     private static final String IDENTIFIER_PATTERN = "(?:" + QUOTED_IDENTIFIER_PATTERN + "|" + SIMPLE_IDENTIFIER_PATTERN + ")";
     private static final String QUALIFIED_IDENTIFIER_PATTERN = IDENTIFIER_PATTERN + "(?:\\." + IDENTIFIER_PATTERN + ")*+";
     private static final Pattern CREATE_TRIGGER_PATTERN = Pattern.compile(
-            "^CREATE\\s+TRIGGER\\s+(" + IDENTIFIER_PATTERN + ")\\s+BEFORE\\s+(INSERT|UPDATE)"
-                    + "(?:\\s+OR\\s+(INSERT|UPDATE))?\\s+ON\\s+(" + IDENTIFIER_PATTERN + ")"
-                    + "\\s+FOR\\s+EACH\\s+ROW\\s+EXECUTE\\s+(.+?)\\s*;?\\s*$",
+            "^CREATE\\s+TRIGGER\\s+(" + IDENTIFIER_PATTERN + ")\\s+(BEFORE|AFTER)\\s+"
+                    + "((?:INSERT|UPDATE|DELETE)(?:\\s+OR\\s+(?:INSERT|UPDATE|DELETE))*)\\s+ON\\s+"
+                    + "(" + IDENTIFIER_PATTERN + ")\\s+FOR\\s+EACH\\s+ROW"
+                    + "(?:\\s+PRIORITY\\s+(\\d+))?\\s+EXECUTE\\s+(.+?)\\s*;?\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern TRIGGER_EVENT_SEPARATOR = Pattern.compile("(?i)\\s+OR\\s+");
     private static final Pattern DROP_TRIGGER_PATTERN = Pattern.compile(
             "^DROP\\s+TRIGGER\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
                     + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
@@ -2444,10 +2446,27 @@ class QueryParser {
             throw new IllegalArgumentException("Invalid CREATE TRIGGER query: " + original);
         }
         String name = unquoteIdentifier(matcher.group(1));
-        Trigger.Event first = Trigger.Event.valueOf(matcher.group(2).toUpperCase(Locale.ROOT));
-        String secondText = matcher.group(3);
+        Trigger.Timing timing = Trigger.Timing.valueOf(matcher.group(2).toUpperCase(Locale.ROOT));
+        EnumSet<Trigger.Event> events = EnumSet.noneOf(Trigger.Event.class);
+        for (String eventText : TRIGGER_EVENT_SEPARATOR.split(matcher.group(3))) {
+            Trigger.Event event = Trigger.Event.valueOf(eventText.trim().toUpperCase(Locale.ROOT));
+            if (!events.add(event)) {
+                throw new IllegalArgumentException("Duplicate trigger event: " + event);
+            }
+        }
+        if (timing == Trigger.Timing.BEFORE && events.contains(Trigger.Event.DELETE)) {
+            throw new IllegalArgumentException("BEFORE DELETE triggers are not supported");
+        }
         String tableName = unquoteIdentifier(matcher.group(4));
-        String body = stripTrailingSemicolon(matcher.group(5).trim());
+        int priority = 0;
+        if (matcher.group(5) != null) {
+            try {
+                priority = Integer.parseInt(matcher.group(5));
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Invalid trigger priority: " + matcher.group(5), e);
+            }
+        }
+        String body = stripTrailingSemicolon(matcher.group(6).trim());
         String upperBody = toUpperCasePreservingQuotedIdentifiers(body);
         if (upperBody == null || !(upperBody.startsWith(SqlKeywords.SELECT)
                 || upperBody.startsWith(SqlKeywords.INSERT_INTO)
@@ -2456,15 +2475,7 @@ class QueryParser {
             throw new IllegalArgumentException(
                     "CREATE TRIGGER body must be one SELECT, INSERT, UPDATE or DELETE statement");
         }
-        EnumSet<Trigger.Event> events = EnumSet.of(first);
-        if (secondText != null) {
-            Trigger.Event second = Trigger.Event.valueOf(secondText.toUpperCase(Locale.ROOT));
-            if (second == first) {
-                throw new IllegalArgumentException("Duplicate trigger event: " + first);
-            }
-            events.add(second);
-        }
-        return new CreateTriggerQuery(name, tableName, events, body);
+        return new CreateTriggerQuery(name, tableName, events, body, timing, priority);
     }
 
     private Query<?> parseDropTriggerQuery(String original) {
