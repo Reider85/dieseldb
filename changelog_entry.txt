@@ -1,1 +1,1 @@
-3.5.63 Prompt4 #97: BEFORE INSERT/UPDATE row triggers with SQL-only bodies, catalog persistence and DROP TRIGGER
+3.5.64 CI: make DieselAsyncAppenderTest flush-timeout discard assertion deterministic (blocking async target instead of 10MB wall-clock race)

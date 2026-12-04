@@ -16,6 +16,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import ch.qos.logback.core.AppenderBase;
 import ch.qos.logback.classic.AsyncAppender;
 import ch.qos.logback.classic.joran.JoranConfigurator;
 import diesel.ConfigLoader;
@@ -23,8 +24,11 @@ import ch.qos.logback.core.status.Status;
 import ch.qos.logback.core.status.StatusListener;
 import ch.qos.logback.core.joran.spi.JoranException;
 
+import java.lang.reflect.Field;
 import java.net.URL;
 import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -345,7 +349,7 @@ class DieselAsyncAppenderTest {
     @Test
     @Tag("query")
     @DisplayName("Metrics registry exposes dropped count")
-    void metricsRegistryExposesDroppedCount() {
+    void metricsRegistryExposesDroppedCount() throws Exception {
         // MetricsRegistry integration for dropped events is still a TODO in
         // DieselLogConfig.configureAsyncLogging, and logback 1.5.7 emits no
         // per-drop status. What logback DOES report is a WARN status
@@ -364,11 +368,52 @@ class DieselAsyncAppenderTest {
         AsyncAppender asyncAppender = (AsyncAppender) rootLogger.getAppender("ASYNC");
         assertNotNull(asyncAppender, "AsyncAppender should be present when enabled");
         
-        // A flush window of 1ms combined with a large event guarantees the
-        // worker is still busy when stop() joins it, so logback reports the
-        // timeout as "...possibly discarded" (the only discard signal 1.5.7
-        // exposes without a MetricsRegistry).
+        // A flush window of 1ms only produces the WARN when the worker thread
+        // is still alive after worker.join(1) (see AsyncAppenderBase.stop),
+        // i.e. it must be actively processing an event when stop() is called.
+        // Relying on a 10MB file write to win that race is what made this test
+        // flake: configureAsyncLogging itself logs an INFO into the same
+        // size-1 neverBlock queue, so the large event is silently dropped when
+        // the queue is still full and the worker ends up idle. Instead, swap
+        // the fan-out target for one that parks the worker deterministically
+        // (ignoring stop()'s interrupt) until the timeout window has elapsed.
         asyncAppender.setMaxFlushTime(1);
+        
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        AtomicBoolean releaseWorker = new AtomicBoolean(false);
+        Object park = new Object();
+        AppenderBase<ILoggingEvent> blockingTarget = new AppenderBase<ILoggingEvent>() {
+            @Override
+            protected void append(ILoggingEvent event) {
+                workerEntered.countDown();
+                long deadline = System.nanoTime() + SECONDS.toNanos(5);
+                synchronized (park) {
+                    while (!releaseWorker.get() && System.nanoTime() < deadline) {
+                        try {
+                            park.wait(10);
+                        } catch (InterruptedException e) {
+                            // stop() interrupts the worker; keep it parked so
+                            // worker.join(maxFlushTime) observes it alive.
+                        }
+                    }
+                }
+            }
+        };
+        blockingTarget.setContext(loggerContext);
+        blockingTarget.setName("BLOCKING");
+        blockingTarget.start();
+        // AsyncAppenderBase guards addAppender with a one-shot appenderCount
+        // that detachAndStopAllAppenders never resets, so the fan-out target
+        // cannot be swapped through the public API. Reset the counter so the
+        // deterministic blocking target can replace TARGETS.
+        Field appenderCount = ch.qos.logback.core.AsyncAppenderBase.class
+                .getDeclaredField("appenderCount");
+        appenderCount.setAccessible(true);
+        asyncAppender.detachAndStopAllAppenders();
+        appenderCount.setInt(asyncAppender, 0);
+        asyncAppender.addAppender(blockingTarget);
+        assertEquals(1, appenderCount.getInt(asyncAppender),
+                "Blocking target should be attached to the async appender");
         
         AtomicInteger discardStatuses = new AtomicInteger(0);
         StatusListener listener = status -> {
@@ -380,17 +425,24 @@ class DieselAsyncAppenderTest {
         };
         loggerContext.getStatusManager().add(listener);
         try {
-            stopConsoleQuietly();   // keep the large event off stdout
             Logger testLogger = LoggerFactory.getLogger("diesel.DropTest");
-            testLogger.info("FlushTimeout {}", "x".repeat(10_000_000));
+            testLogger.info("FlushTimeout");
             
-            // Stop forces a queue flush; the in-flight large event exceeds the
-            // 1ms flush window, so logback emits "...possibly discarded".
+            // The worker is parked inside append(), so stop()'s 1ms join must
+            // time out and logback reports the queued events as possibly
+            // discarded.
+            assertTrue(workerEntered.await(5, SECONDS),
+                    "Async worker should start processing the event");
             asyncAppender.stop();
             
             assertTrue(discardStatuses.get() > 0,
                     "Flush timeout should report discarded events, count=" + discardStatuses.get());
         } finally {
+            releaseWorker.set(true);
+            synchronized (park) {
+                park.notifyAll();
+            }
+            blockingTarget.stop();
             loggerContext.getStatusManager().remove(listener);
         }
     }
