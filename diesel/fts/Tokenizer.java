@@ -1,5 +1,6 @@
 package diesel.fts;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -7,7 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-public final class Tokenizer {
+public final class Tokenizer implements Serializable {
 
     public record Lexeme(String term, int position, int startOffset) {
     }

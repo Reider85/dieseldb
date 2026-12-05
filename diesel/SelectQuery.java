@@ -29,6 +29,10 @@ import java.nio.file.Files;
 import java.util.Objects;
 import java.util.stream.IntStream;
 
+import diesel.fts.FtsPredicate;
+import diesel.fts.FullTextIndex;
+import diesel.fts.Language;
+import diesel.fts.TsQuery;
 import diesel.storage.json.JsonParserConfig;
 import diesel.storage.json.JsonPathResolver;
 import diesel.storage.avro.AvroQueryExecutor;
@@ -69,6 +73,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private final List<QueryParser.AggregateFunction> aggregates;
     private final List<QueryParser.WindowFunctionCall> windowFunctions;
     private final List<QueryParser.Condition> conditions;
+    private final List<FtsPredicate> ftsPredicates;
+    private transient List<CompiledFts> activeFts = List.of();
+    private transient boolean ftsPushedDown;
     private final List<QueryParser.JoinInfo> joins;
     private final String mainTableName;
     private final Integer limit;
@@ -83,6 +90,22 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private final Map<String, Map<Object, List<Object>>> unnestedInCache = new HashMap<>();
     private final Map<String, Object> groupBySubQueryCache = new HashMap<>();
     private final UUID transactionId; // Changed from String to UUID
+
+    private static final class CompiledFts {
+        final String lookupKey;
+        final String columnKey;
+        final TsQuery query;
+        final FullTextIndex matcher;
+        final FtsIndexAdapter adapter;
+
+        CompiledFts(String lookupKey, String columnKey, TsQuery query, FullTextIndex matcher, FtsIndexAdapter adapter) {
+            this.lookupKey = lookupKey;
+            this.columnKey = columnKey;
+            this.query = query;
+            this.matcher = matcher;
+            this.adapter = adapter;
+        }
+    }
 
     /** Prompt 82: adaptive optimizer singleton. */
     private static final QueryOptimizer OPTIMIZER = QueryOptimizer.getInstance();
@@ -501,6 +524,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         this.aggregates = core.getAggregates();
         this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
         this.conditions = where.getConditions();
+        this.ftsPredicates = List.of();
         this.joins = joinsObj.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
         this.limit = limitOffset.getLimit();
@@ -541,6 +565,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         this.aggregates = core.getAggregates();
         this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
         this.conditions = where.getConditions();
+        this.ftsPredicates = metadata.getFtsPredicates();
         this.joins = joins.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
         this.limit = limitOffset.getLimit();
@@ -704,13 +729,22 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private final Map<String, String> tableAliases;
         private final Map<String, String> extraTableAliases;
         private final Map<String, Class<?>> columnTypes;
+        private final List<FtsPredicate> ftsPredicates;
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
                                    Map<String, String> extraTableAliases,
                                    Map<String, Class<?>> columnTypes) {
+            this(tableAliases, extraTableAliases, columnTypes, List.of());
+        }
+
+        public SelectQueryMetadata(Map<String, String> tableAliases,
+                                   Map<String, String> extraTableAliases,
+                                   Map<String, Class<?>> columnTypes,
+                                   List<FtsPredicate> ftsPredicates) {
             this.tableAliases = tableAliases != null ? new HashMap<>(tableAliases) : new HashMap<>();
             this.extraTableAliases = extraTableAliases != null ? new HashMap<>(extraTableAliases) : new HashMap<>();
             this.columnTypes = columnTypes != null ? new HashMap<>(columnTypes) : new HashMap<>();
+            this.ftsPredicates = ftsPredicates != null ? List.copyOf(ftsPredicates) : List.of();
         }
 
         public Map<String, String> getTableAliases() {
@@ -723,6 +757,10 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
         public Map<String, Class<?>> getColumnTypes() {
             return new HashMap<>(columnTypes);
+        }
+
+        public List<FtsPredicate> getFtsPredicates() {
+            return ftsPredicates;
         }
     }
 
@@ -742,6 +780,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private List<QueryParser.WindowFunctionCall> windowFunctions;
         private List<QueryParser.JoinInfo> joins;
         private List<QueryParser.Condition> conditions;
+        private List<FtsPredicate> ftsPredicates = List.of();
         private List<String> groupBy;
         private List<QueryParser.HavingCondition> havingConditions;
         private List<QueryParser.OrderByInfo> orderBy;
@@ -785,6 +824,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
         public Builder conditions(List<QueryParser.Condition> conditions) {
             this.conditions = conditions;
+            return this;
+        }
+
+        public Builder ftsPredicates(List<FtsPredicate> ftsPredicates) {
+            this.ftsPredicates = ftsPredicates;
             return this;
         }
 
@@ -845,7 +889,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             SelectQueryGroupBy groupByObj = new SelectQueryGroupBy(groupBy, havingConditions, groupBySubQueries);
             SelectQueryOrderBy orderByObj = new SelectQueryOrderBy(orderBy);
             SelectQueryLimitOffset limitOffset = new SelectQueryLimitOffset(limit, offset);
-            SelectQueryMetadata metadata = new SelectQueryMetadata(tableAliases, extraTableAliases, columnTypes);
+            SelectQueryMetadata metadata = new SelectQueryMetadata(tableAliases, extraTableAliases, columnTypes, ftsPredicates);
             
             return new SelectQuery(core, joinsObj, where, groupByObj, orderByObj, limitOffset, metadata, jsonConfig,
                     windowFunctions);
@@ -1185,45 +1229,47 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         execStart = System.nanoTime();
 
         try {
-            ensureWhereIndexes(table, conditions, mainTableName);
-            AccessPath selectedPath = chooseAccessPath(table, mainTableName);
-            List<Map<String, Object>> mainRows = null;
-            if (selectedPath != null) {
-                if (selectedPath.getType() == AccessPath.Type.SEQ_SCAN) {
-                    mainRows = table.getLiveRows();
-                } else if (selectedPath.getType() == AccessPath.Type.BITMAP_SCAN) {
-                    mainRows = getBitmapRows(table, conditions, mainTableName);
-                } else {
-                    mainRows = getIndexedRows(table, conditions, mainTableName, combinedColumnTypes);
-                }
-            }
+            List<Map<String, Object>> mainRows = prepareFtsAndTryPushdown(table, mainTableName);
             if (mainRows == null) {
-                // Prompt 91: Avro pushdown — detect Avro-backed tables and use
-                // the optimised path that applies column projection and predicate
-                // pushdown at the Avro binary level.
-                if (table.getStorage() instanceof AvroRowStorage avroStorage) {
-                    // Use in-memory scan for small tables or tables with pending changes
-                    // to avoid flush overhead and ensure read-your-writes correctness
-                    int threshold = Integer.parseInt(System.getProperty("avro.pushdown.min.rows", "1000"));
-                    // persistSaving must be checked LAST: the writer sets it before
-                    // clearing persistDirty, so a reader that saw the cleared flag is
-                    // guaranteed to then observe isPersistSaving()==true (in-flight) or
-                    // false (rename already landed). During a save the on-disk file is
-                    // the previous version — scanning it returned COUNT(*)=999 once.
-                    if (table.getDeletedCount() > 0 || table.hasPendingPersist() || table.getLiveRowCount() < threshold
-                            || table.isPersistSaving()) {
-                        // Tombstoned rows or small/dirty tables: scan in memory
-                        // so deleted rows never leak back into results and RYW
-                        // is guaranteed (shared-map fast path).
+                ensureWhereIndexes(table, conditions, mainTableName);
+                AccessPath selectedPath = chooseAccessPath(table, mainTableName);
+                if (selectedPath != null) {
+                    if (selectedPath.getType() == AccessPath.Type.SEQ_SCAN) {
                         mainRows = table.getLiveRows();
+                    } else if (selectedPath.getType() == AccessPath.Type.BITMAP_SCAN) {
+                        mainRows = getBitmapRows(table, conditions, mainTableName);
                     } else {
-                        // Clean, large table: use Avro pushdown for better performance
-                        mainRows = executeAvroPushdown(avroStorage, table, conditions, combinedColumnTypes);
+                        mainRows = getIndexedRows(table, conditions, mainTableName, combinedColumnTypes);
                     }
-                } else {
-                    // Non-Avro tables: in-memory visible-row scan (shared-map
-                    // fast path, no per-row materialization).
-                    mainRows = table.getLiveRows();
+                }
+                if (mainRows == null) {
+                    // Prompt 91: Avro pushdown — detect Avro-backed tables and use
+                    // the optimised path that applies column projection and predicate
+                    // pushdown at the Avro binary level.
+                    if (table.getStorage() instanceof AvroRowStorage avroStorage) {
+                        // Use in-memory scan for small tables or tables with pending changes
+                        // to avoid flush overhead and ensure read-your-writes correctness
+                        int threshold = Integer.parseInt(System.getProperty("avro.pushdown.min.rows", "1000"));
+                        // persistSaving must be checked LAST: the writer sets it before
+                        // clearing persistDirty, so a reader that saw the cleared flag is
+                        // guaranteed to then observe isPersistSaving()==true (in-flight) or
+                        // false (rename already landed). During a save the on-disk file is
+                        // the previous version — scanning it returned COUNT(*)=999 once.
+                        if (table.getDeletedCount() > 0 || table.hasPendingPersist() || table.getLiveRowCount() < threshold
+                                || table.isPersistSaving()) {
+                            // Tombstoned rows or small/dirty tables: scan in memory
+                            // so deleted rows never leak back into results and RYW
+                            // is guaranteed (shared-map fast path).
+                            mainRows = table.getLiveRows();
+                        } else {
+                            // Clean, large table: use Avro pushdown for better performance
+                            mainRows = executeAvroPushdown(avroStorage, table, conditions, combinedColumnTypes);
+                        }
+                    } else {
+                        // Non-Avro tables: in-memory visible-row scan (shared-map
+                        // fast path, no per-row materialization).
+                        mainRows = table.getLiveRows();
+                    }
                 }
             }
 
@@ -1891,7 +1937,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             // max.inmemory.rows drains an empty spill and returns nothing.
             for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
                 Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
-                if (conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables)) {
+                if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
+                        && matchesActiveFts(flattenedRow)) {
                     checkResultRowLimit(filteredRows.size(), "filter");
                     filteredRows.add(flattenedRow);
                 }
@@ -1900,7 +1947,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             filteredRows = new ArrayList<>();
             for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
                 Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
-                if (conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables)) {
+                if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
+                        && matchesActiveFts(flattenedRow)) {
                     checkResultRowLimit(filteredRows.size(), "filter");
                     filteredRows.add(flattenedRow);
                 }
@@ -2098,7 +2146,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     private boolean shouldUseStreaming(Table table) {
-        if (!windowFunctions.isEmpty()) {
+        if (!windowFunctions.isEmpty() || !ftsPredicates.isEmpty()) {
             return false;
         }
         if (joins.stream().anyMatch(join -> isOuterJoin(join.joinType)
@@ -3948,6 +3996,73 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return null;
     }
 
+    private List<Map<String, Object>> prepareFtsAndTryPushdown(Table table, String mainTableName) {
+        ftsPushedDown = false;
+        if (ftsPredicates.isEmpty()) {
+            activeFts = List.of();
+            return null;
+        }
+        List<CompiledFts> compiled = new ArrayList<>(ftsPredicates.size());
+        for (FtsPredicate predicate : ftsPredicates) {
+            String columnKey = normalizeColumnKey(predicate.column(), mainTableName);
+            String lookupKey = normalizeColumnName(predicate.column(), mainTableName);
+            Index index = table.getIndex(columnKey);
+            FtsIndexAdapter adapter = index instanceof FtsIndexAdapter found ? found : null;
+            FullTextIndex matcher = adapter != null ? adapter.fullText() : new FullTextIndex(columnKey, Language.EN);
+            compiled.add(new CompiledFts(lookupKey, columnKey, predicate.compile(matcher.language()), matcher, adapter));
+        }
+        activeFts = List.copyOf(compiled);
+        for (FtsPredicate predicate : ftsPredicates) {
+            if (!predicate.column().contains(".")) {
+                continue;
+            }
+            String prefix = predicate.column().split("\\.", 2)[0];
+            String resolved = resolveTableOrAlias(prefix);
+            if (resolved == null || !resolved.equalsIgnoreCase(mainTableName)) {
+                return null;
+            }
+        }
+        FullTextIndex shared = null;
+        Set<Integer> result = null;
+        for (CompiledFts candidate : activeFts) {
+            if (candidate.adapter == null) {
+                return null;
+            }
+            FullTextIndex fts = candidate.adapter.fullText();
+            if (shared != null && shared != fts) {
+                return null;
+            }
+            shared = fts;
+            Set<Integer> hits = new HashSet<>(fts.search(candidate.query));
+            if (result == null) {
+                result = hits;
+            } else {
+                result.retainAll(hits);
+            }
+            if (result.isEmpty()) {
+                ftsPushedDown = true;
+                return List.of();
+            }
+        }
+        List<Integer> sorted = new ArrayList<>(result);
+        Collections.sort(sorted);
+        ftsPushedDown = true;
+        return collectRowsFromIndices(table, sorted);
+    }
+
+    private boolean matchesActiveFts(Map<String, Object> row) {
+        if (ftsPushedDown || activeFts.isEmpty()) {
+            return true;
+        }
+        for (CompiledFts candidate : activeFts) {
+            Object value = row.get(candidate.lookupKey);
+            if (!(value instanceof CharSequence text) || !candidate.matcher.matches(text.toString(), candidate.query)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private List<Map<String, Object>> getIndexedRows(Table table, List<QueryParser.Condition> conditions, String tableName, Map<String, Class<?>> combinedColumnTypes) {
         return getIndexedRows(table, conditions, tableName, combinedColumnTypes, true);
     }
@@ -5316,6 +5431,11 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
     }
 
     private void appendPlanClauses(StringBuilder sb) {
+        if (!ftsPredicates.isEmpty()) {
+            sb.append("  Full-text filter: ").append(ftsPredicates.stream()
+                    .map(FtsPredicate::toString)
+                    .collect(Collectors.joining(" "))).append('\n');
+        }
         if (!conditions.isEmpty()) {
             sb.append("  Filter (WHERE): ").append(conditions.stream()
                     .map(QueryParser.Condition::toString)

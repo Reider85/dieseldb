@@ -76,6 +76,9 @@ class ShowCreateIndexesQuery implements Query<List<Map<String, Object>>> {
             if (indexType.contains("HASH")) {
                 ddl.append("HASH ");
             }
+            if (indexType.startsWith(ErrorMessages.INDEX_FULL_TEXT)) {
+                ddl.append("FTS ");
+            }
             
             ddl.append("INDEX ").append(indexName).append(" ON ").append(table.getName());
             ddl.append(" (").append(columnName).append(")");

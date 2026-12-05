@@ -104,6 +104,7 @@ public final class SqlKeywords {
     public static final String CREATE_UNIQUE_INDEX = "CREATE UNIQUE INDEX";
     public static final String CREATE_HASH_INDEX = "CREATE HASH INDEX";
     public static final String CREATE_UNIQUE_CLUSTERED_INDEX = "CREATE UNIQUE CLUSTERED INDEX";
+    public static final String CREATE_FTS_INDEX = "CREATE FTS INDEX";
     public static final String CREATE_USER = "CREATE USER";
     public static final String CREATE_ROLE = "CREATE ROLE";
     public static final String CREATE_TENANT = "CREATE TENANT";
@@ -116,6 +117,9 @@ public final class SqlKeywords {
     public static final String VALIDATE_CONSTRAINT = "VALIDATE CONSTRAINT";
     public static final String PASSWORD = "PASSWORD";
     public static final String COVERING = "COVERING";
+    public static final String LANGUAGE = "LANGUAGE";
+    public static final String MATCH = "MATCH";
+    public static final String AGAINST = "AGAINST";
 
     // Single keywords (used in SqlLexer and elsewhere)
     public static final String FROM = "FROM";

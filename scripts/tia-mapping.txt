@@ -151,6 +151,8 @@ diesel/AnalyzeTableQuery.java		query-full
 diesel/ExplainQuery.java		query-full
 diesel/CreateTableQuery.java		query,query-full
 diesel/CreateIndexQuery.java		index,query-full
+diesel/CreateFtsIndexQuery.java		index,query-full
+diesel/FtsIndexAdapter.java		index,query-full
 diesel/CreateIndexQueryBase.java	index,query-full
 diesel/CreateCompositeIndexQuery.java	index,query-full
 diesel/CreateCoveringIndexQuery.java	index,query-full

@@ -1,1 +1,1 @@
-3.5.70 Prompt4 #103: FTS tokenizer, Snowball-style ru/en stemmer, stop-word lists and TsVector
+3.5.71 Prompt4 #104: FTS inverted index, CREATE FTS INDEX and MATCH/AGAINST with boolean and phrase queries

@@ -12,6 +12,10 @@ import java.util.regex.Pattern;
 import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
 import diesel.constraint.CheckConstraint;
+import diesel.fts.FtsPredicate;
+import diesel.fts.Language;
+import diesel.fts.TsQuery;
+import diesel.fts.TsQueryParser;
 import diesel.constraint.ConstraintNames;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
@@ -182,6 +186,10 @@ class QueryParser {
     private static final Pattern ORDER_BY_ITEM_PATTERN = Pattern.compile("(?i)^\\s*(" + QUALIFIED_IDENTIFIER_PATTERN + ")\\s*(ASC|DESC)?\\s*$");
     private static final Pattern GROUP_BY_COLUMN_PATTERN = Pattern.compile(ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "" + QUALIFIED_IDENTIFIER_PATTERN + "|\\(\\s*+SELECT\\s++[^()]*+\\))$", Pattern.DOTALL);
     private static final Pattern CLAUSE_BOUNDARY_PATTERN = Pattern.compile("(?i)\\b(WHERE|LIMIT|OFFSET|ORDER BY|GROUP BY)\\b");
+    private static final Pattern FTS_MATCH_PATTERN = Pattern.compile(
+            "(?i)\\bMATCH\\s*\\(\\s*([\\w.\"]+)\\s*\\)\\s*AGAINST\\s*\\(\\s*'((?:''|[^'])*)'\\s*\\)");
+    private static final Pattern FTS_OPERATOR_PATTERN = Pattern.compile(
+            "(?i)(?<![\\w.\"])([\\w.\"]+)\\s*@@\\s*'((?:''|[^'])*)'");
     private static final List<Map.Entry<String, Pattern>> TOKEN_PATTERNS = List.of(
             Map.entry(SubqueryConstants.TOKEN_QUOTED_STRING, Pattern.compile("'(?:''|\\\\.|[^'\\\\])*+'")),
             Map.entry(MessageConstants.TOKEN_LIKE_CONDITION,
@@ -739,6 +747,7 @@ class QueryParser {
         Integer limit;
         Integer offset;
         Map<String, String> groupBySubQueries;
+        List<FtsPredicate> ftsPredicates = List.of();
 
         AdditionalClauses(List<Condition> conditions, List<String> groupBy, List<HavingCondition> havingConditions,
                           List<OrderByInfo> orderBy, Integer limit, Integer offset) {
@@ -754,6 +763,10 @@ class QueryParser {
             this.limit = limit;
             this.offset = offset;
             this.groupBySubQueries = groupBySubQueries != null ? groupBySubQueries : new HashMap<>();
+        }
+
+        void setFtsPredicates(List<FtsPredicate> ftsPredicates) {
+            this.ftsPredicates = ftsPredicates != null ? List.copyOf(ftsPredicates) : List.of();
         }
     }
 
@@ -1192,6 +1205,17 @@ class QueryParser {
             @SuppressWarnings("unused")
             public Query<?> parse(String n, String o, Database d) {
                 return parseCreateHashIndexQuery(n);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_FTS_INDEX);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateFtsIndexQuery(n);
             }
         });
         strategies.add(new QueryParseStrategy() {
@@ -2401,6 +2425,33 @@ class QueryParser {
         }
     }
 
+    private Query<Void> parseCreateFtsIndexQuery(String normalized) {
+        String[] parts = normalized.split(SqlKeywords.ON);
+        if (parts.length != 2) {
+            throw new SyntaxErrorException("Invalid CREATE FTS INDEX query format");
+        }
+        String tableAndColumn = parts[1].trim();
+        int open = tableAndColumn.indexOf('(');
+        int close = tableAndColumn.indexOf(')');
+        if (open < 0 || close < open) {
+            throw new SyntaxErrorException("Invalid CREATE FTS INDEX query format");
+        }
+        String tableName = tableAndColumn.substring(0, open).trim();
+        String columnName = tableAndColumn.substring(open + 1, close).trim();
+        if (tableName.isEmpty() || columnName.isEmpty()) {
+            throw new SyntaxErrorException("Invalid CREATE FTS INDEX query format");
+        }
+        Language language = Language.EN;
+        String tail = tableAndColumn.substring(close + 1).trim();
+        if (!tail.isEmpty()) {
+            if (!tail.toUpperCase(Locale.ROOT).startsWith(SqlKeywords.LANGUAGE)) {
+                throw new SyntaxErrorException("Invalid CREATE FTS INDEX option: " + tail);
+            }
+            language = Language.from(tail.substring(SqlKeywords.LANGUAGE.length()).trim());
+        }
+        return new CreateFtsIndexQuery(tableName, columnName, language);
+    }
+
     private Query<Void> parseCreateHashIndexQuery(String normalized) {
         String[] parts = normalized.split(SqlKeywords.ON);
         if (parts.length != 2) {
@@ -3603,6 +3654,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 .windowFunctions(phaseContext.windowFunctions)
                 .joins(phaseContext.joins)
                 .conditions(phaseContext.conditions)
+                .ftsPredicates(phaseContext.ftsPredicates)
                 .groupBy(phaseContext.groupBy)
                 .havingConditions(phaseContext.havingConditions)
                 .orderBy(phaseContext.orderBy)
@@ -3781,6 +3833,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<OrderByInfo> orderBy;
         Integer limit;
         Integer offset;
+        List<FtsPredicate> ftsPredicates;
 
         SelectQueryPhaseContext() {
             this.columns = new ArrayList<>();
@@ -3792,6 +3845,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             this.tableAliases = new HashMap<>();
             this.combinedColumnTypes = new HashMap<>();
             this.conditions = new ArrayList<>();
+            this.ftsPredicates = new ArrayList<>();
             this.groupBy = new ArrayList<>();
             this.havingConditions = new ArrayList<>();
             this.orderBy = new ArrayList<>();
@@ -3873,6 +3927,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         AdditionalClauses clauses = parseAdditionalClauses(tableAndJoinsOriginal, ctx, context.aggregates, context.subQueries);
         
         context.conditions = clauses.conditions;
+        context.ftsPredicates = clauses.ftsPredicates;
         context.groupBy = clauses.groupBy;
         context.havingConditions = clauses.havingConditions;
         context.orderBy = clauses.orderBy;
@@ -4426,7 +4481,12 @@ LOGGER.error("Несбалансированные скобки в запрос�
         private Integer limit = null;
         private Integer offset = null;
         private Map<String, String> groupBySubQueries = new HashMap<>();
-        
+        private List<FtsPredicate> ftsPredicates = List.of();
+
+        public void setFtsPredicates(List<FtsPredicate> ftsPredicates) {
+            this.ftsPredicates = ftsPredicates;
+        }
+
         public void setGroupBy(List<String> groupBy, List<HavingCondition> havingConditions, Map<String, String> groupBySubQueries) {
             this.groupBy = groupBy;
             this.havingConditions = havingConditions;
@@ -4447,7 +4507,9 @@ LOGGER.error("Несбалансированные скобки в запрос�
         }
         
         public AdditionalClauses build() {
-            return new AdditionalClauses(conditions, groupBy, havingConditions, orderBy, limit, offset, groupBySubQueries);
+            AdditionalClauses clauses = new AdditionalClauses(conditions, groupBy, havingConditions, orderBy, limit, offset, groupBySubQueries);
+            clauses.setFtsPredicates(ftsPredicates);
+            return clauses;
         }
     }
     
@@ -4507,10 +4569,56 @@ LOGGER.error("Несбалансированные скобки в запрос�
     private void parseWhereClause(String tableAndJoinsOriginal, ParseContext ctx, AdditionalClausesBuilder builder) {
         int whereIndex = findClauseOutsideSubquery(tableAndJoinsOriginal, SqlKeywords.WHERE);
         if (whereIndex != -1) {
-            String conditionStr = tableAndJoinsOriginal.substring(whereIndex + 6).trim();
+            String conditionStr = trimToClause(tableAndJoinsOriginal.substring(whereIndex + 6).trim());
+            conditionStr = extractFtsPredicates(conditionStr, builder);
             List<Condition> conditions = parseConditions(conditionStr, ctx);
             builder.setConditions(conditions);
         }
+    }
+
+    private String extractFtsPredicates(String conditionStr, AdditionalClausesBuilder builder) {
+        List<FtsPredicate> predicates = new ArrayList<>();
+        List<int[]> spans = new ArrayList<>();
+        Matcher matchMatcher = FTS_MATCH_PATTERN.matcher(conditionStr);
+        while (matchMatcher.find()) {
+            spans.add(new int[]{matchMatcher.start(), matchMatcher.end()});
+            predicates.add(new FtsPredicate(normalizeFtsColumn(matchMatcher.group(1)),
+                    matchMatcher.group(2).replace("''", "'"), true));
+        }
+        Matcher operatorMatcher = FTS_OPERATOR_PATTERN.matcher(conditionStr);
+        while (operatorMatcher.find()) {
+            boolean overlaps = false;
+            for (int[] span : spans) {
+                if (operatorMatcher.start() < span[1] && operatorMatcher.end() > span[0]) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (overlaps) {
+                continue;
+            }
+            spans.add(new int[]{operatorMatcher.start(), operatorMatcher.end()});
+            predicates.add(new FtsPredicate(normalizeFtsColumn(operatorMatcher.group(1)),
+                    operatorMatcher.group(2).replace("''", "'"), false));
+        }
+        if (spans.isEmpty()) {
+            return conditionStr;
+        }
+        spans.sort(Comparator.comparingInt(span -> span[0]));
+        StringBuilder remaining = new StringBuilder(conditionStr);
+        for (int i = spans.size() - 1; i >= 0; i--) {
+            remaining.delete(spans.get(i)[0], spans.get(i)[1]);
+        }
+        String cleaned = remaining.toString()
+                .replaceAll("(?i)^\\s*(AND|OR)\\b\\s*", "")
+                .replaceAll("(?i)\\b(AND|OR)\\s*$", "")
+                .trim();
+        builder.setFtsPredicates(predicates);
+        return cleaned;
+    }
+
+    private static String normalizeFtsColumn(String value) {
+        return unquoteIdentifier(value).toUpperCase(Locale.ROOT);
     }
 
     

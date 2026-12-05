@@ -1,6 +1,7 @@
 package diesel;
 
 import diesel.constraint.CheckConstraint;
+import diesel.fts.Language;
 import diesel.constraint.ConstraintNames;
 import diesel.constraint.DefaultExpression;
 import diesel.constraint.ForeignKeyConstraint;
@@ -881,6 +882,27 @@ public class Table implements Serializable {
     public void createHashIndex(String columnName) {
         createSecondaryIndex(columnName, ErrorMessages.INDEX_HASH, HashIndex::new, false);
         LOGGER.info("Created hash index on column {} for table {}", columnName, name);
+    }
+
+    /**
+     * Builds an inverted full-text index over an already-populated text column.
+     */
+    public void createFullTextIndex(String columnName, Language language) {
+        if (!columnTypes.containsKey(columnName)) {
+            throw new ColumnNotFoundException(ErrorMessages.COLUMN_PREFIX + columnName + ErrorMessages.DOES_NOT_EXIST);
+        }
+        rejectCaseInsensitiveIndex(columnName);
+        FtsIndexAdapter index = new FtsIndexAdapter(columnName, language);
+        for (int i = 0; i < rows.size(); i++) {
+            index.insert(rows.get(i).get(columnName), i);
+        }
+        indexes.put(columnName, index);
+        indexDefinitions.put(columnName, ErrorMessages.INDEX_FULL_TEXT + ":" + language.code());
+        LOGGER.info("Created full-text index on column {} for table {}", columnName, name);
+    }
+
+    public void createFullTextIndex(String columnName) {
+        createFullTextIndex(columnName, Language.EN);
     }
 
     /**
@@ -4634,6 +4656,9 @@ if (clusteredKeyBlocked(key)) {
     }
 
     private Map.Entry<String, Index> buildIndex(String column, Class<?> keyType, String indexType, int n) {
+        if (indexType.startsWith(ErrorMessages.INDEX_FULL_TEXT)) {
+            return buildFullTextIndex(column, n, indexType);
+        }
         return switch (indexType) {
             case ErrorMessages.INDEX_BTREE -> buildBTreeIndex(column, keyType, n);
             case ErrorMessages.INDEX_HASH -> buildHashIndex(column, keyType, n);
@@ -4647,6 +4672,23 @@ if (clusteredKeyBlocked(key)) {
                 yield null;
             }
         };
+    }
+
+    private Map.Entry<String, Index> buildFullTextIndex(String column, int n, String indexType) {
+        Language language = Language.EN;
+        String suffix = indexType.substring(ErrorMessages.INDEX_FULL_TEXT.length());
+        if (suffix.startsWith(":")) {
+            try {
+                language = Language.from(suffix.substring(1));
+            } catch (IllegalArgumentException e) {
+                LOGGER.warn("Unknown FTS language ''{}'' for column {}, using en", suffix.substring(1), column);
+            }
+        }
+        FtsIndexAdapter index = new FtsIndexAdapter(column, language);
+        for (int i = 0; i < n; i++) {
+            index.insert(rows.get(i).get(column), i);
+        }
+        return Map.entry(column, index);
     }
 
     private Map.Entry<String, Index> buildBTreeIndex(String column, Class<?> keyType, int n) {

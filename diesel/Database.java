@@ -4413,6 +4413,9 @@ catalog.createTableSchema(
         if (indexQuery instanceof CreateUniqueClusteredIndexQuery) {
             return "Unique clustered index";
         }
+        if (indexQuery instanceof CreateFtsIndexQuery) {
+            return "Full-text index";
+        }
         throw new IllegalArgumentException("Unsupported index query type: " + indexQuery.getClass().getSimpleName());
     }
 
@@ -4793,7 +4796,8 @@ catalog.createTableSchema(
             return firstIdentifier(rest.split("\\s+")[0]);
         }
         if (normalized.startsWith(SqlKeywords.CREATE_INDEX) || normalized.startsWith(SqlKeywords.CREATE_HASH_INDEX)
-                || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_INDEX) || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX)) {
+                || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_INDEX) || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX)
+                || normalized.startsWith(SqlKeywords.CREATE_FTS_INDEX)) {
             return extractTableFromCreateIndex(normalized);
         }
         if (normalized.startsWith(SqlKeywords.ALTER_USER)) {
@@ -4946,7 +4950,8 @@ catalog.createTableSchema(
         } else if (normalized.startsWith(SqlKeywords.CREATE_INDEX) || 
                  normalized.startsWith(SqlKeywords.CREATE_HASH_INDEX) ||
                  normalized.startsWith(SqlKeywords.CREATE_UNIQUE_INDEX) ||
-                 normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX)) {
+                 normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX) ||
+                 normalized.startsWith(SqlKeywords.CREATE_FTS_INDEX)) {
             extractCreateIndexTables(normalized, tables);
         } else {
             fallbackSingleTableExtraction(query, tables);
