@@ -1251,3 +1251,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.68 Prompt4 #101: updatable non-materialized views with INSERT/UPDATE/DELETE rewrite and simple-view checker
 
 3.5.69 Prompt4 #102: view WITH CHECK OPTION, DROP VIEW and DROP TABLE CASCADE dependencies
+
+3.5.70 Prompt4 #103: FTS tokenizer, Snowball-style ru/en stemmer, stop-word lists and TsVector
