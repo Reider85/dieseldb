@@ -1,0 +1,102 @@
+package diesel.fts;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+public final class Tokenizer {
+
+    public record Lexeme(String term, int position, int startOffset) {
+    }
+
+    private final Language language;
+    private final Set<String> stopWords;
+    private final boolean stemming;
+
+    public Tokenizer(Language language) {
+        this(language, null, true);
+    }
+
+    public Tokenizer(Language language, Set<String> stopWords) {
+        this(language, stopWords, true);
+    }
+
+    public Tokenizer(Language language, Set<String> stopWords, boolean stemming) {
+        if (language == null) {
+            throw new IllegalArgumentException("FTS language is required");
+        }
+        this.language = language;
+        Set<String> configured = stopWords == null ? StopWords.forLanguage(language) : stopWords;
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String word : configured) {
+            if (word != null && !word.isBlank()) {
+                normalized.add(word.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        this.stopWords = Collections.unmodifiableSet(normalized);
+        this.stemming = stemming;
+    }
+
+    public Language language() {
+        return language;
+    }
+
+    public boolean isStopWord(String term) {
+        return term != null && stopWords.contains(term.toLowerCase(Locale.ROOT));
+    }
+
+    public String stem(String term) {
+        return stemming ? Stemmer.stem(term, language) : term;
+    }
+
+    public List<Lexeme> lexemes(String text) {
+        if (text == null || text.isEmpty()) {
+            return List.of();
+        }
+        List<Lexeme> result = new ArrayList<>();
+        int position = 0;
+        int i = 0;
+        while (i < text.length()) {
+            int codePoint = text.codePointAt(i);
+            if (!isTokenCharacter(codePoint)) {
+                i += Character.charCount(codePoint);
+                continue;
+            }
+            int start = i;
+            while (i < text.length()) {
+                int current = text.codePointAt(i);
+                if (!isTokenCharacter(current)) {
+                    break;
+                }
+                i += Character.charCount(current);
+            }
+            position++;
+            String term = text.substring(start, i).toLowerCase(Locale.ROOT);
+            if (!isStopWord(term)) {
+                String lexeme = stem(term);
+                if (!lexeme.isEmpty()) {
+                    result.add(new Lexeme(lexeme, position, start));
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    public List<String> tokenize(String text) {
+        List<Lexeme> lexemes = lexemes(text);
+        List<String> terms = new ArrayList<>(lexemes.size());
+        for (Lexeme lexeme : lexemes) {
+            terms.add(lexeme.term());
+        }
+        return List.copyOf(terms);
+    }
+
+    private static boolean isTokenCharacter(int codePoint) {
+        return Character.isLetterOrDigit(codePoint)
+                || Character.getType(codePoint) == Character.NON_SPACING_MARK
+                || Character.getType(codePoint) == Character.COMBINING_SPACING_MARK;
+    }
+}
