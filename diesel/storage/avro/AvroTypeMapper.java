@@ -62,6 +62,9 @@ public final class AvroTypeMapper {
         if (javaType == null) {
             throw new IllegalArgumentException("Column type must not be null for column: " + columnName);
         }
+        if (javaType == diesel.types.JsonbType.class) {
+            return Schema.create(Schema.Type.STRING);
+        }
         return switch (javaType.getSimpleName()) {
             case "String" -> Schema.create(Schema.Type.STRING);
             case "Integer" -> Schema.create(Schema.Type.INT);
@@ -188,6 +191,9 @@ public final class AvroTypeMapper {
         if (type == null) {
             return null;
         }
+        if (type == diesel.types.JsonbType.class) {
+            return SqlKeywords.TYPE_JSONB;
+        }
         return switch (type.getSimpleName()) {
             case "Long" -> SqlKeywords.TYPE_LONG;
             case "Integer" -> SqlKeywords.TYPE_INTEGER;
@@ -230,6 +236,7 @@ public final class AvroTypeMapper {
             case SqlKeywords.TYPE_DATE -> LocalDate.class;
             case SqlKeywords.TYPE_DATETIME, SqlKeywords.TYPE_DATETIME_MS -> LocalDateTime.class;
             case SqlKeywords.TYPE_UUID -> UUID.class;
+            case SqlKeywords.TYPE_JSONB -> diesel.types.JsonbType.class;
             case SqlKeywords.TYPE_CHAR -> Character.class;
             // Prompt 75 complex types
             case "ARRAY" -> List.class;

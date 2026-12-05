@@ -1259,3 +1259,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.72 CI: harden wall-clock timing tests for parallel/forked execution (Eviction best-of-5 ratio, AvroShift best-of-5, SyncRepl commit-only timing, IncrementalBackup 20x ratio, AvroInsertBulk 1s bounds) - fixes Hybrid CI GitHub CI job flake
 
 3.5.73 FTS step 3/3: Okapi BM25 relevance scoring, ORDER BY relevance and highlighted snippet() function
+
+3.5.74 Prompt4 #106: JSONB type, ->/->>/@>/? operators, GIN index and jsonb_set

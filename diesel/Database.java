@@ -3829,7 +3829,9 @@ catalog.createTableSchema(
             Class<?> type = table.getColumnTypes().get(column);
             columnSchemas.add(new CatalogSchema.ColumnSchema(
                     column,
-                    type == null ? Object.class.getSimpleName() : type.getSimpleName(),
+                    type == null ? Object.class.getSimpleName()
+                            : type == diesel.types.JsonbType.class ? diesel.SqlKeywords.TYPE_JSONB
+                            : type.getSimpleName(),
                     !notNullColumns.contains(column),
                     column.equals(table.getPrimaryKeyColumn()),
                     table.getDefaultExpression(column),
@@ -4416,6 +4418,9 @@ catalog.createTableSchema(
         if (indexQuery instanceof CreateFtsIndexQuery) {
             return "Full-text index";
         }
+        if (indexQuery instanceof CreateGinIndexQuery) {
+            return "GIN index";
+        }
         throw new IllegalArgumentException("Unsupported index query type: " + indexQuery.getClass().getSimpleName());
     }
 
@@ -4796,8 +4801,9 @@ catalog.createTableSchema(
             return firstIdentifier(rest.split("\\s+")[0]);
         }
         if (normalized.startsWith(SqlKeywords.CREATE_INDEX) || normalized.startsWith(SqlKeywords.CREATE_HASH_INDEX)
-                || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_INDEX) || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX)
-                || normalized.startsWith(SqlKeywords.CREATE_FTS_INDEX)) {
+                || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_INDEX)                 || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX)
+                || normalized.startsWith(SqlKeywords.CREATE_FTS_INDEX)
+                || normalized.startsWith(SqlKeywords.CREATE_GIN_INDEX)) {
             return extractTableFromCreateIndex(normalized);
         }
         if (normalized.startsWith(SqlKeywords.ALTER_USER)) {
@@ -4950,9 +4956,10 @@ catalog.createTableSchema(
         } else if (normalized.startsWith(SqlKeywords.CREATE_INDEX) || 
                  normalized.startsWith(SqlKeywords.CREATE_HASH_INDEX) ||
                  normalized.startsWith(SqlKeywords.CREATE_UNIQUE_INDEX) ||
-                 normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX) ||
-                 normalized.startsWith(SqlKeywords.CREATE_FTS_INDEX)) {
-            extractCreateIndexTables(normalized, tables);
+                  normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX) ||
+                  normalized.startsWith(SqlKeywords.CREATE_FTS_INDEX) ||
+                  normalized.startsWith(SqlKeywords.CREATE_GIN_INDEX)) {
+             extractCreateIndexTables(normalized, tables);
         } else {
             fallbackSingleTableExtraction(query, tables);
         }

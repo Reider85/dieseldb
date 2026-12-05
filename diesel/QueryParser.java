@@ -17,6 +17,11 @@ import diesel.fts.Highlighter;
 import diesel.fts.Language;
 import diesel.fts.TsQuery;
 import diesel.fts.TsQueryParser;
+import diesel.jsonb.JsonbPredicate;
+import diesel.jsonb.JsonbProjection;
+import diesel.jsonb.JsonbSetExpression;
+import diesel.jsonb.JsonbSql;
+import diesel.types.JsonbType;
 import diesel.constraint.ConstraintNames;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
@@ -694,22 +699,25 @@ class QueryParser {
         List<SubQuery> subQueries;
         List<WindowFunctionCall> windowFunctions;
         List<SnippetFunction> snippets;
+        List<JsonbProjection> jsonbProjections;
         Map<String, String> columnAliases;
 
         SelectItems(List<String> columns, List<AggregateFunction> aggregates, List<SubQuery> subQueries,
                     List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
-                    Map<String, String> columnAliases) {
+                    List<JsonbProjection> jsonbProjections, Map<String, String> columnAliases) {
             Objects.requireNonNull(columns, "SelectItems columns must not be null");
             Objects.requireNonNull(aggregates, "SelectItems aggregates must not be null");
             Objects.requireNonNull(subQueries, "SelectItems subQueries must not be null");
             Objects.requireNonNull(windowFunctions, "SelectItems windowFunctions must not be null");
             Objects.requireNonNull(snippets, "SelectItems snippets must not be null");
+            Objects.requireNonNull(jsonbProjections, "SelectItems jsonbProjections must not be null");
             Objects.requireNonNull(columnAliases, "SelectItems columnAliases must not be null");
             this.columns = columns;
             this.aggregates = aggregates;
             this.subQueries = subQueries;
             this.windowFunctions = windowFunctions;
             this.snippets = snippets;
+            this.jsonbProjections = jsonbProjections;
             this.columnAliases = columnAliases;
         }
     }
@@ -761,6 +769,7 @@ class QueryParser {
         Integer offset;
         Map<String, String> groupBySubQueries;
         List<FtsPredicate> ftsPredicates = List.of();
+        List<JsonbPredicate> jsonbPredicates = List.of();
 
         AdditionalClauses(List<Condition> conditions, List<String> groupBy, List<HavingCondition> havingConditions,
                           List<OrderByInfo> orderBy, Integer limit, Integer offset) {
@@ -780,6 +789,10 @@ class QueryParser {
 
         void setFtsPredicates(List<FtsPredicate> ftsPredicates) {
             this.ftsPredicates = ftsPredicates != null ? List.copyOf(ftsPredicates) : List.of();
+        }
+
+        void setJsonbPredicates(List<JsonbPredicate> jsonbPredicates) {
+            this.jsonbPredicates = jsonbPredicates != null ? List.copyOf(jsonbPredicates) : List.of();
         }
     }
 
@@ -1229,6 +1242,17 @@ class QueryParser {
             @SuppressWarnings("unused")
             public Query<?> parse(String n, String o, Database d) {
                 return parseCreateFtsIndexQuery(n);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_GIN_INDEX);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateGinIndexQuery(n);
             }
         });
         strategies.add(new QueryParseStrategy() {
@@ -2465,6 +2489,29 @@ class QueryParser {
         return new CreateFtsIndexQuery(tableName, columnName, language);
     }
 
+    private Query<Void> parseCreateGinIndexQuery(String normalized) {
+        String[] parts = normalized.split("(?i)\\bON\\b", 2);
+        if (parts.length != 2) {
+            throw new SyntaxErrorException("Invalid CREATE GIN INDEX query format");
+        }
+        String tableAndColumn = parts[1].trim();
+        int open = tableAndColumn.indexOf('(');
+        int close = tableAndColumn.indexOf(')');
+        if (open < 0 || close < open) {
+            throw new SyntaxErrorException("Invalid CREATE GIN INDEX query format");
+        }
+        String tableName = tableAndColumn.substring(0, open).trim();
+        String columnName = tableAndColumn.substring(open + 1, close).trim();
+        if (tableName.isEmpty() || columnName.isEmpty()) {
+            throw new SyntaxErrorException("Invalid CREATE GIN INDEX query format");
+        }
+        String tail = tableAndColumn.substring(close + 1).trim();
+        if (!tail.isEmpty()) {
+            throw new SyntaxErrorException("Invalid CREATE GIN INDEX option: " + tail);
+        }
+        return new CreateGinIndexQuery(tableName, columnName);
+    }
+
     private Query<Void> parseCreateHashIndexQuery(String normalized) {
         String[] parts = normalized.split(SqlKeywords.ON);
         if (parts.length != 2) {
@@ -3359,6 +3406,7 @@ class QueryParser {
             case SqlKeywords.TYPE_DOUBLE -> Double.class;
             case SqlKeywords.TYPE_CHAR -> Character.class;
             case SqlKeywords.TYPE_UUID -> UUID.class;
+            case SqlKeywords.TYPE_JSONB -> JsonbType.class;
             case SqlKeywords.TYPE_BOOLEAN -> Boolean.class;
             case SqlKeywords.TYPE_DATE -> LocalDate.class;
             case SqlKeywords.TYPE_DATETIME, SqlKeywords.TYPE_DATETIME_MS -> LocalDateTime.class;
@@ -3669,6 +3717,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 .joins(phaseContext.joins)
                 .conditions(phaseContext.conditions)
                 .ftsPredicates(phaseContext.ftsPredicates)
+                .jsonbPredicates(phaseContext.jsonbPredicates)
+                .jsonbProjections(phaseContext.jsonbProjections)
                 .groupBy(phaseContext.groupBy)
                 .havingConditions(phaseContext.havingConditions)
                 .orderBy(phaseContext.orderBy)
@@ -3849,6 +3899,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
         Integer limit;
         Integer offset;
         List<FtsPredicate> ftsPredicates;
+        List<JsonbPredicate> jsonbPredicates;
+        List<JsonbProjection> jsonbProjections;
 
         SelectQueryPhaseContext() {
             this.columns = new ArrayList<>();
@@ -3862,6 +3914,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
             this.combinedColumnTypes = new HashMap<>();
             this.conditions = new ArrayList<>();
             this.ftsPredicates = new ArrayList<>();
+            this.jsonbPredicates = new ArrayList<>();
+            this.jsonbProjections = new ArrayList<>();
             this.groupBy = new ArrayList<>();
             this.havingConditions = new ArrayList<>();
             this.orderBy = new ArrayList<>();
@@ -3912,6 +3966,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         context.subQueries = selectItems.subQueries;
         context.windowFunctions = selectItems.windowFunctions;
         context.snippetFunctions = selectItems.snippets;
+        context.jsonbProjections = selectItems.jsonbProjections;
         context.columnAliases = selectItems.columnAliases;
     }
 
@@ -3945,6 +4000,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         
         context.conditions = clauses.conditions;
         context.ftsPredicates = clauses.ftsPredicates;
+        context.jsonbPredicates = clauses.jsonbPredicates;
         context.groupBy = clauses.groupBy;
         context.havingConditions = clauses.havingConditions;
         context.orderBy = clauses.orderBy;
@@ -3961,6 +4017,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<SubQuery> subQueries = new ArrayList<>();
         List<WindowFunctionCall> windowFunctions = new ArrayList<>();
         List<SnippetFunction> snippets = new ArrayList<>();
+        List<JsonbProjection> jsonbProjections = new ArrayList<>();
         Map<String, String> columnAliases = new HashMap<>();
 
         Pattern aggPattern = SELECT_AGG_PATTERN;
@@ -3970,17 +4027,61 @@ LOGGER.error("Несбалансированные скобки в запрос�
         for (String item : selectItems) {
             String trimmedItem = item.trim();
             parseSingleSelectItem(trimmedItem, aggPattern, columnPattern, subQueryPattern,
-                    columns, aggregates, subQueries, windowFunctions, snippets, columnAliases, database);
+                    columns, aggregates, subQueries, windowFunctions, snippets, jsonbProjections,
+                    columnAliases, database);
         }
 
-        return new SelectItems(columns, aggregates, subQueries, windowFunctions, snippets, columnAliases);
+        return new SelectItems(columns, aggregates, subQueries, windowFunctions, snippets,
+                jsonbProjections, columnAliases);
     }
 
     private void parseSingleSelectItem(String trimmedItem, Pattern aggPattern, Pattern columnPattern,
                                        Pattern subQueryPattern, List<String> columns,
                                        List<AggregateFunction> aggregates, List<SubQuery> subQueries,
                                        List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
+                                       List<JsonbProjection> jsonbProjections,
                                        Map<String, String> columnAliases, Database database) {
+        Matcher jsonbSetMatcher = JsonbSql.JSONB_SET_ITEM.matcher(trimmedItem);
+        if (jsonbSetMatcher.matches()) {
+            String column = JsonbSql.normalizeColumn(jsonbSetMatcher.group(1));
+            List<String> path = JsonbSql.parsePath(jsonbSetMatcher.group(2));
+            String valueLiteral = JsonbSql.unescape(jsonbSetMatcher.group(3));
+            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
+            String alias = jsonbSetMatcher.group(4) == null
+                    ? "jsonb_set" : unquoteIdentifier(jsonbSetMatcher.group(4));
+            jsonbProjections.add(new JsonbProjection(JsonbProjection.Kind.JSONB_SET,
+                    column, path, valueLiteral, resultKey, alias));
+            columns.add(resultKey + " AS " + alias);
+            columnAliases.put(resultKey, alias);
+            return;
+        }
+        Matcher hasKeyMatcher = JsonbSql.HAS_KEY_ITEM.matcher(trimmedItem);
+        if (hasKeyMatcher.matches()) {
+            String column = JsonbSql.normalizeColumn(hasKeyMatcher.group(1));
+            List<String> path = JsonbSql.parsePath(hasKeyMatcher.group(2));
+            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
+            String alias = hasKeyMatcher.group(3) == null
+                    ? "jsonb_has_key" : unquoteIdentifier(hasKeyMatcher.group(3));
+            jsonbProjections.add(new JsonbProjection(JsonbProjection.Kind.HAS_KEY,
+                    column, path, null, resultKey, alias));
+            columns.add(resultKey + " AS " + alias);
+            columnAliases.put(resultKey, alias);
+            return;
+        }
+        Matcher extractMatcher = JsonbSql.EXTRACT_ITEM.matcher(trimmedItem);
+        if (extractMatcher.matches()) {
+            String column = JsonbSql.normalizeColumn(extractMatcher.group(1));
+            List<String> path = JsonbSql.parsePath(extractMatcher.group(3));
+            JsonbProjection.Kind kind = "->>".equals(extractMatcher.group(2))
+                    ? JsonbProjection.Kind.EXTRACT_TEXT : JsonbProjection.Kind.EXTRACT;
+            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
+            String alias = extractMatcher.group(4) == null
+                    ? "jsonb_extract" : unquoteIdentifier(extractMatcher.group(4));
+            jsonbProjections.add(new JsonbProjection(kind, column, path, null, resultKey, alias));
+            columns.add(resultKey + " AS " + alias);
+            columnAliases.put(resultKey, alias);
+            return;
+        }
         Matcher snippetMatcher = SELECT_SNIPPET_PATTERN.matcher(trimmedItem);
         if (snippetMatcher.matches()) {
             String column = unquoteQualifiedIdentifier(snippetMatcher.group(1));
@@ -4522,9 +4623,14 @@ LOGGER.error("Несбалансированные скобки в запрос�
         private Integer offset = null;
         private Map<String, String> groupBySubQueries = new HashMap<>();
         private List<FtsPredicate> ftsPredicates = List.of();
+        private List<JsonbPredicate> jsonbPredicates = List.of();
 
         public void setFtsPredicates(List<FtsPredicate> ftsPredicates) {
             this.ftsPredicates = ftsPredicates;
+        }
+
+        public void setJsonbPredicates(List<JsonbPredicate> jsonbPredicates) {
+            this.jsonbPredicates = jsonbPredicates;
         }
 
         public void setGroupBy(List<String> groupBy, List<HavingCondition> havingConditions, Map<String, String> groupBySubQueries) {
@@ -4549,6 +4655,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         public AdditionalClauses build() {
             AdditionalClauses clauses = new AdditionalClauses(conditions, groupBy, havingConditions, orderBy, limit, offset, groupBySubQueries);
             clauses.setFtsPredicates(ftsPredicates);
+            clauses.setJsonbPredicates(jsonbPredicates);
             return clauses;
         }
     }
@@ -4611,6 +4718,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (whereIndex != -1) {
             String conditionStr = trimToClause(tableAndJoinsOriginal.substring(whereIndex + 6).trim());
             conditionStr = extractFtsPredicates(conditionStr, builder);
+            conditionStr = extractJsonbPredicates(conditionStr, builder);
             List<Condition> conditions = parseConditions(conditionStr, ctx);
             builder.setConditions(conditions);
         }
@@ -4655,6 +4763,66 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 .trim();
         builder.setFtsPredicates(predicates);
         return cleaned;
+    }
+
+    private String extractJsonbPredicates(String conditionStr, AdditionalClausesBuilder builder) {
+        List<JsonbPredicate> predicates = new ArrayList<>();
+        List<int[]> spans = new ArrayList<>();
+        collectJsonbSpans(JsonbSql.CONTAINS_CONDITION.matcher(conditionStr), spans, predicates,
+                JsonbPredicate.Kind.CONTAINS, 1, 2);
+        collectJsonbSpans(JsonbSql.KEY_EXISTS_CONDITION.matcher(conditionStr), spans, predicates,
+                JsonbPredicate.Kind.KEY_EXISTS, 1, 2);
+        collectExtractSpans(JsonbSql.EXTRACT_CONDITION.matcher(conditionStr), spans, predicates);
+        if (spans.isEmpty()) {
+            return conditionStr;
+        }
+        spans.sort(Comparator.comparingInt(span -> span[0]));
+        StringBuilder remaining = new StringBuilder(conditionStr);
+        for (int i = spans.size() - 1; i >= 0; i--) {
+            remaining.delete(spans.get(i)[0], spans.get(i)[1]);
+        }
+        String cleaned = remaining.toString()
+                .replaceAll("(?i)^\\s*(AND|OR)\\b\\s*", "")
+                .replaceAll("(?i)\\b(AND|OR)\\s*$", "")
+                .trim();
+        builder.setJsonbPredicates(predicates);
+        return cleaned;
+    }
+
+    private void collectJsonbSpans(Matcher matcher, List<int[]> spans, List<JsonbPredicate> predicates,
+                                   JsonbPredicate.Kind kind, int columnGroup, int literalGroup) {
+        while (matcher.find()) {
+            if (jsonbSpanOverlaps(spans, matcher.start(), matcher.end())) {
+                continue;
+            }
+            spans.add(new int[]{matcher.start(), matcher.end()});
+            predicates.add(new JsonbPredicate(kind, JsonbSql.normalizeColumn(matcher.group(columnGroup)),
+                    kind == JsonbPredicate.Kind.KEY_EXISTS
+                            ? JsonbSql.parsePath(matcher.group(literalGroup)) : List.of(),
+                    JsonbSql.unescape(matcher.group(literalGroup))));
+        }
+    }
+
+    private void collectExtractSpans(Matcher matcher, List<int[]> spans, List<JsonbPredicate> predicates) {
+        while (matcher.find()) {
+            if (jsonbSpanOverlaps(spans, matcher.start(), matcher.end())) {
+                continue;
+            }
+            spans.add(new int[]{matcher.start(), matcher.end()});
+            JsonbPredicate.Kind kind = "->>".equals(matcher.group(2))
+                    ? JsonbPredicate.Kind.EXTRACT_TEXT_EQUALS : JsonbPredicate.Kind.EXTRACT_EQUALS;
+            predicates.add(new JsonbPredicate(kind, JsonbSql.normalizeColumn(matcher.group(1)),
+                    JsonbSql.parsePath(matcher.group(3)), JsonbSql.unescape(matcher.group(5))));
+        }
+    }
+
+    private boolean jsonbSpanOverlaps(List<int[]> spans, int start, int end) {
+        for (int[] span : spans) {
+            if (start < span[1] && end > span[0]) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String normalizeFtsColumn(String value) {
@@ -5451,7 +5619,7 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
                 normalized = normalized.substring(0, normalizedReturningStart).trim();
             }
         }
-        String[] parts = normalized.split(SqlKeywords.SET);
+        String[] parts = normalized.split("(?i)\\bSET\\b", 2);
         if (parts.length != 2) {
             throw new SyntaxErrorException("Invalid UPDATE query format");
         }
@@ -5507,6 +5675,13 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
             if (columnType == null) {
 LOGGER.error("Unknown column in UPDATE: {}, available columns: {}", column, columnTypes.keySet());
                 throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
+            }
+            Matcher jsonbSetMatcher = JsonbSql.JSONB_SET_ITEM.matcher(valueStr);
+            if (jsonbSetMatcher.matches() && jsonbSetMatcher.group(4) == null) {
+                updates.put(column, new JsonbSetExpression(
+                        JsonbSql.parsePath(jsonbSetMatcher.group(2)),
+                        JsonbSql.unescape(jsonbSetMatcher.group(3))));
+                continue;
             }
             Object value = parseConditionValue(valueStr, columnType);
             updates.put(column, value);
@@ -5660,6 +5835,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
         // pre-#49 whole-query uppercase); default leaves case untouched.
         String strippedValue = SqlParsingUtils.normalizeStringLiteralCase(SqlLexer.extractStringLiteral(valueStr));
         if (columnType == String.class) return strippedValue;
+        if (columnType == JsonbType.class) return JsonbType.canonical(strippedValue);
         if (columnType == LocalDate.class && CharOps.isLocalDateLiteral(strippedValue)) return LocalDate.parse(strippedValue);
         if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeMillisLiteral(strippedValue)) return LocalDateTime.parse(strippedValue, DATETIME_MS_FORMATTER);
         if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeLiteral(strippedValue)) return LocalDateTime.parse(strippedValue, DATETIME_FORMATTER);

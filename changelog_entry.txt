@@ -1,1 +1,1 @@
-3.5.73 FTS step 3/3: Okapi BM25 relevance scoring, ORDER BY relevance and highlighted snippet() function
+3.5.74 Prompt4 #106: JSONB type, ->/->>/@>/? operators, GIN index and jsonb_set

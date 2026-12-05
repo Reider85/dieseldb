@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import diesel.storage.json.JsonPathResolver;
 import diesel.storage.json.JsonParserConfig;
+import diesel.types.JsonbType;
 
 /**
  * Shared condition evaluation logic for DELETE, UPDATE, and SELECT queries.
@@ -312,6 +313,9 @@ private ThreeValuedLogic evaluateGroupedCondition(Map<String, Object> row, Query
     private Object parseConvertedValue(String stringValue, Class<?> targetType, String column) {
         if (targetType == String.class) {
             return stringValue;
+        }
+        if (targetType == JsonbType.class) {
+            return JsonbType.canonical(stringValue);
         }
         if (targetType == Integer.class) {
             return Integer.parseInt(stringValue);

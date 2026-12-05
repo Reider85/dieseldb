@@ -79,6 +79,9 @@ class ShowCreateIndexesQuery implements Query<List<Map<String, Object>>> {
             if (indexType.startsWith(ErrorMessages.INDEX_FULL_TEXT)) {
                 ddl.append("FTS ");
             }
+            if (indexType.equals(ErrorMessages.INDEX_GIN)) {
+                ddl.append("GIN ");
+            }
             
             ddl.append("INDEX ").append(indexName).append(" ON ").append(table.getName());
             ddl.append(" (").append(columnName).append(")");

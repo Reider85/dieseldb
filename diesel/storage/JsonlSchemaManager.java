@@ -677,6 +677,9 @@ public class JsonlSchemaManager {
         if (type == null) {
             return null;
         }
+        if (type == diesel.types.JsonbType.class) {
+            return "JSONB";
+        }
         return switch (type.getSimpleName()) {
             case "Long" -> "Long";
             case "Integer" -> "Integer";
@@ -712,12 +715,13 @@ public class JsonlSchemaManager {
             case "LocalDateTime" -> LocalDateTime.class;
             case "UUID" -> UUID.class;
             case "String" -> String.class;
+            case "JSONB" -> diesel.types.JsonbType.class;
             default -> null;
         };
     }
 
     private static boolean isStringType(Class<?> type) {
-        return type == String.class;
+        return type == String.class || type == diesel.types.JsonbType.class;
     }
 
     private static boolean isNumericType(Class<?> type) {

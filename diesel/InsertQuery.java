@@ -9,6 +9,7 @@ import java.util.function.BiFunction;
 import diesel.expression.Expression;
 import diesel.trigger.Trigger;
 import diesel.view.CheckOptionValidator;
+import diesel.types.JsonbType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -454,6 +455,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         converters.put(Double.class, InsertQuery::parseDouble);
         converters.put(Character.class, InsertQuery::parseCharacter);
         converters.put(UUID.class, InsertQuery::parseUUID);
+        converters.put(JsonbType.class, (value, column) -> JsonbType.canonical(value.toString()));
         converters.put(String.class, (value, column) -> value.toString());
         CONVERTERS = Collections.unmodifiableMap(converters);
     }

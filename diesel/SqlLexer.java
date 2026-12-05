@@ -67,7 +67,7 @@ public class SqlLexer {
     private static final Set<String> LITERALS = new HashSet<>(Set.of(SqlKeywords.TRUE, SqlKeywords.FALSE, SqlKeywords.NULL));
 
     private static final String[] OPERATORS = {">=", "<=", "!=", "<>", "=", "<", ">"};
-    private static final String PUNCTUATION_CHARS = "(),;.*+-/%[]?:" + "'";
+    private static final String PUNCTUATION_CHARS = "(),;.*+-/%[]@?:" + "'";
 
     // State for tokenization
     private String sql;

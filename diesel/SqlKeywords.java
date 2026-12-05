@@ -105,6 +105,7 @@ public final class SqlKeywords {
     public static final String CREATE_HASH_INDEX = "CREATE HASH INDEX";
     public static final String CREATE_UNIQUE_CLUSTERED_INDEX = "CREATE UNIQUE CLUSTERED INDEX";
     public static final String CREATE_FTS_INDEX = "CREATE FTS INDEX";
+    public static final String CREATE_GIN_INDEX = "CREATE GIN INDEX";
     public static final String CREATE_USER = "CREATE USER";
     public static final String CREATE_ROLE = "CREATE ROLE";
     public static final String CREATE_TENANT = "CREATE TENANT";
@@ -208,6 +209,7 @@ public final class SqlKeywords {
     public static final String TYPE_DOUBLE = "DOUBLE";
     public static final String TYPE_CHAR = "CHAR";
     public static final String TYPE_UUID = "UUID";
+    public static final String TYPE_JSONB = "JSONB";
     public static final String TYPE_BOOLEAN = "BOOLEAN";
     public static final String TYPE_DATE = "DATE";
     public static final String TYPE_DATETIME = "DATETIME";

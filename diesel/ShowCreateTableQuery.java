@@ -155,6 +155,9 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
      * @return the SQL type name
      */
     private String getSqlTypeName(Class<?> type) {
+        if (type == diesel.types.JsonbType.class) {
+            return "JSONB";
+        }
         if (type == String.class) {
             return "STRING";
         } else if (type == Integer.class || type == int.class) {

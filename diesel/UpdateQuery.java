@@ -338,13 +338,20 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             }
             Map<String, Object> beforeRow = new HashMap<>(row);
             Map<String, Object> prospective = new HashMap<>(row);
+            Map<String, Object> resolvedUpdates = new LinkedHashMap<>();
             for (Map.Entry<String, Object> update : updates.entrySet()) {
+                Object value = update.getValue();
+                if (value instanceof diesel.jsonb.JsonbSetExpression expression) {
+                    Object current = row.get(update.getKey());
+                    value = expression.apply(current == null ? "{}" : current.toString());
+                }
+                resolvedUpdates.put(update.getKey(), value);
                 Object convertedValue = EVAL.convertConditionValue(
-                        update.getValue(), update.getKey(), columnTypes.get(update.getKey()));
+                        value, update.getKey(), columnTypes.get(update.getKey()));
                 prospective.put(update.getKey(), convertedValue);
             }
             Map<String, Object> triggerUpdates = TriggerDmlBridge.fireBeforeUpdate(table, row, prospective);
-            Map<String, Object> effectiveUpdates = new LinkedHashMap<>(updates);
+            Map<String, Object> effectiveUpdates = new LinkedHashMap<>(resolvedUpdates);
             effectiveUpdates.putAll(triggerUpdates);
             diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, prospective, row);
             CheckConstraintEvaluator.validateRow(table, prospective);

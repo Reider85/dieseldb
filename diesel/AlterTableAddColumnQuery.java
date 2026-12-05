@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
+import diesel.types.JsonbType;
+
 /**
  * Query DTO for ALTER TABLE ... ADD COLUMN (step 1: nullable metadata-only).
  * Routes through internal Database.applySchemaChange API.
@@ -157,10 +159,11 @@ public final class AlterTableAddColumnQuery implements Query<String> {
             type != LocalDate.class &&
             type != LocalDateTime.class &&
             type != UUID.class &&
+            type != JsonbType.class &&
             type != byte[].class) {
-            throw new IllegalArgumentException("Unsupported column type: " + type.getName() + 
+            throw new IllegalArgumentException("Unsupported column type: " + type.getName() +
                 ". Supported: String, Integer, Long, Double, Float, Boolean, BigDecimal, " +
-                "LocalDate, LocalDateTime, UUID, byte[]");
+                "LocalDate, LocalDateTime, UUID, JSONB, byte[]");
         }
     }
 }

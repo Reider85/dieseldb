@@ -26,6 +26,8 @@ diesel/materializedview/*.java	query,query-full
 diesel/view/*.java		query,query-full
 diesel/trigger/*.java		query,query-full
 diesel/fts/*.java		query,query-full
+diesel/jsonb/*.java		query,query-full,index
+diesel/types/*.java		query,query-full
 diesel/TriggerDmlBridge.java	query,query-full
 diesel/IncrementalRefresher.java	query,query-full
 diesel/CascadeDmlBridge.java		query,query-full
@@ -152,6 +154,8 @@ diesel/ExplainQuery.java		query-full
 diesel/CreateTableQuery.java		query,query-full
 diesel/CreateIndexQuery.java		index,query-full
 diesel/CreateFtsIndexQuery.java		index,query-full
+diesel/CreateGinIndexQuery.java		index,query-full
+diesel/GinIndexAdapter.java		index,query-full
 diesel/FtsIndexAdapter.java		index,query-full
 diesel/CreateIndexQueryBase.java	index,query-full
 diesel/CreateCompositeIndexQuery.java	index,query-full

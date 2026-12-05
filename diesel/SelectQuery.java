@@ -37,6 +37,10 @@ import diesel.fts.Language;
 import diesel.fts.RelevanceScorer;
 import diesel.fts.TsQuery;
 import diesel.fts.TsQueryParser;
+import diesel.jsonb.JsonbPredicate;
+import diesel.jsonb.JsonbProjection;
+import diesel.types.JsonbType;
+import diesel.types.JsonbValue;
 import diesel.storage.json.JsonParserConfig;
 import diesel.storage.json.JsonPathResolver;
 import diesel.storage.avro.AvroQueryExecutor;
@@ -74,6 +78,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private static final Logger LOGGER = LoggerFactory.getLogger(SelectQuery.class);
     static final String FTS_RELEVANCE_KEY = "__FTS_RELEVANCE__";
     static final String FTS_SNIPPET_PREFIX = "__FTS_SNIPPET_";
+    static final String JSONB_PREFIX = "__JSONB_";
 
     private final List<String> columns;
     private Table derivedMainTable;
@@ -81,7 +86,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private final List<QueryParser.WindowFunctionCall> windowFunctions;
     private final List<QueryParser.Condition> conditions;
     private final List<FtsPredicate> ftsPredicates;
+    private final List<JsonbPredicate> jsonbPredicates;
+    private final List<JsonbProjection> jsonbProjections;
     private final List<QueryParser.SnippetFunction> snippetFunctions;
+    private transient List<JsonbPredicate> activeJsonb = List.of();
+    private transient boolean jsonbPushedDown;
     private transient List<CompiledFts> activeFts = List.of();
     private transient List<RelevanceScorer> ftsScorers = List.of();
     private transient List<java.util.Set<String>> snippetTerms = List.of();
@@ -536,6 +545,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
         this.conditions = where.getConditions();
         this.ftsPredicates = List.of();
+        this.jsonbPredicates = List.of();
+        this.jsonbProjections = List.of();
         this.snippetFunctions = List.of();
         this.joins = joinsObj.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
@@ -578,6 +589,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
         this.conditions = where.getConditions();
         this.ftsPredicates = metadata.getFtsPredicates();
+        this.jsonbPredicates = metadata.getJsonbPredicates();
+        this.jsonbProjections = metadata.getJsonbProjections();
         this.snippetFunctions = metadata.getSnippetFunctions();
         this.joins = joins.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
@@ -743,19 +756,21 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private final Map<String, String> extraTableAliases;
         private final Map<String, Class<?>> columnTypes;
         private final List<FtsPredicate> ftsPredicates;
+        private final List<JsonbPredicate> jsonbPredicates;
+        private final List<JsonbProjection> jsonbProjections;
         private final List<QueryParser.SnippetFunction> snippetFunctions;
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
                                    Map<String, String> extraTableAliases,
                                    Map<String, Class<?>> columnTypes) {
-            this(tableAliases, extraTableAliases, columnTypes, List.of(), List.of());
+            this(tableAliases, extraTableAliases, columnTypes, List.of(), List.of(), List.of(), List.of());
         }
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
                                    Map<String, String> extraTableAliases,
                                    Map<String, Class<?>> columnTypes,
                                    List<FtsPredicate> ftsPredicates) {
-            this(tableAliases, extraTableAliases, columnTypes, ftsPredicates, List.of());
+            this(tableAliases, extraTableAliases, columnTypes, ftsPredicates, List.of(), List.of(), List.of());
         }
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
@@ -763,11 +778,24 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                                    Map<String, Class<?>> columnTypes,
                                    List<FtsPredicate> ftsPredicates,
                                    List<QueryParser.SnippetFunction> snippetFunctions) {
+            this(tableAliases, extraTableAliases, columnTypes, ftsPredicates, snippetFunctions,
+                    List.of(), List.of());
+        }
+
+        public SelectQueryMetadata(Map<String, String> tableAliases,
+                                   Map<String, String> extraTableAliases,
+                                   Map<String, Class<?>> columnTypes,
+                                   List<FtsPredicate> ftsPredicates,
+                                   List<QueryParser.SnippetFunction> snippetFunctions,
+                                   List<JsonbPredicate> jsonbPredicates,
+                                   List<JsonbProjection> jsonbProjections) {
             this.tableAliases = tableAliases != null ? new HashMap<>(tableAliases) : new HashMap<>();
             this.extraTableAliases = extraTableAliases != null ? new HashMap<>(extraTableAliases) : new HashMap<>();
             this.columnTypes = columnTypes != null ? new HashMap<>(columnTypes) : new HashMap<>();
             this.ftsPredicates = ftsPredicates != null ? List.copyOf(ftsPredicates) : List.of();
             this.snippetFunctions = snippetFunctions != null ? List.copyOf(snippetFunctions) : List.of();
+            this.jsonbPredicates = jsonbPredicates != null ? List.copyOf(jsonbPredicates) : List.of();
+            this.jsonbProjections = jsonbProjections != null ? List.copyOf(jsonbProjections) : List.of();
         }
 
         public Map<String, String> getTableAliases() {
@@ -789,6 +817,14 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         public List<QueryParser.SnippetFunction> getSnippetFunctions() {
             return snippetFunctions;
         }
+
+        public List<JsonbPredicate> getJsonbPredicates() {
+            return jsonbPredicates;
+        }
+
+        public List<JsonbProjection> getJsonbProjections() {
+            return jsonbProjections;
+        }
     }
 
     /**
@@ -809,6 +845,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private List<QueryParser.JoinInfo> joins;
         private List<QueryParser.Condition> conditions;
         private List<FtsPredicate> ftsPredicates = List.of();
+        private List<JsonbPredicate> jsonbPredicates = List.of();
+        private List<JsonbProjection> jsonbProjections = List.of();
         private List<String> groupBy;
         private List<QueryParser.HavingCondition> havingConditions;
         private List<QueryParser.OrderByInfo> orderBy;
@@ -862,6 +900,16 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
         public Builder ftsPredicates(List<FtsPredicate> ftsPredicates) {
             this.ftsPredicates = ftsPredicates;
+            return this;
+        }
+
+        public Builder jsonbPredicates(List<JsonbPredicate> jsonbPredicates) {
+            this.jsonbPredicates = jsonbPredicates;
+            return this;
+        }
+
+        public Builder jsonbProjections(List<JsonbProjection> jsonbProjections) {
+            this.jsonbProjections = jsonbProjections;
             return this;
         }
 
@@ -923,7 +971,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             SelectQueryOrderBy orderByObj = new SelectQueryOrderBy(orderBy);
             SelectQueryLimitOffset limitOffset = new SelectQueryLimitOffset(limit, offset);
             SelectQueryMetadata metadata = new SelectQueryMetadata(tableAliases, extraTableAliases, columnTypes,
-                    ftsPredicates, snippetFunctions);
+                    ftsPredicates, snippetFunctions, jsonbPredicates, jsonbProjections);
             
             return new SelectQuery(core, joinsObj, where, groupByObj, orderByObj, limitOffset, metadata, jsonConfig,
                     windowFunctions);
@@ -1972,9 +2020,10 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
                 Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
                 if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
-                        && matchesActiveFts(flattenedRow)) {
+                        && matchesActiveFts(flattenedRow) && matchesActiveJsonb(flattenedRow)) {
                     checkResultRowLimit(filteredRows.size(), "filter");
                     attachFtsComputedValues(flattenedRow);
+                    attachJsonbComputedValues(flattenedRow);
                     filteredRows.add(flattenedRow);
                 }
             }
@@ -1983,9 +2032,10 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
                 Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
                 if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
-                        && matchesActiveFts(flattenedRow)) {
+                        && matchesActiveFts(flattenedRow) && matchesActiveJsonb(flattenedRow)) {
                     checkResultRowLimit(filteredRows.size(), "filter");
                     attachFtsComputedValues(flattenedRow);
+                    attachJsonbComputedValues(flattenedRow);
                     filteredRows.add(flattenedRow);
                 }
             }
@@ -2182,7 +2232,8 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     private boolean shouldUseStreaming(Table table) {
-        if (!windowFunctions.isEmpty() || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()) {
+        if (!windowFunctions.isEmpty() || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
+                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()) {
             return false;
         }
         if (joins.stream().anyMatch(join -> isOuterJoin(join.joinType)
@@ -3175,7 +3226,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             return null;
         }
         String unqualified = raw.contains(".") ? raw.substring(raw.lastIndexOf('.') + 1).trim() : raw.trim();
-        return unqualified.startsWith("__FTS_") ? unqualified : null;
+        return unqualified.startsWith("__FTS_") || unqualified.startsWith(JSONB_PREFIX) ? unqualified : null;
     }
 
     private String resolveSelectKey(String selectBase) {
@@ -4058,10 +4109,11 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
 
     private List<Map<String, Object>> prepareFtsAndTryPushdown(Table table, String mainTableName) {
         ftsPushedDown = false;
+        activeJsonb = List.copyOf(jsonbPredicates);
         if (ftsPredicates.isEmpty()) {
             activeFts = List.of();
             prepareFtsComputedValues(table);
-            return null;
+            return prepareJsonbAndTryPushdown(table, mainTableName);
         }
         List<CompiledFts> compiled = new ArrayList<>(ftsPredicates.size());
         for (FtsPredicate predicate : ftsPredicates) {
@@ -4110,6 +4162,119 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         Collections.sort(sorted);
         ftsPushedDown = true;
         return collectRowsFromIndices(table, sorted);
+    }
+
+    private List<Map<String, Object>> prepareJsonbAndTryPushdown(Table table, String mainTableName) {
+        jsonbPushedDown = false;
+        if (jsonbPredicates.isEmpty()) {
+            return null;
+        }
+        for (JsonbPredicate predicate : jsonbPredicates) {
+            if (!predicate.column().contains(".")) {
+                continue;
+            }
+            String prefix = predicate.column().split("\\.", 2)[0];
+            String resolved = resolveTableOrAlias(prefix);
+            if (resolved == null || !resolved.equalsIgnoreCase(mainTableName)) {
+                return null;
+            }
+        }
+        Set<Integer> result = null;
+        for (JsonbPredicate predicate : jsonbPredicates) {
+            String columnKey = normalizeColumnKey(predicate.column(), mainTableName);
+            Index index = table.getIndex(columnKey);
+            if (!(index instanceof GinIndexAdapter gin)) {
+                return null;
+            }
+            Set<Integer> hits = new HashSet<>(gin.search(predicate.ginProbe()));
+            if (result == null) {
+                result = hits;
+            } else {
+                result.retainAll(hits);
+            }
+            if (result.isEmpty()) {
+                jsonbPushedDown = true;
+                return List.of();
+            }
+        }
+        if (result == null) {
+            return null;
+        }
+        List<Integer> sorted = new ArrayList<>(result);
+        Collections.sort(sorted);
+        jsonbPushedDown = true;
+        return collectRowsFromIndices(table, sorted);
+    }
+
+    private boolean matchesActiveJsonb(Map<String, Object> row) {
+        if (jsonbPushedDown || activeJsonb.isEmpty()) {
+            return true;
+        }
+        for (JsonbPredicate predicate : activeJsonb) {
+            Object value = jsonbRowValue(row, predicate.column());
+            if (!predicate.matches(value)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private String unqualifiedJsonbColumn(String column) {
+        return column.contains(".") ? column.substring(column.lastIndexOf('.') + 1) : column;
+    }
+
+    private Object jsonbRowValue(Map<String, Object> row, String column) {
+        Object value = row.get(normalizeColumnName(column, mainTableName));
+        if (value == null) {
+            value = row.get(normalizeColumnKey(column, mainTableName));
+        }
+        if (value == null) {
+            value = row.get(unqualifiedJsonbColumn(column));
+        }
+        return value;
+    }
+
+    private void attachJsonbComputedValues(Map<String, Object> row) {
+        if (jsonbProjections.isEmpty()) {
+            return;
+        }
+        JsonbValue document = null;
+        boolean parsed = false;
+        for (JsonbProjection projection : jsonbProjections) {
+            Object value = jsonbRowValue(row, projection.column());
+            if (value == null) {
+                row.put(projection.resultKey(), null);
+                continue;
+            }
+            String jsonText = value.toString();
+            switch (projection.kind()) {
+                case EXTRACT, EXTRACT_TEXT, HAS_KEY -> {
+                    if (!parsed) {
+                        document = parseJsonbDocument(jsonText);
+                        parsed = true;
+                    }
+                    switch (projection.kind()) {
+                        case EXTRACT -> row.put(projection.resultKey(),
+                                document == null ? null : document.extract(projection.path()));
+                        case EXTRACT_TEXT -> row.put(projection.resultKey(),
+                                document == null ? null : document.extractText(projection.path()));
+                        case HAS_KEY -> row.put(projection.resultKey(),
+                                document != null && document.hasKey(projection.path()));
+                        default -> throw new IllegalStateException("Unreachable JSONB projection kind");
+                    }
+                }
+                case JSONB_SET -> row.put(projection.resultKey(),
+                        JsonbType.set(jsonText, projection.path(), projection.valueLiteral()));
+            }
+        }
+    }
+
+    private static JsonbValue parseJsonbDocument(String text) {
+        try {
+            return JsonbValue.parse(text);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private boolean matchesActiveFts(Map<String, Object> row) {
@@ -5577,6 +5742,15 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         }
         if (!snippetFunctions.isEmpty()) {
             sb.append("  Highlight: ").append(snippetFunctions.size()).append(" snippet column(s)\n");
+        }
+        if (!jsonbPredicates.isEmpty()) {
+            sb.append("  JSONB filter").append(jsonbPushedDown ? " (GIN)" : "")
+                    .append(": ").append(jsonbPredicates.stream()
+                            .map(JsonbPredicate::describe)
+                            .collect(Collectors.joining(" "))).append('\n');
+        }
+        if (!jsonbProjections.isEmpty()) {
+            sb.append("  JSONB expressions: ").append(jsonbProjections.size()).append('\n');
         }
         if (!conditions.isEmpty()) {
             sb.append("  Filter (WHERE): ").append(conditions.stream()

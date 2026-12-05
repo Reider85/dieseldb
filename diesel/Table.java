@@ -906,6 +906,23 @@ public class Table implements Serializable {
     }
 
     /**
+     * Builds a GIN inverted index over an already-populated JSONB column.
+     */
+    public void createGinIndex(String columnName) {
+        if (!columnTypes.containsKey(columnName)) {
+            throw new ColumnNotFoundException(ErrorMessages.COLUMN_PREFIX + columnName + ErrorMessages.DOES_NOT_EXIST);
+        }
+        rejectCaseInsensitiveIndex(columnName);
+        GinIndexAdapter index = new GinIndexAdapter(columnName);
+        for (int i = 0; i < rows.size(); i++) {
+            index.insert(rows.get(i).get(columnName), i);
+        }
+        indexes.put(columnName, index);
+        indexDefinitions.put(columnName, ErrorMessages.INDEX_GIN);
+        LOGGER.info("Created GIN index on column {} for table {}", columnName, name);
+    }
+
+    /**
      * Builds a unique secondary index over the column, failing on duplicate
      * keys and unknown columns.
      *
@@ -4246,6 +4263,7 @@ if (clusteredKeyBlocked(key)) {
                 || (expectedType == Character.class && value instanceof Character)
                 || (expectedType == UUID.class && value instanceof UUID)
                 || (expectedType == String.class && value instanceof String)
+                || (expectedType == diesel.types.JsonbType.class && value instanceof String)
                 || (expectedType == Boolean.class && value instanceof Boolean)
                 || (expectedType == LocalDate.class && value instanceof LocalDate)
                 || (expectedType == LocalDateTime.class && value instanceof LocalDateTime);
@@ -4660,6 +4678,7 @@ if (clusteredKeyBlocked(key)) {
             return buildFullTextIndex(column, n, indexType);
         }
         return switch (indexType) {
+            case ErrorMessages.INDEX_GIN -> buildGinIndex(column, n);
             case ErrorMessages.INDEX_BTREE -> buildBTreeIndex(column, keyType, n);
             case ErrorMessages.INDEX_HASH -> buildHashIndex(column, keyType, n);
             case ErrorMessages.INDEX_UNIQUE -> buildUniqueIndex(column, keyType, n);
@@ -4672,6 +4691,14 @@ if (clusteredKeyBlocked(key)) {
                 yield null;
             }
         };
+    }
+
+    private Map.Entry<String, Index> buildGinIndex(String column, int n) {
+        GinIndexAdapter index = new GinIndexAdapter(column);
+        for (int i = 0; i < n; i++) {
+            index.insert(rows.get(i).get(column), i);
+        }
+        return Map.entry(column, index);
     }
 
     private Map.Entry<String, Index> buildFullTextIndex(String column, int n, String indexType) {
