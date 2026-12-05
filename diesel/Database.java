@@ -5283,7 +5283,8 @@ catalog.createTableSchema(
             throw new DieselException(
                     "Cannot drop table " + tableName + ": ALTER COPY is in progress (cancel it first)");
         }
-        if (tables.remove(tableName) == null) {
+        Table removedTable = tables.remove(tableName);
+        if (removedTable == null) {
             throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
         }
         if (!dependentViews.isEmpty()) {
@@ -5296,6 +5297,17 @@ catalog.createTableSchema(
         materializedViewRefreshScheduler.unschedule(tableName);
         triggerManager.clearTable(tableName);
         invalidateCaches();
+        // A write-behind persist may still be in flight on the shared
+        // diesel-persist-flusher daemon when the table is removed from the
+        // registry. Wait for it (its write lock) before deleting the files so no
+        // <table>.table.tmp rename can land after the deletion and race JUnit's
+        // @TempDir cleanup (DirectoryNotEmpty / NoSuchFile).
+        removedTable.getTableLock().writeLock().lock();
+        try {
+            // Intentionally empty: acquiring the lock waits for any in-flight save.
+        } finally {
+            removedTable.getTableLock().writeLock().unlock();
+        }
         deleteTableFiles(tableName);
         for (Transaction transaction : activeTransactions.values()) {
             if (transaction.isActive()) {
@@ -5502,6 +5514,21 @@ catalog.createTableSchema(
             } catch (IOException e) {
                 LOGGER.warn("Failed to delete {} file for table {}: {}",
                         extension, tableName, e.getMessage());
+            }
+        }
+        // Sweep any leftover atomic-write temp siblings (<table>.*.tmp) so an
+        // interrupted/racing rewrite cannot leave the data directory dirty and
+        // break @TempDir cleanup with DirectoryNotEmpty / NoSuchFile.
+        File[] leftovers = new File(dataDir).listFiles((d, n) ->
+                n.startsWith(tableName + ".") && n.endsWith(".tmp"));
+        if (leftovers != null) {
+            for (File leftover : leftovers) {
+                try {
+                    Files.deleteIfExists(leftover.toPath());
+                } catch (IOException e) {
+                    LOGGER.warn("Failed to delete temp file {} for table {}: {}",
+                            leftover.getName(), tableName, e.getMessage());
+                }
             }
         }
     }

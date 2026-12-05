@@ -1261,3 +1261,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.73 FTS step 3/3: Okapi BM25 relevance scoring, ORDER BY relevance and highlighted snippet() function
 
 3.5.74 Prompt4 #106: JSONB type, ->/->>/@>/? operators, GIN index and jsonb_set
+
+3.5.75 Fix CI QueryCacheTest @TempDir deletion race: keep the table registered during the whole write-behind persist so Database.close/dropTable drains wait for an in-flight .table mirror write instead of unregistering before the IO; await the removed table's write lock in dropTable before deleting files; sweep leftover <table>.*.tmp siblings in deleteTableFiles (triggered by a csv.table.mirror=on property leaking across parallel test classes)

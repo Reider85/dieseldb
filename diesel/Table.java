@@ -4981,13 +4981,30 @@ if (clusteredKeyBlocked(key)) {
                 unregisterPendingPersist(this);
                 return;
             }
-            unregisterPendingPersist(this);
-            saveToFile(tableName);
-        } catch (RuntimeException e) {
-            if (persistDirty) {
-                registerPendingPersist(this);
+            // Keep the table registered for the whole rewrite. A concurrent
+            // flushPendingPersistsForDataDir(...) drain (Database.close,
+            // dropTable, loadTablesFromDisk) iterates PENDING_PERSISTS and calls
+            // flushPendingPersist, which then blocks on the write lock held here
+            // until the in-flight save actually completes. Unregistering before
+            // the file IO let a background persist land after @TempDir cleanup
+            // (DirectoryNotEmpty / NoSuchFile on <table>.table.tmp).
+            try {
+                saveToFile(tableName);
+            } catch (RuntimeException e) {
+                // saveToFile restored the dirty flags; make sure the table is
+                // queued for a retry even if it was never registered (direct
+                // saveToSerializedFile callers).
+                if (persistDirty) {
+                    registerPendingPersist(this);
+                }
+                throw e;
             }
-            throw e;
+            // A concurrent mutation can re-mark the table dirty while the IO runs
+            // (clear-before-save in saveToFile); only drop the registration once
+            // the table is actually clean so the pending rewrite is not lost.
+            if (!persistDirty) {
+                unregisterPendingPersist(this);
+            }
         } finally {
             tableLock.writeLock().unlock();
         }
