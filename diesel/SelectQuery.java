@@ -31,8 +31,12 @@ import java.util.stream.IntStream;
 
 import diesel.fts.FtsPredicate;
 import diesel.fts.FullTextIndex;
+import diesel.fts.Highlighter;
+import diesel.fts.InvertedIndex;
 import diesel.fts.Language;
+import diesel.fts.RelevanceScorer;
 import diesel.fts.TsQuery;
+import diesel.fts.TsQueryParser;
 import diesel.storage.json.JsonParserConfig;
 import diesel.storage.json.JsonPathResolver;
 import diesel.storage.avro.AvroQueryExecutor;
@@ -68,13 +72,20 @@ import diesel.ErrorMessages;
  */
 class SelectQuery implements Query<List<Map<String, Object>>> {
     private static final Logger LOGGER = LoggerFactory.getLogger(SelectQuery.class);
+    static final String FTS_RELEVANCE_KEY = "__FTS_RELEVANCE__";
+    static final String FTS_SNIPPET_PREFIX = "__FTS_SNIPPET_";
+
     private final List<String> columns;
     private Table derivedMainTable;
     private final List<QueryParser.AggregateFunction> aggregates;
     private final List<QueryParser.WindowFunctionCall> windowFunctions;
     private final List<QueryParser.Condition> conditions;
     private final List<FtsPredicate> ftsPredicates;
+    private final List<QueryParser.SnippetFunction> snippetFunctions;
     private transient List<CompiledFts> activeFts = List.of();
+    private transient List<RelevanceScorer> ftsScorers = List.of();
+    private transient List<java.util.Set<String>> snippetTerms = List.of();
+    private transient Language ftsLanguage = Language.EN;
     private transient boolean ftsPushedDown;
     private final List<QueryParser.JoinInfo> joins;
     private final String mainTableName;
@@ -525,6 +536,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
         this.conditions = where.getConditions();
         this.ftsPredicates = List.of();
+        this.snippetFunctions = List.of();
         this.joins = joinsObj.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
         this.limit = limitOffset.getLimit();
@@ -566,6 +578,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
         this.conditions = where.getConditions();
         this.ftsPredicates = metadata.getFtsPredicates();
+        this.snippetFunctions = metadata.getSnippetFunctions();
         this.joins = joins.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
         this.limit = limitOffset.getLimit();
@@ -730,21 +743,31 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private final Map<String, String> extraTableAliases;
         private final Map<String, Class<?>> columnTypes;
         private final List<FtsPredicate> ftsPredicates;
+        private final List<QueryParser.SnippetFunction> snippetFunctions;
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
                                    Map<String, String> extraTableAliases,
                                    Map<String, Class<?>> columnTypes) {
-            this(tableAliases, extraTableAliases, columnTypes, List.of());
+            this(tableAliases, extraTableAliases, columnTypes, List.of(), List.of());
         }
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
                                    Map<String, String> extraTableAliases,
                                    Map<String, Class<?>> columnTypes,
                                    List<FtsPredicate> ftsPredicates) {
+            this(tableAliases, extraTableAliases, columnTypes, ftsPredicates, List.of());
+        }
+
+        public SelectQueryMetadata(Map<String, String> tableAliases,
+                                   Map<String, String> extraTableAliases,
+                                   Map<String, Class<?>> columnTypes,
+                                   List<FtsPredicate> ftsPredicates,
+                                   List<QueryParser.SnippetFunction> snippetFunctions) {
             this.tableAliases = tableAliases != null ? new HashMap<>(tableAliases) : new HashMap<>();
             this.extraTableAliases = extraTableAliases != null ? new HashMap<>(extraTableAliases) : new HashMap<>();
             this.columnTypes = columnTypes != null ? new HashMap<>(columnTypes) : new HashMap<>();
             this.ftsPredicates = ftsPredicates != null ? List.copyOf(ftsPredicates) : List.of();
+            this.snippetFunctions = snippetFunctions != null ? List.copyOf(snippetFunctions) : List.of();
         }
 
         public Map<String, String> getTableAliases() {
@@ -762,6 +785,10 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         public List<FtsPredicate> getFtsPredicates() {
             return ftsPredicates;
         }
+
+        public List<QueryParser.SnippetFunction> getSnippetFunctions() {
+            return snippetFunctions;
+        }
     }
 
     /**
@@ -778,6 +805,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private List<String> columns;
         private List<QueryParser.AggregateFunction> aggregates;
         private List<QueryParser.WindowFunctionCall> windowFunctions;
+        private List<QueryParser.SnippetFunction> snippetFunctions = List.of();
         private List<QueryParser.JoinInfo> joins;
         private List<QueryParser.Condition> conditions;
         private List<FtsPredicate> ftsPredicates = List.of();
@@ -814,6 +842,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
         public Builder windowFunctions(List<QueryParser.WindowFunctionCall> windowFunctions) {
             this.windowFunctions = windowFunctions;
+            return this;
+        }
+
+        public Builder snippetFunctions(List<QueryParser.SnippetFunction> snippetFunctions) {
+            this.snippetFunctions = snippetFunctions;
             return this;
         }
 
@@ -889,7 +922,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             SelectQueryGroupBy groupByObj = new SelectQueryGroupBy(groupBy, havingConditions, groupBySubQueries);
             SelectQueryOrderBy orderByObj = new SelectQueryOrderBy(orderBy);
             SelectQueryLimitOffset limitOffset = new SelectQueryLimitOffset(limit, offset);
-            SelectQueryMetadata metadata = new SelectQueryMetadata(tableAliases, extraTableAliases, columnTypes, ftsPredicates);
+            SelectQueryMetadata metadata = new SelectQueryMetadata(tableAliases, extraTableAliases, columnTypes,
+                    ftsPredicates, snippetFunctions);
             
             return new SelectQuery(core, joinsObj, where, groupByObj, orderByObj, limitOffset, metadata, jsonConfig,
                     windowFunctions);
@@ -1940,6 +1974,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
                         && matchesActiveFts(flattenedRow)) {
                     checkResultRowLimit(filteredRows.size(), "filter");
+                    attachFtsComputedValues(flattenedRow);
                     filteredRows.add(flattenedRow);
                 }
             }
@@ -1950,6 +1985,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
                         && matchesActiveFts(flattenedRow)) {
                     checkResultRowLimit(filteredRows.size(), "filter");
+                    attachFtsComputedValues(flattenedRow);
                     filteredRows.add(flattenedRow);
                 }
             }
@@ -2146,7 +2182,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     private boolean shouldUseStreaming(Table table) {
-        if (!windowFunctions.isEmpty() || !ftsPredicates.isEmpty()) {
+        if (!windowFunctions.isEmpty() || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()) {
             return false;
         }
         if (joins.stream().anyMatch(join -> isOuterJoin(join.joinType)
@@ -3103,6 +3139,11 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         List<String> keys = new ArrayList<>(orderBy.size());
         for (QueryParser.OrderByInfo order : orderBy) {
             String column = order.column;
+            String synthetic = syntheticKey(column);
+            if (synthetic != null) {
+                keys.add(synthetic);
+                continue;
+            }
             String normalizedColumn = resolveColumnFromSelect(column);
             if (normalizedColumn == null) {
                 normalizedColumn = resolveColumnFromAlias(column);
@@ -3123,10 +3164,29 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             String selectAlias = parts.length > 1 ? parts[1].trim() : null;
             String baseUnqualified = selectBase.contains(".") ? selectBase.split("\\.")[1].trim() : selectBase;
             if (unqualifiedColumn.equalsIgnoreCase(selectAlias == null ? baseUnqualified : selectAlias)) {
-                return normalizeColumnName(selectBase, mainTableName);
+                return resolveSelectKey(selectBase);
             }
         }
         return null;
+    }
+
+    private static String syntheticKey(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String unqualified = raw.contains(".") ? raw.substring(raw.lastIndexOf('.') + 1).trim() : raw.trim();
+        return unqualified.startsWith("__FTS_") ? unqualified : null;
+    }
+
+    private String resolveSelectKey(String selectBase) {
+        String synthetic = syntheticKey(selectBase);
+        if (synthetic != null) {
+            return synthetic;
+        }
+        if (!selectBase.contains(".") && selectBase.trim().equalsIgnoreCase("relevance")) {
+            return FTS_RELEVANCE_KEY;
+        }
+        return normalizeColumnName(selectBase, mainTableName);
     }
 
     private String resolveColumnFromAlias(String column) {
@@ -4000,6 +4060,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         ftsPushedDown = false;
         if (ftsPredicates.isEmpty()) {
             activeFts = List.of();
+            prepareFtsComputedValues(table);
             return null;
         }
         List<CompiledFts> compiled = new ArrayList<>(ftsPredicates.size());
@@ -4012,6 +4073,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             compiled.add(new CompiledFts(lookupKey, columnKey, predicate.compile(matcher.language()), matcher, adapter));
         }
         activeFts = List.copyOf(compiled);
+        prepareFtsComputedValues(table);
         for (FtsPredicate predicate : ftsPredicates) {
             if (!predicate.column().contains(".")) {
                 continue;
@@ -4061,6 +4123,82 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             }
         }
         return true;
+    }
+
+    private void prepareFtsComputedValues(Table table) {
+        ftsLanguage = activeFts.isEmpty() ? Language.EN : activeFts.get(0).matcher.language();
+        List<RelevanceScorer> scorers = new ArrayList<>(activeFts.size());
+        for (CompiledFts candidate : activeFts) {
+            InvertedIndex stats = candidate.adapter != null
+                    ? candidate.adapter.fullText().inverted()
+                    : temporaryFtsIndex(table, candidate.lookupKey, candidate.matcher.language());
+            scorers.add(new RelevanceScorer(stats, candidate.matcher.language()));
+        }
+        ftsScorers = List.copyOf(scorers);
+        List<java.util.Set<String>> terms = new ArrayList<>(snippetFunctions.size());
+        for (QueryParser.SnippetFunction function : snippetFunctions) {
+            terms.add(RelevanceScorer.positiveTerms(TsQueryParser.parse(function.terms(), ftsLanguage, true)));
+        }
+        snippetTerms = List.copyOf(terms);
+    }
+
+    private InvertedIndex temporaryFtsIndex(Table table, String lookupKey, Language language) {
+        InvertedIndex index = new InvertedIndex(language);
+        if (table == null) {
+            return index;
+        }
+        String unqualified = lookupKey.contains(".")
+                ? lookupKey.substring(lookupKey.lastIndexOf('.') + 1) : lookupKey;
+        List<Map<String, Object>> rows = table.getLiveRows();
+        for (int i = 0; i < rows.size(); i++) {
+            Object value = rows.get(i).get(lookupKey);
+            if (value == null) {
+                value = rows.get(i).get(unqualified);
+            }
+            if (value instanceof CharSequence text) {
+                index.add(text.toString(), i);
+            }
+        }
+        return index;
+    }
+
+    private void attachFtsComputedValues(Map<String, Object> row) {
+        if (activeFts.isEmpty() && snippetFunctions.isEmpty()) {
+            return;
+        }
+        if (!activeFts.isEmpty()) {
+            double score = 0.0;
+            for (int i = 0; i < activeFts.size(); i++) {
+                CompiledFts candidate = activeFts.get(i);
+                Object value = row.get(candidate.lookupKey);
+                if (value instanceof CharSequence text) {
+                    score += ftsScorers.get(i).score(text.toString(), candidate.query);
+                }
+            }
+            row.put(FTS_RELEVANCE_KEY, score);
+        }
+        for (int i = 0; i < snippetFunctions.size(); i++) {
+            QueryParser.SnippetFunction function = snippetFunctions.get(i);
+            String lookupKey = resolveSnippetLookupKey(function.column());
+            Object value = row.get(lookupKey);
+            if (value == null && function.column().contains(".")) {
+                value = row.get(function.column().split("\\.", 2)[1]);
+            }
+            String text = value instanceof CharSequence sequence ? sequence.toString() : "";
+            row.put(function.resultKey(),
+                    new Highlighter().highlight(text, snippetTerms.get(i), ftsLanguage, function.maxLength()));
+        }
+    }
+
+    private String resolveSnippetLookupKey(String column) {
+        if (column.contains(".")) {
+            String[] parts = column.split("\\.", 2);
+            String resolved = resolveTableOrAlias(parts[0]);
+            if (resolved != null) {
+                return resolved + "." + parts[1];
+            }
+        }
+        return normalizeColumnName(column, mainTableName);
     }
 
     private List<Map<String, Object>> getIndexedRows(Table table, List<QueryParser.Condition> conditions, String tableName, Map<String, Class<?>> combinedColumnTypes) {
@@ -4818,7 +4956,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             } else {
                 String[] parts = trimmed.split("\\s+AS\\s+|\\s+", 2);
                 String selectKey = parts[0].trim();
-                String normalizedColumn = normalizeColumnName(selectKey, mainTableName);
+                String normalizedColumn = resolveSelectKey(selectKey);
                 String columnAlias = normalizeColumnKey(column, mainTableName);
                 if (parts.length > 1) {
                     columnAlias = parts[1].trim();
@@ -4876,7 +5014,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         for (Map.Entry<String, Object> entry : row.entrySet()) {
             String key = entry.getKey();
             String unqualifiedKey = key.contains(".") ? key.split("\\.", 2)[1].trim() : key.trim();
-            if (isHiddenDroppedColumn(key, unqualifiedKey)) {
+            if (syntheticKey(unqualifiedKey) != null || isHiddenDroppedColumn(key, unqualifiedKey)) {
                 // Prompt4 #39: column dropped by INPLACE ALTER - the key is
                 // still in the row map until physical strip, but the schema no
                 // longer has it, so SELECT * must not expose it.
@@ -5435,6 +5573,10 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             sb.append("  Full-text filter: ").append(ftsPredicates.stream()
                     .map(FtsPredicate::toString)
                     .collect(Collectors.joining(" "))).append('\n');
+            sb.append("  Relevance scoring: Okapi BM25\n");
+        }
+        if (!snippetFunctions.isEmpty()) {
+            sb.append("  Highlight: ").append(snippetFunctions.size()).append(" snippet column(s)\n");
         }
         if (!conditions.isEmpty()) {
             sb.append("  Filter (WHERE): ").append(conditions.stream()

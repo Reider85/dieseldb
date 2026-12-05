@@ -2,7 +2,10 @@ package diesel.fts;
 
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -93,6 +96,47 @@ public final class Tokenizer implements Serializable {
             terms.add(lexeme.term());
         }
         return List.copyOf(terms);
+    }
+
+    public List<int[]> matchRanges(String text, Collection<String> terms) {
+        if (text == null || text.isEmpty() || terms == null || terms.isEmpty()) {
+            return List.of();
+        }
+        Set<String> wanted = new HashSet<>();
+        for (String term : terms) {
+            if (term != null && !term.isEmpty()) {
+                wanted.add(stem(term.toLowerCase(Locale.ROOT)));
+            }
+        }
+        if (wanted.isEmpty()) {
+            return List.of();
+        }
+        List<int[]> ranges = new ArrayList<>();
+        for (Lexeme lexeme : lexemes(text)) {
+            if (!wanted.contains(lexeme.term())) {
+                continue;
+            }
+            int end = lexeme.startOffset();
+            while (end < text.length()) {
+                int codePoint = text.codePointAt(end);
+                if (!isTokenCharacter(codePoint)) {
+                    break;
+                }
+                end += Character.charCount(codePoint);
+            }
+            ranges.add(new int[]{lexeme.startOffset(), end});
+        }
+        ranges.sort(Comparator.comparingInt(range -> range[0]));
+        List<int[]> merged = new ArrayList<>();
+        for (int[] range : ranges) {
+            if (!merged.isEmpty() && range[0] <= merged.get(merged.size() - 1)[1]) {
+                int[] last = merged.get(merged.size() - 1);
+                last[1] = Math.max(last[1], range[1]);
+            } else {
+                merged.add(range);
+            }
+        }
+        return List.copyOf(merged);
     }
 
     private static boolean isTokenCharacter(int codePoint) {

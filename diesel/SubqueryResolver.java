@@ -68,7 +68,7 @@ public class SubqueryResolver {
             }
         }
 
-        return new QueryParser.SelectItems(columns, aggregates, subQueries, windowFunctions, columnAliases);
+        return new QueryParser.SelectItems(columns, aggregates, subQueries, windowFunctions, List.of(), columnAliases);
     }
 
     /**

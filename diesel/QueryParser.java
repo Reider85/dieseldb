@@ -13,6 +13,7 @@ import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
 import diesel.constraint.CheckConstraint;
 import diesel.fts.FtsPredicate;
+import diesel.fts.Highlighter;
 import diesel.fts.Language;
 import diesel.fts.TsQuery;
 import diesel.fts.TsQueryParser;
@@ -113,6 +114,11 @@ class QueryParser {
             Pattern.DOTALL);
     private static final Pattern WINDOW_PARTITION_PATTERN = Pattern.compile("(?i)^\\s*PARTITION\\s+BY\\s+(.+)$", Pattern.DOTALL);
     private static final Pattern SELECT_COLUMN_PATTERN = Pattern.compile(ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "" + QUALIFIED_IDENTIFIER_PATTERN + ")(?:\\s+(?:AS\\s+)?(" + IDENTIFIER_PATTERN + "))?$");
+    private static final Pattern SELECT_SNIPPET_PATTERN = Pattern.compile(
+            "(?i)^\\s*SNIPPET\\s*\\(\\s*(" + QUALIFIED_IDENTIFIER_PATTERN + ")\\s*,\\s*'((?:''|[^'])*)'"
+                    + "(?:\\s*,\\s*(?:MAX_LENGTH\\s*=\\s*)?(\\d+))?\\s*\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*$");
+    private static final Pattern SELECT_RELEVANCE_PATTERN = Pattern.compile(
+            "(?i)^\\s*RELEVANCE\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*$");
     private static final Pattern SELECT_SUBQUERY_PATTERN = Pattern.compile("(?i)^\\(\\s*SELECT\\s+[^()]*+\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*$");
     private static final Pattern JOIN_CLAUSE_PATTERN = Pattern.compile("(?i)\\s*(CROSS\\s+APPLY|OUTER\\s+APPLY|CROSS\\s+JOIN\\s+LATERAL|INNER\\s+JOIN\\s+LATERAL|JOIN\\s+LATERAL|JOIN|INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|(?:LEFT|RIGHT)\\s+(?:INNER|OUTER)\\s+JOIN|FULL\\s+OUTER\\s+JOIN)\\s+");
     private static final Pattern TABLE_CLAUSE_TRUNCATOR_PATTERN = Pattern.compile("(?i)\\b(?:WHERE|GROUP\\s+BY|ORDER\\s+BY|LIMIT|OFFSET|HAVING)\\b");
@@ -687,21 +693,28 @@ class QueryParser {
         List<AggregateFunction> aggregates;
         List<SubQuery> subQueries;
         List<WindowFunctionCall> windowFunctions;
+        List<SnippetFunction> snippets;
         Map<String, String> columnAliases;
 
         SelectItems(List<String> columns, List<AggregateFunction> aggregates, List<SubQuery> subQueries,
-                    List<WindowFunctionCall> windowFunctions, Map<String, String> columnAliases) {
+                    List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
+                    Map<String, String> columnAliases) {
             Objects.requireNonNull(columns, "SelectItems columns must not be null");
             Objects.requireNonNull(aggregates, "SelectItems aggregates must not be null");
             Objects.requireNonNull(subQueries, "SelectItems subQueries must not be null");
             Objects.requireNonNull(windowFunctions, "SelectItems windowFunctions must not be null");
+            Objects.requireNonNull(snippets, "SelectItems snippets must not be null");
             Objects.requireNonNull(columnAliases, "SelectItems columnAliases must not be null");
             this.columns = columns;
             this.aggregates = aggregates;
             this.subQueries = subQueries;
             this.windowFunctions = windowFunctions;
+            this.snippets = snippets;
             this.columnAliases = columnAliases;
         }
+    }
+
+    record SnippetFunction(String column, String terms, int maxLength, String resultKey) {
     }
 
     // Вспомогательный класс для хранения результатов парсинга таблиц и соединений
@@ -3652,6 +3665,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 .columns(phaseContext.columns)
                 .aggregates(phaseContext.aggregates)
                 .windowFunctions(phaseContext.windowFunctions)
+                .snippetFunctions(phaseContext.snippetFunctions)
                 .joins(phaseContext.joins)
                 .conditions(phaseContext.conditions)
                 .ftsPredicates(phaseContext.ftsPredicates)
@@ -3823,6 +3837,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<AggregateFunction> aggregates;
         List<SubQuery> subQueries;
         List<WindowFunctionCall> windowFunctions;
+        List<SnippetFunction> snippetFunctions;
         Map<String, String> columnAliases;
         List<JoinInfo> joins;
         Map<String, String> tableAliases;
@@ -3840,6 +3855,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             this.aggregates = new ArrayList<>();
             this.subQueries = new ArrayList<>();
             this.windowFunctions = new ArrayList<>();
+            this.snippetFunctions = new ArrayList<>();
             this.columnAliases = new HashMap<>();
             this.joins = new ArrayList<>();
             this.tableAliases = new HashMap<>();
@@ -3895,6 +3911,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         context.aggregates = selectItems.aggregates;
         context.subQueries = selectItems.subQueries;
         context.windowFunctions = selectItems.windowFunctions;
+        context.snippetFunctions = selectItems.snippets;
         context.columnAliases = selectItems.columnAliases;
     }
 
@@ -3943,6 +3960,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<AggregateFunction> aggregates = new ArrayList<>();
         List<SubQuery> subQueries = new ArrayList<>();
         List<WindowFunctionCall> windowFunctions = new ArrayList<>();
+        List<SnippetFunction> snippets = new ArrayList<>();
         Map<String, String> columnAliases = new HashMap<>();
 
         Pattern aggPattern = SELECT_AGG_PATTERN;
@@ -3952,17 +3970,39 @@ LOGGER.error("Несбалансированные скобки в запрос�
         for (String item : selectItems) {
             String trimmedItem = item.trim();
             parseSingleSelectItem(trimmedItem, aggPattern, columnPattern, subQueryPattern,
-                    columns, aggregates, subQueries, windowFunctions, columnAliases, database);
+                    columns, aggregates, subQueries, windowFunctions, snippets, columnAliases, database);
         }
 
-        return new SelectItems(columns, aggregates, subQueries, windowFunctions, columnAliases);
+        return new SelectItems(columns, aggregates, subQueries, windowFunctions, snippets, columnAliases);
     }
 
     private void parseSingleSelectItem(String trimmedItem, Pattern aggPattern, Pattern columnPattern,
                                        Pattern subQueryPattern, List<String> columns,
                                        List<AggregateFunction> aggregates, List<SubQuery> subQueries,
-                                       List<WindowFunctionCall> windowFunctions,
+                                       List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
                                        Map<String, String> columnAliases, Database database) {
+        Matcher snippetMatcher = SELECT_SNIPPET_PATTERN.matcher(trimmedItem);
+        if (snippetMatcher.matches()) {
+            String column = unquoteQualifiedIdentifier(snippetMatcher.group(1));
+            String terms = snippetMatcher.group(2).replace("''", "'");
+            int maxLength = snippetMatcher.group(3) == null
+                    ? Highlighter.DEFAULT_MAX_LENGTH : Integer.parseInt(snippetMatcher.group(3));
+            String resultKey = SelectQuery.FTS_SNIPPET_PREFIX + snippets.size();
+            String alias = snippetMatcher.group(4) == null
+                    ? "snippet" : unquoteIdentifier(snippetMatcher.group(4));
+            snippets.add(new SnippetFunction(column, terms, maxLength, resultKey));
+            columns.add(resultKey + " AS " + alias);
+            columnAliases.put(resultKey, alias);
+            return;
+        }
+        Matcher relevanceMatcher = SELECT_RELEVANCE_PATTERN.matcher(trimmedItem);
+        if (relevanceMatcher.matches()) {
+            String alias = relevanceMatcher.group(1) == null
+                    ? "relevance" : unquoteIdentifier(relevanceMatcher.group(1));
+            columns.add(SelectQuery.FTS_RELEVANCE_KEY + " AS " + alias);
+            columnAliases.put(SelectQuery.FTS_RELEVANCE_KEY, alias);
+            return;
+        }
         WindowFunctionCall windowCall = parseWindowFunctionItem(trimmedItem);
         if (windowCall != null) {
             windowFunctions.add(windowCall);
@@ -4903,6 +4943,9 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
         }
         if (subQueryAliasExists(ctx.unqualifiedColumn, ctx.subQueries)) {
             return new OrderColumnMatch(true, ctx.column);
+        }
+        if (ctx.unqualifiedColumn.equalsIgnoreCase("relevance")) {
+            return new OrderColumnMatch(true, SelectQuery.FTS_RELEVANCE_KEY);
         }
         return new OrderColumnMatch(false, ctx.column);
     }

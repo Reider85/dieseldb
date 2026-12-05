@@ -16,6 +16,8 @@ public final class InvertedIndex implements Serializable {
     private final Tokenizer tokenizer;
     private final Map<String, Map<Integer, int[]>> postings;
     private final Set<Integer> allRowIds;
+    private final Map<Integer, Integer> documentLengths;
+    private long totalLexemes;
 
     public InvertedIndex() {
         this(Language.EN);
@@ -26,6 +28,7 @@ public final class InvertedIndex implements Serializable {
         this.tokenizer = new Tokenizer(language);
         this.postings = new HashMap<>();
         this.allRowIds = new HashSet<>();
+        this.documentLengths = new HashMap<>();
     }
 
     public Language language() {
@@ -40,16 +43,48 @@ public final class InvertedIndex implements Serializable {
         return allRowIds.isEmpty();
     }
 
+    public int documentFrequency(String term) {
+        Map<Integer, int[]> rows = term == null ? null : postings.get(term);
+        return rows == null ? 0 : rows.size();
+    }
+
+    public int termFrequency(String term, int rowId) {
+        Map<Integer, int[]> rows = term == null ? null : postings.get(term);
+        if (rows == null) {
+            return 0;
+        }
+        int[] positions = rows.get(rowId);
+        return positions == null ? 0 : positions.length;
+    }
+
+    public int documentLength(int rowId) {
+        Integer length = documentLengths.get(rowId);
+        return length == null ? 0 : length;
+    }
+
+    public double averageDocumentLength() {
+        int count = indexedRowCount();
+        return count == 0 ? 0.0 : (double) totalLexemes / count;
+    }
+
     public void add(String text, int rowId) {
+        List<Tokenizer.Lexeme> lexemes = tokenizer.lexemes(text);
         allRowIds.add(rowId);
-        for (Tokenizer.Lexeme lexeme : tokenizer.lexemes(text)) {
+        documentLengths.merge(rowId, lexemes.size(), Integer::sum);
+        totalLexemes += lexemes.size();
+        for (Tokenizer.Lexeme lexeme : lexemes) {
             Map<Integer, int[]> rows = postings.computeIfAbsent(lexeme.term(), key -> new TreeMap<>());
             rows.merge(rowId, new int[]{lexeme.position()}, InvertedIndex::appendPosition);
         }
     }
 
     public void remove(String text, int rowId) {
-        allRowIds.remove(rowId);
+        if (allRowIds.remove(rowId)) {
+            Integer length = documentLengths.remove(rowId);
+            if (length != null) {
+                totalLexemes -= length;
+            }
+        }
         for (Tokenizer.Lexeme lexeme : tokenizer.lexemes(text)) {
             Map<Integer, int[]> rows = postings.get(lexeme.term());
             if (rows != null) {
