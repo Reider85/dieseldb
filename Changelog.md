@@ -1255,3 +1255,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.70 Prompt4 #103: FTS tokenizer, Snowball-style ru/en stemmer, stop-word lists and TsVector
 
 3.5.71 Prompt4 #104: FTS inverted index, CREATE FTS INDEX and MATCH/AGAINST with boolean and phrase queries
+
+3.5.72 CI: harden wall-clock timing tests for parallel/forked execution (Eviction best-of-5 ratio, AvroShift best-of-5, SyncRepl commit-only timing, IncrementalBackup 20x ratio, AvroInsertBulk 1s bounds) - fixes Hybrid CI GitHub CI job flake

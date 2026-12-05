@@ -36,18 +36,23 @@ import static org.junit.jupiter.api.Assertions.*;
  *       ~13.5k predicate tests per eviction (~50x the baseline by
  *       complexity); the unpinned queue picks the head in O(1) in both
  *       loops (measured ~0.7-1.5x), and taking the ratio keeps the
- *       assertion immune to machine speed and parallel-suite load.</li>
+ *       assertion immune to machine speed. Each loop is measured best-of-N
+ *       over interleaved repetitions so a transient CPU burst on one loop
+ *       cannot inflate the ratio.</li>
  * </ul>
  *
  * <p>Consolidates the two prompt-named classes (EvictionUnderPinnedHeadTest,
  * EvictionIsO1AmortizedTest) plus a failed-flush restore lifecycle method.
  */
 @Tag("storage")
-// evictionCostIsIndependentOfPinnedHeadSize is a wall-clock ratio proof:
-// under 4-way class parallelism the baseline and pinned measurements saw
-// different CPU loads (4ms vs 19ms = ratio 4.75 > 3.0) and the suite went
-// red. Isolated it is green - same pattern as the other @Isolated
-// wall-clock proofs (AGENTS.md known-flakes: do not relax the assertion).
+// evictionCostIsIndependentOfPinnedHeadSize is a wall-clock ratio proof.
+// @Isolated serialises classes inside ONE JUnit engine, but the core profile
+// forks TWO JVMs (forkCount=2), so a neighbour fork keeps burning CPU while
+// this proof runs and a single burst once pushed the ratio over 3.0x
+// (25ms vs 8ms = 3.125x). The measurement is therefore best-of-N over
+// interleaved baseline/pinned repetitions (see the method); the 3.0x
+// algorithmic bound is unchanged (AGENTS.md known-flakes: fix the criterion,
+// do not relax the assertion).
 @Isolated
 class EvictionUnderPinnedHeadTest {
 
@@ -56,6 +61,9 @@ class EvictionUnderPinnedHeadTest {
     /** Ratio bound: new code measures ~0.7-1.5x, the old head-scan pays
      *  ~13.5k predicate tests per eviction (~50x by complexity). */
     private static final double RATIO_BOUND = 3.0;
+
+    /** Interleaved repetitions per loop for the best-of-N ratio proof. */
+    private static final int REPS = 5;
 
     private static PageId pageId(int n) {
         return new PageId(2, 2, n);
@@ -106,11 +114,23 @@ class EvictionUnderPinnedHeadTest {
 
         // Unmeasured warm-up: without it the first measured loop pays the JIT
         // compilation cost of the shared insert/evict path and the ratio
-        // reflects compilation order, not the eviction algorithm.
+        // reflects compilation order, not the eviction algorithm. Warm both
+        // shapes so neither measured loop starts cold.
         timeEvictLoop(2_000, 0, 500);
+        timeEvictLoop(2_000, 1_800, 500);
 
-        long baseline = timeEvictLoop(capacity, 0, evictions);
-        long pinnedHeadTime = timeEvictLoop(capacity, pinnedHead, evictions);
+        // Best-of-REPS over interleaved baseline/pinned runs. A neighbour
+        // fork (core profile runs forkCount=2) can starve one measurement
+        // window while the other runs clean; taking the minimum of each loop
+        // discards those transient bursts. Sustained load slows both loops
+        // equally, so the ratio stays ~1 and the 3.0x algorithmic bound still
+        // catches a head-scan regression (~50x).
+        long baseline = Long.MAX_VALUE;
+        long pinnedHeadTime = Long.MAX_VALUE;
+        for (int r = 0; r < REPS; r++) {
+            baseline = Math.min(baseline, timeEvictLoop(capacity, 0, evictions));
+            pinnedHeadTime = Math.min(pinnedHeadTime, timeEvictLoop(capacity, pinnedHead, evictions));
+        }
 
         double ratio = (double) pinnedHeadTime / Math.max(baseline, 1L);
         assertTrue(ratio <= RATIO_BOUND,

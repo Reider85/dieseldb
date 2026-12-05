@@ -111,21 +111,23 @@ public class SyncReplOffTest {
         UUID txId = database.beginTransaction(IsolationLevel.READ_COMMITTED);
         
         // Insert many rows to test performance
-        long startTime = System.currentTimeMillis();
         for (int i = 0; i < 1000; i++) {
             database.executeQuery(String.format("INSERT INTO test_off_perf (id, data) VALUES (%d, 'data%d')", i, i), txId);
         }
         
-        // Commit should be fast since no standby wait
+        // Commit should be fast since no standby wait. Time only the COMMIT:
+        // the 1000 inserts above dominate the wall clock and are load-sensitive
+        // under class parallelism, which made the old insert+commit <5s bound
+        // flake. A standby wait would block for the standby timeout (seconds+),
+        // so a generous commit-only bound still catches a sync-repl regression.
+        long commitStart = System.currentTimeMillis();
         assertDoesNotThrow(() -> {
             database.executeQuery("COMMIT", txId);
         });
-        
-        long endTime = System.currentTimeMillis();
-        long duration = endTime - startTime;
+        long commitDuration = System.currentTimeMillis() - commitStart;
         
         // Should complete in reasonable time (much faster than with standby wait)
-        assertTrue(duration < 5000, "Commit should be fast without standby wait, took " + duration + "ms");
+        assertTrue(commitDuration < 5000, "Commit should be fast without standby wait, took " + commitDuration + "ms");
         
         // Verify all data was committed
         UUID readTxId = database.beginTransaction(IsolationLevel.READ_COMMITTED);
