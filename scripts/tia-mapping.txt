@@ -27,6 +27,7 @@ diesel/view/*.java		query,query-full
 diesel/trigger/*.java		query,query-full
 diesel/fts/*.java		query,query-full
 diesel/jsonb/*.java		query,query-full,index
+diesel/array/*.java		query,query-full,index
 diesel/types/*.java		query,query-full
 diesel/TriggerDmlBridge.java	query,query-full
 diesel/IncrementalRefresher.java	query,query-full

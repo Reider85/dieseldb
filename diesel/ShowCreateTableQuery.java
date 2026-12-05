@@ -158,6 +158,9 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
         if (type == diesel.types.JsonbType.class) {
             return "JSONB";
         }
+        if (type == diesel.types.ArrayType.class) {
+            return SqlKeywords.TYPE_ARRAY;
+        }
         if (type == String.class) {
             return "STRING";
         } else if (type == Integer.class || type == int.class) {

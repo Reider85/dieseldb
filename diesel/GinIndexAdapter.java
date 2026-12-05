@@ -1,6 +1,8 @@
 package diesel;
 
+import diesel.array.ArrayGinIndex;
 import diesel.jsonb.JsonbGinIndex;
+import diesel.types.ArrayType;
 
 import java.io.Serializable;
 import java.util.List;
@@ -8,29 +10,54 @@ import java.util.List;
 final class GinIndexAdapter implements Index, Serializable {
     private static final long serialVersionUID = 1L;
 
-    private final JsonbGinIndex delegate;
+    private final JsonbGinIndex jsonb;
+    private final ArrayGinIndex array;
+    private final String column;
 
     GinIndexAdapter(String column) {
-        this.delegate = new JsonbGinIndex(column);
+        this(column, null);
+    }
+
+    GinIndexAdapter(String column, Class<?> columnType) {
+        this.column = column;
+        if (columnType == ArrayType.class) {
+            this.jsonb = null;
+            this.array = new ArrayGinIndex(column);
+        } else {
+            this.jsonb = new JsonbGinIndex(column);
+            this.array = null;
+        }
     }
 
     JsonbGinIndex gin() {
-        return delegate;
+        return jsonb;
+    }
+
+    ArrayGinIndex arrayGin() {
+        return array;
     }
 
     @Override
     public void insert(Object key, int rowIndex) {
-        delegate.insert(key, rowIndex);
+        if (array != null) {
+            array.insert(key, rowIndex);
+        } else {
+            jsonb.insert(key, rowIndex);
+        }
     }
 
     @Override
     public void remove(Object key, int rowIndex) {
-        delegate.remove(key, rowIndex);
+        if (array != null) {
+            array.remove(key, rowIndex);
+        } else {
+            jsonb.remove(key, rowIndex);
+        }
     }
 
     @Override
     public List<Integer> search(Object key) {
-        return delegate.search(key);
+        return array != null ? array.search(key) : jsonb.search(key);
     }
 
     @Override
@@ -40,6 +67,6 @@ final class GinIndexAdapter implements Index, Serializable {
 
     @Override
     public String toString() {
-        return "GIN(" + delegate.column() + ")";
+        return "GIN(" + column + ")";
     }
 }

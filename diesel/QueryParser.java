@@ -17,11 +17,14 @@ import diesel.fts.Highlighter;
 import diesel.fts.Language;
 import diesel.fts.TsQuery;
 import diesel.fts.TsQueryParser;
+import diesel.array.ArraySql;
 import diesel.jsonb.JsonbPredicate;
 import diesel.jsonb.JsonbProjection;
 import diesel.jsonb.JsonbSetExpression;
 import diesel.jsonb.JsonbSql;
 import diesel.types.JsonbType;
+import diesel.types.UuidType;
+import diesel.types.ArrayType;
 import diesel.constraint.ConstraintNames;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
@@ -201,6 +204,14 @@ class QueryParser {
             "(?i)\\bMATCH\\s*\\(\\s*([\\w.\"]+)\\s*\\)\\s*AGAINST\\s*\\(\\s*'((?:''|[^'])*)'\\s*\\)");
     private static final Pattern FTS_OPERATOR_PATTERN = Pattern.compile(
             "(?i)(?<![\\w.\"])([\\w.\"]+)\\s*@@\\s*'((?:''|[^'])*)'");
+    private static final Pattern UUID_CONSTANT_SELECT = Pattern.compile(
+            "(?i)^SELECT\\s+(GEN_RANDOM_UUID_V7|GEN_RANDOM_UUID|UUIDV7)\\s*\\(\\s*\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
+    private static final Pattern UUID_FUNCTION_CALL = Pattern.compile(
+            "(?i)^(GEN_RANDOM_UUID_V7|GEN_RANDOM_UUID|UUIDV7)\\s*\\(\\s*\\)$");
+    private static final Pattern POSTFIX_CAST = Pattern.compile(
+            "(?s)^\\s*('(?:''|\\\\.|[^'\\\\])*+'|[^:\\s]+)\\s*::\\s*([\\w\\[\\]]+)\\s*$");
+    private static final Pattern ARRAY_CONSTANT_SELECT = Pattern.compile(
+            "(?is)^SELECT\\s*('(?:''|\\\\.|[^'\\\\])*+')\\s*::\\s*([\\w\\[\\]]+)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
     private static final List<Map.Entry<String, Pattern>> TOKEN_PATTERNS = List.of(
             Map.entry(SubqueryConstants.TOKEN_QUOTED_STRING, Pattern.compile("'(?:''|\\\\.|[^'\\\\])*+'")),
             Map.entry(MessageConstants.TOKEN_LIKE_CONDITION,
@@ -3395,6 +3406,9 @@ class QueryParser {
     }
 
     private Class<?> resolveColumnJavaType(String type) {
+        if (ArrayType.isArrayType(type)) {
+            return ArrayType.class;
+        }
         return switch (type) {
             case SqlKeywords.TYPE_STRING -> String.class;
             case SqlKeywords.TYPE_INTEGER -> Integer.class;
@@ -3407,6 +3421,7 @@ class QueryParser {
             case SqlKeywords.TYPE_CHAR -> Character.class;
             case SqlKeywords.TYPE_UUID -> UUID.class;
             case SqlKeywords.TYPE_JSONB -> JsonbType.class;
+            case SqlKeywords.TYPE_ARRAY -> ArrayType.class;
             case SqlKeywords.TYPE_BOOLEAN -> Boolean.class;
             case SqlKeywords.TYPE_DATE -> LocalDate.class;
             case SqlKeywords.TYPE_DATETIME, SqlKeywords.TYPE_DATETIME_MS -> LocalDateTime.class;
@@ -3746,6 +3761,21 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1).trim();
         }
+        Matcher uuidFunction = UUID_CONSTANT_SELECT.matcher(sql);
+        if (uuidFunction.matches()) {
+            boolean v7 = !"GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunction.group(1));
+            String alias = uuidFunction.group(2) == null
+                    ? (v7 ? "uuidv7" : "gen_random_uuid") : unquoteIdentifier(uuidFunction.group(2));
+            Object value = v7 ? UuidType.timeOrderedV7() : UuidType.randomV4();
+            return new ConstantSelectQuery(alias, value);
+        }
+        Matcher arrayCast = ARRAY_CONSTANT_SELECT.matcher(sql);
+        if (arrayCast.matches()) {
+            String castType = arrayCast.group(2).toUpperCase(Locale.ROOT);
+            Object value = parseCastLiteral(arrayCast.group(1), castType);
+            String alias = arrayCast.group(3) == null ? castType : unquoteIdentifier(arrayCast.group(3));
+            return new ConstantSelectQuery(alias, value);
+        }
         List<SqlLexer.Token> tokens;
         try {
             tokens = new SqlLexer().tokenize(sql);
@@ -4041,6 +4071,31 @@ LOGGER.error("Несбалансированные скобки в запрос�
                                        List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
                                        List<JsonbProjection> jsonbProjections,
                                        Map<String, String> columnAliases, Database database) {
+        Matcher arrayConcatMatcher = ArraySql.CONCAT_ITEM.matcher(trimmedItem);
+        if (arrayConcatMatcher.matches()) {
+            String column = ArraySql.normalizeColumn(arrayConcatMatcher.group(1));
+            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
+            String alias = arrayConcatMatcher.group(3) == null
+                    ? "array_concat" : unquoteIdentifier(arrayConcatMatcher.group(3));
+            jsonbProjections.add(new JsonbProjection(JsonbProjection.Kind.ARRAY_CONCAT,
+                    column, List.of(), ArraySql.unescape(arrayConcatMatcher.group(2)), resultKey, alias));
+            columns.add(resultKey + " AS " + alias);
+            columnAliases.put(resultKey, alias);
+            return;
+        }
+        Matcher uuidFunctionMatcher = JsonbSql.UUID_FUNCTION_ITEM.matcher(trimmedItem);
+        if (uuidFunctionMatcher.matches()) {
+            boolean v7 = !"GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunctionMatcher.group(1));
+            JsonbProjection.Kind kind = v7 ? JsonbProjection.Kind.UUID_V7 : JsonbProjection.Kind.UUID_V4;
+            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
+            String alias = uuidFunctionMatcher.group(2) == null
+                    ? (v7 ? "uuidv7" : "gen_random_uuid")
+                    : unquoteIdentifier(uuidFunctionMatcher.group(2));
+            jsonbProjections.add(new JsonbProjection(kind, "", List.of(), null, resultKey, alias));
+            columns.add(resultKey + " AS " + alias);
+            columnAliases.put(resultKey, alias);
+            return;
+        }
         Matcher jsonbSetMatcher = JsonbSql.JSONB_SET_ITEM.matcher(trimmedItem);
         if (jsonbSetMatcher.matches()) {
             String column = JsonbSql.normalizeColumn(jsonbSetMatcher.group(1));
@@ -4633,6 +4688,12 @@ LOGGER.error("Несбалансированные скобки в запрос�
             this.jsonbPredicates = jsonbPredicates;
         }
 
+        public void addJsonbPredicates(List<JsonbPredicate> extra) {
+            List<JsonbPredicate> combined = new ArrayList<>(this.jsonbPredicates);
+            combined.addAll(extra);
+            this.jsonbPredicates = combined;
+        }
+
         public void setGroupBy(List<String> groupBy, List<HavingCondition> havingConditions, Map<String, String> groupBySubQueries) {
             this.groupBy = groupBy;
             this.havingConditions = havingConditions;
@@ -4718,7 +4779,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (whereIndex != -1) {
             String conditionStr = trimToClause(tableAndJoinsOriginal.substring(whereIndex + 6).trim());
             conditionStr = extractFtsPredicates(conditionStr, builder);
-            conditionStr = extractJsonbPredicates(conditionStr, builder);
+            conditionStr = extractJsonbPredicates(conditionStr, builder, ctx);
+            conditionStr = extractArrayPredicates(conditionStr, builder, ctx);
             List<Condition> conditions = parseConditions(conditionStr, ctx);
             builder.setConditions(conditions);
         }
@@ -4765,13 +4827,13 @@ LOGGER.error("Несбалансированные скобки в запрос�
         return cleaned;
     }
 
-    private String extractJsonbPredicates(String conditionStr, AdditionalClausesBuilder builder) {
+    private String extractJsonbPredicates(String conditionStr, AdditionalClausesBuilder builder, ParseContext ctx) {
         List<JsonbPredicate> predicates = new ArrayList<>();
         List<int[]> spans = new ArrayList<>();
         collectJsonbSpans(JsonbSql.CONTAINS_CONDITION.matcher(conditionStr), spans, predicates,
-                JsonbPredicate.Kind.CONTAINS, 1, 2);
+                JsonbPredicate.Kind.CONTAINS, 1, 2, ctx);
         collectJsonbSpans(JsonbSql.KEY_EXISTS_CONDITION.matcher(conditionStr), spans, predicates,
-                JsonbPredicate.Kind.KEY_EXISTS, 1, 2);
+                JsonbPredicate.Kind.KEY_EXISTS, 1, 2, ctx);
         collectExtractSpans(JsonbSql.EXTRACT_CONDITION.matcher(conditionStr), spans, predicates);
         if (spans.isEmpty()) {
             return conditionStr;
@@ -4789,10 +4851,67 @@ LOGGER.error("Несбалансированные скобки в запрос�
         return cleaned;
     }
 
-    private void collectJsonbSpans(Matcher matcher, List<int[]> spans, List<JsonbPredicate> predicates,
-                                   JsonbPredicate.Kind kind, int columnGroup, int literalGroup) {
+    private static boolean isArrayColumn(ParseContext ctx, String column) {
+        if (ctx == null || ctx.combinedColumnTypes == null) {
+            return false;
+        }
+        String unqualified = column.contains(".") ? column.substring(column.lastIndexOf('.') + 1) : column;
+        for (Map.Entry<String, Class<?>> entry : ctx.combinedColumnTypes.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(unqualified)) {
+                return entry.getValue() == ArrayType.class;
+            }
+        }
+        return false;
+    }
+
+    private String extractArrayPredicates(String conditionStr, AdditionalClausesBuilder builder, ParseContext ctx) {
+        List<JsonbPredicate> predicates = new ArrayList<>();
+        List<int[]> spans = new ArrayList<>();
+        collectArraySpans(ArraySql.OVERLAP_CONDITION.matcher(conditionStr), spans, predicates,
+                JsonbPredicate.Kind.ARRAY_OVERLAP, ctx);
+        collectArraySpans(ArraySql.CONTAINS_CONDITION.matcher(conditionStr), spans, predicates,
+                JsonbPredicate.Kind.ARRAY_CONTAINS, ctx);
+        collectArraySpans(ArraySql.CONTAINED_BY_CONDITION.matcher(conditionStr), spans, predicates,
+                JsonbPredicate.Kind.ARRAY_CONTAINED_BY, ctx);
+        if (spans.isEmpty()) {
+            return conditionStr;
+        }
+        spans.sort(Comparator.comparingInt(span -> span[0]));
+        StringBuilder remaining = new StringBuilder(conditionStr);
+        for (int i = spans.size() - 1; i >= 0; i--) {
+            remaining.delete(spans.get(i)[0], spans.get(i)[1]);
+        }
+        String cleaned = remaining.toString()
+                .replaceAll("(?i)^\\s*(AND|OR)\\b\\s*", "")
+                .replaceAll("(?i)\\b(AND|OR)\\s*$", "")
+                .trim();
+        builder.addJsonbPredicates(predicates);
+        return cleaned;
+    }
+
+    private void collectArraySpans(Matcher matcher, List<int[]> spans, List<JsonbPredicate> predicates,
+                                   JsonbPredicate.Kind kind, ParseContext ctx) {
         while (matcher.find()) {
             if (jsonbSpanOverlaps(spans, matcher.start(), matcher.end())) {
+                continue;
+            }
+            String column = ArraySql.normalizeColumn(matcher.group(1));
+            if (!isArrayColumn(ctx, column)) {
+                continue;
+            }
+            spans.add(new int[]{matcher.start(), matcher.end()});
+            predicates.add(new JsonbPredicate(kind, column, List.of(), ArraySql.unescape(matcher.group(2))));
+        }
+    }
+
+    private void collectJsonbSpans(Matcher matcher, List<int[]> spans, List<JsonbPredicate> predicates,
+                                   JsonbPredicate.Kind kind, int columnGroup, int literalGroup, ParseContext ctx) {
+        while (matcher.find()) {
+            if (jsonbSpanOverlaps(spans, matcher.start(), matcher.end())) {
+                continue;
+            }
+            String column = JsonbSql.normalizeColumn(matcher.group(columnGroup));
+            if (isArrayColumn(ctx, column)) {
                 continue;
             }
             spans.add(new int[]{matcher.start(), matcher.end()});
@@ -5801,6 +5920,18 @@ LOGGER.debug("No WHERE clause in DELETE query");
             if (valueStr.equalsIgnoreCase(SqlKeywords.NULL)) {
                 return null;
             }
+            Matcher uuidFunction = UUID_FUNCTION_CALL.matcher(valueStr.trim());
+            if (uuidFunction.matches()) {
+                return "GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunction.group(1))
+                        ? UuidType.randomV4() : UuidType.timeOrderedV7();
+            }
+            Matcher cast = POSTFIX_CAST.matcher(valueStr.trim());
+            if (cast.matches()) {
+                return parseCastLiteral(cast.group(1), cast.group(2).toUpperCase(Locale.ROOT));
+            }
+            if (columnType == ArrayType.class && valueStr.trim().startsWith("{")) {
+                return ArrayType.parse(valueStr.trim());
+            }
             if (valueStr.startsWith("'") && valueStr.endsWith("'")) {
                 return parseStringLiteral(valueStr, columnType);
             }
@@ -5826,6 +5957,16 @@ LOGGER.debug("No WHERE clause in DELETE query");
         }
     }
 
+    private Object parseCastLiteral(String literal, String castType) {
+        if (ArrayType.isArrayType(castType)) {
+            String text = literal.startsWith("'") && literal.endsWith("'")
+                    ? SqlLexer.extractStringLiteral(literal) : literal;
+            return ArrayType.parse(text, ArrayType.elementClass(castType), ArrayType.arrayDepth(castType));
+        }
+        Class<?> target = resolveColumnJavaType(castType);
+        return parseConditionValue(literal, target);
+    }
+
     private Object parseStringLiteral(String valueStr, Class<?> columnType) {
         // Prompt 39 (java:S2259): guard against a nullable columnType before
         // getSimpleName() is reached on unsupported types.
@@ -5836,6 +5977,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
         String strippedValue = SqlParsingUtils.normalizeStringLiteralCase(SqlLexer.extractStringLiteral(valueStr));
         if (columnType == String.class) return strippedValue;
         if (columnType == JsonbType.class) return JsonbType.canonical(strippedValue);
+        if (columnType == ArrayType.class) return ArrayType.parse(strippedValue);
         if (columnType == LocalDate.class && CharOps.isLocalDateLiteral(strippedValue)) return LocalDate.parse(strippedValue);
         if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeMillisLiteral(strippedValue)) return LocalDateTime.parse(strippedValue, DATETIME_MS_FORMATTER);
         if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeLiteral(strippedValue)) return LocalDateTime.parse(strippedValue, DATETIME_FORMATTER);

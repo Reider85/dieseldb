@@ -317,6 +317,9 @@ private ThreeValuedLogic evaluateGroupedCondition(Map<String, Object> row, Query
         if (targetType == JsonbType.class) {
             return JsonbType.canonical(stringValue);
         }
+        if (targetType == diesel.types.ArrayType.class) {
+            return diesel.types.ArrayType.parse(stringValue);
+        }
         if (targetType == Integer.class) {
             return Integer.parseInt(stringValue);
         }

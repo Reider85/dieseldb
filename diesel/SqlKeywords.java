@@ -209,6 +209,7 @@ public final class SqlKeywords {
     public static final String TYPE_DOUBLE = "DOUBLE";
     public static final String TYPE_CHAR = "CHAR";
     public static final String TYPE_UUID = "UUID";
+    public static final String TYPE_ARRAY = "ARRAY";
     public static final String TYPE_JSONB = "JSONB";
     public static final String TYPE_BOOLEAN = "BOOLEAN";
     public static final String TYPE_DATE = "DATE";
@@ -237,6 +238,9 @@ public final class SqlKeywords {
     public static final String CURRENT_DATE = "CURRENT_DATE";
     public static final String CURRENT_USER = "CURRENT_USER";
     public static final String NEXTVAL = "NEXTVAL";
+    public static final String GEN_RANDOM_UUID = "GEN_RANDOM_UUID";
+    public static final String UUIDV7 = "UUIDV7";
+    public static final String GEN_RANDOM_UUID_V7 = "GEN_RANDOM_UUID_V7";
 
     // Batch execution
     public static final String BATCH = "BATCH";

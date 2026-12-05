@@ -913,7 +913,7 @@ public class Table implements Serializable {
             throw new ColumnNotFoundException(ErrorMessages.COLUMN_PREFIX + columnName + ErrorMessages.DOES_NOT_EXIST);
         }
         rejectCaseInsensitiveIndex(columnName);
-        GinIndexAdapter index = new GinIndexAdapter(columnName);
+        GinIndexAdapter index = new GinIndexAdapter(columnName, columnTypes.get(columnName));
         for (int i = 0; i < rows.size(); i++) {
             index.insert(rows.get(i).get(columnName), i);
         }
@@ -4264,6 +4264,7 @@ if (clusteredKeyBlocked(key)) {
                 || (expectedType == UUID.class && value instanceof UUID)
                 || (expectedType == String.class && value instanceof String)
                 || (expectedType == diesel.types.JsonbType.class && value instanceof String)
+                || (expectedType == diesel.types.ArrayType.class && value instanceof java.util.List)
                 || (expectedType == Boolean.class && value instanceof Boolean)
                 || (expectedType == LocalDate.class && value instanceof LocalDate)
                 || (expectedType == LocalDateTime.class && value instanceof LocalDateTime);
@@ -4694,7 +4695,7 @@ if (clusteredKeyBlocked(key)) {
     }
 
     private Map.Entry<String, Index> buildGinIndex(String column, int n) {
-        GinIndexAdapter index = new GinIndexAdapter(column);
+        GinIndexAdapter index = new GinIndexAdapter(column, columnTypes.get(column));
         for (int i = 0; i < n; i++) {
             index.insert(rows.get(i).get(column), i);
         }

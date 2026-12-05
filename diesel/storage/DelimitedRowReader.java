@@ -145,6 +145,7 @@ public interface DelimitedRowReader extends Iterator<Map<String, Object>>, AutoC
             case "LocalDate" -> LocalDate::parse;
             case "LocalDateTime" -> LocalDateTime::parse;
             case "UUID" -> UUID::fromString;
+            case "ArrayType", "ARRAY" -> diesel.types.ArrayType::parse;
             default -> null;
         };
     }

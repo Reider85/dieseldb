@@ -456,6 +456,8 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         converters.put(Character.class, InsertQuery::parseCharacter);
         converters.put(UUID.class, InsertQuery::parseUUID);
         converters.put(JsonbType.class, (value, column) -> JsonbType.canonical(value.toString()));
+        converters.put(diesel.types.ArrayType.class,
+                (value, column) -> diesel.types.ArrayType.asList(value));
         converters.put(String.class, (value, column) -> value.toString());
         CONVERTERS = Collections.unmodifiableMap(converters);
     }

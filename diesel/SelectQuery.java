@@ -41,6 +41,7 @@ import diesel.jsonb.JsonbPredicate;
 import diesel.jsonb.JsonbProjection;
 import diesel.types.JsonbType;
 import diesel.types.JsonbValue;
+import diesel.types.UuidType;
 import diesel.storage.json.JsonParserConfig;
 import diesel.storage.json.JsonPathResolver;
 import diesel.storage.avro.AvroQueryExecutor;
@@ -4186,7 +4187,11 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             if (!(index instanceof GinIndexAdapter gin)) {
                 return null;
             }
-            Set<Integer> hits = new HashSet<>(gin.search(predicate.ginProbe()));
+            Object probe = predicate.ginProbe();
+            if (probe == null) {
+                return null;
+            }
+            Set<Integer> hits = new HashSet<>(gin.search(probe));
             if (result == null) {
                 result = hits;
             } else {
@@ -4241,6 +4246,14 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         JsonbValue document = null;
         boolean parsed = false;
         for (JsonbProjection projection : jsonbProjections) {
+            if (projection.kind() == JsonbProjection.Kind.UUID_V4) {
+                row.put(projection.resultKey(), UuidType.randomV4());
+                continue;
+            }
+            if (projection.kind() == JsonbProjection.Kind.UUID_V7) {
+                row.put(projection.resultKey(), UuidType.timeOrderedV7());
+                continue;
+            }
             Object value = jsonbRowValue(row, projection.column());
             if (value == null) {
                 row.put(projection.resultKey(), null);
@@ -4265,6 +4278,10 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 }
                 case JSONB_SET -> row.put(projection.resultKey(),
                         JsonbType.set(jsonText, projection.path(), projection.valueLiteral()));
+                case ARRAY_CONCAT -> row.put(projection.resultKey(),
+                        diesel.types.ArrayType.concat(value, diesel.types.ArrayType.coerceLike(
+                                value, diesel.types.ArrayType.parse(projection.valueLiteral()))));
+                default -> throw new IllegalStateException("Unreachable JSONB projection kind");
             }
         }
     }

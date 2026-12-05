@@ -3831,6 +3831,7 @@ catalog.createTableSchema(
                     column,
                     type == null ? Object.class.getSimpleName()
                             : type == diesel.types.JsonbType.class ? diesel.SqlKeywords.TYPE_JSONB
+                            : type == diesel.types.ArrayType.class ? diesel.SqlKeywords.TYPE_ARRAY
                             : type.getSimpleName(),
                     !notNullColumns.contains(column),
                     column.equals(table.getPrimaryKeyColumn()),

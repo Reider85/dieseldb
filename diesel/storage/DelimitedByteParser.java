@@ -643,6 +643,8 @@ public final class DelimitedByteParser {
             case "LocalDate" -> LocalDate.parse(new String(b, off, len, StandardCharsets.US_ASCII));
             case "LocalDateTime" -> LocalDateTime.parse(new String(b, off, len, StandardCharsets.US_ASCII));
             case "UUID" -> UUID.fromString(new String(b, off, len, StandardCharsets.US_ASCII));
+            case "ArrayType", "ARRAY" -> diesel.types.ArrayType.parse(
+                    new String(b, off, len, StandardCharsets.US_ASCII));
             default -> new String(b, off, len, charset);
         };
         if (result == null) {
@@ -687,6 +689,7 @@ public final class DelimitedByteParser {
                 case "LocalDate" -> LocalDate.parse(s);
                 case "LocalDateTime" -> LocalDateTime.parse(s);
                 case "UUID" -> UUID.fromString(s);
+                case "ArrayType", "ARRAY" -> diesel.types.ArrayType.parse(s);
                 default -> s;
             };
         } catch (RuntimeException e) {

@@ -1,5 +1,7 @@
 package diesel.expression;
 
+import diesel.types.UuidType;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -34,6 +36,8 @@ public final class FunctionExpression implements Expression {
             case "CURRENT_DATE" -> dateValue(context.now().get());
             case "CURRENT_USER" -> context.currentUser();
             case "NEXTVAL" -> nextValue(existingRow, excludedRow, context);
+            case "GEN_RANDOM_UUID" -> UuidType.randomV4();
+            case "UUIDV7", "GEN_RANDOM_UUID_V7" -> UuidType.timeOrderedV7();
             default -> throw new IllegalArgumentException("Unsupported function in DEFAULT expression: " + name);
         };
     }

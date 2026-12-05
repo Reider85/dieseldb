@@ -680,6 +680,9 @@ public class JsonlSchemaManager {
         if (type == diesel.types.JsonbType.class) {
             return "JSONB";
         }
+        if (type == diesel.types.ArrayType.class) {
+            return "ARRAY";
+        }
         return switch (type.getSimpleName()) {
             case "Long" -> "Long";
             case "Integer" -> "Integer";
@@ -716,6 +719,7 @@ public class JsonlSchemaManager {
             case "UUID" -> UUID.class;
             case "String" -> String.class;
             case "JSONB" -> diesel.types.JsonbType.class;
+            case "ARRAY" -> diesel.types.ArrayType.class;
             default -> null;
         };
     }

@@ -11,6 +11,8 @@ public final class JsonbSql {
     private static final String IDENT = "[\\w.\"]+";
     private static final String LITERAL = "'(?:''|\\\\.|[^'])*'";
 
+    public static final Pattern UUID_FUNCTION_ITEM = Pattern.compile(
+            "(?i)^\\s*(GEN_RANDOM_UUID_V7|GEN_RANDOM_UUID|UUIDV7)\\s*\\(\\s*\\)\\s*(?:AS\\s+(" + IDENT + "))?\\s*$");
     public static final Pattern EXTRACT_ITEM = Pattern.compile(
             "(?i)^\\s*(" + IDENT + ")\\s*(->>|->)\\s*(" + LITERAL + ")\\s*(?:AS\\s+(" + IDENT + "))?\\s*$");
     public static final Pattern JSONB_SET_ITEM = Pattern.compile(

@@ -6,7 +6,7 @@ import java.util.List;
 public final class JsonbProjection implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    public enum Kind { EXTRACT, EXTRACT_TEXT, JSONB_SET, HAS_KEY }
+    public enum Kind { EXTRACT, EXTRACT_TEXT, JSONB_SET, HAS_KEY, UUID_V4, UUID_V7, ARRAY_CONCAT }
 
     private final Kind kind;
     private final String column;
