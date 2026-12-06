@@ -78,6 +78,13 @@ public final class SqlKeywords {
     public static final String ROLLBACK_TRANSACTION = "ROLLBACK TRANSACTION";
     public static final String CREATE_TABLE = "CREATE TABLE";
     public static final String CREATE_TYPE = "CREATE TYPE";
+    public static final String CREATE_FUNCTION = "CREATE FUNCTION";
+    public static final String DROP_FUNCTION = "DROP FUNCTION";
+    public static final String FUNCTION = "FUNCTION";
+    public static final String RETURNS = "RETURNS";
+    public static final String IMMUTABLE = "IMMUTABLE";
+    public static final String STABLE = "STABLE";
+    public static final String VOLATILE = "VOLATILE";
     public static final String CREATE_MATERIALIZED_VIEW = "CREATE MATERIALIZED VIEW";
     public static final String CREATE_VIEW = "CREATE VIEW";
     public static final String CREATE_OR_REPLACE_VIEW = "CREATE OR REPLACE VIEW";

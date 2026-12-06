@@ -24,6 +24,11 @@ import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.materializedview.RefreshPolicy;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
+import diesel.function.CreateFunctionQuery;
+import diesel.function.DropFunctionQuery;
+import diesel.function.FunctionBodyEvaluator;
+import diesel.function.FunctionRegistry;
+import diesel.function.SqlFunction;
 import diesel.view.CheckOptionValidator;
 import diesel.view.CreateViewQuery;
 import diesel.view.DropViewQuery;
@@ -211,6 +216,7 @@ public class Database {
     /** Named ENUM definitions and their table-column usages (prompt4 #108). */
     private final Map<String, List<String>> enumTypes = new ConcurrentHashMap<>();
     private final Map<String, String> enumColumns = new ConcurrentHashMap<>();
+    private final FunctionRegistry functionRegistry = new FunctionRegistry();
     /** Materialized view definitions, restored from the catalog on startup (prompt4 #94). */
     private final MaterializedViewManager materializedViewManager = new MaterializedViewManager();
     /** Non-materialized view definitions, restored from DIESEL_VIEWS on startup (prompt4 #100). */
@@ -1755,11 +1761,11 @@ catalog.createTableSchema(
         if (parsedQuery instanceof DeleteQuery) return Privilege.Action.DELETE;
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery
                 || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery
-                || parsedQuery instanceof CreateTypeQuery) {
+                || parsedQuery instanceof CreateTypeQuery || parsedQuery instanceof CreateFunctionQuery) {
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
-                || parsedQuery instanceof DropViewQuery) {
+                || parsedQuery instanceof DropViewQuery || parsedQuery instanceof DropFunctionQuery) {
             return Privilege.Action.DROP;
         }
         if (parsedQuery instanceof CreateIndexQueryBase
@@ -2092,6 +2098,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateTypeQuery q) {
             return createType(q);
         }
+        if (parsedQuery instanceof CreateFunctionQuery q) {
+            return createFunction(q);
+        }
         if (parsedQuery instanceof CreateMaterializedViewQuery q) {
             return createMaterializedView(q);
         }
@@ -2113,6 +2122,9 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof DropViewQuery q) {
             return dropView(q);
+        }
+        if (parsedQuery instanceof DropFunctionQuery q) {
+            return dropFunction(q);
         }
         if (parsedQuery instanceof AlterTableAddForeignKeyQuery q) {
             return dispatchAlterAddForeignKey(q);
@@ -2309,7 +2321,7 @@ catalog.createTableSchema(
         // Materialized-view DDL carries an inner SELECT; route it straight to
         // QueryParser so set-operation and subquery detection cannot hijack it.
         if (isMaterializedViewStatement(query) || isTriggerStatement(query) || isViewStatement(query)
-                || isTypeStatement(query)) {
+                || isTypeStatement(query) || isFunctionStatement(query)) {
             return new QueryParser().parse(query, this);
         }
         // EXPLAIN must be handled before the subquery check: SubqueryParser would
@@ -2345,6 +2357,12 @@ catalog.createTableSchema(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
         return upper.startsWith(SqlKeywords.CREATE_VIEW) || upper.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW)
                 || upper.startsWith(SqlKeywords.DROP_VIEW);
+    }
+
+    private static boolean isFunctionStatement(String query) {
+        String upper = Optional.ofNullable(
+                QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        return upper.startsWith(SqlKeywords.CREATE_FUNCTION) || upper.startsWith(SqlKeywords.DROP_FUNCTION);
     }
 
     /** Matches the {@code /* MAX_ROWS=N *&#47;} result-limit override hint. */
@@ -3087,6 +3105,98 @@ catalog.createTableSchema(
                     enumTypes.put(EnumType.key(typeName), EnumType.parseLabels(definition));
                 } catch (IllegalArgumentException e) {
                     LOGGER.warn("Skipping invalid ENUM definition for {}: {}", typeName, e.getMessage());
+                }
+            }
+        }
+    }
+
+    public Object createFunction(CreateFunctionQuery query) {
+        SqlFunction function = query.toFunction();
+        functionRegistry.register(function);
+        FunctionBodyEvaluator.invalidate();
+        persistFunctions();
+        invalidateCaches();
+        return "Function created: " + function.key();
+    }
+
+    public Object dropFunction(DropFunctionQuery query) {
+        SqlFunction removed = functionRegistry.remove(query.getName(), query.getParameterTypes());
+        FunctionBodyEvaluator.invalidate();
+        persistFunctions();
+        invalidateCaches();
+        return "Function dropped: " + removed.key();
+    }
+
+    public FunctionRegistry getFunctionRegistry() {
+        return functionRegistry;
+    }
+
+    private Table ensureFunctionsTable() {
+        Table functions = tables.get(SqlFunction.FUNCTIONS_TABLE);
+        if (functions == null) {
+            synchronized (this) {
+                functions = tables.get(SqlFunction.FUNCTIONS_TABLE);
+                if (functions == null) {
+                    ensureSystemTable(SqlFunction.FUNCTIONS_TABLE,
+                            List.of(SqlFunction.KEY_COLUMN, SqlFunction.PARAMS_COLUMN,
+                                    SqlFunction.RETURNS_COLUMN, SqlFunction.LANGUAGE_COLUMN,
+                                    SqlFunction.BODY_COLUMN),
+                            SqlFunction.KEY_COLUMN);
+                    functions = tables.get(SqlFunction.FUNCTIONS_TABLE);
+                }
+            }
+        }
+        return functions;
+    }
+
+    private void persistFunctions() {
+        Table functions = ensureFunctionsTable();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (SqlFunction function : functionRegistry.getAllFunctions()) {
+            Map<String, Object> row = new HashMap<>();
+            row.put(SqlFunction.KEY_COLUMN, function.key());
+            row.put(SqlFunction.PARAMS_COLUMN, function.renderParameters());
+            row.put(SqlFunction.RETURNS_COLUMN, function.getReturnTypeName());
+            row.put(SqlFunction.LANGUAGE_COLUMN, function.getLanguage());
+            row.put(SqlFunction.BODY_COLUMN, function.getBodySql());
+            rows.add(row);
+        }
+        for (String dropped : functionRegistry.getDroppedNames()) {
+            Map<String, Object> row = new HashMap<>();
+            row.put(SqlFunction.KEY_COLUMN, SqlFunction.DROPPED_PREFIX + dropped);
+            row.put(SqlFunction.PARAMS_COLUMN, "");
+            row.put(SqlFunction.RETURNS_COLUMN, "");
+            row.put(SqlFunction.LANGUAGE_COLUMN, "");
+            row.put(SqlFunction.BODY_COLUMN, "");
+            rows.add(row);
+        }
+        functions.replaceRowsAtomically(rows);
+        functions.saveToFile(SqlFunction.FUNCTIONS_TABLE);
+    }
+
+    private void loadFunctionsFromSystemTable() {
+        Table functions = tables.get(SqlFunction.FUNCTIONS_TABLE);
+        if (functions == null) {
+            return;
+        }
+        for (Map<String, Object> row : functions.getLiveRows()) {
+            Object key = row.get(SqlFunction.KEY_COLUMN);
+            Object params = row.get(SqlFunction.PARAMS_COLUMN);
+            Object returns = row.get(SqlFunction.RETURNS_COLUMN);
+            Object body = row.get(SqlFunction.BODY_COLUMN);
+            if (key instanceof String keyText && keyText.startsWith(SqlFunction.DROPPED_PREFIX)) {
+                functionRegistry.markDropped(keyText.substring(SqlFunction.DROPPED_PREFIX.length()));
+                continue;
+            }
+            if (key instanceof String keyText && params instanceof String paramsText
+                    && returns instanceof String returnsText && body instanceof String bodyText
+                    && keyText.indexOf('(') > 0) {
+                try {
+                    functionRegistry.register(SqlFunction.fromPersisted(
+                            keyText.substring(0, keyText.indexOf('(')), paramsText, returnsText,
+                            String.valueOf(row.get(SqlFunction.LANGUAGE_COLUMN)), bodyText));
+                } catch (IllegalArgumentException e) {
+                    LOGGER.warn("Skipping invalid stored function definition for {}: {}", keyText, e.getMessage());
                 }
             }
         }
@@ -5587,6 +5697,7 @@ catalog.createTableSchema(
             }
         }
         loadTypesFromSystemTable();
+        loadFunctionsFromSystemTable();
         if (catalog != null) {
             for (CatalogSchema schema : catalog.getAllSchemas()) {
                 for (CatalogSchema.ColumnSchema column : schema.getColumns()) {

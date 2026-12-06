@@ -25,6 +25,7 @@ diesel/constraint/*.java		query,query-full
 diesel/materializedview/*.java	query,query-full
 diesel/view/*.java		query,query-full
 diesel/trigger/*.java		query,query-full
+diesel/function/*.java		query,query-full
 diesel/fts/*.java		query,query-full
 diesel/jsonb/*.java		query,query-full,index
 diesel/array/*.java		query,query-full,index

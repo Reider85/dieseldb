@@ -39,6 +39,8 @@ import diesel.fts.TsQuery;
 import diesel.fts.TsQueryParser;
 import diesel.jsonb.JsonbPredicate;
 import diesel.jsonb.JsonbProjection;
+import diesel.function.FunctionBodyEvaluator;
+import diesel.function.FunctionCall;
 import diesel.types.JsonbType;
 import diesel.types.JsonbValue;
 import diesel.types.UuidType;
@@ -80,6 +82,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     static final String FTS_RELEVANCE_KEY = "__FTS_RELEVANCE__";
     static final String FTS_SNIPPET_PREFIX = "__FTS_SNIPPET_";
     static final String JSONB_PREFIX = "__JSONB_";
+    static final String FUNCTION_PREFIX = "__FUNC_";
 
     private final List<String> columns;
     private Table derivedMainTable;
@@ -89,6 +92,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private final List<FtsPredicate> ftsPredicates;
     private final List<JsonbPredicate> jsonbPredicates;
     private final List<JsonbProjection> jsonbProjections;
+    private final List<FunctionCall> functionCalls;
     private final List<QueryParser.SnippetFunction> snippetFunctions;
     private transient List<JsonbPredicate> activeJsonb = List.of();
     private transient boolean jsonbPushedDown;
@@ -548,6 +552,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         this.ftsPredicates = List.of();
         this.jsonbPredicates = List.of();
         this.jsonbProjections = List.of();
+        this.functionCalls = List.of();
         this.snippetFunctions = List.of();
         this.joins = joinsObj.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
@@ -592,6 +597,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         this.ftsPredicates = metadata.getFtsPredicates();
         this.jsonbPredicates = metadata.getJsonbPredicates();
         this.jsonbProjections = metadata.getJsonbProjections();
+        this.functionCalls = metadata.getFunctionCalls();
         this.snippetFunctions = metadata.getSnippetFunctions();
         this.joins = joins.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
@@ -759,6 +765,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private final List<FtsPredicate> ftsPredicates;
         private final List<JsonbPredicate> jsonbPredicates;
         private final List<JsonbProjection> jsonbProjections;
+        private final List<FunctionCall> functionCalls;
         private final List<QueryParser.SnippetFunction> snippetFunctions;
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
@@ -790,6 +797,18 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                                    List<QueryParser.SnippetFunction> snippetFunctions,
                                    List<JsonbPredicate> jsonbPredicates,
                                    List<JsonbProjection> jsonbProjections) {
+            this(tableAliases, extraTableAliases, columnTypes, ftsPredicates, snippetFunctions,
+                    jsonbPredicates, jsonbProjections, List.of());
+        }
+
+        public SelectQueryMetadata(Map<String, String> tableAliases,
+                                   Map<String, String> extraTableAliases,
+                                   Map<String, Class<?>> columnTypes,
+                                   List<FtsPredicate> ftsPredicates,
+                                   List<QueryParser.SnippetFunction> snippetFunctions,
+                                   List<JsonbPredicate> jsonbPredicates,
+                                   List<JsonbProjection> jsonbProjections,
+                                   List<FunctionCall> functionCalls) {
             this.tableAliases = tableAliases != null ? new HashMap<>(tableAliases) : new HashMap<>();
             this.extraTableAliases = extraTableAliases != null ? new HashMap<>(extraTableAliases) : new HashMap<>();
             this.columnTypes = columnTypes != null ? new HashMap<>(columnTypes) : new HashMap<>();
@@ -797,6 +816,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             this.snippetFunctions = snippetFunctions != null ? List.copyOf(snippetFunctions) : List.of();
             this.jsonbPredicates = jsonbPredicates != null ? List.copyOf(jsonbPredicates) : List.of();
             this.jsonbProjections = jsonbProjections != null ? List.copyOf(jsonbProjections) : List.of();
+            this.functionCalls = functionCalls != null ? List.copyOf(functionCalls) : List.of();
         }
 
         public Map<String, String> getTableAliases() {
@@ -826,6 +846,10 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         public List<JsonbProjection> getJsonbProjections() {
             return jsonbProjections;
         }
+
+        public List<FunctionCall> getFunctionCalls() {
+            return functionCalls;
+        }
     }
 
     /**
@@ -848,6 +872,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private List<FtsPredicate> ftsPredicates = List.of();
         private List<JsonbPredicate> jsonbPredicates = List.of();
         private List<JsonbProjection> jsonbProjections = List.of();
+        private List<FunctionCall> functionCalls = List.of();
         private List<String> groupBy;
         private List<QueryParser.HavingCondition> havingConditions;
         private List<QueryParser.OrderByInfo> orderBy;
@@ -914,6 +939,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             return this;
         }
 
+        public Builder functionCalls(List<FunctionCall> functionCalls) {
+            this.functionCalls = functionCalls;
+            return this;
+        }
+
         public Builder groupBy(List<String> groupBy) {
             this.groupBy = groupBy;
             return this;
@@ -972,7 +1002,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             SelectQueryOrderBy orderByObj = new SelectQueryOrderBy(orderBy);
             SelectQueryLimitOffset limitOffset = new SelectQueryLimitOffset(limit, offset);
             SelectQueryMetadata metadata = new SelectQueryMetadata(tableAliases, extraTableAliases, columnTypes,
-                    ftsPredicates, snippetFunctions, jsonbPredicates, jsonbProjections);
+                    ftsPredicates, snippetFunctions, jsonbPredicates, jsonbProjections, functionCalls);
             
             return new SelectQuery(core, joinsObj, where, groupByObj, orderByObj, limitOffset, metadata, jsonConfig,
                     windowFunctions);
@@ -2020,6 +2050,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             // max.inmemory.rows drains an empty spill and returns nothing.
             for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
                 Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
+                attachFunctionComputedValues(flattenedRow);
                 if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
                         && matchesActiveFts(flattenedRow) && matchesActiveJsonb(flattenedRow)) {
                     checkResultRowLimit(filteredRows.size(), "filter");
@@ -2032,6 +2063,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             filteredRows = new ArrayList<>();
             for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
                 Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
+                attachFunctionComputedValues(flattenedRow);
                 if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
                         && matchesActiveFts(flattenedRow) && matchesActiveJsonb(flattenedRow)) {
                     checkResultRowLimit(filteredRows.size(), "filter");
@@ -2234,7 +2266,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
 
     private boolean shouldUseStreaming(Table table) {
         if (!windowFunctions.isEmpty() || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
-                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()) {
+                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty() || !functionCalls.isEmpty()) {
             return false;
         }
         if (joins.stream().anyMatch(join -> isOuterJoin(join.joinType)
@@ -2267,7 +2299,8 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                                   List<Map<String, Object>> fallback,
                                   Map<String, Object> flattenedRow,
                                   List<QueryParser.Condition> whereConditions,
-                                  Map<String, Class<?>> combinedColumnTypes, Map<String, Table> tables) {
+                                   Map<String, Class<?>> combinedColumnTypes, Map<String, Table> tables) {
+        attachFunctionComputedValues(flattenedRow);
         if (!whereConditions.isEmpty() && !evaluateConditions(flattenedRow, whereConditions, combinedColumnTypes, tables)) {
             return;
         }
@@ -3227,7 +3260,8 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             return null;
         }
         String unqualified = raw.contains(".") ? raw.substring(raw.lastIndexOf('.') + 1).trim() : raw.trim();
-        return unqualified.startsWith("__FTS_") || unqualified.startsWith(JSONB_PREFIX) ? unqualified : null;
+        return unqualified.startsWith("__FTS_") || unqualified.startsWith(JSONB_PREFIX)
+                || unqualified.startsWith(FUNCTION_PREFIX) ? unqualified : null;
     }
 
     private String resolveSelectKey(String selectBase) {
@@ -4237,6 +4271,43 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             value = row.get(unqualifiedJsonbColumn(column));
         }
         return value;
+    }
+
+    private void attachFunctionComputedValues(Map<String, Object> row) {
+        if (functionCalls.isEmpty()) {
+            return;
+        }
+        for (FunctionCall call : functionCalls) {
+            Map<String, Object> bindings = new LinkedHashMap<>();
+            List<String> names = new ArrayList<>(call.function().getParameters().keySet());
+            for (int i = 0; i < names.size(); i++) {
+                FunctionCall.Argument argument = call.arguments().get(i);
+                Object value = argument.isColumn()
+                        ? resolveFunctionColumnValue(row, argument.column()) : argument.literal();
+                bindings.put(names.get(i), value);
+            }
+            Object result = FunctionBodyEvaluator.evaluate(call.function(), bindings,
+                    QueryParser::parseDefaultLiteral);
+            row.put(mainTableName + "." + call.resultKey(), result);
+            row.put(call.resultKey(), result);
+        }
+    }
+
+    private Object resolveFunctionColumnValue(Map<String, Object> row, String column) {
+        if (row.containsKey(column)) {
+            return row.get(column);
+        }
+        String qualified = mainTableName + "." + column;
+        if (row.containsKey(qualified)) {
+            return row.get(qualified);
+        }
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(column) || entry.getKey().toLowerCase(Locale.ROOT)
+                    .endsWith("." + column.toLowerCase(Locale.ROOT))) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     private void attachJsonbComputedValues(Map<String, Object> row) {

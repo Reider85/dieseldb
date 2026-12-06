@@ -1269,3 +1269,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.77 Prompt4 #108: ENUM type with CREATE TYPE persistence and INTERVAL literals/arithmetic
 
 3.5.78 Prompt4 #109: INET/CIDR + BIT types with subnet/bitwise operators
+
+3.5.79 Prompt4 #110: SQL-only stored functions - CREATE/DROP FUNCTION, registry with overloads, calls in bare SELECT/SELECT columns/WHERE, DIESEL_FUNCTIONS persistence

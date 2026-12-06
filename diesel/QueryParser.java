@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -40,6 +41,14 @@ import diesel.materializedview.CreateMaterializedViewQuery;
 import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
+import diesel.function.CreateFunctionQuery;
+import diesel.function.DropFunctionQuery;
+import diesel.function.FunctionBodyEvaluator;
+import diesel.function.FunctionCall;
+import diesel.function.FunctionNotFoundException;
+import diesel.function.FunctionRegistry;
+import diesel.function.FunctionTypes;
+import diesel.function.SqlFunction;
 import diesel.view.CreateViewQuery;
 import diesel.view.DropViewQuery;
 import diesel.trigger.Trigger;
@@ -224,6 +233,14 @@ class QueryParser {
             "(?is)^SELECT\\s*('(?:''|\\\\.|[^'\\\\])*+')\\s*::\\s*([\\w\\[\\]]+)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
     private static final Pattern CREATE_TYPE_PATTERN = Pattern.compile(
             "(?is)^CREATE\\s+TYPE\\s+(" + IDENTIFIER_PATTERN + ")\\s+AS\\s+ENUM\\s*\\((.*)\\)\\s*;?\\s*$");
+    private static final Pattern CREATE_FUNCTION_PATTERN = Pattern.compile(
+            "(?is)^CREATE\\s+FUNCTION\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\(([^)]*)\\)\\s+RETURNS\\s+([\\w\\[\\]]+)"
+                    + "(?:\\s+(?:LANGUAGE\\s+[\\w]+|IMMUTABLE|STABLE|VOLATILE))*"
+                    + "\\s+AS\\s+\\$\\$(.*?)\\$\\$\\s*;?\\s*$");
+    private static final Pattern DROP_FUNCTION_PATTERN = Pattern.compile(
+            "(?is)^DROP\\s+FUNCTION\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")\\s*\\(([^)]*)\\)\\s*;?\\s*$");
+    private static final Pattern FUNCTION_ARGUMENT_PATTERN = Pattern.compile(
+            "(?i)^\\s*(?:(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+)?([\\w\\[\\]]+)\\s*$");
     private static final Pattern INTERVAL_EXPRESSION_SELECT = Pattern.compile(
             "(?is)^SELECT\\s+"
                     + "(?:INTERVAL\\s+'(?<interval>(?:''|[^'])*)'"
@@ -236,6 +253,15 @@ class QueryParser {
     private static final Pattern BIT_OPERATION_SELECT = TypeOperatorSql.BIT_SCALAR;
     private static final Pattern BIT_NOT_SELECT = TypeOperatorSql.BIT_NOT_SCALAR;
     private static final Pattern BIT_WIDTH = Pattern.compile("(?i)\\b(BIT_VARYING|BIT(?:\\s+VARYING)?|VARBIT)\\s*\\(\\s*(\\d+)\\s*\\)");
+    private static final Pattern FUNCTION_CONSTANT_SELECT = Pattern.compile(
+            "(?is)^SELECT\\s+([A-Za-z_]\\w*)\\s*\\(([^()]*)\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*;?\\s*$");
+    private static final Pattern SELECT_FUNCTION_CALL_PATTERN = Pattern.compile(
+            "(?is)^\\s*([A-Za-z_]\\w*)\\s*\\(([^()]*)\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
+    private static final Pattern WHERE_FUNCTION_PREDICATE = Pattern.compile(
+            "(?is)(?:\\b(AND|OR)\\s+)?([A-Za-z_]\\w*)\\s*\\(([^()]*)\\)\\s*(=|<>|!=|>=|<=|<|>)\\s*"
+                    + "('(?:''|[^'])*+'|[-+]?\\d+(?:\\.\\d+)?|TRUE|FALSE|NULL)");
+    private static final Pattern FUNCTION_ARGUMENT_IDENTIFIER = Pattern.compile(
+            "(?i)^\\s*(?:\"[^\"]*\"|[A-Za-z_]\\w*)(?:\\.(?:\"[^\"]*\"|[A-Za-z_]\\w*))*\\s*$");
 
     private static final List<Map.Entry<String, Pattern>> TOKEN_PATTERNS = List.of(
             Map.entry(SubqueryConstants.TOKEN_QUOTED_STRING, Pattern.compile("'(?:''|\\\\.|[^'\\\\])*+'")),
@@ -736,17 +762,20 @@ class QueryParser {
         List<WindowFunctionCall> windowFunctions;
         List<SnippetFunction> snippets;
         List<JsonbProjection> jsonbProjections;
+        List<FunctionCall> functionCalls;
         Map<String, String> columnAliases;
 
         SelectItems(List<String> columns, List<AggregateFunction> aggregates, List<SubQuery> subQueries,
                     List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
-                    List<JsonbProjection> jsonbProjections, Map<String, String> columnAliases) {
+                    List<JsonbProjection> jsonbProjections, List<FunctionCall> functionCalls,
+                    Map<String, String> columnAliases) {
             Objects.requireNonNull(columns, "SelectItems columns must not be null");
             Objects.requireNonNull(aggregates, "SelectItems aggregates must not be null");
             Objects.requireNonNull(subQueries, "SelectItems subQueries must not be null");
             Objects.requireNonNull(windowFunctions, "SelectItems windowFunctions must not be null");
             Objects.requireNonNull(snippets, "SelectItems snippets must not be null");
             Objects.requireNonNull(jsonbProjections, "SelectItems jsonbProjections must not be null");
+            Objects.requireNonNull(functionCalls, "SelectItems functionCalls must not be null");
             Objects.requireNonNull(columnAliases, "SelectItems columnAliases must not be null");
             this.columns = columns;
             this.aggregates = aggregates;
@@ -754,6 +783,7 @@ class QueryParser {
             this.windowFunctions = windowFunctions;
             this.snippets = snippets;
             this.jsonbProjections = jsonbProjections;
+            this.functionCalls = functionCalls;
             this.columnAliases = columnAliases;
         }
     }
@@ -806,6 +836,7 @@ class QueryParser {
         Map<String, String> groupBySubQueries;
         List<FtsPredicate> ftsPredicates = List.of();
         List<JsonbPredicate> jsonbPredicates = List.of();
+        List<FunctionCall> functionCalls = List.of();
 
         AdditionalClauses(List<Condition> conditions, List<String> groupBy, List<HavingCondition> havingConditions,
                           List<OrderByInfo> orderBy, Integer limit, Integer offset) {
@@ -829,6 +860,10 @@ class QueryParser {
 
         void setJsonbPredicates(List<JsonbPredicate> jsonbPredicates) {
             this.jsonbPredicates = jsonbPredicates != null ? List.copyOf(jsonbPredicates) : List.of();
+        }
+
+        void setFunctionCalls(List<FunctionCall> functionCalls) {
+            this.functionCalls = functionCalls != null ? List.copyOf(functionCalls) : List.of();
         }
     }
 
@@ -1182,6 +1217,16 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_FUNCTION);
+            }
+            @Override
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateFunctionQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW);
             }
             @Override
@@ -1211,6 +1256,17 @@ class QueryParser {
             @SuppressWarnings("unused")
             public Query<?> parse(String n, String o, Database d) {
                 return parseDropViewQuery(n);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.DROP_FUNCTION);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseDropFunctionQuery(o);
             }
         });
         strategies.add(new QueryParseStrategy() {
@@ -1529,7 +1585,8 @@ class QueryParser {
                     || leading.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW)
                     || leading.startsWith(SqlKeywords.CREATE_TRIGGER)
                     || leading.startsWith(SqlKeywords.DROP_TRIGGER)
-                    || leading.startsWith(SqlKeywords.CREATE_TYPE));
+                    || leading.startsWith(SqlKeywords.CREATE_TYPE)
+                    || leading.startsWith(SqlKeywords.CREATE_FUNCTION));
         if (!materializedViewStatement && SetOperationParser.containsSetOperation(query)) {
             return SetOperationQuery.create(SetOperationParser.parse(query));
         }
@@ -2814,6 +2871,69 @@ class QueryParser {
         return new CreateTypeQuery(name, labels);
     }
 
+    private Query<Void> parseCreateFunctionQuery(String original) {
+        Matcher matcher = CREATE_FUNCTION_PATTERN.matcher(original.trim());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Invalid CREATE FUNCTION syntax: " + original);
+        }
+        Matcher language = Pattern.compile("(?i)\\bLANGUAGE\\s+(\\w+)").matcher(original);
+        if (language.find() && !"SQL".equalsIgnoreCase(language.group(1))) {
+            throw new IllegalArgumentException("Only LANGUAGE SQL functions are supported: " + original);
+        }
+        String name = unquoteIdentifier(matcher.group(1));
+        List<String> names = new ArrayList<>();
+        List<Class<?>> types = new ArrayList<>();
+        String arguments = matcher.group(2).trim();
+        if (!arguments.isEmpty()) {
+            String[] parts = arguments.split(",", -1);
+            for (int i = 0; i < parts.length; i++) {
+                Matcher argument = FUNCTION_ARGUMENT_PATTERN.matcher(parts[i]);
+                if (!argument.matches()) {
+                    throw new IllegalArgumentException("Invalid function argument: " + parts[i]);
+                }
+                names.add(argument.group(1) == null
+                        ? "ARG" + (i + 1) : unquoteIdentifier(argument.group(1)));
+                types.add(resolveFunctionType(argument.group(2)));
+            }
+        }
+        String returnTypeName = matcher.group(3).toUpperCase(Locale.ROOT);
+        Class<?> returnType = resolveFunctionType(returnTypeName);
+        String body = matcher.group(4).trim();
+        if (body.isEmpty()) {
+            throw new IllegalArgumentException("Function body must not be empty: " + original);
+        }
+        return new CreateFunctionQuery(name, names, types, returnType, returnTypeName, "SQL", body);
+    }
+
+    private Query<Void> parseDropFunctionQuery(String original) {
+        Matcher matcher = DROP_FUNCTION_PATTERN.matcher(original.trim());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Invalid DROP FUNCTION syntax: " + original);
+        }
+        List<Class<?>> types = new ArrayList<>();
+        String arguments = matcher.group(2).trim();
+        if (!arguments.isEmpty()) {
+            for (String part : arguments.split(",", -1)) {
+                Matcher argument = FUNCTION_ARGUMENT_PATTERN.matcher(part);
+                if (!argument.matches()) {
+                    throw new IllegalArgumentException("Invalid function argument: " + part);
+                }
+                types.add(resolveFunctionType(argument.group(2)));
+            }
+        }
+        return new DropFunctionQuery(unquoteIdentifier(matcher.group(1)), types);
+    }
+
+    private Class<?> resolveFunctionType(String typeName) {
+        String normalized = typeName.trim().toUpperCase(Locale.ROOT);
+        return switch (normalized) {
+            case "INT" -> Integer.class;
+            case "BIGINT" -> Long.class;
+            case "TEXT", "VARCHAR" -> String.class;
+            default -> resolveColumnJavaType(normalized);
+        };
+    }
+
     private Query<Void> parseCreateTableQuery(String original) {
         // Check if this is a partitioned table
         Matcher partitionMatcher = CREATE_PARTITIONED_TABLE_PATTERN.matcher(original);
@@ -3800,6 +3920,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 .ftsPredicates(phaseContext.ftsPredicates)
                 .jsonbPredicates(phaseContext.jsonbPredicates)
                 .jsonbProjections(phaseContext.jsonbProjections)
+                .functionCalls(phaseContext.functionCalls)
                 .groupBy(phaseContext.groupBy)
                 .havingConditions(phaseContext.havingConditions)
                 .orderBy(phaseContext.orderBy)
@@ -3849,6 +3970,10 @@ LOGGER.error("Несбалансированные скобки в запрос�
         Query<List<Map<String, Object>>> typeOperationSelect = tryParseTypeOperationSelect(sql);
         if (typeOperationSelect != null) {
             return typeOperationSelect;
+        }
+        Query<List<Map<String, Object>>> functionSelect = tryParseFunctionSelect(sql);
+        if (functionSelect != null) {
+            return functionSelect;
         }
         List<SqlLexer.Token> tokens;
         try {
@@ -3903,6 +4028,116 @@ LOGGER.error("Несбалансированные скобки в запрос�
             return null;
         }
         return new ConstantSelectQuery(columnName, value);
+    }
+
+    private Query<List<Map<String, Object>>> tryParseFunctionSelect(String sql) {
+        Matcher matcher = FUNCTION_CONSTANT_SELECT.matcher(sql);
+        if (!matcher.matches() || currentDatabase == null) {
+            return null;
+        }
+        String name = matcher.group(1);
+        FunctionRegistry registry = currentDatabase.getFunctionRegistry();
+        if (!registry.hasFunction(name)) {
+            return null;
+        }
+        List<Object> arguments = new ArrayList<>();
+        String argumentText = matcher.group(2).trim();
+        if (!argumentText.isEmpty()) {
+            for (String part : argumentText.split(",", -1)) {
+                arguments.add(parseFunctionLiteralArgument(part.trim()));
+            }
+        }
+        SqlFunction function = registry.resolve(name, FunctionTypes.typesOf(arguments));
+        Map<String, Object> bindings = new LinkedHashMap<>();
+        List<String> names = new ArrayList<>(function.getParameters().keySet());
+        for (int i = 0; i < names.size(); i++) {
+            bindings.put(names.get(i), arguments.get(i));
+        }
+        Object value = FunctionBodyEvaluator.evaluate(function, bindings, QueryParser::parseDefaultLiteral);
+        String alias = matcher.group(3) == null ? name : unquoteIdentifier(matcher.group(3));
+        return new ConstantSelectQuery(alias, value);
+    }
+
+    private List<FunctionCall.Argument> parseStoredFunctionArguments(String text) {
+        List<FunctionCall.Argument> arguments = new ArrayList<>();
+        String trimmed = text == null ? "" : text.trim();
+        if (trimmed.isEmpty()) {
+            return arguments;
+        }
+        for (String part : splitTopLevelComma(trimmed)) {
+            String argument = part.trim();
+            if (FUNCTION_ARGUMENT_IDENTIFIER.matcher(argument).matches()) {
+                arguments.add(FunctionCall.Argument.column(unquoteQualifiedIdentifier(argument)));
+            } else {
+                arguments.add(FunctionCall.Argument.literal(parseFunctionLiteralArgument(argument)));
+            }
+        }
+        return arguments;
+    }
+
+    private List<Class<?>> storedFunctionArgumentTypes(List<FunctionCall.Argument> arguments,
+                                                       ParseContext ctx, Database database) {
+        List<Class<?>> types = new ArrayList<>();
+        for (FunctionCall.Argument argument : arguments) {
+            if (!argument.isColumn()) {
+                types.add(argument.literal() == null ? Object.class : argument.literal().getClass());
+                continue;
+            }
+            Class<?> type = null;
+            if (ctx != null) {
+                String key = normalizeColumnName(argument.column(), ctx.defaultTableName, ctx.tableAliases);
+                type = ctx.combinedColumnTypes.get(key);
+                if (type == null) {
+                    for (Map.Entry<String, Class<?>> entry : ctx.combinedColumnTypes.entrySet()) {
+                        if (entry.getKey().equalsIgnoreCase(key)) {
+                            type = entry.getValue();
+                            break;
+                        }
+                    }
+                }
+            }
+            if (type == null && database != null) {
+                String unqualified = argument.column().contains(".")
+                        ? argument.column().substring(argument.column().lastIndexOf('.') + 1) : argument.column();
+                for (Table table : database.getTables()) {
+                    Class<?> candidate = table.getColumnTypes().get(unqualified);
+                    if (candidate == null) {
+                        for (Map.Entry<String, Class<?>> entry : table.getColumnTypes().entrySet()) {
+                            if (entry.getKey().equalsIgnoreCase(unqualified)) {
+                                candidate = entry.getValue();
+                                break;
+                            }
+                        }
+                    }
+                    if (candidate != null) {
+                        type = candidate;
+                        break;
+                    }
+                }
+            }
+            types.add(type == null ? Object.class : type);
+        }
+        return types;
+    }
+
+    private static Object parseFunctionLiteralArgument(String text) {
+        if (text.startsWith("'") && text.endsWith("'")) {
+            return SqlParsingUtils.normalizeStringLiteralCase(SqlLexer.extractStringLiteral(text));
+        }
+        if (text.equalsIgnoreCase(SqlKeywords.NULL)) {
+            return null;
+        }
+        if (text.equalsIgnoreCase(SqlKeywords.TRUE)) {
+            return Boolean.TRUE;
+        }
+        if (text.equalsIgnoreCase(SqlKeywords.FALSE)) {
+            return Boolean.FALSE;
+        }
+        try {
+            return text.contains(".") ? new BigDecimal(text) : Long.parseLong(text);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid function argument: " + text);
+        }
     }
 
     /** Prompt 4 #108: constant-fold INTERVAL literals and TIMESTAMP arithmetic. */
@@ -4109,6 +4344,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<FtsPredicate> ftsPredicates;
         List<JsonbPredicate> jsonbPredicates;
         List<JsonbProjection> jsonbProjections;
+        List<FunctionCall> functionCalls;
 
         SelectQueryPhaseContext() {
             this.columns = new ArrayList<>();
@@ -4124,6 +4360,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             this.ftsPredicates = new ArrayList<>();
             this.jsonbPredicates = new ArrayList<>();
             this.jsonbProjections = new ArrayList<>();
+            this.functionCalls = new ArrayList<>();
             this.groupBy = new ArrayList<>();
             this.havingConditions = new ArrayList<>();
             this.orderBy = new ArrayList<>();
@@ -4175,6 +4412,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         context.windowFunctions = selectItems.windowFunctions;
         context.snippetFunctions = selectItems.snippets;
         context.jsonbProjections = selectItems.jsonbProjections;
+        context.functionCalls = selectItems.functionCalls;
         context.columnAliases = selectItems.columnAliases;
     }
 
@@ -4204,11 +4442,13 @@ LOGGER.error("Несбалансированные скобки в запрос�
         // Парсим дополнительные условия и клаузы
         ParseContext ctx = new ParseContext(context.tableName, database, original, false, 
                                           context.combinedColumnTypes, context.tableAliases, context.columnAliases);
-        AdditionalClauses clauses = parseAdditionalClauses(tableAndJoinsOriginal, ctx, context.aggregates, context.subQueries);
+        AdditionalClauses clauses = parseAdditionalClauses(tableAndJoinsOriginal, ctx, context.aggregates,
+                context.subQueries, context.functionCalls.size());
         
         context.conditions = clauses.conditions;
         context.ftsPredicates = clauses.ftsPredicates;
         context.jsonbPredicates = clauses.jsonbPredicates;
+        context.functionCalls.addAll(clauses.functionCalls);
         context.groupBy = clauses.groupBy;
         context.havingConditions = clauses.havingConditions;
         context.orderBy = clauses.orderBy;
@@ -4226,6 +4466,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<WindowFunctionCall> windowFunctions = new ArrayList<>();
         List<SnippetFunction> snippets = new ArrayList<>();
         List<JsonbProjection> jsonbProjections = new ArrayList<>();
+        List<FunctionCall> functionCalls = new ArrayList<>();
         Map<String, String> columnAliases = new HashMap<>();
 
         Pattern aggPattern = SELECT_AGG_PATTERN;
@@ -4236,11 +4477,11 @@ LOGGER.error("Несбалансированные скобки в запрос�
             String trimmedItem = item.trim();
             parseSingleSelectItem(trimmedItem, aggPattern, columnPattern, subQueryPattern,
                     columns, aggregates, subQueries, windowFunctions, snippets, jsonbProjections,
-                    columnAliases, database);
+                    functionCalls, columnAliases, database);
         }
 
         return new SelectItems(columns, aggregates, subQueries, windowFunctions, snippets,
-                jsonbProjections, columnAliases);
+                jsonbProjections, functionCalls, columnAliases);
     }
 
     private static boolean isTypeProjectionColumn(Database database, String column, boolean bit) {
@@ -4263,9 +4504,25 @@ LOGGER.error("Несбалансированные скобки в запрос�
     private void parseSingleSelectItem(String trimmedItem, Pattern aggPattern, Pattern columnPattern,
                                        Pattern subQueryPattern, List<String> columns,
                                        List<AggregateFunction> aggregates, List<SubQuery> subQueries,
-                                       List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
-                                       List<JsonbProjection> jsonbProjections,
-                                       Map<String, String> columnAliases, Database database) {
+                                        List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
+                                        List<JsonbProjection> jsonbProjections, List<FunctionCall> functionCalls,
+                                        Map<String, String> columnAliases, Database database) {
+        Matcher functionItem = SELECT_FUNCTION_CALL_PATTERN.matcher(trimmedItem);
+        if (functionItem.matches()) {
+            String name = functionItem.group(1);
+            if (database != null && database.getFunctionRegistry().hasFunction(name)) {
+                List<FunctionCall.Argument> arguments = parseStoredFunctionArguments(functionItem.group(2));
+                SqlFunction function = database.getFunctionRegistry().resolve(name,
+                        storedFunctionArgumentTypes(arguments, null, database));
+                String resultKey = "__FUNC_" + functionCalls.size();
+                String alias = functionItem.group(3) == null
+                        ? name : unquoteIdentifier(functionItem.group(3));
+                functionCalls.add(new FunctionCall(resultKey, alias, function, arguments));
+                columns.add(resultKey + " AS " + alias);
+                columnAliases.put(resultKey, alias);
+                return;
+            }
+        }
         Matcher arrayConcatMatcher = ArraySql.CONCAT_ITEM.matcher(trimmedItem);
         if (arrayConcatMatcher.matches()) {
             String column = ArraySql.normalizeColumn(arrayConcatMatcher.group(1));
@@ -4905,7 +5162,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
 
     // Парсит дополнительные клаузы (WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET)
     private AdditionalClauses parseAdditionalClauses(String tableAndJoinsOriginal, ParseContext ctx,
-                                                     List<AggregateFunction> aggregates, List<SubQuery> subQueries) {
+                                                     List<AggregateFunction> aggregates, List<SubQuery> subQueries,
+                                                     int functionStartIndex) {
         // Prompt 37 (java:S2259): tableAndJoinsOriginal is nullable; dereferencing
         // it in findClauseOutsideSubquery below would NPE.
         if (tableAndJoinsOriginal == null) {
@@ -4913,6 +5171,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         }
         
         AdditionalClausesBuilder builder = new AdditionalClausesBuilder();
+        builder.setFunctionStartIndex(functionStartIndex);
         
         // Parse clauses in order: GROUP BY, ORDER BY, LIMIT/OFFSET, WHERE
         parseGroupByClause(tableAndJoinsOriginal, ctx, aggregates, builder);
@@ -4933,6 +5192,16 @@ LOGGER.error("Несбалансированные скобки в запрос�
         private Map<String, String> groupBySubQueries = new HashMap<>();
         private List<FtsPredicate> ftsPredicates = List.of();
         private List<JsonbPredicate> jsonbPredicates = List.of();
+        private List<FunctionCall> functionCalls = new ArrayList<>();
+        private int functionStartIndex;
+
+        public void setFunctionStartIndex(int functionStartIndex) {
+            this.functionStartIndex = functionStartIndex;
+        }
+
+        public void addFunctionCalls(List<FunctionCall> extra) {
+            this.functionCalls.addAll(extra);
+        }
 
         public void setFtsPredicates(List<FtsPredicate> ftsPredicates) {
             this.ftsPredicates = ftsPredicates;
@@ -4971,6 +5240,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             AdditionalClauses clauses = new AdditionalClauses(conditions, groupBy, havingConditions, orderBy, limit, offset, groupBySubQueries);
             clauses.setFtsPredicates(ftsPredicates);
             clauses.setJsonbPredicates(jsonbPredicates);
+            clauses.setFunctionCalls(functionCalls);
             return clauses;
         }
     }
@@ -5028,6 +5298,36 @@ LOGGER.error("Несбалансированные скобки в запрос�
         }
     }
     
+    private String extractFunctionPredicates(String conditionStr, AdditionalClausesBuilder builder,
+                                             ParseContext ctx) {
+        Matcher matcher = WHERE_FUNCTION_PREDICATE.matcher(conditionStr);
+        StringBuffer rewritten = new StringBuffer();
+        List<FunctionCall> calls = new ArrayList<>();
+        while (matcher.find()) {
+            String name = matcher.group(2);
+            if (ctx.database == null || !ctx.database.getFunctionRegistry().hasFunction(name)) {
+                continue;
+            }
+            List<FunctionCall.Argument> arguments = parseStoredFunctionArguments(matcher.group(3));
+            SqlFunction function = ctx.database.getFunctionRegistry().resolve(name,
+                    storedFunctionArgumentTypes(arguments, ctx, ctx.database));
+            String resultKey = "__FUNC_" + (builder.functionStartIndex + calls.size());
+            String conjunction = matcher.group(1) == null ? "" : matcher.group(1) + " ";
+            ctx.combinedColumnTypes.put(
+                    normalizeColumnName(resultKey, ctx.defaultTableName, ctx.tableAliases),
+                    function.getReturnType());
+            calls.add(new FunctionCall(resultKey, name, function, arguments));
+            matcher.appendReplacement(rewritten, Matcher.quoteReplacement(
+                    conjunction + resultKey + matcher.group(4) + matcher.group(5)));
+        }
+        matcher.appendTail(rewritten);
+        if (calls.isEmpty()) {
+            return conditionStr;
+        }
+        builder.addFunctionCalls(calls);
+        return rewritten.toString().trim();
+    }
+
     private void parseWhereClause(String tableAndJoinsOriginal, ParseContext ctx, AdditionalClausesBuilder builder) {
         int whereIndex = findClauseOutsideSubquery(tableAndJoinsOriginal, SqlKeywords.WHERE);
         if (whereIndex != -1) {
@@ -5036,6 +5336,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             conditionStr = extractJsonbPredicates(conditionStr, builder, ctx);
             conditionStr = extractArrayPredicates(conditionStr, builder, ctx);
             conditionStr = extractTypePredicates(conditionStr, builder, ctx);
+            conditionStr = extractFunctionPredicates(conditionStr, builder, ctx);
             conditionStr = normalizeCastLiterals(conditionStr);
             List<Condition> conditions = parseConditions(conditionStr, ctx);
             builder.setConditions(conditions);
