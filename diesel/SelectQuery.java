@@ -4281,6 +4281,19 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 case ARRAY_CONCAT -> row.put(projection.resultKey(),
                         diesel.types.ArrayType.concat(value, diesel.types.ArrayType.coerceLike(
                                 value, diesel.types.ArrayType.parse(projection.valueLiteral()))));
+                case INET_SUBNET -> row.put(projection.resultKey(), diesel.types.InetType.contains(
+                        diesel.types.TypeOperatorSql.unescape(projection.valueLiteral()), jsonText));
+                case INET_SUPERNET -> row.put(projection.resultKey(), diesel.types.InetType.contains(
+                        jsonText, diesel.types.TypeOperatorSql.unescape(projection.valueLiteral())));
+                case INET_OVERLAP -> row.put(projection.resultKey(), diesel.types.InetType.overlaps(
+                        jsonText, diesel.types.TypeOperatorSql.unescape(projection.valueLiteral())));
+                case BIT_AND -> row.put(projection.resultKey(), diesel.types.BitType.and(
+                        jsonText, diesel.types.TypeOperatorSql.bitValue(projection.valueLiteral())));
+                case BIT_OR -> row.put(projection.resultKey(), diesel.types.BitType.or(
+                        jsonText, diesel.types.TypeOperatorSql.bitValue(projection.valueLiteral())));
+                case BIT_XOR -> row.put(projection.resultKey(), diesel.types.BitType.xor(
+                        jsonText, diesel.types.TypeOperatorSql.bitValue(projection.valueLiteral())));
+                case BIT_NOT -> row.put(projection.resultKey(), diesel.types.BitType.not(jsonText));
                 default -> throw new IllegalStateException("Unreachable JSONB projection kind");
             }
         }

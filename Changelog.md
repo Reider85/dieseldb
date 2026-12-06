@@ -1267,3 +1267,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.76 Prompt4 #107: UUID v4/v7 + gen_random_uuid/uuidv7 and ARRAY type with && @> <@ || operators and GIN index
 
 3.5.77 Prompt4 #108: ENUM type with CREATE TYPE persistence and INTERVAL literals/arithmetic
+
+3.5.78 Prompt4 #109: INET/CIDR + BIT types with subnet/bitwise operators

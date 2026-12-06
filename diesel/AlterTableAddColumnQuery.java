@@ -161,10 +161,14 @@ public final class AlterTableAddColumnQuery implements Query<String> {
             type != UUID.class &&
             type != JsonbType.class &&
             type != diesel.types.ArrayType.class &&
+            type != diesel.types.InetType.class &&
+            type != diesel.types.CidrType.class &&
+            type != diesel.types.BitType.class &&
+            type != diesel.types.BitVaryingType.class &&
             type != byte[].class) {
             throw new IllegalArgumentException("Unsupported column type: " + type.getName() +
                 ". Supported: String, Integer, Long, Double, Float, Boolean, BigDecimal, " +
-                "LocalDate, LocalDateTime, UUID, JSONB, ARRAY, byte[]");
+                "LocalDate, LocalDateTime, UUID, JSONB, ARRAY, INET, CIDR, BIT, BIT VARYING, byte[]");
         }
     }
 }

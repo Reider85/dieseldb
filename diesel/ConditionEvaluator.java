@@ -326,6 +326,12 @@ private ThreeValuedLogic evaluateGroupedCondition(Map<String, Object> row, Query
         if (targetType == diesel.types.IntervalType.class) {
             return diesel.types.IntervalType.canonical(diesel.types.IntervalType.parse(stringValue));
         }
+        if (targetType == diesel.types.InetType.class || targetType == diesel.types.CidrType.class) {
+            return diesel.types.InetType.canonical(stringValue);
+        }
+        if (targetType == diesel.types.BitType.class || targetType == diesel.types.BitVaryingType.class) {
+            return diesel.types.BitType.parse(stringValue);
+        }
         if (targetType == Integer.class) {
             return Integer.parseInt(stringValue);
         }

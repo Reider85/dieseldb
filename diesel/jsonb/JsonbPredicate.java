@@ -12,19 +12,29 @@ public final class JsonbPredicate implements Serializable {
 
     public enum Kind {
         CONTAINS, KEY_EXISTS, EXTRACT_EQUALS, EXTRACT_TEXT_EQUALS,
-        ARRAY_OVERLAP, ARRAY_CONTAINS, ARRAY_CONTAINED_BY
+        ARRAY_OVERLAP, ARRAY_CONTAINS, ARRAY_CONTAINED_BY,
+        INET_SUBNET, INET_SUPERNET, INET_OVERLAP, BIT_MASK_EQUALS
     }
 
     private final Kind kind;
     private final String column;
     private final List<String> path;
     private final String literal;
+    private final String operator;
+    private final String expected;
 
     public JsonbPredicate(Kind kind, String column, List<String> path, String literal) {
+        this(kind, column, path, literal, null, null);
+    }
+
+    public JsonbPredicate(Kind kind, String column, List<String> path, String literal,
+                          String operator, String expected) {
         this.kind = kind;
         this.column = column;
         this.path = List.copyOf(path);
         this.literal = literal;
+        this.operator = operator;
+        this.expected = expected;
     }
 
     public Kind kind() {
@@ -43,7 +53,35 @@ public final class JsonbPredicate implements Serializable {
         return literal;
     }
 
+    public String operator() {
+        return operator;
+    }
+
+    public String expected() {
+        return expected;
+    }
+
     public boolean matches(Object value) {
+        if (kind == Kind.INET_SUBNET || kind == Kind.INET_SUPERNET || kind == Kind.INET_OVERLAP) {
+            String text = String.valueOf(value);
+            return switch (kind) {
+                case INET_SUBNET -> diesel.types.InetType.contains(literal, text);
+                case INET_SUPERNET -> diesel.types.InetType.contains(text, literal);
+                case INET_OVERLAP -> diesel.types.InetType.overlaps(text, literal);
+                default -> false;
+            };
+        }
+        if (kind == Kind.BIT_MASK_EQUALS) {
+            String left = diesel.types.BitType.parse(String.valueOf(value));
+            String right = diesel.types.TypeOperatorSql.bitValue(literal);
+            String result = switch (operator == null ? "" : operator) {
+                case "&" -> diesel.types.BitType.and(left, right);
+                case "|" -> diesel.types.BitType.or(left, right);
+                case "#" -> diesel.types.BitType.xor(left, right);
+                default -> null;
+            };
+            return result != null && result.equals(diesel.types.TypeOperatorSql.bitValue(expected));
+        }
         if (kind == Kind.ARRAY_OVERLAP || kind == Kind.ARRAY_CONTAINS || kind == Kind.ARRAY_CONTAINED_BY) {
             List<Object> right = ArrayType.parse(literal);
             return switch (kind) {
@@ -102,6 +140,10 @@ public final class JsonbPredicate implements Serializable {
             case KEY_EXISTS -> "? " + literal;
             case EXTRACT_EQUALS -> "->" + literal + " = " + literal;
             case EXTRACT_TEXT_EQUALS -> "->>" + literal + " = " + literal;
+            case INET_SUBNET -> "<< " + literal;
+            case INET_SUPERNET -> ">> " + literal;
+            case INET_OVERLAP -> "&& " + literal;
+            case BIT_MASK_EQUALS -> operator + " " + literal + " = " + expected;
         };
     }
 }

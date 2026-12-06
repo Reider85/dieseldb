@@ -81,6 +81,12 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
                         : table.getDatabase().getEnumColumnType(table.getName(), column);
                 typeName = enumName == null ? "STRING" : enumName;
             }
+            if (type == diesel.types.BitType.class || type == diesel.types.BitVaryingType.class) {
+                Table.BitWidth width = Table.bitWidth(table.getName(), column);
+                if (width != null) {
+                    typeName += "(" + width.width() + ")";
+                }
+            }
             ddl.append("    ").append(column).append(" ").append(typeName);
             
             // Add PRIMARY KEY constraint
@@ -169,6 +175,18 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
         }
         if (type == diesel.types.IntervalType.class) {
             return SqlKeywords.TYPE_INTERVAL;
+        }
+        if (type == diesel.types.InetType.class) {
+            return SqlKeywords.TYPE_INET;
+        }
+        if (type == diesel.types.CidrType.class) {
+            return SqlKeywords.TYPE_CIDR;
+        }
+        if (type == diesel.types.BitType.class) {
+            return SqlKeywords.TYPE_BIT;
+        }
+        if (type == diesel.types.BitVaryingType.class) {
+            return SqlKeywords.TYPE_BIT_VARYING;
         }
         if (type == String.class) {
             return "STRING";

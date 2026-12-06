@@ -220,6 +220,10 @@ public final class SqlKeywords {
     public static final String TYPE_DATETIME = "DATETIME";
     public static final String TYPE_DATETIME_MS = "DATETIME_MS";
     public static final String TYPE_INTERVAL = "INTERVAL";
+    public static final String TYPE_INET = "INET";
+    public static final String TYPE_CIDR = "CIDR";
+    public static final String TYPE_BIT = "BIT";
+    public static final String TYPE_BIT_VARYING = "BIT VARYING";
 
     // Constraint keywords
     public static final String PRIMARY_KEY = "PRIMARY KEY";

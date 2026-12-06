@@ -27,6 +27,11 @@ import diesel.types.UuidType;
 import diesel.types.ArrayType;
 import diesel.types.EnumType;
 import diesel.types.IntervalType;
+import diesel.types.BitType;
+import diesel.types.BitVaryingType;
+import diesel.types.CidrType;
+import diesel.types.InetType;
+import diesel.types.TypeOperatorSql;
 import diesel.constraint.ConstraintNames;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
@@ -227,6 +232,11 @@ class QueryParser {
                     + "|TIMESTAMP\\s+'(?<timestamp>(?:''|[^'])*)'\\s*(?<timeOp>[+-])\\s*INTERVAL\\s+'(?<timeInterval>(?:''|[^'])*)'"
                     + "|INTERVAL\\s+'(?<intervalFirst>(?:''|[^'])*)'\\s*\\+\\s*TIMESTAMP\\s+'(?<timestampLast>(?:''|[^'])*)'"
                     + ")\\s*(?:AS\\s+(?<alias>[\"]?[\\w]+[\"]?))?\\s*;?\\s*$");
+    private static final Pattern INET_OPERATION_SELECT = TypeOperatorSql.INET_SCALAR;
+    private static final Pattern BIT_OPERATION_SELECT = TypeOperatorSql.BIT_SCALAR;
+    private static final Pattern BIT_NOT_SELECT = TypeOperatorSql.BIT_NOT_SCALAR;
+    private static final Pattern BIT_WIDTH = Pattern.compile("(?i)\\b(BIT_VARYING|BIT(?:\\s+VARYING)?|VARBIT)\\s*\\(\\s*(\\d+)\\s*\\)");
+
     private static final List<Map.Entry<String, Pattern>> TOKEN_PATTERNS = List.of(
             Map.entry(SubqueryConstants.TOKEN_QUOTED_STRING, Pattern.compile("'(?:''|\\\\.|[^'\\\\])*+'")),
             Map.entry(MessageConstants.TOKEN_LIKE_CONDITION,
@@ -3214,12 +3224,20 @@ class QueryParser {
             Pattern.CASE_INSENSITIVE);
 
     private ColumnParseResult parseColumnDefinition(String colDef, String tableName) {
-        String[] colParts = colDef.trim().split("\\s+", 3);
+        // Prompt 4 #109: collapse two-word BIT VARYING into one token so the
+        // generic three-part split keeps the declared width in colParts[1].
+        String definition = colDef.trim().replaceAll("(?i)\\bBIT\\s+VARYING\\b", "BIT_VARYING");
+        String[] colParts = definition.split("\\s+", 3);
         if (colParts.length < 2) {
             throw new IllegalArgumentException("Invalid column definition: " + colDef);
         }
         String colName = unquoteIdentifier(colParts[0]);
         String type = colParts[1].toUpperCase(Locale.ROOT);
+        Matcher bitWidthMatcher = BIT_WIDTH.matcher(type);
+        if (bitWidthMatcher.find()) {
+            Table.registerBitWidth(tableName, colName, Integer.parseInt(bitWidthMatcher.group(2)),
+                    "BIT_VARYING".equals(bitWidthMatcher.group(1)) || "VARBIT".equals(bitWidthMatcher.group(1)));
+        }
 
         // Clean up type by removing trailing characters like commas and parentheses
         type = type.replaceAll("[,\\)]+$", "");
@@ -3469,6 +3487,10 @@ class QueryParser {
             case SqlKeywords.TYPE_DATE -> LocalDate.class;
             case SqlKeywords.TYPE_DATETIME, SqlKeywords.TYPE_DATETIME_MS -> LocalDateTime.class;
             case SqlKeywords.TYPE_INTERVAL -> IntervalType.class;
+            case SqlKeywords.TYPE_INET -> InetType.class;
+            case SqlKeywords.TYPE_CIDR -> CidrType.class;
+            case SqlKeywords.TYPE_BIT -> BitType.class;
+            case "BIT_VARYING", "VARBIT" -> BitVaryingType.class;
             default -> throw new IllegalArgumentException("Unsupported column type: " + type);
         };
     }
@@ -3824,6 +3846,10 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (intervalSelect != null) {
             return intervalSelect;
         }
+        Query<List<Map<String, Object>>> typeOperationSelect = tryParseTypeOperationSelect(sql);
+        if (typeOperationSelect != null) {
+            return typeOperationSelect;
+        }
         List<SqlLexer.Token> tokens;
         try {
             tokens = new SqlLexer().tokenize(sql);
@@ -3917,6 +3943,52 @@ LOGGER.error("Несбалансированные скобки в запрос�
                     IntervalType.parse(unescapeQuotes(leftInterval)),
                     Long.parseLong(matcher.group("leftFactor")));
             return new ConstantSelectQuery(alias == null ? "interval" : alias, IntervalType.canonical(value));
+        }
+        return null;
+    }
+
+    private Query<List<Map<String, Object>>> tryParseTypeOperationSelect(String sql) {
+        if (!hasTypeOperator(sql)) {
+            return null;
+        }
+        Matcher inet = INET_OPERATION_SELECT.matcher(sql);
+        if (inet.matches()) {
+            String left = TypeOperatorSql.unescape(inet.group("left"));
+            String right = TypeOperatorSql.unescape(inet.group("right"));
+            String op = inet.group("op");
+            Object value = switch (op) {
+                case "<<" -> InetType.contains(right, left);
+                case ">>" -> InetType.contains(left, right);
+                case "&&" -> InetType.overlaps(left, right);
+                default -> throw new IllegalArgumentException("Unsupported INET operator: " + op);
+            };
+            String alias = inet.group("alias") == null
+                    ? ("<<".equals(op) ? "subnet" : ">>".equals(op) ? "supernet" : "overlap")
+                    : unquoteIdentifier(inet.group("alias"));
+            return new ConstantSelectQuery(alias, value);
+        }
+        Matcher bit = BIT_OPERATION_SELECT.matcher(sql);
+        if (bit.matches()) {
+            String left = TypeOperatorSql.bitValue(bit.group("left"));
+            String right = TypeOperatorSql.bitValue(bit.group("right"));
+            String op = bit.group("op");
+            Object value = switch (op) {
+                case "&" -> BitType.and(left, right);
+                case "|" -> BitType.or(left, right);
+                case "#" -> BitType.xor(left, right);
+                default -> throw new IllegalArgumentException("Unsupported BIT operator: " + op);
+            };
+            String alias = bit.group("alias") == null
+                    ? ("&".equals(op) ? "bit_and" : "|".equals(op) ? "bit_or" : "bit_xor")
+                    : unquoteIdentifier(bit.group("alias"));
+            return new ConstantSelectQuery(alias, value);
+        }
+        Matcher not = BIT_NOT_SELECT.matcher(sql);
+        if (not.matches()) {
+            String value = BitType.not(TypeOperatorSql.bitValue(not.group("value")));
+            String alias = not.group("alias") == null
+                    ? "bit_not" : unquoteIdentifier(not.group("alias"));
+            return new ConstantSelectQuery(alias, value);
         }
         return null;
     }
@@ -4171,6 +4243,23 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 jsonbProjections, columnAliases);
     }
 
+    private static boolean isTypeProjectionColumn(Database database, String column, boolean bit) {
+        if (database == null) {
+            return false;
+        }
+        for (Table table : database.getTables()) {
+            Class<?> type = table.getColumnTypes().get(column);
+            if (type == null) {
+                continue;
+            }
+            if (bit ? type == BitType.class || type == BitVaryingType.class
+                    : type == InetType.class || type == CidrType.class) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void parseSingleSelectItem(String trimmedItem, Pattern aggPattern, Pattern columnPattern,
                                        Pattern subQueryPattern, List<String> columns,
                                        List<AggregateFunction> aggregates, List<SubQuery> subQueries,
@@ -4188,6 +4277,65 @@ LOGGER.error("Несбалансированные скобки в запрос�
             columns.add(resultKey + " AS " + alias);
             columnAliases.put(resultKey, alias);
             return;
+        }
+        boolean typeOperatorItem = hasTypeOperator(trimmedItem);
+        Matcher inetProjection = typeOperatorItem
+                ? TypeOperatorSql.INET_PROJECTION_ITEM.matcher(trimmedItem) : null;
+        if (inetProjection != null && inetProjection.matches()) {
+            String column = TypeOperatorSql.normalizeColumn(inetProjection.group("column"));
+            if (isTypeProjectionColumn(database, column, false)) {
+                String op = inetProjection.group("op");
+                JsonbProjection.Kind kind = switch (op) {
+                    case "<<" -> JsonbProjection.Kind.INET_SUBNET;
+                    case ">>" -> JsonbProjection.Kind.INET_SUPERNET;
+                    case "&&" -> JsonbProjection.Kind.INET_OVERLAP;
+                    default -> throw new IllegalArgumentException("Unsupported INET operator: " + op);
+                };
+                String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
+                String alias = inetProjection.group("alias") == null ? "inet_match"
+                        : unquoteIdentifier(inetProjection.group("alias"));
+                jsonbProjections.add(new JsonbProjection(kind, column, List.of(),
+                        inetProjection.group("literal"), resultKey, alias));
+                columns.add(resultKey + " AS " + alias);
+                columnAliases.put(resultKey, alias);
+                return;
+            }
+        }
+        Matcher bitNotProjection = typeOperatorItem
+                ? TypeOperatorSql.BIT_NOT_PROJECTION_ITEM.matcher(trimmedItem) : null;
+        if (bitNotProjection != null && bitNotProjection.matches()) {
+            String column = TypeOperatorSql.normalizeColumn(bitNotProjection.group("column"));
+            if (isTypeProjectionColumn(database, column, true)) {
+                String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
+                String alias = bitNotProjection.group("alias") == null ? "bit_not"
+                        : unquoteIdentifier(bitNotProjection.group("alias"));
+                jsonbProjections.add(new JsonbProjection(JsonbProjection.Kind.BIT_NOT, column,
+                        List.of(), null, resultKey, alias));
+                columns.add(resultKey + " AS " + alias);
+                columnAliases.put(resultKey, alias);
+                return;
+            }
+        }
+        Matcher bitProjection = typeOperatorItem
+                ? TypeOperatorSql.BIT_PROJECTION_ITEM.matcher(trimmedItem) : null;
+        if (bitProjection != null && bitProjection.matches()) {
+            String column = TypeOperatorSql.normalizeColumn(bitProjection.group("column"));
+            if (isTypeProjectionColumn(database, column, true)) {
+                JsonbProjection.Kind kind = switch (bitProjection.group("op")) {
+                    case "&" -> JsonbProjection.Kind.BIT_AND;
+                    case "|" -> JsonbProjection.Kind.BIT_OR;
+                    case "#" -> JsonbProjection.Kind.BIT_XOR;
+                    default -> throw new IllegalArgumentException("Unsupported BIT operator: " + bitProjection.group("op"));
+                };
+                String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
+                String alias = bitProjection.group("alias") == null ? "bit_op"
+                        : unquoteIdentifier(bitProjection.group("alias"));
+                jsonbProjections.add(new JsonbProjection(kind, column, List.of(),
+                        bitProjection.group("literal"), resultKey, alias));
+                columns.add(resultKey + " AS " + alias);
+                columnAliases.put(resultKey, alias);
+                return;
+            }
         }
         Matcher uuidFunctionMatcher = JsonbSql.UUID_FUNCTION_ITEM.matcher(trimmedItem);
         if (uuidFunctionMatcher.matches()) {
@@ -4887,6 +5035,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             conditionStr = extractFtsPredicates(conditionStr, builder);
             conditionStr = extractJsonbPredicates(conditionStr, builder, ctx);
             conditionStr = extractArrayPredicates(conditionStr, builder, ctx);
+            conditionStr = extractTypePredicates(conditionStr, builder, ctx);
             conditionStr = normalizeCastLiterals(conditionStr);
             List<Condition> conditions = parseConditions(conditionStr, ctx);
             builder.setConditions(conditions);
@@ -4900,6 +5049,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         while (matcher.find()) {
             String castType = matcher.group(2).toUpperCase(Locale.ROOT);
             boolean supported = SqlKeywords.TYPE_INTERVAL.equals(castType)
+                    || isInetCast(castType) || isBitCast(castType)
                     || (currentDatabase != null && currentDatabase.hasEnumType(castType));
             if (!supported) {
                 continue;
@@ -5000,6 +5150,82 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 JsonbPredicate.Kind.ARRAY_CONTAINS, ctx);
         collectArraySpans(ArraySql.CONTAINED_BY_CONDITION.matcher(conditionStr), spans, predicates,
                 JsonbPredicate.Kind.ARRAY_CONTAINED_BY, ctx);
+        if (spans.isEmpty()) {
+            return conditionStr;
+        }
+        spans.sort(Comparator.comparingInt(span -> span[0]));
+        StringBuilder remaining = new StringBuilder(conditionStr);
+        for (int i = spans.size() - 1; i >= 0; i--) {
+            remaining.delete(spans.get(i)[0], spans.get(i)[1]);
+        }
+        String cleaned = remaining.toString()
+                .replaceAll("(?i)^\\s*(AND|OR)\\b\\s*", "")
+                .replaceAll("(?i)\\b(AND|OR)\\s*$", "")
+                .trim();
+        builder.addJsonbPredicates(predicates);
+        return cleaned;
+    }
+
+    private static boolean isTypeColumn(ParseContext ctx, String column, boolean bit) {
+        if (ctx == null || ctx.combinedColumnTypes == null) {
+            return false;
+        }
+        String unqualified = column.contains(".") ? column.substring(column.lastIndexOf('.') + 1) : column;
+        for (Map.Entry<String, Class<?>> entry : ctx.combinedColumnTypes.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(unqualified)) {
+                Class<?> type = entry.getValue();
+                return bit ? type == BitType.class || type == BitVaryingType.class
+                        : type == InetType.class || type == CidrType.class;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasTypeOperator(String text) {
+        return text.indexOf("<<") >= 0 || text.indexOf(">>") >= 0 || text.indexOf("&&") >= 0
+                || text.indexOf('&') >= 0 || text.indexOf('|') >= 0
+                || text.indexOf('#') >= 0 || text.indexOf('~') >= 0;
+    }
+
+    /** Prompt 4 #109: extract INET/CIDR and BIT predicates before generic tokenization. */
+    private String extractTypePredicates(String conditionStr, AdditionalClausesBuilder builder, ParseContext ctx) {
+        if (!hasTypeOperator(conditionStr)) {
+            return conditionStr;
+        }
+        List<JsonbPredicate> predicates = new ArrayList<>();
+        List<int[]> spans = new ArrayList<>();
+        Matcher inet = TypeOperatorSql.INET_CONDITION.matcher(conditionStr);
+        while (inet.find()) {
+            if (jsonbSpanOverlaps(spans, inet.start(), inet.end())) {
+                continue;
+            }
+            String column = TypeOperatorSql.normalizeColumn(inet.group("column"));
+            if (!isTypeColumn(ctx, column, false)) {
+                continue;
+            }
+            spans.add(new int[]{inet.start(), inet.end()});
+            JsonbPredicate.Kind kind = switch (inet.group("op")) {
+                case "<<" -> JsonbPredicate.Kind.INET_SUBNET;
+                case ">>" -> JsonbPredicate.Kind.INET_SUPERNET;
+                case "&&" -> JsonbPredicate.Kind.INET_OVERLAP;
+                default -> throw new IllegalArgumentException("Unsupported INET operator: " + inet.group("op"));
+            };
+            predicates.add(new JsonbPredicate(kind, column, List.of(),
+                    TypeOperatorSql.unescape(inet.group("literal"))));
+        }
+        Matcher bit = TypeOperatorSql.BIT_CONDITION.matcher(conditionStr);
+        while (bit.find()) {
+            if (jsonbSpanOverlaps(spans, bit.start(), bit.end())) {
+                continue;
+            }
+            String column = TypeOperatorSql.normalizeColumn(bit.group("column"));
+            if (!isTypeColumn(ctx, column, true)) {
+                continue;
+            }
+            spans.add(new int[]{bit.start(), bit.end()});
+            predicates.add(new JsonbPredicate(JsonbPredicate.Kind.BIT_MASK_EQUALS, column, List.of(),
+                    bit.group("literal"), bit.group("op"), bit.group("expected")));
+        }
         if (spans.isEmpty()) {
             return conditionStr;
         }
@@ -6084,6 +6310,16 @@ LOGGER.debug("No WHERE clause in DELETE query");
         }
     }
 
+    private static boolean isInetCast(String castType) {
+        return SqlKeywords.TYPE_INET.equalsIgnoreCase(castType)
+                || SqlKeywords.TYPE_CIDR.equalsIgnoreCase(castType);
+    }
+
+    private static boolean isBitCast(String castType) {
+        return SqlKeywords.TYPE_BIT.equalsIgnoreCase(castType)
+                || "BIT_VARYING".equalsIgnoreCase(castType) || "VARBIT".equalsIgnoreCase(castType);
+    }
+
     private Object parseCastLiteral(String literal, String castType) {
         String text = literal != null && literal.startsWith("'") && literal.endsWith("'")
                 ? SqlLexer.extractStringLiteral(literal) : literal;
@@ -6092,6 +6328,12 @@ LOGGER.debug("No WHERE clause in DELETE query");
         }
         if (SqlKeywords.TYPE_INTERVAL.equalsIgnoreCase(castType)) {
             return IntervalType.canonical(IntervalType.parse(text));
+        }
+        if (isInetCast(castType)) {
+            return InetType.canonical(text);
+        }
+        if (isBitCast(castType)) {
+            return BitType.parse(text);
         }
         if (ArrayType.isArrayType(castType)) {
             return ArrayType.parse(text, ArrayType.elementClass(castType), ArrayType.arrayDepth(castType));
@@ -6112,6 +6354,8 @@ LOGGER.debug("No WHERE clause in DELETE query");
         if (columnType == JsonbType.class) return JsonbType.canonical(strippedValue);
         if (columnType == ArrayType.class) return ArrayType.parse(strippedValue);
         if (columnType == IntervalType.class) return IntervalType.canonical(IntervalType.parse(strippedValue));
+        if (columnType == InetType.class || columnType == CidrType.class) return InetType.canonical(strippedValue);
+        if (columnType == BitType.class || columnType == BitVaryingType.class) return BitType.parse(strippedValue);
         if (columnType == EnumType.class) return strippedValue;
         if (columnType == LocalDate.class && CharOps.isLocalDateLiteral(strippedValue)) return LocalDate.parse(strippedValue);
         if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeMillisLiteral(strippedValue)) return LocalDateTime.parse(strippedValue, DATETIME_MS_FORMATTER);

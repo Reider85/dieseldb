@@ -68,7 +68,9 @@ public final class AvroTypeMapper {
         if (javaType == diesel.types.ArrayType.class) {
             return AvroArrayHandler.createArraySchema(AvroTypeMapper.nullableOf(Schema.create(Schema.Type.STRING)));
         }
-        if (javaType == diesel.types.EnumType.class || javaType == diesel.types.IntervalType.class) {
+        if (javaType == diesel.types.EnumType.class || javaType == diesel.types.IntervalType.class
+                || javaType == diesel.types.InetType.class || javaType == diesel.types.CidrType.class
+                || javaType == diesel.types.BitType.class || javaType == diesel.types.BitVaryingType.class) {
             return Schema.create(Schema.Type.STRING);
         }
         return switch (javaType.getSimpleName()) {
@@ -209,6 +211,18 @@ public final class AvroTypeMapper {
         if (type == diesel.types.IntervalType.class) {
             return SqlKeywords.TYPE_INTERVAL;
         }
+        if (type == diesel.types.InetType.class) {
+            return SqlKeywords.TYPE_INET;
+        }
+        if (type == diesel.types.CidrType.class) {
+            return SqlKeywords.TYPE_CIDR;
+        }
+        if (type == diesel.types.BitType.class) {
+            return SqlKeywords.TYPE_BIT;
+        }
+        if (type == diesel.types.BitVaryingType.class) {
+            return SqlKeywords.TYPE_BIT_VARYING;
+        }
         return switch (type.getSimpleName()) {
             case "Long" -> SqlKeywords.TYPE_LONG;
             case "Integer" -> SqlKeywords.TYPE_INTEGER;
@@ -255,6 +269,10 @@ public final class AvroTypeMapper {
             case "SQL_ARRAY" -> diesel.types.ArrayType.class;
             case "SQL_ENUM" -> diesel.types.EnumType.class;
             case SqlKeywords.TYPE_INTERVAL -> diesel.types.IntervalType.class;
+            case SqlKeywords.TYPE_INET -> diesel.types.InetType.class;
+            case SqlKeywords.TYPE_CIDR -> diesel.types.CidrType.class;
+            case SqlKeywords.TYPE_BIT -> diesel.types.BitType.class;
+            case SqlKeywords.TYPE_BIT_VARYING -> diesel.types.BitVaryingType.class;
             case SqlKeywords.TYPE_CHAR -> Character.class;
             // Prompt 75 complex types
             case "ARRAY" -> List.class;

@@ -689,6 +689,18 @@ public class JsonlSchemaManager {
         if (type == diesel.types.IntervalType.class) {
             return "INTERVAL";
         }
+        if (type == diesel.types.InetType.class) {
+            return "INET";
+        }
+        if (type == diesel.types.CidrType.class) {
+            return "CIDR";
+        }
+        if (type == diesel.types.BitType.class) {
+            return "BIT";
+        }
+        if (type == diesel.types.BitVaryingType.class) {
+            return "BIT VARYING";
+        }
         return switch (type.getSimpleName()) {
             case "Long" -> "Long";
             case "Integer" -> "Integer";
@@ -728,13 +740,19 @@ public class JsonlSchemaManager {
             case "ARRAY" -> diesel.types.ArrayType.class;
             case "ENUM" -> diesel.types.EnumType.class;
             case "INTERVAL" -> diesel.types.IntervalType.class;
+            case "INET" -> diesel.types.InetType.class;
+            case "CIDR" -> diesel.types.CidrType.class;
+            case "BIT" -> diesel.types.BitType.class;
+            case "BIT VARYING" -> diesel.types.BitVaryingType.class;
             default -> null;
         };
     }
 
     private static boolean isStringType(Class<?> type) {
         return type == String.class || type == diesel.types.JsonbType.class
-                || type == diesel.types.EnumType.class || type == diesel.types.IntervalType.class;
+                || type == diesel.types.EnumType.class || type == diesel.types.IntervalType.class
+                || type == diesel.types.InetType.class || type == diesel.types.CidrType.class
+                || type == diesel.types.BitType.class || type == diesel.types.BitVaryingType.class;
     }
 
     private static boolean isNumericType(Class<?> type) {

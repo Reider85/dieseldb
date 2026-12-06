@@ -156,6 +156,21 @@ public class Table implements Serializable {
     private static final long serialVersionUID = 1L;
     private static final int CURRENT_FORMAT_VERSION = 10;
     private static final Logger LOGGER = LoggerFactory.getLogger(Table.class);
+    /** Prompt 4 #109: declared BIT(n)/BIT VARYING(n) lengths, registered at DDL parse time. */
+    private static final Map<String, BitWidth> BIT_WIDTHS = new ConcurrentHashMap<>();
+
+    public record BitWidth(int width, boolean varying) {
+    }
+
+    public static void registerBitWidth(String table, String column, int width, boolean varying) {
+        BIT_WIDTHS.put(table.toUpperCase(Locale.ROOT) + "." + column.toUpperCase(Locale.ROOT),
+                new BitWidth(width, varying));
+    }
+
+    public static BitWidth bitWidth(String table, String column) {
+        return BIT_WIDTHS.get(table.toUpperCase(Locale.ROOT) + "." + column.toUpperCase(Locale.ROOT));
+    }
+
     private final String name;
     private transient List<String> columns;
     private transient Map<String, Class<?>> columnTypes;
@@ -4267,6 +4282,10 @@ if (clusteredKeyBlocked(key)) {
                 || (expectedType == diesel.types.ArrayType.class && value instanceof java.util.List)
                 || (expectedType == diesel.types.EnumType.class && value instanceof String)
                 || (expectedType == diesel.types.IntervalType.class && value instanceof String)
+                || (expectedType == diesel.types.InetType.class && value instanceof String)
+                || (expectedType == diesel.types.CidrType.class && value instanceof String)
+                || (expectedType == diesel.types.BitType.class && value instanceof String)
+                || (expectedType == diesel.types.BitVaryingType.class && value instanceof String)
                 || (expectedType == Boolean.class && value instanceof Boolean)
                 || (expectedType == LocalDate.class && value instanceof LocalDate)
                 || (expectedType == LocalDateTime.class && value instanceof LocalDateTime);
@@ -4274,6 +4293,12 @@ if (clusteredKeyBlocked(key)) {
             throw new IllegalArgumentException(
                     String.format("Invalid type for column %s: expected %s, got %s",
                             column, expectedType.getSimpleName(), value.getClass().getSimpleName()));
+        }
+        if (expectedType == diesel.types.BitType.class || expectedType == diesel.types.BitVaryingType.class) {
+            BitWidth width = bitWidth(name, column);
+            if (width != null) {
+                diesel.types.BitType.fit((String) value, width.width(), width.varying(), column);
+            }
         }
     }
 

@@ -458,6 +458,14 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         converters.put(JsonbType.class, (value, column) -> JsonbType.canonical(value.toString()));
         converters.put(diesel.types.ArrayType.class,
                 (value, column) -> diesel.types.ArrayType.asList(value));
+        converters.put(diesel.types.InetType.class,
+                (value, column) -> diesel.types.InetType.canonical(String.valueOf(value)));
+        converters.put(diesel.types.CidrType.class,
+                (value, column) -> diesel.types.InetType.canonical(String.valueOf(value)));
+        converters.put(diesel.types.BitType.class,
+                (value, column) -> diesel.types.BitType.parse(String.valueOf(value)));
+        converters.put(diesel.types.BitVaryingType.class,
+                (value, column) -> diesel.types.BitType.parse(String.valueOf(value)));
         converters.put(String.class, (value, column) -> value.toString());
         CONVERTERS = Collections.unmodifiableMap(converters);
     }

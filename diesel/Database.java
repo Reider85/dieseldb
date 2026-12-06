@@ -3940,6 +3940,10 @@ catalog.createTableSchema(
                             : type == EnumType.class ? Optional.ofNullable(enumColumnType(table.getName(), column))
                                     .orElse(SqlKeywords.TYPE_STRING)
                             : type == diesel.types.IntervalType.class ? SqlKeywords.TYPE_INTERVAL
+                            : type == diesel.types.InetType.class ? SqlKeywords.TYPE_INET
+                            : type == diesel.types.CidrType.class ? SqlKeywords.TYPE_CIDR
+                            : type == diesel.types.BitType.class ? SqlKeywords.TYPE_BIT
+                            : type == diesel.types.BitVaryingType.class ? SqlKeywords.TYPE_BIT_VARYING
                             : type.getSimpleName(),
                     !notNullColumns.contains(column),
                     column.equals(table.getPrimaryKeyColumn()),
