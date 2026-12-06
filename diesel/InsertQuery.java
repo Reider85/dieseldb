@@ -580,6 +580,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
     }
 
     private Map<String, Object> insertRow(Table table, Map<String, Object> row) {
+        validateEnumColumns(table, row);
         TriggerDmlBridge.fireBeforeInsert(table, row);
         NotNullEvaluator.validateRow(table, row);
         CheckConstraintEvaluator.validateRow(table, row);
@@ -609,6 +610,18 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         } catch (IllegalStateException e) {
             LOGGER.error("Insert failed due to unique constraint violation: {}", e.getMessage());
             throw new IllegalStateException("Insert failed: " + e.getMessage(), e);
+        }
+    }
+
+    static void validateEnumColumns(Table table, Map<String, Object> row) {
+        Database database = table.getDatabase();
+        if (database == null) {
+            return;
+        }
+        for (String column : table.getColumns()) {
+            if (table.getColumnTypes().get(column) == diesel.types.EnumType.class) {
+                database.validateEnumValue(table.getName(), column, row.get(column));
+            }
         }
     }
 

@@ -153,6 +153,7 @@ diesel/TransactionException.java	concurrency
 diesel/AnalyzeTableQuery.java		query-full
 diesel/ExplainQuery.java		query-full
 diesel/CreateTableQuery.java		query,query-full
+diesel/CreateTypeQuery.java		query,query-full
 diesel/CreateIndexQuery.java		index,query-full
 diesel/CreateFtsIndexQuery.java		index,query-full
 diesel/CreateGinIndexQuery.java		index,query-full

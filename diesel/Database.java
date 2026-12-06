@@ -12,6 +12,7 @@ import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.constraint.NamedConstraint;
 import diesel.constraint.ValidateConstraintQuery;
+import diesel.types.EnumType;
 import diesel.materializedview.CreateMaterializedViewQuery;
 import diesel.materializedview.MaterializedViewDefinition;
 import diesel.materializedview.MaterializedViewDeltaJournal;
@@ -207,6 +208,9 @@ public class Database {
     private volatile java.util.concurrent.ExecutorService constraintValidationExecutor;
     /** Row-level BEFORE trigger definitions, restored from the catalog on startup (prompt4 #97). */
     private final TriggerManager triggerManager = new TriggerManager();
+    /** Named ENUM definitions and their table-column usages (prompt4 #108). */
+    private final Map<String, List<String>> enumTypes = new ConcurrentHashMap<>();
+    private final Map<String, String> enumColumns = new ConcurrentHashMap<>();
     /** Materialized view definitions, restored from the catalog on startup (prompt4 #94). */
     private final MaterializedViewManager materializedViewManager = new MaterializedViewManager();
     /** Non-materialized view definitions, restored from DIESEL_VIEWS on startup (prompt4 #100). */
@@ -1750,7 +1754,8 @@ catalog.createTableSchema(
         if (parsedQuery instanceof UpdateQuery) return Privilege.Action.UPDATE;
         if (parsedQuery instanceof DeleteQuery) return Privilege.Action.DELETE;
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery
-                || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery) {
+                || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery
+                || parsedQuery instanceof CreateTypeQuery) {
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
@@ -2084,6 +2089,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateTableQuery q) {
             return executeCreateTable(q);
         }
+        if (parsedQuery instanceof CreateTypeQuery q) {
+            return createType(q);
+        }
         if (parsedQuery instanceof CreateMaterializedViewQuery q) {
             return createMaterializedView(q);
         }
@@ -2248,7 +2256,7 @@ catalog.createTableSchema(
         if (parsedQuery instanceof DeleteQuery) return "DELETE";
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof DropTableQuery
                 || parsedQuery instanceof CreateMaterializedViewQuery || parsedQuery instanceof RefreshMaterializedViewQuery
-                || parsedQuery instanceof CreateViewQuery
+                || parsedQuery instanceof CreateViewQuery || parsedQuery instanceof CreateTypeQuery
                 || parsedQuery instanceof CreateIndexQueryBase || parsedQuery instanceof CreateCompositeIndexQuery
                 || parsedQuery instanceof CreateCoveringIndexQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
@@ -2300,7 +2308,8 @@ catalog.createTableSchema(
     private Query<?> parse(String query) {
         // Materialized-view DDL carries an inner SELECT; route it straight to
         // QueryParser so set-operation and subquery detection cannot hijack it.
-        if (isMaterializedViewStatement(query) || isTriggerStatement(query) || isViewStatement(query)) {
+        if (isMaterializedViewStatement(query) || isTriggerStatement(query) || isViewStatement(query)
+                || isTypeStatement(query)) {
             return new QueryParser().parse(query, this);
         }
         // EXPLAIN must be handled before the subquery check: SubqueryParser would
@@ -2323,6 +2332,12 @@ catalog.createTableSchema(
         String upper = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
         return upper.startsWith(SqlKeywords.CREATE_TRIGGER) || upper.startsWith(SqlKeywords.DROP_TRIGGER);
+    }
+
+    private static boolean isTypeStatement(String query) {
+        String upper = Optional.ofNullable(
+                QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        return upper.startsWith(SqlKeywords.CREATE_TYPE);
     }
 
     private static boolean isViewStatement(String query) {
@@ -3019,6 +3034,96 @@ catalog.createTableSchema(
                     && !viewName.isEmpty() && !selectSql.isEmpty()) {
                 viewRegistry.register(new ViewDefinition(viewName, selectSql));
             }
+        }
+    }
+
+    /** Prompt 4 #108: creates a named ENUM type and persists it in DIESEL_TYPES. */
+    public Object createType(CreateTypeQuery query) {
+        String key = query.key();
+        enumTypes.put(key, query.getLabels());
+        persistTypes();
+        return "Type created: " + query.getName();
+    }
+
+    private Table ensureTypesTable() {
+        Table types = tables.get(EnumType.TYPES_TABLE);
+        if (types == null) {
+            synchronized (this) {
+                types = tables.get(EnumType.TYPES_TABLE);
+                if (types == null) {
+                    ensureSystemTable(EnumType.TYPES_TABLE,
+                            List.of(EnumType.NAME_COLUMN, EnumType.VALUES_COLUMN),
+                            EnumType.NAME_COLUMN);
+                    types = tables.get(EnumType.TYPES_TABLE);
+                }
+            }
+        }
+        return types;
+    }
+
+    private void persistTypes() {
+        Table types = ensureTypesTable();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : enumTypes.entrySet()) {
+            Map<String, Object> row = new HashMap<>();
+            row.put(EnumType.NAME_COLUMN, entry.getKey());
+            row.put(EnumType.VALUES_COLUMN, EnumType.render(entry.getValue()));
+            rows.add(row);
+        }
+        types.replaceRowsAtomically(rows);
+        types.saveToFile(EnumType.TYPES_TABLE);
+    }
+
+    private void loadTypesFromSystemTable() {
+        Table types = tables.get(EnumType.TYPES_TABLE);
+        if (types == null) {
+            return;
+        }
+        for (Map<String, Object> row : types.getLiveRows()) {
+            Object name = row.get(EnumType.NAME_COLUMN);
+            Object values = row.get(EnumType.VALUES_COLUMN);
+            if (name instanceof String typeName && values instanceof String definition) {
+                try {
+                    enumTypes.put(EnumType.key(typeName), EnumType.parseLabels(definition));
+                } catch (IllegalArgumentException e) {
+                    LOGGER.warn("Skipping invalid ENUM definition for {}: {}", typeName, e.getMessage());
+                }
+            }
+        }
+    }
+
+    private static String enumColumnKey(String table, String column) {
+        return EnumType.key(table) + "." + EnumType.key(column);
+    }
+
+    public boolean hasEnumType(String name) {
+        return name != null && enumTypes.containsKey(EnumType.key(name));
+    }
+
+    public List<String> getEnumLabels(String name) {
+        return enumTypes.get(EnumType.key(name));
+    }
+
+    public void registerEnumColumn(String table, String column, String enumName) {
+        enumColumns.put(enumColumnKey(table, column), EnumType.key(enumName));
+    }
+
+    private String enumColumnType(String table, String column) {
+        return enumColumns.get(enumColumnKey(table, column));
+    }
+
+    public String getEnumColumnType(String table, String column) {
+        return enumColumnType(table, column);
+    }
+
+    public void validateEnumValue(String table, String column, Object value) {
+        String enumName = enumColumnType(table, column);
+        if (enumName == null || value == null) {
+            return;
+        }
+        List<String> labels = enumTypes.get(enumName);
+        if (labels != null) {
+            EnumType.validate(enumName, labels, value, column);
         }
     }
 
@@ -3832,6 +3937,9 @@ catalog.createTableSchema(
                     type == null ? Object.class.getSimpleName()
                             : type == diesel.types.JsonbType.class ? diesel.SqlKeywords.TYPE_JSONB
                             : type == diesel.types.ArrayType.class ? diesel.SqlKeywords.TYPE_ARRAY
+                            : type == EnumType.class ? Optional.ofNullable(enumColumnType(table.getName(), column))
+                                    .orElse(SqlKeywords.TYPE_STRING)
+                            : type == diesel.types.IntervalType.class ? SqlKeywords.TYPE_INTERVAL
                             : type.getSimpleName(),
                     !notNullColumns.contains(column),
                     column.equals(table.getPrimaryKeyColumn()),
@@ -5474,8 +5582,14 @@ catalog.createTableSchema(
                         tableName, e.getMessage());
             }
         }
+        loadTypesFromSystemTable();
         if (catalog != null) {
             for (CatalogSchema schema : catalog.getAllSchemas()) {
+                for (CatalogSchema.ColumnSchema column : schema.getColumns()) {
+                    if (column.getType() != null && hasEnumType(column.getType())) {
+                        registerEnumColumn(schema.getTableName(), column.getName(), column.getType());
+                    }
+                }
                 if (schema.isMaterializedView() && schema.getMaterializedViewDefinition() != null) {
                     MaterializedViewDefinition definition = new MaterializedViewDefinition(
                             schema.getTableName(), schema.getMaterializedViewDefinition(),

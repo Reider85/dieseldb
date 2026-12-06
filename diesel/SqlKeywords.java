@@ -77,6 +77,7 @@ public final class SqlKeywords {
     public static final String COMMIT_TRANSACTION = "COMMIT TRANSACTION";
     public static final String ROLLBACK_TRANSACTION = "ROLLBACK TRANSACTION";
     public static final String CREATE_TABLE = "CREATE TABLE";
+    public static final String CREATE_TYPE = "CREATE TYPE";
     public static final String CREATE_MATERIALIZED_VIEW = "CREATE MATERIALIZED VIEW";
     public static final String CREATE_VIEW = "CREATE VIEW";
     public static final String CREATE_OR_REPLACE_VIEW = "CREATE OR REPLACE VIEW";
@@ -126,6 +127,9 @@ public final class SqlKeywords {
     public static final String FROM = "FROM";
     public static final String INTO = "INTO";
     public static final String CREATE = "CREATE";
+    public static final String TYPE = "TYPE";
+    public static final String ENUM = "ENUM";
+    public static final String INTERVAL = "INTERVAL";
     public static final String INDEX = "INDEX";
     public static final String HASH = "HASH";
     public static final String UNIQUE = "UNIQUE";
@@ -215,6 +219,7 @@ public final class SqlKeywords {
     public static final String TYPE_DATE = "DATE";
     public static final String TYPE_DATETIME = "DATETIME";
     public static final String TYPE_DATETIME_MS = "DATETIME_MS";
+    public static final String TYPE_INTERVAL = "INTERVAL";
 
     // Constraint keywords
     public static final String PRIMARY_KEY = "PRIMARY KEY";

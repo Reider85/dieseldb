@@ -25,6 +25,8 @@ import diesel.jsonb.JsonbSql;
 import diesel.types.JsonbType;
 import diesel.types.UuidType;
 import diesel.types.ArrayType;
+import diesel.types.EnumType;
+import diesel.types.IntervalType;
 import diesel.constraint.ConstraintNames;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
@@ -84,6 +86,7 @@ import diesel.security.Privilege;
  */
 class QueryParser {
     private static final Logger LOGGER = LoggerFactory.getLogger(QueryParser.class);
+    private Database currentDatabase;
     static final DateTimeFormatter DATETIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     static final DateTimeFormatter DATETIME_MS_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
     private static final String UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
@@ -210,8 +213,20 @@ class QueryParser {
             "(?i)^(GEN_RANDOM_UUID_V7|GEN_RANDOM_UUID|UUIDV7)\\s*\\(\\s*\\)$");
     private static final Pattern POSTFIX_CAST = Pattern.compile(
             "(?s)^\\s*('(?:''|\\\\.|[^'\\\\])*+'|[^:\\s]+)\\s*::\\s*([\\w\\[\\]]+)\\s*$");
+    private static final Pattern WHERE_CAST_PATTERN = Pattern.compile(
+            "('(?:''|[^'])*+')\\s*::\\s*([\\w\\[\\]]+)");
     private static final Pattern ARRAY_CONSTANT_SELECT = Pattern.compile(
             "(?is)^SELECT\\s*('(?:''|\\\\.|[^'\\\\])*+')\\s*::\\s*([\\w\\[\\]]+)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
+    private static final Pattern CREATE_TYPE_PATTERN = Pattern.compile(
+            "(?is)^CREATE\\s+TYPE\\s+(" + IDENTIFIER_PATTERN + ")\\s+AS\\s+ENUM\\s*\\((.*)\\)\\s*;?\\s*$");
+    private static final Pattern INTERVAL_EXPRESSION_SELECT = Pattern.compile(
+            "(?is)^SELECT\\s+"
+                    + "(?:INTERVAL\\s+'(?<interval>(?:''|[^'])*)'"
+                    + "(?:\\s*\\*\\s*(?<factor>\\d+))?"
+                    + "|(?<leftFactor>\\d+)\\s*\\*\\s*INTERVAL\\s+'(?<leftInterval>(?:''|[^'])*)'"
+                    + "|TIMESTAMP\\s+'(?<timestamp>(?:''|[^'])*)'\\s*(?<timeOp>[+-])\\s*INTERVAL\\s+'(?<timeInterval>(?:''|[^'])*)'"
+                    + "|INTERVAL\\s+'(?<intervalFirst>(?:''|[^'])*)'\\s*\\+\\s*TIMESTAMP\\s+'(?<timestampLast>(?:''|[^'])*)'"
+                    + ")\\s*(?:AS\\s+(?<alias>[\"]?[\\w]+[\"]?))?\\s*;?\\s*$");
     private static final List<Map.Entry<String, Pattern>> TOKEN_PATTERNS = List.of(
             Map.entry(SubqueryConstants.TOKEN_QUOTED_STRING, Pattern.compile("'(?:''|\\\\.|[^'\\\\])*+'")),
             Map.entry(MessageConstants.TOKEN_LIKE_CONDITION,
@@ -1147,6 +1162,16 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_TYPE);
+            }
+            @Override
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateTypeQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW);
             }
             @Override
@@ -1482,6 +1507,7 @@ class QueryParser {
      */
     public Query<?> parse(@Nonnull String query, @Nonnull Database database) {
         Objects.requireNonNull(database, "Database must not be null");
+        currentDatabase = database;
         if (query == null) {
             throw new IllegalArgumentException(ErrorMessages.QUERY_NULL);
         }
@@ -1492,7 +1518,8 @@ class QueryParser {
                     || leading.startsWith(SqlKeywords.CREATE_VIEW)
                     || leading.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW)
                     || leading.startsWith(SqlKeywords.CREATE_TRIGGER)
-                    || leading.startsWith(SqlKeywords.DROP_TRIGGER));
+                    || leading.startsWith(SqlKeywords.DROP_TRIGGER)
+                    || leading.startsWith(SqlKeywords.CREATE_TYPE));
         if (!materializedViewStatement && SetOperationParser.containsSetOperation(query)) {
             return SetOperationQuery.create(SetOperationParser.parse(query));
         }
@@ -2767,6 +2794,16 @@ class QueryParser {
         return result;
     }
 
+    private Query<Void> parseCreateTypeQuery(String original) {
+        Matcher matcher = CREATE_TYPE_PATTERN.matcher(original.trim());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Invalid CREATE TYPE syntax: " + original);
+        }
+        String name = unquoteIdentifier(matcher.group(1));
+        List<String> labels = EnumType.parseLabels("(" + matcher.group(2) + ")");
+        return new CreateTypeQuery(name, labels);
+    }
+
     private Query<Void> parseCreateTableQuery(String original) {
         // Check if this is a partitioned table
         Matcher partitionMatcher = CREATE_PARTITIONED_TABLE_PATTERN.matcher(original);
@@ -3189,6 +3226,9 @@ class QueryParser {
 
         // Extract base type without parentheses (e.g., "DECIMAL(10,2)" -> "DECIMAL")
         String baseType = type.split("\\(")[0];
+        if (currentDatabase != null && currentDatabase.hasEnumType(baseType)) {
+            currentDatabase.registerEnumColumn(tableName, colName, baseType);
+        }
 
         String tail = colParts.length > 2 ? colParts[2] : "";
         String constraints = tail.toUpperCase(Locale.ROOT);
@@ -3409,6 +3449,9 @@ class QueryParser {
         if (ArrayType.isArrayType(type)) {
             return ArrayType.class;
         }
+        if (currentDatabase != null && currentDatabase.hasEnumType(type)) {
+            return EnumType.class;
+        }
         return switch (type) {
             case SqlKeywords.TYPE_STRING -> String.class;
             case SqlKeywords.TYPE_INTEGER -> Integer.class;
@@ -3425,6 +3468,7 @@ class QueryParser {
             case SqlKeywords.TYPE_BOOLEAN -> Boolean.class;
             case SqlKeywords.TYPE_DATE -> LocalDate.class;
             case SqlKeywords.TYPE_DATETIME, SqlKeywords.TYPE_DATETIME_MS -> LocalDateTime.class;
+            case SqlKeywords.TYPE_INTERVAL -> IntervalType.class;
             default -> throw new IllegalArgumentException("Unsupported column type: " + type);
         };
     }
@@ -3776,6 +3820,10 @@ LOGGER.error("Несбалансированные скобки в запрос�
             String alias = arrayCast.group(3) == null ? castType : unquoteIdentifier(arrayCast.group(3));
             return new ConstantSelectQuery(alias, value);
         }
+        Query<List<Map<String, Object>>> intervalSelect = tryParseIntervalExpressionSelect(sql);
+        if (intervalSelect != null) {
+            return intervalSelect;
+        }
         List<SqlLexer.Token> tokens;
         try {
             tokens = new SqlLexer().tokenize(sql);
@@ -3829,6 +3877,64 @@ LOGGER.error("Несбалансированные скобки в запрос�
             return null;
         }
         return new ConstantSelectQuery(columnName, value);
+    }
+
+    /** Prompt 4 #108: constant-fold INTERVAL literals and TIMESTAMP arithmetic. */
+    private Query<List<Map<String, Object>>> tryParseIntervalExpressionSelect(String sql) {
+        Matcher matcher = INTERVAL_EXPRESSION_SELECT.matcher(sql);
+        if (!matcher.matches()) {
+            return null;
+        }
+        String alias = matcher.group("alias") == null
+                ? null : unquoteIdentifier(matcher.group("alias"));
+        String timestamp = matcher.group("timestamp");
+        if (timestamp != null) {
+            IntervalType.Interval delta = IntervalType.parse(unescapeQuotes(matcher.group("timeInterval")));
+            LocalDateTime base = parseTimestampLiteral(timestamp);
+            boolean add = "+".equals(matcher.group("timeOp"));
+            LocalDateTime result = IntervalType.plus(base,
+                    add ? delta : IntervalType.multiply(delta, -1L));
+            return new ConstantSelectQuery(alias == null ? "timestamp" : alias, result);
+        }
+        String timestampLast = matcher.group("timestampLast");
+        if (timestampLast != null) {
+            IntervalType.Interval delta = IntervalType.parse(unescapeQuotes(matcher.group("intervalFirst")));
+            LocalDateTime result = IntervalType.plus(parseTimestampLiteral(timestampLast), delta);
+            return new ConstantSelectQuery(alias == null ? "timestamp" : alias, result);
+        }
+        String interval = matcher.group("interval");
+        if (interval != null) {
+            IntervalType.Interval value = IntervalType.parse(unescapeQuotes(interval));
+            String factor = matcher.group("factor");
+            if (factor != null) {
+                value = IntervalType.multiply(value, Long.parseLong(factor));
+            }
+            return new ConstantSelectQuery(alias == null ? "interval" : alias, IntervalType.canonical(value));
+        }
+        String leftInterval = matcher.group("leftInterval");
+        if (leftInterval != null) {
+            IntervalType.Interval value = IntervalType.multiply(
+                    IntervalType.parse(unescapeQuotes(leftInterval)),
+                    Long.parseLong(matcher.group("leftFactor")));
+            return new ConstantSelectQuery(alias == null ? "interval" : alias, IntervalType.canonical(value));
+        }
+        return null;
+    }
+
+    private static String unescapeQuotes(String text) {
+        return text == null ? null : text.replace("''", "'");
+    }
+
+    private static LocalDateTime parseTimestampLiteral(String text) {
+        String value = unescapeQuotes(text).trim();
+        if (value.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            return LocalDate.parse(value).atStartOfDay();
+        }
+        try {
+            return LocalDateTime.parse(value, DATETIME_MS_FORMATTER);
+        } catch (Exception ignored) {
+            return LocalDateTime.parse(value, DATETIME_FORMATTER);
+        }
     }
 
     /** Sentinel for "not a constant literal" (null is a valid NULL literal). */
@@ -4781,9 +4887,30 @@ LOGGER.error("Несбалансированные скобки в запрос�
             conditionStr = extractFtsPredicates(conditionStr, builder);
             conditionStr = extractJsonbPredicates(conditionStr, builder, ctx);
             conditionStr = extractArrayPredicates(conditionStr, builder, ctx);
+            conditionStr = normalizeCastLiterals(conditionStr);
             List<Condition> conditions = parseConditions(conditionStr, ctx);
             builder.setConditions(conditions);
         }
+    }
+
+    /** Prompt 4 #108: fold ENUM/INTERVAL casts in WHERE before generic tokenization. */
+    private String normalizeCastLiterals(String conditionStr) {
+        Matcher matcher = WHERE_CAST_PATTERN.matcher(conditionStr);
+        StringBuffer result = new StringBuffer();
+        while (matcher.find()) {
+            String castType = matcher.group(2).toUpperCase(Locale.ROOT);
+            boolean supported = SqlKeywords.TYPE_INTERVAL.equals(castType)
+                    || (currentDatabase != null && currentDatabase.hasEnumType(castType));
+            if (!supported) {
+                continue;
+            }
+            Object value = parseCastLiteral(matcher.group(1), castType);
+            String replacement = value == null ? SqlKeywords.NULL
+                    : "'" + value.toString().replace("'", "''") + "'";
+            matcher.appendReplacement(result, Matcher.quoteReplacement(replacement));
+        }
+        matcher.appendTail(result);
+        return result.toString();
     }
 
     private String extractFtsPredicates(String conditionStr, AdditionalClausesBuilder builder) {
@@ -5958,9 +6085,15 @@ LOGGER.debug("No WHERE clause in DELETE query");
     }
 
     private Object parseCastLiteral(String literal, String castType) {
+        String text = literal != null && literal.startsWith("'") && literal.endsWith("'")
+                ? SqlLexer.extractStringLiteral(literal) : literal;
+        if (currentDatabase != null && currentDatabase.hasEnumType(castType)) {
+            return EnumType.validate(castType, currentDatabase.getEnumLabels(castType), text, null);
+        }
+        if (SqlKeywords.TYPE_INTERVAL.equalsIgnoreCase(castType)) {
+            return IntervalType.canonical(IntervalType.parse(text));
+        }
         if (ArrayType.isArrayType(castType)) {
-            String text = literal.startsWith("'") && literal.endsWith("'")
-                    ? SqlLexer.extractStringLiteral(literal) : literal;
             return ArrayType.parse(text, ArrayType.elementClass(castType), ArrayType.arrayDepth(castType));
         }
         Class<?> target = resolveColumnJavaType(castType);
@@ -5978,6 +6111,8 @@ LOGGER.debug("No WHERE clause in DELETE query");
         if (columnType == String.class) return strippedValue;
         if (columnType == JsonbType.class) return JsonbType.canonical(strippedValue);
         if (columnType == ArrayType.class) return ArrayType.parse(strippedValue);
+        if (columnType == IntervalType.class) return IntervalType.canonical(IntervalType.parse(strippedValue));
+        if (columnType == EnumType.class) return strippedValue;
         if (columnType == LocalDate.class && CharOps.isLocalDateLiteral(strippedValue)) return LocalDate.parse(strippedValue);
         if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeMillisLiteral(strippedValue)) return LocalDateTime.parse(strippedValue, DATETIME_MS_FORMATTER);
         if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeLiteral(strippedValue)) return LocalDateTime.parse(strippedValue, DATETIME_FORMATTER);

@@ -355,6 +355,7 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             effectiveUpdates.putAll(triggerUpdates);
             diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, prospective, row);
             CheckConstraintEvaluator.validateRow(table, prospective);
+            InsertQuery.validateEnumColumns(table, prospective);
             NotNullEvaluator.validateRow(table, prospective);
             CheckOptionValidator.validate(table, prospective);
             for (Map.Entry<String, Object> update : effectiveUpdates.entrySet()) {

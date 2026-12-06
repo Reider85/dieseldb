@@ -4265,6 +4265,8 @@ if (clusteredKeyBlocked(key)) {
                 || (expectedType == String.class && value instanceof String)
                 || (expectedType == diesel.types.JsonbType.class && value instanceof String)
                 || (expectedType == diesel.types.ArrayType.class && value instanceof java.util.List)
+                || (expectedType == diesel.types.EnumType.class && value instanceof String)
+                || (expectedType == diesel.types.IntervalType.class && value instanceof String)
                 || (expectedType == Boolean.class && value instanceof Boolean)
                 || (expectedType == LocalDate.class && value instanceof LocalDate)
                 || (expectedType == LocalDateTime.class && value instanceof LocalDateTime);

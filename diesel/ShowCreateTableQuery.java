@@ -75,7 +75,13 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
         // Add columns
         for (String column : table.getColumns()) {
             Class<?> type = table.getColumnTypes().get(column);
-            ddl.append("    ").append(column).append(" ").append(getSqlTypeName(type));
+            String typeName = getSqlTypeName(type);
+            if (type == diesel.types.EnumType.class) {
+                String enumName = table.getDatabase() == null ? null
+                        : table.getDatabase().getEnumColumnType(table.getName(), column);
+                typeName = enumName == null ? "STRING" : enumName;
+            }
+            ddl.append("    ").append(column).append(" ").append(typeName);
             
             // Add PRIMARY KEY constraint
             if (column.equals(table.getPrimaryKeyColumn())) {
@@ -160,6 +166,9 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
         }
         if (type == diesel.types.ArrayType.class) {
             return SqlKeywords.TYPE_ARRAY;
+        }
+        if (type == diesel.types.IntervalType.class) {
+            return SqlKeywords.TYPE_INTERVAL;
         }
         if (type == String.class) {
             return "STRING";

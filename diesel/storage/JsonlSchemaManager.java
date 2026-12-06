@@ -683,6 +683,12 @@ public class JsonlSchemaManager {
         if (type == diesel.types.ArrayType.class) {
             return "ARRAY";
         }
+        if (type == diesel.types.EnumType.class) {
+            return "ENUM";
+        }
+        if (type == diesel.types.IntervalType.class) {
+            return "INTERVAL";
+        }
         return switch (type.getSimpleName()) {
             case "Long" -> "Long";
             case "Integer" -> "Integer";
@@ -720,12 +726,15 @@ public class JsonlSchemaManager {
             case "String" -> String.class;
             case "JSONB" -> diesel.types.JsonbType.class;
             case "ARRAY" -> diesel.types.ArrayType.class;
+            case "ENUM" -> diesel.types.EnumType.class;
+            case "INTERVAL" -> diesel.types.IntervalType.class;
             default -> null;
         };
     }
 
     private static boolean isStringType(Class<?> type) {
-        return type == String.class || type == diesel.types.JsonbType.class;
+        return type == String.class || type == diesel.types.JsonbType.class
+                || type == diesel.types.EnumType.class || type == diesel.types.IntervalType.class;
     }
 
     private static boolean isNumericType(Class<?> type) {
