@@ -74,5 +74,5 @@ jobs:
         uses: peter-evans/create-issue-from-file@v5
         with:
           title: "Release pipeline unhealthy — $(date -u +%Y-%m-%d)"
-          body-filepath: report.md
+          content-filepath: report.md
           labels: ci,release-blocker

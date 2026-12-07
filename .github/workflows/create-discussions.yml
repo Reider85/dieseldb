@@ -18,7 +18,7 @@ jobs:
         uses: peter-evans/create-issue-from-file@v5
         with:
           title: "Welcome to DieselDB Discussions"
-          body-filepath: .github/discussions/welcome.md
+          content-filepath: .github/discussions/welcome.md
           labels: "welcome,announcement"
           
       - name: Create Roadmap Discussion
@@ -26,7 +26,7 @@ jobs:
         uses: peter-evans/create-issue-from-file@v5
         with:
           title: "Roadmap v3.5 / v4.0 — what's planned"
-          body-filepath: .github/discussions/roadmap.md
+          content-filepath: .github/discussions/roadmap.md
           labels: "roadmap,planning"
           
       - name: Create Use Cases Discussion
@@ -34,7 +34,7 @@ jobs:
         uses: peter-evans/create-issue-from-file@v5
         with:
           title: "Use cases — share yours!"
-          body-filepath: .github/discussions/use-cases.md
+          content-filepath: .github/discussions/use-cases.md
           labels: "use-cases,community"
 
       

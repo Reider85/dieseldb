@@ -742,7 +742,7 @@ jobs:
         uses: peter-evans/create-issue-from-file@v5
         with:
           title: CI failed on ${{ github.sha }}
-          body-filepath: issue-body.md
+          content-filepath: issue-body.md
 
   # Overall workflow summary
   workflow-summary:

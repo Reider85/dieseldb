@@ -26,6 +26,9 @@ import ch.qos.logback.core.joran.spi.JoranException;
 
 import java.lang.reflect.Field;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -177,19 +180,6 @@ class DieselAsyncAppenderTest {
         }
     }
     
-    /**
-     * Stops the CONSOLE appender via the context object map (Joran registers
-     * appenders there). The fan-out target keeps its reference, so doAppend on
-     * a stopped console is a no-op - lets tests write large messages without
-     * flooding stdout. tearDown's logback.xml rebuild restarts it.
-     */
-    private void stopConsoleQuietly() {
-        Object console = loggerContext.getObject("CONSOLE");
-        if (console instanceof ch.qos.logback.core.Appender<?> appender && appender.isStarted()) {
-            appender.stop();
-        }
-    }
-    
     @Test
     @Tag("smoke")
     @DisplayName("Async logging is disabled by default")
@@ -281,7 +271,7 @@ class DieselAsyncAppenderTest {
     @Test
     @Tag("query")
     @DisplayName("Never block drops on full queue")
-    void neverBlockDropsOnFull() {
+    void neverBlockDropsOnFull() throws Exception {
         // Enable async with very small queue and never block = true
         testConfigLoader.setProperty("logging.async.enabled", "true");
         testConfigLoader.setProperty("logging.async.queue.size", "1");
@@ -297,32 +287,76 @@ class DieselAsyncAppenderTest {
         assertEquals(1, asyncAppender.getQueueSize(), "Queue size should be 1");
         assertTrue(asyncAppender.isNeverBlock(), "Never block should be true");
         
-        // Keep the worker busy writing a large event to FILE so the burst
-        // below overflows the size-1 queue deterministically. Console is
-        // stopped first so the large message does not flood stdout.
-        stopConsoleQuietly();
-        long position = logFileSize();
-        Logger testLogger = LoggerFactory.getLogger("diesel.BlockTest");
-        testLogger.info("QueueFill {}", "x".repeat(10_000_000));
-        for (int i = 0; i < 10; i++) {
-            testLogger.info("Burst message {}", i);
-        }
+        // Deterministically keep the worker busy so the burst below overflows
+        // the size-1 neverBlock queue. The old approach wrote a 10MB event and
+        // waited for it to hit logs/diesel.log, which raced twice:
+        //  - configureAsyncLogging logs its own INFO into the same size-1
+        //    queue, so neverBlock could silently drop the 10MB fill event and
+        //    the Awaitility condition timed out (seen in CI);
+        //  - a 10MB event exceeds logback.xml's maxFileSize=10MB rolling policy,
+        //    rolling the file and leaving position-based reads empty.
+        // Park the worker inside append() instead (same pattern as
+        // metricsRegistryExposesDroppedCount) and record what it actually
+        // receives.
+        List<ILoggingEvent> delivered = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        AtomicBoolean releaseWorker = new AtomicBoolean(false);
+        Object park = new Object();
+        AppenderBase<ILoggingEvent> blockingTarget = new AppenderBase<ILoggingEvent>() {
+            @Override
+            protected void append(ILoggingEvent event) {
+                workerEntered.countDown();
+                synchronized (park) {
+                    while (!releaseWorker.get()) {
+                        try {
+                            park.wait(10);
+                        } catch (InterruptedException e) {
+                            // keep the worker parked so the queue stays full
+                        }
+                    }
+                }
+                delivered.add(event);
+            }
+        };
+        blockingTarget.setContext(loggerContext);
+        blockingTarget.setName("BLOCKING");
+        blockingTarget.start();
+        // AsyncAppenderBase guards addAppender with a one-shot appenderCount
+        // that detachAndStopAllAppenders never resets, so reset it before
+        // attaching the blocking target (mirrors the flush-timeout test).
+        Field appenderCount = ch.qos.logback.core.AsyncAppenderBase.class
+                .getDeclaredField("appenderCount");
+        appenderCount.setAccessible(true);
+        asyncAppender.detachAndStopAllAppenders();
+        appenderCount.setInt(asyncAppender, 0);
+        asyncAppender.addAppender(blockingTarget);
+        assertEquals(1, appenderCount.getInt(asyncAppender),
+                "Blocking target should be attached to the async appender");
         
-        // Wait until the large event has been written (worker done, queue settled)
-        await().atMost(10, SECONDS).until(() -> readLogFrom(position).contains("QueueFill"));
-        
-        // queue=1 while the worker was busy: at most a couple of the 10 burst
-        // messages can have been queued - never all of them (neverBlock drops
-        // the rest instead of stalling the producer).
-        String tail = readLogFrom(position);
-        long delivered = 0;
-        for (int i = 0; i < 10; i++) {
-            if (tail.contains("Burst message " + i)) {
-                delivered++;
+        try {
+            Logger testLogger = LoggerFactory.getLogger("diesel.BlockTest");
+            for (int i = 0; i < 10; i++) {
+                testLogger.info("Burst message {}", i);
+            }
+            // The worker is parked on the first event while the size-1 queue
+            // accepts at most one more; neverBlock drops the rest.
+            assertTrue(workerEntered.await(5, SECONDS),
+                    "Async worker should start processing the burst");
+        } finally {
+            releaseWorker.set(true);
+            synchronized (park) {
+                park.notifyAll();
             }
         }
-        assertTrue(delivered < 10,
-                "Queue of 1 must drop burst messages, but all " + delivered + " were delivered");
+        
+        // Let the worker drain whatever fit in the size-1 queue.
+        await().atMost(5, SECONDS).until(() -> !delivered.isEmpty());
+        
+        long deliveredBurst = delivered.stream()
+                .filter(e -> e.getFormattedMessage().startsWith("Burst message "))
+                .count();
+        assertTrue(deliveredBurst < 10,
+                "Queue of 1 must drop burst messages, but all " + deliveredBurst + " were delivered");
     }
     
     @Test

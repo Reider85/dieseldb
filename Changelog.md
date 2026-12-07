@@ -1275,3 +1275,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.80 Prompt4 #111: stored function volatility (IMMUTABLE/STABLE/VOLATILE), parse-time inlining with EXPLAIN support, IMMUTABLE expression indexes on lower(email)
 
 3.5.81 Prompt4 #112: TABLE-returning SQL functions, named and default arguments, generate_series in FROM
+
+3.5.82 CI: make DieselAsyncAppenderTest#neverBlockDropsOnFull deterministic (blocking async target, no 10MB write/rollover race) and fix create-issue-from-file input body-filepath->content-filepath
