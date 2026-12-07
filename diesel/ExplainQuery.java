@@ -8,6 +8,7 @@ import diesel.partition.PartitionPruningIntegration;
 import diesel.partition.RangePartition;
 import diesel.partition.ListPartition;
 import diesel.partition.Subpartition;
+import diesel.sharding.ShardRouter;
 import diesel.storage.page.CatalogSchema;
 
 /**
@@ -82,6 +83,10 @@ class ExplainQuery implements Query<String> {
 
     private String executeSelect(SelectQuery select, Table table) {
         StringBuilder sb = new StringBuilder(select.describePlan(table, verbose));
+        String shardRouting = ShardRouter.currentExplainRouting();
+        if (shardRouting != null) {
+            sb.append('\n').append(shardRouting);
+        }
         CatalogSchema schema = table.getDatabase().getCatalog().getTableSchema(table.getName());
         if (schema != null && schema.isMaterializedView()) {
             int scan = sb.indexOf("  Scan ");

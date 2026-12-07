@@ -34,6 +34,12 @@ import diesel.function.FunctionVolatility;
 import diesel.function.RuntimeFunctionSelectQuery;
 import diesel.function.SqlFunction;
 import diesel.function.TableReturningFunction;
+import diesel.sharding.ShardManager;
+import diesel.sharding.ShardMap;
+import diesel.sharding.ShardPlacement;
+import diesel.sharding.ShardRouter;
+import diesel.sharding.ShardRouter.Route;
+import diesel.sharding.ShardedTableDefinition;
 import diesel.view.CheckOptionValidator;
 import diesel.view.CreateViewQuery;
 import diesel.view.DropViewQuery;
@@ -226,6 +232,10 @@ public class Database {
     private final MaterializedViewManager materializedViewManager = new MaterializedViewManager();
     /** Non-materialized view definitions, restored from DIESEL_VIEWS on startup (prompt4 #100). */
     private final ViewRegistry viewRegistry = new ViewRegistry();
+    /** Sharded table placement map, restored from DIESEL_SHARD_MAP on startup (prompt4 #113). */
+    private final ShardMap shardMap = new ShardMap();
+    private volatile ShardManager shardManager;
+    private static final ThreadLocal<Route> SHARD_ROUTE = new ThreadLocal<>();
     /** Row-level change journal consumed by diff-based MV refresh (prompt4 #95). */
     private final MaterializedViewDeltaJournal materializedViewDeltaJournal =
             new MaterializedViewDeltaJournal(this);
@@ -1482,6 +1492,8 @@ catalog.createTableSchema(
      */
     Object executeQueryInternal(String query, UUID transactionId) {
         LOGGER.debug("Executing query: {}", query);
+        SHARD_ROUTE.remove();
+        ShardRouter.clearExplainRouting();
         // prompt4 #58: hot standby serves reads only — reject writes before
         // parsing so the gate costs one volatile read on the read path.
         if (hotStandbyMode) {
@@ -1505,6 +1517,14 @@ catalog.createTableSchema(
         if (viewDmlRewrite != null) {
             cleanQuery = viewDmlRewrite.sql();
         }
+        Route shardRoute = ShardRouter.plan(cleanQuery, shardMap);
+        if (shardRoute != null) {
+            if (shardRoute.explain) {
+                ShardRouter.setExplainRouting(shardRoute.describe());
+            } else {
+                cleanQuery = shardRoute.primarySql();
+            }
+        }
 
         // Prompt 16: plain SELECTs are served from the query-plan cache when
         // the normalized (literal-free) structure and the actual literal
@@ -1513,7 +1533,7 @@ catalog.createTableSchema(
         QueryCache.NormalizedSql normalizedSelect = null;
         Query<?> parsedQuery = null;
         long parseNanos = 0;
-        if (maxRowsHint == null) {
+        if (maxRowsHint == null && shardRoute == null) {
             String trimmed = cleanQuery.trim();
             // Prompt 38 (java:S2259): toUpperCasePreservingQuotedIdentifiers can
             // return null; wrap in Optional to avoid NPE.
@@ -1582,6 +1602,9 @@ catalog.createTableSchema(
                 ? new CheckOptionValidator.Check(viewDmlRewrite.viewName(), viewDmlRewrite.baseTable(),
                         viewDmlRewrite.where())
                 : null);
+        if (shardRoute != null && !shardRoute.explain) {
+            SHARD_ROUTE.set(shardRoute);
+        }
         try {
             Object result = dispatch(parsedQuery, cleanQuery, currentTransaction, transactionId);
             if (cachedPlan == null && planCacheKey != null && parsedQuery instanceof SelectQuery select) {
@@ -1602,6 +1625,8 @@ catalog.createTableSchema(
             recordQueryMetrics(metricType, false, System.nanoTime() - execStart);
             throw e;
         } finally {
+            SHARD_ROUTE.remove();
+            ShardRouter.clearExplainRouting();
             CheckOptionValidator.arm(previousCheck);
         }
     }
@@ -1766,11 +1791,13 @@ catalog.createTableSchema(
         if (parsedQuery instanceof DeleteQuery) return Privilege.Action.DELETE;
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery
                 || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery
-                || parsedQuery instanceof CreateTypeQuery || parsedQuery instanceof CreateFunctionQuery) {
+                || parsedQuery instanceof CreateTypeQuery || parsedQuery instanceof CreateFunctionQuery
+                || parsedQuery instanceof CreateShardedTableQuery) {
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
-                || parsedQuery instanceof DropViewQuery || parsedQuery instanceof DropFunctionQuery) {
+                || parsedQuery instanceof DropViewQuery || parsedQuery instanceof DropFunctionQuery
+                || parsedQuery instanceof DropShardedTableQuery) {
             return Privilege.Action.DROP;
         }
         if (parsedQuery instanceof CreateIndexQueryBase
@@ -2071,6 +2098,11 @@ catalog.createTableSchema(
     }
 
     private Object dispatchInternal(Query<?> parsedQuery, String cleanQuery, Transaction currentTransaction, UUID transactionId) {
+        Route shardRoute = SHARD_ROUTE.get();
+        if (shardRoute != null) {
+            SHARD_ROUTE.remove();
+            return getShardManager().execute(shardRoute);
+        }
         if (parsedQuery instanceof SetIsolationLevelQuery q) {
             return executeSetIsolationLevel(q);
         }
@@ -2100,6 +2132,12 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof CreateTableQuery q) {
             return executeCreateTable(q);
+        }
+        if (parsedQuery instanceof CreateShardedTableQuery q) {
+            return createShardedTable(q);
+        }
+        if (parsedQuery instanceof DropShardedTableQuery q) {
+            return dropShardedTable(q.getTableName());
         }
         if (parsedQuery instanceof CreateTypeQuery q) {
             return createType(q);
@@ -2280,6 +2318,7 @@ catalog.createTableSchema(
         if (parsedQuery instanceof UpdateQuery) return "UPDATE";
         if (parsedQuery instanceof DeleteQuery) return "DELETE";
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof DropTableQuery
+                || parsedQuery instanceof CreateShardedTableQuery || parsedQuery instanceof DropShardedTableQuery
                 || parsedQuery instanceof CreateMaterializedViewQuery || parsedQuery instanceof RefreshMaterializedViewQuery
                 || parsedQuery instanceof CreateViewQuery || parsedQuery instanceof CreateTypeQuery
                 || parsedQuery instanceof CreateIndexQueryBase || parsedQuery instanceof CreateCompositeIndexQuery
@@ -2334,7 +2373,7 @@ catalog.createTableSchema(
         // Materialized-view DDL carries an inner SELECT; route it straight to
         // QueryParser so set-operation and subquery detection cannot hijack it.
         if (isMaterializedViewStatement(query) || isTriggerStatement(query) || isViewStatement(query)
-                || isTypeStatement(query) || isFunctionStatement(query)) {
+                || isTypeStatement(query) || isFunctionStatement(query) || isShardedStatement(query)) {
             return new QueryParser().parse(query, this);
         }
         // EXPLAIN must be handled before the subquery check: SubqueryParser would
@@ -2351,6 +2390,13 @@ catalog.createTableSchema(
         return subqueryParser.containsSubquery(query)
                 ? subqueryParser.parse(query, this)
                 : new QueryParser().parse(query, this);
+    }
+
+    private static boolean isShardedStatement(String query) {
+        String upper = Optional.ofNullable(
+                QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        return upper.startsWith(SqlKeywords.CREATE_SHARDED_TABLE)
+                || upper.startsWith(SqlKeywords.DROP_SHARDED_TABLE);
     }
 
     private static boolean isTriggerStatement(String query) {
@@ -3148,6 +3194,178 @@ catalog.createTableSchema(
 
     public FunctionRegistry getFunctionRegistry() {
         return functionRegistry;
+    }
+
+    public ShardMap getShardMap() {
+        return shardMap;
+    }
+
+    public ShardManager getShardManager() {
+        ShardManager local = shardManager;
+        if (local == null) {
+            synchronized (this) {
+                local = shardManager;
+                if (local == null) {
+                    local = new ShardManager(shardMap);
+                    shardManager = local;
+                }
+            }
+        }
+        return local;
+    }
+
+    public Object createShardedTable(CreateShardedTableQuery query) {
+        String name = query.getTableName();
+        if (tables.containsKey(name)) {
+            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + name + " already exists");
+        }
+        CreateTableQuery base = query.getBase();
+        createTable(name, base.getColumns(), base.getColumnTypes(), base.getPrimaryKeyColumn(),
+                base.getColumnCollations(), null, base.getForeignKeys(), base.getCheckConstraints(),
+                base.getNotNullColumns(), base.getDefaultExpressions(), base.getNotNullConstraintNames(),
+                base.getDefaultConstraintNames());
+        List<ShardPlacement> createdPlacements;
+        try {
+            getShardManager().createShardedTable(query);
+            createdPlacements = shardMap.get(name).getPlacements();
+        } catch (RuntimeException e) {
+            dropTable(name, false);
+            throw e;
+        }
+        for (ShardPlacement placement : createdPlacements) {
+            createShardProxy(placement, base);
+        }
+        persistShards();
+        invalidateCaches();
+        return "Sharded table created: " + name + " (" + query.getShardCount() + " shards)";
+    }
+
+    private void createShardProxy(ShardPlacement placement, CreateTableQuery base) {
+        if (tables.containsKey(placement.getPhysicalTable())) {
+            return;
+        }
+        createTable(placement.getPhysicalTable(), base.getColumns(), base.getColumnTypes(),
+                base.getPrimaryKeyColumn(), base.getColumnCollations(), null,
+                List.of(), List.of(), base.getNotNullColumns(), base.getDefaultExpressions(),
+                base.getNotNullConstraintNames(), base.getDefaultConstraintNames());
+    }
+
+    public Object dropShardedTable(String tableName) {
+        if (!shardMap.isSharded(tableName)) {
+            throw new IllegalArgumentException("Sharded table " + tableName + " does not exist");
+        }
+        List<ShardPlacement> placements = shardMap.get(tableName).getPlacements();
+        getShardManager().dropShardedTable(tableName);
+        for (ShardPlacement placement : placements) {
+            if (tables.containsKey(placement.getPhysicalTable())) {
+                dropTable(placement.getPhysicalTable(), false);
+            }
+        }
+        persistShards();
+        dropTable(tableName, false);
+        invalidateCaches();
+        return "Sharded table dropped: " + tableName;
+    }
+
+    private void persistShards() {
+        Table definitions = ensureShardSystemTable(ShardMap.DEFINITIONS_TABLE,
+                List.of("TABLE_NAME", "SHARD_KEY", "SHARD_COUNT", "TABLE_PREFIX", "COLUMNS_SQL", "NODE_SPEC"),
+                "TABLE_NAME");
+        List<Map<String, Object>> definitionRows = new ArrayList<>();
+        List<Map<String, Object>> placementRows = new ArrayList<>();
+        for (ShardedTableDefinition definition : shardMap.all()) {
+            Map<String, Object> row = new HashMap<>();
+            row.put("TABLE_NAME", definition.getTableName());
+            row.put("SHARD_KEY", definition.getShardKey());
+            row.put("SHARD_COUNT", String.valueOf(definition.getShardCount()));
+            row.put("TABLE_PREFIX", definition.getTablePrefix());
+            row.put("COLUMNS_SQL", definition.getColumnsSql());
+            row.put("NODE_SPEC", definition.getNodeSpec());
+            definitionRows.add(row);
+            for (ShardPlacement placement : definition.getPlacements()) {
+                Map<String, Object> placementRow = new HashMap<>();
+                placementRow.put("TABLE_NAME", definition.getTableName());
+                placementRow.put("SHARD_ID", String.valueOf(placement.getShardId()));
+                placementRow.put("NODE_ID", placement.getNodeId());
+                placementRow.put("HOST", placement.getHost());
+                placementRow.put("PORT", String.valueOf(placement.getPort()));
+                placementRow.put("PHYSICAL_TABLE", placement.getPhysicalTable());
+                placementRows.add(placementRow);
+            }
+        }
+        definitions.replaceRowsAtomically(definitionRows);
+        definitions.saveToFile(ShardMap.DEFINITIONS_TABLE);
+        Table placements = ensureShardSystemTable(ShardMap.PLACEMENTS_TABLE,
+                List.of("TABLE_NAME", "SHARD_ID", "NODE_ID", "HOST", "PORT", "PHYSICAL_TABLE"), "PHYSICAL_TABLE");
+        placements.replaceRowsAtomically(placementRows);
+        placements.saveToFile(ShardMap.PLACEMENTS_TABLE);
+    }
+
+    private Table ensureShardSystemTable(String name, List<String> columns, String primaryKey) {
+        if (tables.containsKey(name)) {
+            return tables.get(name);
+        }
+        synchronized (this) {
+            if (!tables.containsKey(name)) {
+                ensureSystemTable(name, columns, primaryKey);
+            }
+        }
+        return tables.get(name);
+    }
+
+    private void loadShardsFromSystemTable() {
+        Table definitions = tables.get(ShardMap.DEFINITIONS_TABLE);
+        if (definitions == null) {
+            return;
+        }
+        shardMap.clear();
+        Map<String, ShardedTableDefinition> loaded = new HashMap<>();
+        for (Map<String, Object> row : definitions.getLiveRows()) {
+            Object nameValue = row.get("TABLE_NAME");
+            Object keyValue = row.get("SHARD_KEY");
+            Object countValue = row.get("SHARD_COUNT");
+            Object columnsValue = row.get("COLUMNS_SQL");
+            if (!(nameValue instanceof String name) || !(keyValue instanceof String key)
+                    || !(countValue instanceof String countText) || !(columnsValue instanceof String columnsSql)) {
+                continue;
+            }
+            try {
+                int count = Integer.parseInt(countText);
+                loaded.put(name.toUpperCase(Locale.ROOT), new ShardedTableDefinition(name, key, count,
+                        String.valueOf(row.get("TABLE_PREFIX")), columnsSql,
+                        String.valueOf(row.getOrDefault("NODE_SPEC", ""))));
+            } catch (NumberFormatException e) {
+                LOGGER.warn("Skipping invalid sharded table definition for {}: {}", name, e.getMessage());
+            }
+        }
+        Table placements = tables.get(ShardMap.PLACEMENTS_TABLE);
+        if (placements != null) {
+            for (Map<String, Object> row : placements.getLiveRows()) {
+                Object nameValue = row.get("TABLE_NAME");
+                if (!(nameValue instanceof String name)) {
+                    continue;
+                }
+                ShardedTableDefinition definition = loaded.get(name.toUpperCase(Locale.ROOT));
+                if (definition == null) {
+                    continue;
+                }
+                try {
+                    definition.addPlacement(new ShardPlacement(
+                            Integer.parseInt(String.valueOf(row.get("SHARD_ID"))),
+                            String.valueOf(row.get("NODE_ID")),
+                            String.valueOf(row.get("HOST")),
+                            Integer.parseInt(String.valueOf(row.get("PORT"))),
+                            String.valueOf(row.get("PHYSICAL_TABLE"))));
+                } catch (NumberFormatException e) {
+                    LOGGER.warn("Skipping invalid shard placement for {}: {}", name, e.getMessage());
+                }
+            }
+        }
+        for (ShardedTableDefinition definition : loaded.values()) {
+            if (!definition.getPlacements().isEmpty()) {
+                shardMap.register(definition);
+            }
+        }
     }
 
     private Table ensureFunctionsTable() {
@@ -5068,6 +5286,18 @@ catalog.createTableSchema(
             return matcher.find() && matcher.group(2) != null
                     ? unquoteTriggerName(matcher.group(2)) : null;
         }
+        if (normalized.startsWith(SqlKeywords.CREATE_SHARDED_TABLE)) {
+            Matcher matcher = Pattern.compile("(?i)^CREATE\\s+SHARDED\\s+TABLE\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)")
+                    .matcher(normalized);
+            return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
+        }
+        if (normalized.startsWith(SqlKeywords.DROP_SHARDED_TABLE)) {
+            String rest = normalized.substring(SqlKeywords.DROP_SHARDED_TABLE.length()).trim();
+            if (rest.matches("(?i)^IF\\s+EXISTS\\b.*")) {
+                rest = rest.replaceFirst("(?i)^IF\\s+EXISTS\\s+", "").trim();
+            }
+            return firstIdentifier(rest.split("\\s+")[0]);
+        }
         if (normalized.startsWith(SqlKeywords.CREATE_TABLE)) {
             return extractTableFromCreateTable(normalized);
         }
@@ -5782,6 +6012,7 @@ catalog.createTableSchema(
             }
         }
         loadViewsFromSystemTable();
+        loadShardsFromSystemTable();
         invalidateCaches();
     }
 
@@ -5923,6 +6154,10 @@ catalog.createTableSchema(
      * daemon and unregisters its JMX MBean.
      */
     public void close() {
+        ShardManager localShardManager = shardManager;
+        if (localShardManager != null) {
+            localShardManager.close();
+        }
         // Cancel any online ALTER COPY first (prompt4 #38): rollback semantics
         // leave the tables in their pre-ALTER state, so the final persist below
         // writes the old schema/data.

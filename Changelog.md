@@ -1277,3 +1277,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.81 Prompt4 #112: TABLE-returning SQL functions, named and default arguments, generate_series in FROM
 
 3.5.82 CI: make DieselAsyncAppenderTest#neverBlockDropsOnFull deterministic (blocking async target, no 10MB write/rollover race) and fix create-issue-from-file input body-filepath->content-filepath
+
+3.5.83 Prompt4 #113: CREATE SHARDED TABLE + ShardMap with remote-node routing

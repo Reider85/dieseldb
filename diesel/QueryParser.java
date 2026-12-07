@@ -207,6 +207,10 @@ class QueryParser {
             "(?i)VALUES\\s+LESS\\s+THAN\\s*\\(MAXVALUE\\)");
     private static final Pattern HASH_PARTITION_PATTERN = Pattern.compile(
             "(?i)PARTITION\\s+BY\\s+HASH\\s*\\(\\s*(" + IDENTIFIER_PATTERN + ")\\s*\\)\\s+PARTITIONS\\s+(\\d+)");
+    private static final Pattern CREATE_SHARDED_TABLE_PATTERN = Pattern.compile(
+            "(?i)^CREATE\\s+SHARDED\\s+TABLE\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\(");
+    private static final Pattern DROP_SHARDED_TABLE_PATTERN = Pattern.compile(
+            "(?i)^DROP\\s+SHARDED\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
     
     private static final Pattern GRANT_PRIVILEGE_PATTERN = Pattern.compile(
             "(?i)^GRANT\\s+(" + PRIVILEGE_ACTIONS_PATTERN + ")\\s+(?:ON\\s+(" + IDENTIFIER_PATTERN + ")\\s+)?TO\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
@@ -1206,6 +1210,28 @@ class QueryParser {
             @Override
             public Query<?> parse(String n, String o, Database d) {
                 return parseDeleteQuery(n, o, d);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_SHARDED_TABLE);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateShardedTableQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.DROP_SHARDED_TABLE);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseDropShardedTableQuery(o);
             }
         });
         strategies.add(new QueryParseStrategy() {
@@ -3032,6 +3058,65 @@ class QueryParser {
             case "TEXT", "VARCHAR" -> String.class;
             default -> resolveColumnJavaType(normalized);
         };
+    }
+
+    private Query<Void> parseCreateShardedTableQuery(String original) {
+        Matcher nameMatcher = CREATE_SHARDED_TABLE_PATTERN.matcher(original);
+        if (!nameMatcher.find()) {
+            throw new IllegalArgumentException("Invalid CREATE SHARDED TABLE query: " + original);
+        }
+        String rawName = nameMatcher.group(1);
+        String tableName = rawName.startsWith("\"")
+                ? unquoteIdentifier(rawName)
+                : rawName.toUpperCase(Locale.ROOT);
+        int firstParen = nameMatcher.end() - 1;
+        int lastParen = findMatchingParen(original, firstParen);
+        if (lastParen < 0) {
+            throw new IllegalArgumentException("Invalid CREATE SHARDED TABLE query: missing closing parenthesis");
+        }
+        String columnsSql = original.substring(firstParen + 1, lastParen).trim();
+        String options = original.substring(lastParen + 1).trim();
+        if (options.endsWith(";")) {
+            options = options.substring(0, options.length() - 1).trim();
+        }
+        Matcher keyMatcher = Pattern.compile("(?i)\\bSHARDING_KEY\\s*=\\s*(" + IDENTIFIER_PATTERN + ")")
+                .matcher(options);
+        Matcher countMatcher = Pattern.compile("(?i)\\bSHARD_COUNT\\s*=\\s*(\\d+)").matcher(options);
+        Matcher nodesMatcher = Pattern.compile("(?i)\\bNODES\\s*=\\s*'([^']*)'").matcher(options);
+        if (!keyMatcher.find() || !countMatcher.find()) {
+            throw new IllegalArgumentException(
+                    "CREATE SHARDED TABLE requires WITH (sharding_key=column, shard_count=N)");
+        }
+        String shardKey = unquoteIdentifier(keyMatcher.group(1)).toUpperCase(Locale.ROOT);
+        int shardCount;
+        try {
+            shardCount = Integer.parseInt(countMatcher.group(1));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid shard_count: " + countMatcher.group(1), e);
+        }
+        if (shardCount <= 0) {
+            throw new IllegalArgumentException("shard_count must be positive");
+        }
+        if (!Pattern.compile("(?i)(?:^|[\\s(])\\Q" + shardKey + "\\E(?:\\s|,)")
+                .matcher(columnsSql).find()) {
+            throw new IllegalArgumentException("Sharding key column " + shardKey + " is not defined in " + tableName);
+        }
+        String nodeSpec = nodesMatcher.find() ? nodesMatcher.group(1) : null;
+        CreateTableQuery base = (CreateTableQuery) parseCreateRegularTableQuery(
+                "CREATE TABLE " + rawName + " (" + columnsSql + ")");
+        return new CreateShardedTableQuery(base, shardKey, shardCount, columnsSql, nodeSpec);
+    }
+
+    private Query<Void> parseDropShardedTableQuery(String original) {
+        Matcher matcher = DROP_SHARDED_TABLE_PATTERN.matcher(original);
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Invalid DROP SHARDED TABLE query: " + original);
+        }
+        String rawName = matcher.group(1);
+        String tableName = rawName.startsWith("\"")
+                ? unquoteIdentifier(rawName)
+                : rawName.toUpperCase(Locale.ROOT);
+        return new DropShardedTableQuery(tableName);
     }
 
     private Query<Void> parseCreateTableQuery(String original) {
