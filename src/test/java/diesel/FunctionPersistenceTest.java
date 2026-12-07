@@ -64,6 +64,17 @@ class FunctionPersistenceTest {
     }
 
     @Test
+    void tableReturningFunctionWithDefaultSurvivesRestart() {
+        database = new Database(tempDir.toString());
+        execute("CREATE FUNCTION pair(n INT DEFAULT 4) RETURNS TABLE(x INT, y INT) LANGUAGE SQL AS $$ "
+                + "SELECT n, n + 1 UNION ALL SELECT n + 1, n + 2 $$");
+        database.close();
+        database = new Database(tempDir.toString());
+        List<Map<String, Object>> rows = select("SELECT * FROM pair()");
+        assertEquals(2, rows.size());
+    }
+
+    @Test
     void dropSurvivesRestart() {
         database = new Database(tempDir.toString());
         execute("CREATE FUNCTION add(a INT, b INT) RETURNS INT LANGUAGE SQL AS $$ SELECT a + b $$");

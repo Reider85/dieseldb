@@ -42,6 +42,7 @@ import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
 import diesel.function.CreateFunctionQuery;
+import diesel.function.DefaultArgument;
 import diesel.function.DropFunctionQuery;
 import diesel.function.FunctionCall;
 import diesel.function.FunctionInliningRewriter;
@@ -49,8 +50,10 @@ import diesel.function.FunctionNotFoundException;
 import diesel.function.FunctionRegistry;
 import diesel.function.FunctionTypes;
 import diesel.function.FunctionVolatility;
+import diesel.function.NamedArgument;
 import diesel.function.RuntimeFunctionSelectQuery;
 import diesel.function.SqlFunction;
+import diesel.function.TableReturningFunction;
 import diesel.view.CreateViewQuery;
 import diesel.view.DropViewQuery;
 import diesel.trigger.Trigger;
@@ -236,7 +239,8 @@ class QueryParser {
     private static final Pattern CREATE_TYPE_PATTERN = Pattern.compile(
             "(?is)^CREATE\\s+TYPE\\s+(" + IDENTIFIER_PATTERN + ")\\s+AS\\s+ENUM\\s*\\((.*)\\)\\s*;?\\s*$");
     private static final Pattern CREATE_FUNCTION_PATTERN = Pattern.compile(
-            "(?is)^CREATE\\s+FUNCTION\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\(([^)]*)\\)\\s+RETURNS\\s+([\\w\\[\\]]+)"
+            "(?is)^CREATE\\s+FUNCTION\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\(([^)]*)\\)\\s+RETURNS\\s+"
+                    + "(TABLE\\s*\\([^)]*\\)|[\\w\\[\\]]+)"
                     + "(?:\\s+(?:LANGUAGE\\s+[\\w]+|IMMUTABLE|STABLE|VOLATILE))*"
                     + "\\s+AS\\s+\\$\\$(.*?)\\$\\$\\s*;?\\s*$");
     private static final Pattern FUNCTION_VOLATILITY = Pattern.compile(
@@ -268,6 +272,11 @@ class QueryParser {
                     + "('(?:''|[^'])*+'|[-+]?\\d+(?:\\.\\d+)?|TRUE|FALSE|NULL)");
     private static final Pattern FUNCTION_ARGUMENT_IDENTIFIER = Pattern.compile(
             "(?i)^\\s*(?:\"[^\"]*\"|[A-Za-z_]\\w*)(?:\\.(?:\"[^\"]*\"|[A-Za-z_]\\w*))*\\s*$");
+    private static final Pattern FUNCTION_DEFAULT_CLAUSE = Pattern.compile("(?i)\\bDEFAULT\\b");
+    private static final Pattern TABLE_RETURN_CLAUSE = Pattern.compile("(?is)^TABLE\\s*\\((.*)\\)\\s*$");
+    private static final Pattern FROM_FUNCTION_PATTERN = Pattern.compile(
+            "(?is)^\\s*(\"[^\"]*\"|[A-Za-z_]\\w*)\\s*\\(([^()]*)\\)\\s*"
+                    + "(?:(?:AS\\s+)?(\"[^\"]*\"|[A-Za-z_]\\w*))?\\s*$");
 
     private static final List<Map.Entry<String, Pattern>> TOKEN_PATTERNS = List.of(
             Map.entry(SubqueryConstants.TOKEN_QUOTED_STRING, Pattern.compile("'(?:''|\\\\.|[^'\\\\])*+'")),
@@ -2942,21 +2951,49 @@ class QueryParser {
         String name = unquoteIdentifier(matcher.group(1));
         List<String> names = new ArrayList<>();
         List<Class<?>> types = new ArrayList<>();
+        Map<String, DefaultArgument> defaults = new LinkedHashMap<>();
         String arguments = matcher.group(2).trim();
         if (!arguments.isEmpty()) {
-            String[] parts = arguments.split(",", -1);
-            for (int i = 0; i < parts.length; i++) {
-                Matcher argument = FUNCTION_ARGUMENT_PATTERN.matcher(parts[i]);
+            List<String> parts = splitTopLevelComma(arguments);
+            for (int i = 0; i < parts.size(); i++) {
+                String part = parts.get(i).trim();
+                Matcher defaultClause = FUNCTION_DEFAULT_CLAUSE.matcher(part);
+                String defaultText = defaultClause.find() ? part.substring(defaultClause.end()).trim() : null;
+                String declaration = defaultText == null ? part : part.substring(0, defaultClause.start()).trim();
+                Matcher argument = FUNCTION_ARGUMENT_PATTERN.matcher(declaration);
                 if (!argument.matches()) {
-                    throw new IllegalArgumentException("Invalid function argument: " + parts[i]);
+                    throw new IllegalArgumentException("Invalid function argument: " + part);
                 }
-                names.add(argument.group(1) == null
-                        ? "ARG" + (i + 1) : unquoteIdentifier(argument.group(1)));
+                String argumentName = argument.group(1) == null
+                        ? "ARG" + (i + 1) : unquoteIdentifier(argument.group(1));
+                names.add(argumentName);
                 types.add(resolveFunctionType(argument.group(2)));
+                if (defaultText != null) {
+                    defaults.put(argumentName, DefaultArgument.parse(defaultText));
+                }
             }
         }
-        String returnTypeName = matcher.group(3).toUpperCase(Locale.ROOT);
-        Class<?> returnType = resolveFunctionType(returnTypeName);
+        String returns = matcher.group(3).trim();
+        List<SqlFunction.ReturnColumn> returnColumns = new ArrayList<>();
+        Class<?> returnType;
+        String returnTypeName;
+        Matcher tableReturn = TABLE_RETURN_CLAUSE.matcher(returns);
+        if (tableReturn.matches()) {
+            returnTypeName = returns.toUpperCase(Locale.ROOT);
+            returnType = Object.class;
+            for (String column : splitTopLevelComma(tableReturn.group(1))) {
+                Matcher columnDefinition = FUNCTION_ARGUMENT_PATTERN.matcher(column.trim());
+                if (!columnDefinition.matches() || columnDefinition.group(1) == null) {
+                    throw new IllegalArgumentException("Invalid table function column: " + column);
+                }
+                returnColumns.add(new SqlFunction.ReturnColumn(
+                        unquoteIdentifier(columnDefinition.group(1)),
+                        resolveFunctionType(columnDefinition.group(2))));
+            }
+        } else {
+            returnTypeName = returns.toUpperCase(Locale.ROOT);
+            returnType = resolveFunctionType(returnTypeName);
+        }
         String body = matcher.group(4).trim();
         if (body.isEmpty()) {
             throw new IllegalArgumentException("Function body must not be empty: " + original);
@@ -2964,7 +3001,8 @@ class QueryParser {
         Matcher volatility = FUNCTION_VOLATILITY.matcher(original.substring(0, matcher.start(4)));
         FunctionVolatility kind = volatility.find()
                 ? FunctionVolatility.parse(volatility.group(1)) : FunctionVolatility.VOLATILE;
-        return new CreateFunctionQuery(name, names, types, returnType, returnTypeName, "SQL", kind, body);
+        return new CreateFunctionQuery(name, names, types, returnType, returnTypeName, "SQL", kind,
+                body, returnColumns, defaults);
     }
 
     private Query<Void> parseDropFunctionQuery(String original) {
@@ -2975,8 +3013,8 @@ class QueryParser {
         List<Class<?>> types = new ArrayList<>();
         String arguments = matcher.group(2).trim();
         if (!arguments.isEmpty()) {
-            for (String part : arguments.split(",", -1)) {
-                Matcher argument = FUNCTION_ARGUMENT_PATTERN.matcher(part);
+            for (String part : splitTopLevelComma(arguments)) {
+                Matcher argument = FUNCTION_ARGUMENT_PATTERN.matcher(part.trim());
                 if (!argument.matches()) {
                     throw new IllegalArgumentException("Invalid function argument: " + part);
                 }
@@ -3951,13 +3989,14 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 return constantSelect;
             }
         }
-        // Разделяем парсинг на фазы для снижения когнитивной сложности
-        SelectQueryPhaseContext phaseContext = parseSelectQueryPhases(original, database);
+        Table fromFunctionTable = parseFromFunction(original, database);
+        SelectQueryPhaseContext phaseContext = parseSelectQueryPhases(original, database, fromFunctionTable);
         
         LOGGER.info("Разобран SELECT-запрос: таблица={}, столбцы={}, агрегации={}, соединения={}, условия={}", phaseContext.tableName, phaseContext.columns, phaseContext.aggregates, phaseContext.joins, phaseContext.conditions);
 
         // Get the table to check if it's JSONL storage to get the correct JSON configuration
-        Table mainTable = database.getTable(phaseContext.tableName);
+        Table mainTable = fromFunctionTable != null
+                ? fromFunctionTable : database.getTable(phaseContext.tableName);
         diesel.storage.json.JsonParserConfig jsonConfig = diesel.storage.json.JsonParserConfig.defaults();
         
         if (mainTable != null) {
@@ -3970,7 +4009,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             LOGGER.info("QueryParser using default config with nested mode: {}", jsonConfig.nestedMode());
         }
         
-        return SelectQuery.builder()
+        SelectQuery query = SelectQuery.builder()
                 .tableName(phaseContext.tableName)
                 .tableAlias(phaseContext.tableAlias)
                 .columns(phaseContext.columns)
@@ -3993,6 +4032,55 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 .columnTypes(phaseContext.combinedColumnTypes)
                 .jsonConfig(jsonConfig)
                 .build();
+        if (fromFunctionTable != null) {
+            query.setDerivedMainTable(fromFunctionTable);
+        }
+        return query;
+    }
+
+    private Table parseFromFunction(String original, Database database) {
+        if (database == null) {
+            return null;
+        }
+        int fromIndex = findMainFromClause(original);
+        if (fromIndex == -1) {
+            return null;
+        }
+        String fromPart = original.substring(fromIndex + 4);
+        Matcher truncator = TABLE_CLAUSE_TRUNCATOR_PATTERN.matcher(fromPart);
+        String tableFactor = truncator.find() ? fromPart.substring(0, truncator.start()) : fromPart;
+        Matcher function = FROM_FUNCTION_PATTERN.matcher(tableFactor.trim());
+        if (!function.matches()) {
+            return null;
+        }
+        String name = unquoteIdentifier(function.group(1));
+        if (!TableReturningFunction.isTableFunction(database, name)) {
+            return null;
+        }
+        String alias = function.group(3) == null ? null : unquoteIdentifier(function.group(3));
+        SqlFunction tableFunction = null;
+        List<Object> arguments;
+        if (name.equalsIgnoreCase(TableReturningFunction.GENERATE_SERIES)
+                && database.getFunctionRegistry().getAllFunctions().stream()
+                        .noneMatch(candidate -> candidate.getName().equalsIgnoreCase(name)
+                                && candidate.isTableReturning())) {
+            arguments = parseTableFunctionLiterals(function.group(2));
+        } else {
+            ResolvedFunctionCall resolved = resolveStoredFunctionCall(name, function.group(2),
+                    null, database, false);
+            if (!resolved.function().isTableReturning()) {
+                throw new IllegalArgumentException("FROM function does not return TABLE: " + name);
+            }
+            tableFunction = resolved.function();
+            arguments = new ArrayList<>();
+            for (FunctionCall.Argument argument : resolved.arguments()) {
+                if (argument.isColumn()) {
+                    throw new IllegalArgumentException("FROM function arguments must be literals: " + name);
+                }
+                arguments.add(argument.literal());
+            }
+        }
+        return TableReturningFunction.materialize(database, name, tableFunction, arguments, alias);
     }
 
     /**
@@ -4102,14 +4190,13 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (!registry.hasFunction(name)) {
             return null;
         }
+        ResolvedFunctionCall resolved = resolveStoredFunctionCall(name, matcher.group(2), null,
+                currentDatabase, false);
+        SqlFunction function = resolved.function();
         List<Object> arguments = new ArrayList<>();
-        String argumentText = matcher.group(2).trim();
-        if (!argumentText.isEmpty()) {
-            for (String part : argumentText.split(",", -1)) {
-                arguments.add(parseFunctionLiteralArgument(part.trim()));
-            }
+        for (FunctionCall.Argument argument : resolved.arguments()) {
+            arguments.add(argument.literal());
         }
-        SqlFunction function = registry.resolve(name, FunctionTypes.typesOf(arguments));
         String alias = matcher.group(3) == null ? name : unquoteIdentifier(matcher.group(3));
         Optional<Object> inlined = FunctionInliningRewriter.constantValue(
                 function, arguments, QueryParser::parseDefaultLiteral);
@@ -4119,19 +4206,121 @@ LOGGER.error("Несбалансированные скобки в запрос�
         return new RuntimeFunctionSelectQuery(alias, function, arguments, QueryParser::parseDefaultLiteral);
     }
 
-    private List<FunctionCall.Argument> parseStoredFunctionArguments(String text) {
-        List<FunctionCall.Argument> arguments = new ArrayList<>();
-        String trimmed = text == null ? "" : text.trim();
-        if (trimmed.isEmpty()) {
-            return arguments;
-        }
-        for (String part : splitTopLevelComma(trimmed)) {
-            String argument = part.trim();
-            if (FUNCTION_ARGUMENT_IDENTIFIER.matcher(argument).matches()) {
-                arguments.add(FunctionCall.Argument.column(unquoteQualifiedIdentifier(argument)));
-            } else {
-                arguments.add(FunctionCall.Argument.literal(parseFunctionLiteralArgument(argument)));
+    private record ResolvedFunctionCall(SqlFunction function, List<FunctionCall.Argument> arguments) {}
+
+    private ResolvedFunctionCall resolveStoredFunctionCall(String name, String argumentText,
+                                                           ParseContext ctx, Database database,
+                                                           boolean allowColumns) {
+        List<NamedArgument> parsed = new ArrayList<>();
+        for (String part : splitTopLevelComma(argumentText == null ? "" : argumentText.trim())) {
+            if (!part.isBlank()) {
+                parsed.add(NamedArgument.parse(part));
             }
+        }
+        List<FunctionCall.Argument> values = new ArrayList<>();
+        Map<String, FunctionCall.Argument> namedValues = new LinkedHashMap<>();
+        boolean seenNamed = false;
+        for (NamedArgument argument : parsed) {
+            FunctionCall.Argument value = argument.isNamed() || allowColumns
+                    ? toFunctionArgument(argument.valueText(), allowColumns, ctx, database)
+                    : FunctionCall.Argument.literal(parseFunctionLiteralArgument(argument.valueText()));
+            if (argument.isNamed()) {
+                seenNamed = true;
+                String key = argument.name().toUpperCase(Locale.ROOT);
+                if (namedValues.putIfAbsent(key, value) != null) {
+                    throw new IllegalArgumentException("Duplicate named argument: " + argument.name());
+                }
+                values.add(null);
+            } else {
+                if (seenNamed) {
+                    throw new IllegalArgumentException("Positional argument after named argument in call to " + name);
+                }
+                values.add(value);
+            }
+        }
+        List<Class<?>> suppliedTypes = storedFunctionArgumentTypes(values, ctx, database);
+        SqlFunction function;
+        try {
+            function = database.getFunctionRegistry().resolve(name, suppliedTypes);
+        } catch (FunctionNotFoundException e) {
+            function = resolveWithDefaults(name, suppliedTypes, database, e);
+        }
+        List<String> parameterNames = new ArrayList<>(function.getParameters().keySet());
+        List<FunctionCall.Argument> ordered = new ArrayList<>();
+        Set<String> usedNames = new HashSet<>();
+        for (int i = 0; i < parameterNames.size(); i++) {
+            String parameter = parameterNames.get(i);
+            FunctionCall.Argument value = i < values.size() && values.get(i) != null
+                    ? values.get(i) : namedValues.get(parameter.toUpperCase(Locale.ROOT));
+            if (value != null) {
+                usedNames.add(parameter.toUpperCase(Locale.ROOT));
+            } else {
+                DefaultArgument defaultArgument = function.getDefault(parameter);
+                if (defaultArgument == null) {
+                    throw new IllegalArgumentException("Missing argument for parameter " + parameter
+                            + " in call to " + name);
+                }
+                value = FunctionCall.Argument.literal(defaultArgument.value());
+            }
+            ordered.add(value);
+        }
+        for (String namedName : namedValues.keySet()) {
+            if (!usedNames.contains(namedName)) {
+                throw new IllegalArgumentException("Unknown named argument " + namedName + " in call to " + name);
+            }
+        }
+        return new ResolvedFunctionCall(function, ordered);
+    }
+
+    private SqlFunction resolveWithDefaults(String name, List<Class<?>> suppliedTypes,
+                                            Database database, FunctionNotFoundException original) {
+        for (SqlFunction candidate : database.getFunctionRegistry().getAllFunctions()) {
+            if (!candidate.getName().equalsIgnoreCase(name)) {
+                continue;
+            }
+            List<Class<?>> declared = candidate.getParameterTypes();
+            if (declared.size() < suppliedTypes.size()) {
+                continue;
+            }
+            List<String> parameterNames = new ArrayList<>(candidate.getParameters().keySet());
+            boolean compatible = true;
+            for (int i = 0; i < declared.size(); i++) {
+                if (i < suppliedTypes.size()) {
+                    Class<?> actual = suppliedTypes.get(i);
+                    if (actual != Object.class && !actual.equals(declared.get(i))
+                            && !(FunctionTypes.isNumeric(actual) && FunctionTypes.isNumeric(declared.get(i)))) {
+                        compatible = false;
+                        break;
+                    }
+                } else if (candidate.getDefault(parameterNames.get(i)) == null) {
+                    compatible = false;
+                    break;
+                }
+            }
+            if (compatible) {
+                return candidate;
+            }
+        }
+        throw original;
+    }
+
+    private FunctionCall.Argument toFunctionArgument(String text, boolean allowColumns,
+                                                     ParseContext ctx, Database database) {
+        if (allowColumns && FUNCTION_ARGUMENT_IDENTIFIER.matcher(text).matches()) {
+            return FunctionCall.Argument.column(unquoteQualifiedIdentifier(text));
+        }
+        return FunctionCall.Argument.literal(parseFunctionLiteralArgument(text));
+    }
+
+    private List<Object> parseTableFunctionLiterals(String argumentText) {
+        List<Object> arguments = new ArrayList<>();
+        for (String part : splitTopLevelComma(argumentText == null ? "" : argumentText.trim())) {
+            NamedArgument argument = NamedArgument.parse(part);
+            if (argument.isNamed()) {
+                throw new IllegalArgumentException("Named arguments are not supported for "
+                        + TableReturningFunction.GENERATE_SERIES);
+            }
+            arguments.add(parseFunctionLiteralArgument(argument.valueText()));
         }
         return arguments;
     }
@@ -4140,6 +4329,10 @@ LOGGER.error("Несбалансированные скобки в запрос�
                                                        ParseContext ctx, Database database) {
         List<Class<?>> types = new ArrayList<>();
         for (FunctionCall.Argument argument : arguments) {
+            if (argument == null) {
+                types.add(Object.class);
+                continue;
+            }
             if (!argument.isColumn()) {
                 types.add(argument.literal() == null ? Object.class : argument.literal().getClass());
                 continue;
@@ -4406,6 +4599,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<JsonbPredicate> jsonbPredicates;
         List<JsonbProjection> jsonbProjections;
         List<FunctionCall> functionCalls;
+        Table derivedMainTable;
 
         SelectQueryPhaseContext() {
             this.columns = new ArrayList<>();
@@ -4432,8 +4626,14 @@ LOGGER.error("Несбалансированные скобки в запрос�
      * Основной метод, разделяющий парсинг SELECT-запроса на фазы
      */
     private SelectQueryPhaseContext parseSelectQueryPhases(String original, Database database) {
+        return parseSelectQueryPhases(original, database, null);
+    }
+
+    private SelectQueryPhaseContext parseSelectQueryPhases(String original, Database database,
+                                                           Table derivedMainTable) {
         SelectQueryPhaseContext context = new SelectQueryPhaseContext();
-        
+        context.derivedMainTable = derivedMainTable;
+
         // Фаза 1: Парсим SELECT и FROM клаузы
         parseSelectAndFromClauses(original, database, context);
         
@@ -4483,6 +4683,15 @@ LOGGER.error("Несбалансированные скобки в запрос�
     private void parseTableAndJoinsPhase(String original, Database database, SelectQueryPhaseContext context) {
         int fromIndex = findMainFromClause(original);
         String tableAndJoinsOriginal = original.substring(fromIndex + 4).trim();
+
+        if (context.derivedMainTable != null) {
+            Table virtualTable = context.derivedMainTable;
+            context.tableName = virtualTable.getName();
+            context.tableAlias = virtualTable.getName();
+            context.tableAliases.put(context.tableName, context.tableName);
+            context.combinedColumnTypes = new HashMap<>(virtualTable.getColumnTypes());
+            return;
+        }
 
         // Парсим таблицы и соединения
         TableJoins tableJoins = parseTableAndJoins(tableAndJoinsOriginal, database);
@@ -4572,13 +4781,13 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (functionItem.matches()) {
             String name = functionItem.group(1);
             if (database != null && database.getFunctionRegistry().hasFunction(name)) {
-                List<FunctionCall.Argument> arguments = parseStoredFunctionArguments(functionItem.group(2));
-                SqlFunction function = database.getFunctionRegistry().resolve(name,
-                        storedFunctionArgumentTypes(arguments, null, database));
+                ResolvedFunctionCall resolved = resolveStoredFunctionCall(name, functionItem.group(2),
+                        null, database, true);
+                SqlFunction function = resolved.function();
                 String resultKey = "__FUNC_" + functionCalls.size();
                 String alias = functionItem.group(3) == null
                         ? name : unquoteIdentifier(functionItem.group(3));
-                functionCalls.add(new FunctionCall(resultKey, alias, function, arguments));
+                functionCalls.add(new FunctionCall(resultKey, alias, function, resolved.arguments()));
                 columns.add(resultKey + " AS " + alias);
                 columnAliases.put(resultKey, alias);
                 return;
@@ -5369,9 +5578,10 @@ LOGGER.error("Несбалансированные скобки в запрос�
             if (ctx.database == null || !ctx.database.getFunctionRegistry().hasFunction(name)) {
                 continue;
             }
-            List<FunctionCall.Argument> arguments = parseStoredFunctionArguments(matcher.group(3));
-            SqlFunction function = ctx.database.getFunctionRegistry().resolve(name,
-                    storedFunctionArgumentTypes(arguments, ctx, ctx.database));
+            ResolvedFunctionCall resolved = resolveStoredFunctionCall(name, matcher.group(3),
+                    ctx, ctx.database, true);
+            List<FunctionCall.Argument> arguments = resolved.arguments();
+            SqlFunction function = resolved.function();
             String resultKey = "__FUNC_" + (builder.functionStartIndex + calls.size());
             String conjunction = matcher.group(1) == null ? "" : matcher.group(1) + " ";
             ctx.combinedColumnTypes.put(

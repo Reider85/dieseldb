@@ -25,6 +25,7 @@ import diesel.materializedview.RefreshPolicy;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
 import diesel.function.CreateFunctionQuery;
+import diesel.function.DefaultArgument;
 import diesel.function.DropFunctionQuery;
 import diesel.function.FunctionBodyEvaluator;
 import diesel.function.FunctionInliningRewriter;
@@ -32,6 +33,7 @@ import diesel.function.FunctionRegistry;
 import diesel.function.FunctionVolatility;
 import diesel.function.RuntimeFunctionSelectQuery;
 import diesel.function.SqlFunction;
+import diesel.function.TableReturningFunction;
 import diesel.view.CheckOptionValidator;
 import diesel.view.CreateViewQuery;
 import diesel.view.DropViewQuery;
@@ -3125,6 +3127,8 @@ catalog.createTableSchema(
         SqlFunction function = query.toFunction();
         functionRegistry.register(function);
         FunctionBodyEvaluator.invalidate();
+        DefaultArgument.invalidate();
+        TableReturningFunction.invalidate();
         RuntimeFunctionSelectQuery.invalidateStableResults();
         persistFunctions();
         invalidateCaches();
@@ -3134,6 +3138,8 @@ catalog.createTableSchema(
     public Object dropFunction(DropFunctionQuery query) {
         SqlFunction removed = functionRegistry.remove(query.getName(), query.getParameterTypes());
         FunctionBodyEvaluator.invalidate();
+        DefaultArgument.invalidate();
+        TableReturningFunction.invalidate();
         RuntimeFunctionSelectQuery.invalidateStableResults();
         persistFunctions();
         invalidateCaches();
