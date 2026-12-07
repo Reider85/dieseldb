@@ -1,5 +1,6 @@
 package diesel.storage.avro;
 
+import diesel.StorageType;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -12,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @Tag("storage")
 @Tag("avro")
+@StorageType("avro")
 // Tiny in-memory bulk ops with smoke bounds. Under class parallelism a
 // neighbour fork can starve the timed window (observed 223ms vs a 200ms
 // bound); the bounds are raised to 1s - still catching an egregious

@@ -81,6 +81,22 @@ class IndexOnFunctionTest {
     }
 
     @Test
+    void groupedConditionsDoNotBreakAccessPathSelection() {
+        List<Map<String, Object>> rows = select(
+                "SELECT ID FROM USERS WHERE (ID = 1) AND (EMAIL = 'Alice@Example.COM')");
+        assertEquals(1, rows.size());
+        assertEquals(1L, ((Number) rows.get(0).get("ID")).longValue());
+
+        String plan = explain(
+                "SELECT ID FROM USERS WHERE (lower(EMAIL) = 'alice@example.com')");
+        assertTrue(plan.contains("LOWER(EMAIL)"), plan);
+        List<Map<String, Object>> groupedRows = select(
+                "SELECT ID FROM USERS WHERE (lower(EMAIL) = 'alice@example.com')");
+        assertEquals(1, groupedRows.size());
+        assertEquals(1L, ((Number) groupedRows.get(0).get("ID")).longValue());
+    }
+
+    @Test
     void expressionIndexSurvivesRestart() {
         database.close();
         database = new Database(tempDir.toString());

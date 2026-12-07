@@ -135,6 +135,24 @@ class BatchQueryTest {
     }
 
     @Test
+    void batchInsertOnSameTableKeepsAllRows() {
+        // Three inserts on one table are dependent: they must not race.
+        List<String> queries = List.of(
+            "INSERT INTO BATCH_TEST1 (NAME) VALUES ('Carol')",
+            "INSERT INTO BATCH_TEST1 (NAME) VALUES ('Dave')",
+            "INSERT INTO BATCH_TEST1 (NAME) VALUES ('Eve')");
+
+        List<Object> results = database.executeBatch(queries, null);
+        assertNotNull(results);
+        assertEquals(3, results.size());
+
+        List<?> countResult = (List<?>) database.executeQuery(
+                "SELECT COUNT(*) AS CNT FROM BATCH_TEST1", null);
+        Map<String, Object> countRow = (Map<String, Object>) countResult.get(0);
+        assertEquals(5L, ((Number) countRow.get("CNT")).longValue());
+    }
+
+    @Test
     void batchQueryWithEmptyListShouldReturnEmptyList() {
         List<String> queries = List.of();
         

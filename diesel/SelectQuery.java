@@ -5491,6 +5491,30 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         return normalized.contains(".") ? normalized.split("\\.")[1].trim() : normalized.trim();
     }
 
+    private ExpressionIndexMatch findExpressionIndexMatch(List<QueryParser.Condition> conditions,
+                                                          Table table, String tableName) {
+        for (QueryParser.Condition condition : conditions) {
+            if (condition.isGrouped()) {
+                ExpressionIndexMatch nested = findExpressionIndexMatch(
+                        condition.subConditions, table, tableName);
+                if (nested != null) {
+                    return nested;
+                }
+                continue;
+            }
+            if (condition.column == null) {
+                continue;
+            }
+            String column = normalizeColumnKey(
+                    normalizeColumnName(condition.column, tableName), tableName);
+            ExpressionIndexMatch expressionMatch = expressionIndexFor(table, column);
+            if (expressionMatch != null) {
+                return expressionMatch;
+            }
+        }
+        return null;
+    }
+
     private AccessPath chooseAccessPath(Table table, String tableName) {
         if (table.getStorage() instanceof AvroRowStorage || !CboSettings.enabled()) {
             return null;
@@ -5500,14 +5524,10 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             return planDecision.getAccessPath();
         }
         if (conditions != null) {
-            for (QueryParser.Condition condition : conditions) {
-                String column = normalizeColumnKey(
-                        normalizeColumnName(condition.column, tableName), tableName);
-                ExpressionIndexMatch expressionMatch = expressionIndexFor(table, column);
-                if (expressionMatch != null) {
-                    return new IndexScanPath(tableName, expressionMatch.canonicalKey(), false,
-                            Math.max(1, table.rowCount() / 100), 1, 4, 1, 0.01);
-                }
+            ExpressionIndexMatch expressionMatch = findExpressionIndexMatch(conditions, table, tableName);
+            if (expressionMatch != null) {
+                return new IndexScanPath(tableName, expressionMatch.canonicalKey(), false,
+                        Math.max(1, table.rowCount() / 100), 1, 4, 1, 0.01);
             }
         }
         AccessPath path = COST_ESTIMATOR.choosePath(table, costFilters(tableName), collectRequiredSelectColumns());

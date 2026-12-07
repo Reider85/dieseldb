@@ -5690,8 +5690,9 @@ catalog.createTableSchema(
 
     private void executeBatchesInParallel(List<String> queries, UUID transactionId,
                                           List<List<Integer>> batches, List<Object> results) {
+        int width = batches.stream().mapToInt(List::size).max().orElse(1);
         try (ExecutorService executor = Executors.newFixedThreadPool(
-                Math.min(batches.size(), Runtime.getRuntime().availableProcessors()))) {
+                Math.max(1, Math.min(width, Runtime.getRuntime().availableProcessors())))) {
             executeBatchQueries(batches, queries, results, executor, transactionId);
         }
     }
@@ -6283,25 +6284,24 @@ catalog.createTableSchema(
     }
     
     /**
-     * Executes a batch of queries in parallel using the given executor.
+     * Executes dependency waves sequentially, and the independent queries
+     * inside one wave in parallel. Queries in different waves share a table,
+     * so running the waves concurrently would race on that table's rows.
      */
     private void executeBatchQueries(List<List<Integer>> batches, List<String> queries, 
                                    List<Object> results, ExecutorService executor, UUID transactionId) {
         try {
-            List<Future<?>> futures = new ArrayList<>();
-            
             for (List<Integer> batch : batches) {
-                Future<?> future = executor.submit(() -> {
-                    for (Integer queryIdx : batch) {
+                List<Future<?>> futures = new ArrayList<>(batch.size());
+                for (Integer queryIdx : batch) {
+                    futures.add(executor.submit(() -> {
                         Object result = executeBatchQuery(queries.get(queryIdx), transactionId);
                         results.set(queryIdx, result);
-                    }
-                });
-                futures.add(future);
-            }
-            
-            for (Future<?> future : futures) {
-                future.get();
+                    }));
+                }
+                for (Future<?> future : futures) {
+                    future.get();
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

@@ -1279,3 +1279,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.82 CI: make DieselAsyncAppenderTest#neverBlockDropsOnFull deterministic (blocking async target, no 10MB write/rollover race) and fix create-issue-from-file input body-filepath->content-filepath
 
 3.5.83 Prompt4 #113: CREATE SHARDED TABLE + ShardMap with remote-node routing
+
+3.5.84 Fix nightly CI reds: grouped-condition NPE in CBO access path, same-table batch insert race, Avro proof tests leaking into non-avro profiles and fragile delete timing

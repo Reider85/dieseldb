@@ -1,5 +1,6 @@
 package diesel.storage.avro;
 
+import diesel.StorageType;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -12,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @Tag("storage")
 @Tag("avro")
+@StorageType("avro")
 // Both methods are wall-clock smoke bounds. @Isolated serialises classes
 // inside one JUnit engine, but the core profile forks TWO JVMs
 // (forkCount=2), so a neighbour fork can still starve a single timed window
