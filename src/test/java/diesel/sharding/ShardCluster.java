@@ -16,7 +16,7 @@ import java.util.Properties;
 
 import static diesel.TestWaitHelper.waitForCondition;
 
-final class ShardCluster implements AutoCloseable {
+public final class ShardCluster implements AutoCloseable {
     private final Path root;
     private Database coordinator;
     private final List<Database> nodeDatabases = new ArrayList<>();
@@ -29,7 +29,7 @@ final class ShardCluster implements AutoCloseable {
         this.coordinator = coordinator;
     }
 
-    static ShardCluster start(Path root, int nodeCount) throws Exception {
+    public static ShardCluster start(Path root, int nodeCount) throws Exception {
         Database coordinator = new Database(root.resolve("coordinator").toString());
         ShardCluster cluster = new ShardCluster(root, coordinator);
         try {
@@ -61,11 +61,15 @@ final class ShardCluster implements AutoCloseable {
         }
     }
 
-    Database coordinator() {
+    public Database coordinator() {
         return coordinator;
     }
 
-    String nodeSpec() {
+    public Database nodeDatabase(int node) {
+        return nodeDatabases.get(node);
+    }
+
+    public String nodeSpec() {
         List<String> endpoints = new ArrayList<>();
         for (int port : ports) {
             endpoints.add("localhost:" + port);

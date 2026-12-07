@@ -34,6 +34,7 @@ import diesel.function.FunctionVolatility;
 import diesel.function.RuntimeFunctionSelectQuery;
 import diesel.function.SqlFunction;
 import diesel.function.TableReturningFunction;
+import diesel.sharding.DistributedQueryPlanner;
 import diesel.sharding.ShardManager;
 import diesel.sharding.ShardMap;
 import diesel.sharding.ShardPlacement;
@@ -236,6 +237,7 @@ public class Database {
     private final ShardMap shardMap = new ShardMap();
     private volatile ShardManager shardManager;
     private static final ThreadLocal<Route> SHARD_ROUTE = new ThreadLocal<>();
+    private static final ThreadLocal<DistributedQueryPlanner.Plan> SHARD_PLAN = new ThreadLocal<>();
     /** Row-level change journal consumed by diff-based MV refresh (prompt4 #95). */
     private final MaterializedViewDeltaJournal materializedViewDeltaJournal =
             new MaterializedViewDeltaJournal(this);
@@ -1517,12 +1519,13 @@ catalog.createTableSchema(
         if (viewDmlRewrite != null) {
             cleanQuery = viewDmlRewrite.sql();
         }
-        Route shardRoute = ShardRouter.plan(cleanQuery, shardMap);
-        if (shardRoute != null) {
-            if (shardRoute.explain) {
-                ShardRouter.setExplainRouting(shardRoute.describe());
+        DistributedQueryPlanner.Plan shardPlan = DistributedQueryPlanner.plan(cleanQuery, shardMap);
+        Route shardRoute = shardPlan == null ? null : shardPlan.route();
+        if (shardPlan != null) {
+            if (shardPlan.isExplain()) {
+                ShardRouter.setExplainRouting(shardPlan.explainText());
             } else {
-                cleanQuery = shardRoute.primarySql();
+                cleanQuery = shardPlan.executeSql();
             }
         }
 
@@ -1602,8 +1605,9 @@ catalog.createTableSchema(
                 ? new CheckOptionValidator.Check(viewDmlRewrite.viewName(), viewDmlRewrite.baseTable(),
                         viewDmlRewrite.where())
                 : null);
-        if (shardRoute != null && !shardRoute.explain) {
+        if (shardPlan != null && !shardPlan.isExplain()) {
             SHARD_ROUTE.set(shardRoute);
+            SHARD_PLAN.set(shardPlan);
         }
         try {
             Object result = dispatch(parsedQuery, cleanQuery, currentTransaction, transactionId);
@@ -1626,6 +1630,7 @@ catalog.createTableSchema(
             throw e;
         } finally {
             SHARD_ROUTE.remove();
+            SHARD_PLAN.remove();
             ShardRouter.clearExplainRouting();
             CheckOptionValidator.arm(previousCheck);
         }
@@ -2098,6 +2103,11 @@ catalog.createTableSchema(
     }
 
     private Object dispatchInternal(Query<?> parsedQuery, String cleanQuery, Transaction currentTransaction, UUID transactionId) {
+        DistributedQueryPlanner.Plan shardPlan = SHARD_PLAN.get();
+        if (shardPlan != null) {
+            SHARD_PLAN.remove();
+            return getShardManager().execute(shardPlan);
+        }
         Route shardRoute = SHARD_ROUTE.get();
         if (shardRoute != null) {
             SHARD_ROUTE.remove();

@@ -79,9 +79,49 @@ public final class ShardManager {
         return lastStatus == null ? "OK" : lastStatus;
     }
 
+    public Object execute(DistributedQueryPlanner.Plan plan) {
+        if (!plan.hasMerger()) {
+            return execute(plan.route());
+        }
+        List<Object> shardResults = new ArrayList<>();
+        for (ShardRouter.Target target : plan.route().targets) {
+            shardResults.add(executeOnNode(target.placement, target.sql));
+        }
+        return plan.merge(shardResults);
+    }
+
     public Object executeOnNode(ShardPlacement placement, String sql) {
         String clientKey = placement.getNodeId() + "@" + placement.endpoint();
-        DatabaseClient client = clients.computeIfAbsent(clientKey, ignored -> {
+        DatabaseClient client = connect(placement, clientKey);
+        try {
+            synchronized (client) {
+                return client.executeQuery(sql);
+            }
+        } catch (RuntimeException e) {
+            disconnect(clientKey, client);
+            if (!isReadOnly(sql)) {
+                throw e;
+            }
+            DatabaseClient retry = connect(placement, clientKey);
+            try {
+                synchronized (retry) {
+                    return retry.executeQuery(sql);
+                }
+            } catch (RuntimeException retryFailure) {
+                disconnect(clientKey, retry);
+                throw retryFailure;
+            }
+        }
+    }
+
+    private static boolean isReadOnly(String sql) {
+        String statement = sql.trim().toUpperCase(java.util.Locale.ROOT);
+        return statement.startsWith("SELECT") || statement.startsWith("EXPLAIN")
+                || statement.startsWith("SHOW");
+    }
+
+    private DatabaseClient connect(ShardPlacement placement, String clientKey) {
+        return clients.computeIfAbsent(clientKey, ignored -> {
             String user = System.getProperty(USER_PROPERTY);
             String password = System.getProperty(PASSWORD_PROPERTY);
             DatabaseClient created = user == null
@@ -90,17 +130,13 @@ public final class ShardManager {
             created.connect();
             return created;
         });
-        synchronized (client) {
-            try {
-                return client.executeQuery(sql);
-            } catch (RuntimeException e) {
-                clients.remove(clientKey, client);
-                try {
-                    client.disconnect();
-                } catch (RuntimeException ignored) {
-                }
-                throw e;
-            }
+    }
+
+    private void disconnect(String clientKey, DatabaseClient client) {
+        clients.remove(clientKey, client);
+        try {
+            client.disconnect();
+        } catch (RuntimeException ignored) {
         }
     }
 

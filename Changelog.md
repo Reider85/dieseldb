@@ -1281,3 +1281,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.83 Prompt4 #113: CREATE SHARDED TABLE + ShardMap with remote-node routing
 
 3.5.84 Fix nightly CI reds: grouped-condition NPE in CBO access path, same-table batch insert race, Avro proof tests leaking into non-avro profiles and fragile delete timing
+
+3.5.85 Prompt4 #114: distributed query planner with WHERE push-down, fan-out merge and SUM/COUNT/MIN/MAX/AVG/GROUP BY aggregation over shards
