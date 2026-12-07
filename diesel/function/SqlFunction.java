@@ -1,5 +1,6 @@
 package diesel.function;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -7,12 +8,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-public final class SqlFunction {
+public final class SqlFunction implements Serializable {
+    private static final long serialVersionUID = 1L;
+
     public static final String FUNCTIONS_TABLE = "DIESEL_FUNCTIONS";
     public static final String KEY_COLUMN = "FUNCTION_KEY";
     public static final String PARAMS_COLUMN = "PARAMS";
     public static final String RETURNS_COLUMN = "RETURNS_TYPE";
     public static final String LANGUAGE_COLUMN = "LANGUAGE";
+    public static final String VOLATILITY_COLUMN = "VOLATILITY";
     public static final String BODY_COLUMN = "BODY";
     public static final String DROPPED_PREFIX = "DROPPED:";
 
@@ -22,11 +26,19 @@ public final class SqlFunction {
     private final Class<?> returnType;
     private final String returnTypeName;
     private final String language;
+    private final FunctionVolatility volatility;
     private final String bodySql;
     private final String key;
 
     public SqlFunction(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
                        Class<?> returnType, String returnTypeName, String language, String bodySql) {
+        this(name, parameterNames, parameterTypes, returnType, returnTypeName, language,
+                FunctionVolatility.VOLATILE, bodySql);
+    }
+
+    public SqlFunction(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
+                       Class<?> returnType, String returnTypeName, String language,
+                       FunctionVolatility volatility, String bodySql) {
         if (parameterNames.size() != parameterTypes.size()) {
             throw new IllegalArgumentException("Function parameter names and types do not match");
         }
@@ -40,6 +52,7 @@ public final class SqlFunction {
         this.returnType = returnType;
         this.returnTypeName = returnTypeName.toUpperCase(Locale.ROOT);
         this.language = language;
+        this.volatility = volatility == null ? FunctionVolatility.VOLATILE : volatility;
         this.bodySql = bodySql;
         this.key = key(name, parameterTypes);
     }
@@ -66,6 +79,10 @@ public final class SqlFunction {
 
     public String getLanguage() {
         return language;
+    }
+
+    public FunctionVolatility getVolatility() {
+        return volatility;
     }
 
     public String getBodySql() {
@@ -98,6 +115,11 @@ public final class SqlFunction {
 
     public static SqlFunction fromPersisted(String name, String params, String returnTypeName,
                                             String language, String bodySql) {
+        return fromPersisted(name, params, returnTypeName, language, FunctionVolatility.VOLATILE, bodySql);
+    }
+
+    public static SqlFunction fromPersisted(String name, String params, String returnTypeName,
+                                            String language, FunctionVolatility volatility, String bodySql) {
         List<String> names = new ArrayList<>();
         List<Class<?>> types = new ArrayList<>();
         if (params != null && !params.isBlank()) {
@@ -111,7 +133,7 @@ public final class SqlFunction {
             }
         }
         return new SqlFunction(name, names, types, FunctionTypes.javaType(returnTypeName),
-                returnTypeName, language, bodySql);
+                returnTypeName, language, volatility, bodySql);
     }
 
     public static String key(String name, List<Class<?>> types) {

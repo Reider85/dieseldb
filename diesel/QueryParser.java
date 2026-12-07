@@ -43,11 +43,13 @@ import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
 import diesel.function.CreateFunctionQuery;
 import diesel.function.DropFunctionQuery;
-import diesel.function.FunctionBodyEvaluator;
 import diesel.function.FunctionCall;
+import diesel.function.FunctionInliningRewriter;
 import diesel.function.FunctionNotFoundException;
 import diesel.function.FunctionRegistry;
 import diesel.function.FunctionTypes;
+import diesel.function.FunctionVolatility;
+import diesel.function.RuntimeFunctionSelectQuery;
 import diesel.function.SqlFunction;
 import diesel.view.CreateViewQuery;
 import diesel.view.DropViewQuery;
@@ -237,6 +239,10 @@ class QueryParser {
             "(?is)^CREATE\\s+FUNCTION\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\(([^)]*)\\)\\s+RETURNS\\s+([\\w\\[\\]]+)"
                     + "(?:\\s+(?:LANGUAGE\\s+[\\w]+|IMMUTABLE|STABLE|VOLATILE))*"
                     + "\\s+AS\\s+\\$\\$(.*?)\\$\\$\\s*;?\\s*$");
+    private static final Pattern FUNCTION_VOLATILITY = Pattern.compile(
+            "(?i)\\b(IMMUTABLE|STABLE|VOLATILE)\\b");
+    private static final Pattern EXPRESSION_INDEX_CALL = Pattern.compile(
+            "(?is)^([A-Za-z_]\\w*)\\s*\\(\\s*([A-Za-z_]\\w*)\\s*\\)$");
     private static final Pattern DROP_FUNCTION_PATTERN = Pattern.compile(
             "(?is)^DROP\\s+FUNCTION\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")\\s*\\(([^)]*)\\)\\s*;?\\s*$");
     private static final Pattern FUNCTION_ARGUMENT_PATTERN = Pattern.compile(
@@ -1365,7 +1371,7 @@ class QueryParser {
             @Override
             @SuppressWarnings("unused")
             public Query<?> parse(String n, String o, Database d) {
-                return parseCreateIndexQuery(n);
+                return parseCreateIndexQuery(n, d);
             }
         });
         strategies.add(new QueryParseStrategy() {
@@ -2525,13 +2531,26 @@ class QueryParser {
         return new AlterTableDropColumnQuery(tableName, columnName, algorithm, lockMode);
     }
 
-    private Query<Void> parseCreateIndexQuery(String normalized) {
+    private Query<Void> parseCreateIndexQuery(String normalized, Database database) {
         String[] parts = normalized.split(SqlKeywords.ON);
         if (parts.length != 2) {
             throw new SyntaxErrorException("Invalid CREATE INDEX query format");
         }
         String tableAndColumn = parts[1].trim();
-        String tableName = tableAndColumn.substring(0, tableAndColumn.indexOf("(")).trim();
+        int open = tableAndColumn.indexOf('(');
+        int close = matchingParenthesis(tableAndColumn, open);
+        String tableName = tableAndColumn.substring(0, open).trim();
+
+        String indexExpression = tableAndColumn.substring(open + 1, close).trim();
+        Matcher call = EXPRESSION_INDEX_CALL.matcher(indexExpression);
+        if (call.matches()) {
+            String functionName = call.group(1);
+            String sourceColumn = call.group(2).toUpperCase(Locale.ROOT);
+            SqlFunction function = resolveIndexedFunction(database, tableName, functionName, sourceColumn);
+            if (function != null) {
+                return new CreateExpressionIndexQuery(tableName, function, sourceColumn);
+            }
+        }
 
         // Check for COVERING clause: CREATE INDEX ON T(A) COVERING (B, C)
         if (tableAndColumn.toUpperCase().contains(SqlKeywords.COVERING)) {
@@ -2554,7 +2573,7 @@ class QueryParser {
             return new CreateCoveringIndexQuery(tableName, indexColumn, coverColumns);
         }
 
-        String columnsPart = tableAndColumn.substring(tableAndColumn.indexOf("(") + 1, tableAndColumn.indexOf(")")).trim();
+        String columnsPart = tableAndColumn.substring(open + 1, close).trim();
         String[] columnNames = columnsPart.split(",");
         if (columnNames.length == 1) {
             return new CreateIndexQuery(tableName, columnNames[0].trim());
@@ -2565,6 +2584,46 @@ class QueryParser {
             }
             return new CreateCompositeIndexQuery(tableName, columns);
         }
+    }
+
+    private static int matchingParenthesis(String text, int open) {
+        if (open < 0) {
+            throw new SyntaxErrorException("Invalid CREATE INDEX query format");
+        }
+        int depth = 0;
+        for (int i = open; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '(') {
+                depth++;
+            } else if (ch == ')' && --depth == 0) {
+                return i;
+            }
+        }
+        throw new SyntaxErrorException("Invalid CREATE INDEX query format");
+    }
+
+    private SqlFunction resolveIndexedFunction(Database database, String tableName,
+                                               String functionName, String sourceColumn) {
+        if (database == null || !database.getFunctionRegistry().hasFunction(functionName)) {
+            return null;
+        }
+        Table table = database.findTable(tableName);
+        Class<?> argumentType = table == null
+                ? Object.class : table.getColumnTypes().get(sourceColumn);
+        if (argumentType == null) {
+            argumentType = Object.class;
+        }
+        SqlFunction function;
+        try {
+            function = database.getFunctionRegistry().resolve(functionName, List.of(argumentType));
+        } catch (FunctionNotFoundException e) {
+            throw new IllegalArgumentException("No matching IMMUTABLE function for index expression: "
+                    + functionName + "(" + sourceColumn + ")", e);
+        }
+        if (!FunctionInliningRewriter.isInlinable(function)) {
+            throw new IllegalArgumentException("Index expression requires an IMMUTABLE function: " + function.key());
+        }
+        return function;
     }
 
     private Query<Void> parseCreateFtsIndexQuery(String normalized) {
@@ -2902,7 +2961,10 @@ class QueryParser {
         if (body.isEmpty()) {
             throw new IllegalArgumentException("Function body must not be empty: " + original);
         }
-        return new CreateFunctionQuery(name, names, types, returnType, returnTypeName, "SQL", body);
+        Matcher volatility = FUNCTION_VOLATILITY.matcher(original.substring(0, matcher.start(4)));
+        FunctionVolatility kind = volatility.find()
+                ? FunctionVolatility.parse(volatility.group(1)) : FunctionVolatility.VOLATILE;
+        return new CreateFunctionQuery(name, names, types, returnType, returnTypeName, "SQL", kind, body);
     }
 
     private Query<Void> parseDropFunctionQuery(String original) {
@@ -4048,14 +4110,13 @@ LOGGER.error("Несбалансированные скобки в запрос�
             }
         }
         SqlFunction function = registry.resolve(name, FunctionTypes.typesOf(arguments));
-        Map<String, Object> bindings = new LinkedHashMap<>();
-        List<String> names = new ArrayList<>(function.getParameters().keySet());
-        for (int i = 0; i < names.size(); i++) {
-            bindings.put(names.get(i), arguments.get(i));
-        }
-        Object value = FunctionBodyEvaluator.evaluate(function, bindings, QueryParser::parseDefaultLiteral);
         String alias = matcher.group(3) == null ? name : unquoteIdentifier(matcher.group(3));
-        return new ConstantSelectQuery(alias, value);
+        Optional<Object> inlined = FunctionInliningRewriter.constantValue(
+                function, arguments, QueryParser::parseDefaultLiteral);
+        if (inlined.isPresent()) {
+            return new ConstantSelectQuery(alias, inlined.get());
+        }
+        return new RuntimeFunctionSelectQuery(alias, function, arguments, QueryParser::parseDefaultLiteral);
     }
 
     private List<FunctionCall.Argument> parseStoredFunctionArguments(String text) {

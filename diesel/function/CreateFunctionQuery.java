@@ -12,21 +12,35 @@ public final class CreateFunctionQuery implements Query<Void> {
     private final Class<?> returnType;
     private final String returnTypeName;
     private final String language;
+    private final FunctionVolatility volatility;
     private final String bodySql;
 
     public CreateFunctionQuery(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
                                Class<?> returnType, String returnTypeName, String language, String bodySql) {
+        this(name, parameterNames, parameterTypes, returnType, returnTypeName, language,
+                FunctionVolatility.VOLATILE, bodySql);
+    }
+
+    public CreateFunctionQuery(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
+                               Class<?> returnType, String returnTypeName, String language,
+                               FunctionVolatility volatility, String bodySql) {
         this.name = name;
         this.parameterNames = List.copyOf(parameterNames);
         this.parameterTypes = List.copyOf(parameterTypes);
         this.returnType = returnType;
         this.returnTypeName = returnTypeName;
         this.language = language;
+        this.volatility = volatility == null ? FunctionVolatility.VOLATILE : volatility;
         this.bodySql = bodySql;
     }
 
     public SqlFunction toFunction() {
-        return new SqlFunction(name, parameterNames, parameterTypes, returnType, returnTypeName, language, bodySql);
+        return new SqlFunction(name, parameterNames, parameterTypes, returnType, returnTypeName,
+                language, volatility, bodySql);
+    }
+
+    public FunctionVolatility getVolatility() {
+        return volatility;
     }
 
     public String getName() {

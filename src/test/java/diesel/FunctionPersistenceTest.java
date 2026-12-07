@@ -12,6 +12,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("query")
 class FunctionPersistenceTest {
@@ -49,6 +50,17 @@ class FunctionPersistenceTest {
         database.close();
         database = new Database(tempDir.toString());
         assertEquals(3L, ((Number) scalar("SELECT add(1, 2)")).longValue());
+    }
+
+    @Test
+    void volatilitySurvivesRestart() {
+        database = new Database(tempDir.toString());
+        execute("CREATE FUNCTION add(a INT, b INT) RETURNS INT LANGUAGE SQL IMMUTABLE AS $$ SELECT a + b $$");
+        database.close();
+        database = new Database(tempDir.toString());
+        String plan = String.valueOf(database.executeQuery("EXPLAIN SELECT add(1, 2)", null));
+        assertTrue(plan.contains("SELECT 3"), plan);
+        assertTrue(plan.contains("Inlined: true"), plan);
     }
 
     @Test

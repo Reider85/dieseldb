@@ -27,7 +27,10 @@ import diesel.trigger.DropTriggerQuery;
 import diesel.function.CreateFunctionQuery;
 import diesel.function.DropFunctionQuery;
 import diesel.function.FunctionBodyEvaluator;
+import diesel.function.FunctionInliningRewriter;
 import diesel.function.FunctionRegistry;
+import diesel.function.FunctionVolatility;
+import diesel.function.RuntimeFunctionSelectQuery;
 import diesel.function.SqlFunction;
 import diesel.view.CheckOptionValidator;
 import diesel.view.CreateViewQuery;
@@ -1770,7 +1773,8 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof CreateIndexQueryBase
                 || parsedQuery instanceof CreateCompositeIndexQuery
-                || parsedQuery instanceof CreateCoveringIndexQuery) {
+                || parsedQuery instanceof CreateCoveringIndexQuery
+                || parsedQuery instanceof CreateExpressionIndexQuery) {
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof CreateUserQuery || parsedQuery instanceof CreateRoleQuery ||
@@ -2194,6 +2198,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateIndexQueryBase q) {
             return executeCreateIndex(q, currentTransaction);
         }
+        if (parsedQuery instanceof CreateExpressionIndexQuery q) {
+            return executeCreateExpressionIndex(q, currentTransaction);
+        }
         if (parsedQuery instanceof ExplainQuery q) {
             return executeExplain(q, currentTransaction);
         }
@@ -2220,6 +2227,9 @@ catalog.createTableSchema(
         // would try to extract a table name and throw.
         if (parsedQuery instanceof ConstantSelectQuery q) {
             return q.execute(this, -1L);
+        }
+        if (parsedQuery instanceof RuntimeFunctionSelectQuery q) {
+            return q.execute(this, currentTransaction == null ? -1L : currentTransaction.getTxid());
         }
         return executeDataQuery(parsedQuery, cleanQuery, currentTransaction);
     }
@@ -2262,6 +2272,7 @@ catalog.createTableSchema(
     private static String queryTypeOf(Query<?> parsedQuery) {
         if (parsedQuery instanceof CteQuery cte) return queryTypeOf(cte.getInner());
         if (parsedQuery instanceof SelectQuery || parsedQuery instanceof ConstantSelectQuery
+                || parsedQuery instanceof RuntimeFunctionSelectQuery
                 || parsedQuery instanceof SetOperationQuery) return "SELECT";
         if (parsedQuery instanceof InsertQuery) return "INSERT";
         if (parsedQuery instanceof UpdateQuery) return "UPDATE";
@@ -2270,7 +2281,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof CreateMaterializedViewQuery || parsedQuery instanceof RefreshMaterializedViewQuery
                 || parsedQuery instanceof CreateViewQuery || parsedQuery instanceof CreateTypeQuery
                 || parsedQuery instanceof CreateIndexQueryBase || parsedQuery instanceof CreateCompositeIndexQuery
-                || parsedQuery instanceof CreateCoveringIndexQuery
+                || parsedQuery instanceof CreateCoveringIndexQuery || parsedQuery instanceof CreateExpressionIndexQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
                 || parsedQuery instanceof AlterTableAddForeignKeyQuery
                 || parsedQuery instanceof AlterTableAddCheckConstraintQuery
@@ -3114,6 +3125,7 @@ catalog.createTableSchema(
         SqlFunction function = query.toFunction();
         functionRegistry.register(function);
         FunctionBodyEvaluator.invalidate();
+        RuntimeFunctionSelectQuery.invalidateStableResults();
         persistFunctions();
         invalidateCaches();
         return "Function created: " + function.key();
@@ -3122,6 +3134,7 @@ catalog.createTableSchema(
     public Object dropFunction(DropFunctionQuery query) {
         SqlFunction removed = functionRegistry.remove(query.getName(), query.getParameterTypes());
         FunctionBodyEvaluator.invalidate();
+        RuntimeFunctionSelectQuery.invalidateStableResults();
         persistFunctions();
         invalidateCaches();
         return "Function dropped: " + removed.key();
@@ -3140,7 +3153,7 @@ catalog.createTableSchema(
                     ensureSystemTable(SqlFunction.FUNCTIONS_TABLE,
                             List.of(SqlFunction.KEY_COLUMN, SqlFunction.PARAMS_COLUMN,
                                     SqlFunction.RETURNS_COLUMN, SqlFunction.LANGUAGE_COLUMN,
-                                    SqlFunction.BODY_COLUMN),
+                                    SqlFunction.VOLATILITY_COLUMN, SqlFunction.BODY_COLUMN),
                             SqlFunction.KEY_COLUMN);
                     functions = tables.get(SqlFunction.FUNCTIONS_TABLE);
                 }
@@ -3158,6 +3171,7 @@ catalog.createTableSchema(
             row.put(SqlFunction.PARAMS_COLUMN, function.renderParameters());
             row.put(SqlFunction.RETURNS_COLUMN, function.getReturnTypeName());
             row.put(SqlFunction.LANGUAGE_COLUMN, function.getLanguage());
+            row.put(SqlFunction.VOLATILITY_COLUMN, function.getVolatility().name());
             row.put(SqlFunction.BODY_COLUMN, function.getBodySql());
             rows.add(row);
         }
@@ -3167,6 +3181,7 @@ catalog.createTableSchema(
             row.put(SqlFunction.PARAMS_COLUMN, "");
             row.put(SqlFunction.RETURNS_COLUMN, "");
             row.put(SqlFunction.LANGUAGE_COLUMN, "");
+            row.put(SqlFunction.VOLATILITY_COLUMN, FunctionVolatility.VOLATILE.name());
             row.put(SqlFunction.BODY_COLUMN, "");
             rows.add(row);
         }
@@ -3192,9 +3207,12 @@ catalog.createTableSchema(
                     && returns instanceof String returnsText && body instanceof String bodyText
                     && keyText.indexOf('(') > 0) {
                 try {
+                    Object volatilityValue = row.get(SqlFunction.VOLATILITY_COLUMN);
+                    FunctionVolatility volatility = volatilityValue instanceof String volatilityText
+                            ? FunctionVolatility.parse(volatilityText) : FunctionVolatility.VOLATILE;
                     functionRegistry.register(SqlFunction.fromPersisted(
                             keyText.substring(0, keyText.indexOf('(')), paramsText, returnsText,
-                            String.valueOf(row.get(SqlFunction.LANGUAGE_COLUMN)), bodyText));
+                            String.valueOf(row.get(SqlFunction.LANGUAGE_COLUMN)), volatility, bodyText));
                 } catch (IllegalArgumentException e) {
                     LOGGER.warn("Skipping invalid stored function definition for {}: {}", keyText, e.getMessage());
                 }
@@ -4605,6 +4623,19 @@ catalog.createTableSchema(
                 + indexQuery.getTableName() + "." + indexQuery.getColumnName();
     }
 
+    Object executeCreateExpressionIndex(CreateExpressionIndexQuery indexQuery, Transaction currentTransaction) {
+        Table table = getTable(indexQuery.getTableName());
+        table.createExpressionIndex(indexQuery.getFunction(), indexQuery.getSourceColumn());
+        table.saveToFile(indexQuery.getTableName());
+        invalidateCaches();
+        if (currentTransaction != null && currentTransaction.isActive()) {
+            currentTransaction.updateTable(indexQuery.getTableName(), table);
+        }
+        return "B-tree index created successfully on " + indexQuery.getTableName() + "."
+                + FunctionInliningRewriter.expressionKey(indexQuery.getFunction().getName(),
+                indexQuery.getSourceColumn());
+    }
+
     private Object executeCreateCompositeIndex(CreateCompositeIndexQuery indexQuery, Transaction currentTransaction) {
         Table table = getTable(indexQuery.getTableName());
         indexQuery.execute(table);
@@ -4647,6 +4678,18 @@ catalog.createTableSchema(
         throw new IllegalArgumentException("Unsupported index query type: " + indexQuery.getClass().getSimpleName());
     }
 
+    private Object explainTablelessSelect(String plan, Query<List<Map<String, Object>>> query,
+                                          long txid, boolean analyze) {
+        if (!analyze) {
+            return plan;
+        }
+        long start = System.nanoTime();
+        List<Map<String, Object>> rows = query.execute(this, txid);
+        return plan + "\nActual metrics (ANALYZE):\n"
+                + "  rows: " + rows.size() + "\n"
+                + "  elapsed: " + ((System.nanoTime() - start) / 1_000_000) + " ms\n";
+    }
+
     /**
      * Executes an EXPLAIN statement: resolves the table the inner statement
      * operates on (a derived-table virtual table when the inner SELECT scans
@@ -4657,6 +4700,15 @@ catalog.createTableSchema(
      */
     private Object executeExplain(ExplainQuery explainQuery, Transaction currentTransaction) {
         Query<?> inner = explainQuery.getInnerQuery();
+        if (inner instanceof ConstantSelectQuery constantSelect) {
+            return explainTablelessSelect(constantSelect.describePlan(), constantSelect,
+                    -1L, explainQuery.isAnalyze());
+        }
+        if (inner instanceof RuntimeFunctionSelectQuery functionSelect) {
+            long txid = currentTransaction == null ? -1L : currentTransaction.getTxid();
+            return explainTablelessSelect(functionSelect.describePlan(), functionSelect,
+                    txid, explainQuery.isAnalyze());
+        }
         if (inner instanceof CteQuery cte) {
             CteRegistry.push(cte.getRegistry());
             try {

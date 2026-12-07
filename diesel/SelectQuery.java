@@ -41,6 +41,8 @@ import diesel.jsonb.JsonbPredicate;
 import diesel.jsonb.JsonbProjection;
 import diesel.function.FunctionBodyEvaluator;
 import diesel.function.FunctionCall;
+import diesel.function.FunctionInliningRewriter;
+import diesel.optimizer.IndexScanPath;
 import diesel.types.JsonbType;
 import diesel.types.JsonbValue;
 import diesel.types.UuidType;
@@ -4517,6 +4519,32 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return false;
     }
 
+    private record ExpressionIndexMatch(String canonicalKey, String hiddenKey, Index index) {
+    }
+
+    private ExpressionIndexMatch expressionIndexFor(Table table, String rawColumn) {
+        String unqualified = rawColumn.contains(".")
+                ? rawColumn.substring(rawColumn.lastIndexOf('.') + 1) : rawColumn;
+        if (!unqualified.startsWith(FUNCTION_PREFIX)) {
+            return null;
+        }
+        for (FunctionCall call : functionCalls) {
+            if (!call.resultKey().equals(unqualified) || call.arguments().size() != 1
+                    || !call.arguments().get(0).isColumn()
+                    || !FunctionInliningRewriter.isInlinable(call.function())) {
+                continue;
+            }
+            String canonicalKey = FunctionInliningRewriter.expressionKey(
+                    call.function().getName(), call.arguments().get(0).column());
+            Index index = table.getExpressionIndex(canonicalKey);
+            if (index == null) {
+                return null;
+            }
+            return new ExpressionIndexMatch(canonicalKey, table.getExpressionIndexColumn(canonicalKey), index);
+        }
+        return null;
+    }
+
     private List<Set<Integer>> collectIndexRowSets(List<QueryParser.Condition> conditions, Table table, String tableName) {
         List<Set<Integer>> indexedSets = new ArrayList<>();
         for (QueryParser.Condition condition : conditions) {
@@ -4524,7 +4552,13 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 String columnName = normalizeColumnName(condition.column, tableName);
                 String unqualifiedColumn = normalizeColumnKey(columnName, tableName);
                 Index index = table.getIndex(unqualifiedColumn);
-                if (index == null && table.hasClusteredIndex() && unqualifiedColumn.equals(table.getClusteredIndexColumn())) {
+                ExpressionIndexMatch expressionMatch = expressionIndexFor(table, unqualifiedColumn);
+                if (expressionMatch != null) {
+                    index = expressionMatch.index();
+                    unqualifiedColumn = expressionMatch.hiddenKey();
+                }
+                if (index == null && expressionMatch == null && table.hasClusteredIndex()
+                        && unqualifiedColumn.equals(table.getClusteredIndexColumn())) {
                     index = table.getClusteredIndex();
                 }
                 if (index != null) {
@@ -5465,6 +5499,17 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                 && Objects.equals(tableName, planDecision.getTableName())) {
             return planDecision.getAccessPath();
         }
+        if (conditions != null) {
+            for (QueryParser.Condition condition : conditions) {
+                String column = normalizeColumnKey(
+                        normalizeColumnName(condition.column, tableName), tableName);
+                ExpressionIndexMatch expressionMatch = expressionIndexFor(table, column);
+                if (expressionMatch != null) {
+                    return new IndexScanPath(tableName, expressionMatch.canonicalKey(), false,
+                            Math.max(1, table.rowCount() / 100), 1, 4, 1, 0.01);
+                }
+            }
+        }
         AccessPath path = COST_ESTIMATOR.choosePath(table, costFilters(tableName), collectRequiredSelectColumns());
         if (planDecision == null && planCacheKey != null) {
             planDecision = new PlanDecision(tableName, path, false, planCacheKey.getStatsVersion(),
@@ -6070,19 +6115,25 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         }
         String unqualifiedColumn = normalizeColumnKey(normalizeColumnName(condition.column, tableName), tableName);
         Index index = table.getIndex(unqualifiedColumn);
-        if (index == null && table.hasClusteredIndex() && unqualifiedColumn.equals(table.getClusteredIndexColumn())) {
+        ExpressionIndexMatch expressionMatch = expressionIndexFor(table, unqualifiedColumn);
+        if (expressionMatch != null) {
+            index = expressionMatch.index();
+        }
+        if (index == null && expressionMatch == null && table.hasClusteredIndex()
+                && unqualifiedColumn.equals(table.getClusteredIndexColumn())) {
             index = table.getClusteredIndex();
         }
         if (index == null) {
             return null;
         }
+        String displayColumn = expressionMatch == null ? unqualifiedColumn : expressionMatch.canonicalKey();
         String hint;
         if (condition.operator == QueryParser.Operator.EQUALS || condition.isInOperator()) {
-            hint = indexTypeName(index) + MessageConstants.SQL_INDEX_ON + tableName + "." + unqualifiedColumn;
+            hint = indexTypeName(index) + MessageConstants.SQL_INDEX_ON + tableName + "." + displayColumn;
         } else if (index instanceof BTreeIndex) {
             hint = switch (condition.operator) {
                 case LESS_THAN, LESS_THAN_OR_EQUALS, GREATER_THAN, GREATER_THAN_OR_EQUALS ->
-                    indexTypeName(index) + MessageConstants.SQL_INDEX_ON + tableName + "." + unqualifiedColumn + " (range)";
+                    indexTypeName(index) + MessageConstants.SQL_INDEX_ON + tableName + "." + displayColumn + " (range)";
                 default -> null;
             };
         } else {

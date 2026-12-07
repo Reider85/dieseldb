@@ -1271,3 +1271,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.78 Prompt4 #109: INET/CIDR + BIT types with subnet/bitwise operators
 
 3.5.79 Prompt4 #110: SQL-only stored functions - CREATE/DROP FUNCTION, registry with overloads, calls in bare SELECT/SELECT columns/WHERE, DIESEL_FUNCTIONS persistence
+
+3.5.80 Prompt4 #111: stored function volatility (IMMUTABLE/STABLE/VOLATILE), parse-time inlining with EXPLAIN support, IMMUTABLE expression indexes on lower(email)

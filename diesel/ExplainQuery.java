@@ -71,6 +71,12 @@ class ExplainQuery implements Query<String> {
         if (query instanceof SelectQuery sq) {
             return executeSelect(sq, table);
         }
+        if (query instanceof ConstantSelectQuery constantSelect) {
+            return constantSelect.describePlan();
+        }
+        if (query instanceof diesel.function.RuntimeFunctionSelectQuery functionSelect) {
+            return functionSelect.describePlan();
+        }
         return executeDml(query, table);
     }
 

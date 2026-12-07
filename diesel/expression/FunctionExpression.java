@@ -36,6 +36,8 @@ public final class FunctionExpression implements Expression {
             case "CURRENT_DATE" -> dateValue(context.now().get());
             case "CURRENT_USER" -> context.currentUser();
             case "NEXTVAL" -> nextValue(existingRow, excludedRow, context);
+            case "LOWER" -> stringValue(argument(existingRow, excludedRow, context));
+            case "UPPER" -> upperValue(argument(existingRow, excludedRow, context));
             case "GEN_RANDOM_UUID" -> UuidType.randomV4();
             case "UUIDV7", "GEN_RANDOM_UUID_V7" -> UuidType.timeOrderedV7();
             default -> throw new IllegalArgumentException("Unsupported function in DEFAULT expression: " + name);
@@ -52,6 +54,22 @@ public final class FunctionExpression implements Expression {
             throw new IllegalArgumentException("NEXTVAL requires a sequence name");
         }
         return context.sequenceLookup().apply(argument.toString());
+    }
+
+    private Object argument(Map<String, Object> existingRow, Map<String, Object> excludedRow,
+                            EvaluationContext context) {
+        if (arguments.size() != 1) {
+            throw new IllegalArgumentException(name + " requires exactly one argument");
+        }
+        return arguments.get(0).evaluate(existingRow, excludedRow, context);
+    }
+
+    private Object stringValue(Object value) {
+        return value == null ? null : value.toString().toLowerCase(Locale.ROOT);
+    }
+
+    private Object upperValue(Object value) {
+        return value == null ? null : value.toString().toUpperCase(Locale.ROOT);
     }
 
     private Object temporalValue(Object value) {

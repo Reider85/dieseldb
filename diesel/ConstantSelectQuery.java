@@ -80,4 +80,24 @@ class ConstantSelectQuery implements Query<List<Map<String, Object>>> {
     String getColumnName() {
         return columnName;
     }
+
+    String describePlan() {
+        return "Execution Plan\n"
+                + "  Operation: SELECT\n"
+                + "  Projection: SELECT " + renderConstant() + "\n"
+                + "  Inlined: true\n";
+    }
+
+    private String renderConstant() {
+        if (value == null) {
+            return "NULL";
+        }
+        if (value instanceof CharSequence || value instanceof Character) {
+            return "'" + value.toString().replace("'", "''") + "'";
+        }
+        if (value instanceof Boolean) {
+            return value.toString().toUpperCase(java.util.Locale.ROOT);
+        }
+        return value.toString();
+    }
 }

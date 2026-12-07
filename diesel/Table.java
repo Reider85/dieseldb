@@ -6,6 +6,12 @@ import diesel.constraint.ConstraintNames;
 import diesel.constraint.DefaultExpression;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.constraint.NotNullConstraint;
+import diesel.expression.EvaluationContext;
+import diesel.expression.Expression;
+import diesel.expression.ExpressionParser;
+import diesel.function.FunctionInliningRewriter;
+import diesel.function.FunctionTypes;
+import diesel.function.SqlFunction;
 import diesel.optimizer.ColumnStatistics;
 import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
@@ -30,6 +36,7 @@ import java.util.Collections;
 import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -154,7 +161,7 @@ interface Index {
  */
 public class Table implements Serializable {
     private static final long serialVersionUID = 1L;
-    private static final int CURRENT_FORMAT_VERSION = 10;
+    private static final int CURRENT_FORMAT_VERSION = 11;
     private static final Logger LOGGER = LoggerFactory.getLogger(Table.class);
     /** Prompt 4 #109: declared BIT(n)/BIT VARYING(n) lengths, registered at DDL parse time. */
     private static final Map<String, BitWidth> BIT_WIDTHS = new ConcurrentHashMap<>();
@@ -232,6 +239,8 @@ public class Table implements Serializable {
     private transient Map<String, Index> indexes;
     private transient Map<String, Sequence> sequences;
     private transient Map<String, String> indexDefinitions = new ConcurrentHashMap<>();
+    private transient Map<String, ExpressionIndexDef> expressionIndexes = new ConcurrentHashMap<>();
+    private transient Map<String, Expression> expressionIndexExpressions = new ConcurrentHashMap<>();
     private transient Map<String, String> namedUniqueConstraints = new ConcurrentHashMap<>();
     private transient List<ForeignKeyConstraint> foreignKeys = new ArrayList<>();
     private transient List<CheckConstraint> checkConstraints = new ArrayList<>();
@@ -255,6 +264,108 @@ public class Table implements Serializable {
         return indexDefinitions;
     }
     private transient Map<String, List<String>> coverColumnDefinitions = new ConcurrentHashMap<>();
+
+    static final class ExpressionIndexDef implements Serializable {
+        private static final long serialVersionUID = 1L;
+        final SqlFunction function;
+        final String sourceColumn;
+        final String hiddenKey;
+        final String canonicalKey;
+
+        ExpressionIndexDef(SqlFunction function, String sourceColumn, String hiddenKey, String canonicalKey) {
+            this.function = function;
+            this.sourceColumn = sourceColumn;
+            this.hiddenKey = hiddenKey;
+            this.canonicalKey = canonicalKey;
+        }
+    }
+
+    void createExpressionIndex(SqlFunction function, String sourceColumn) {
+        String canonicalKey = FunctionInliningRewriter.expressionKey(function.getName(), sourceColumn);
+        if (expressionIndexes.containsKey(canonicalKey)) {
+            throw new IllegalStateException("Expression index already exists on " + canonicalKey);
+        }
+        String hiddenKey = "__EXPR_" + expressionIndexes.size();
+        ExpressionIndexDef def = new ExpressionIndexDef(function, sourceColumn, hiddenKey, canonicalKey);
+        Map<String, Class<?>> mutableTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        mutableTypes.putAll(columnTypes);
+        mutableTypes.put(hiddenKey, function.getReturnType());
+        this.columnTypes = mutableTypes;
+        expressionIndexes.put(canonicalKey, def);
+        expressionIndexExpressions.clear();
+
+        Index index = new BTreeIndex(function.getReturnType());
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> row = withExpressionIndexes(rows.get(i));
+            rows.set(i, row);
+            Object key = row.get(hiddenKey);
+            if (key != null) {
+                index.insert(key, i);
+            }
+        }
+        indexes.put(hiddenKey, index);
+        indexDefinitions.put(hiddenKey, "BTREE_EXPR:" + canonicalKey);
+        markStatsDirty();
+    }
+
+    Index getExpressionIndex(String canonicalKey) {
+        ExpressionIndexDef def = expressionIndexes.get(canonicalKey);
+        return def == null ? null : indexes.get(def.hiddenKey);
+    }
+
+    String getExpressionIndexColumn(String canonicalKey) {
+        ExpressionIndexDef def = expressionIndexes.get(canonicalKey);
+        return def == null ? null : def.hiddenKey;
+    }
+
+    private void applyExpressionIndexes(Map<String, Object> row) {
+        Map<String, Object> computed = withExpressionIndexes(row);
+        if (computed != row) {
+            row.putAll(computed);
+        }
+    }
+
+    private Map<String, Object> withExpressionIndexes(Map<String, Object> row) {
+        if (row == null || expressionIndexes.isEmpty()) {
+            return row;
+        }
+        Map<String, Object> result = null;
+        for (ExpressionIndexDef def : expressionIndexes.values()) {
+            Object source = row.get(def.sourceColumn);
+            Map<String, Object> bindings = new LinkedHashMap<>();
+            bindings.put(def.function.getParameters().keySet().iterator().next(), source);
+            Object value = compiledExpression(def).evaluate(bindings, null, EvaluationContext.EMPTY);
+            if (result == null) {
+                result = new HashMap<>(row);
+            }
+            result.put(def.hiddenKey, value);
+        }
+        return result == null ? row : result;
+    }
+
+    private Expression compiledExpression(ExpressionIndexDef def) {
+        return expressionIndexExpressions.computeIfAbsent(def.canonicalKey, ignored ->
+                new ExpressionParser(def.function.getParameters(), QueryParser::parseDefaultLiteral, true)
+                        .parse(def.function.getBodyExpression(), def.function.getReturnType()));
+    }
+
+    private Map.Entry<String, Index> buildExpressionBTreeIndex(String column, String definition, int n) {
+        String canonicalKey = definition.substring("BTREE_EXPR:".length());
+        ExpressionIndexDef def = expressionIndexes.get(canonicalKey);
+        Class<?> keyType = columnTypes.get(column);
+        if (keyType == null && def != null) {
+            keyType = FunctionTypes.javaType(def.function.getReturnTypeName());
+        }
+        BTreeIndex index = new BTreeIndex(keyType);
+        for (int i = 0; i < n; i++) {
+            Object key = rows.get(i).get(column);
+            if (key != null) {
+                index.insert(key, i);
+            }
+        }
+        return Map.entry(column, index);
+    }
+
     private boolean isFileInitialized;
     private boolean hasClusteredIndex;
     private String clusteredIndexColumn;
@@ -588,6 +699,7 @@ public class Table implements Serializable {
 
         // Copy index metadata.
         copy.indexDefinitions.putAll(this.indexDefinitions);
+        copy.expressionIndexes.putAll(this.expressionIndexes);
         copy.namedUniqueConstraints.putAll(this.namedUniqueConstraints);
         copy.coverColumnDefinitions.putAll(this.coverColumnDefinitions);
         copy.addForeignKeys(getForeignKeys());
@@ -773,6 +885,8 @@ public class Table implements Serializable {
         // Defensive: definitions without a live index entry must not resurrect.
         indexDefinitions.keySet().removeIf(key ->
                 indexKeyTouchesColumn(key, column) || indexCoversColumn(key, column));
+        expressionIndexes.values().removeIf(def ->
+                removed.contains(def.hiddenKey) || def.sourceColumn.equalsIgnoreCase(column));
         if (!removed.isEmpty()) {
             LOGGER.info("Dropped index(es) {} on column {} of table {} (DROP COLUMN)",
                     removed, column, name);
@@ -2386,7 +2500,7 @@ public class Table implements Serializable {
                     continue;
                 }
                 Map<String, Object> old = rows.get(rowIndex);
-                Map<String, Object> updated = entry.getValue();
+                Map<String, Object> updated = withExpressionIndexes(entry.getValue());
                 if (indexes != null && old != null) {
                     Set<String> columns = new HashSet<>(old.keySet());
                     columns.addAll(updated.keySet());
@@ -3469,7 +3583,8 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                                           RowVersionMeta oldMeta) {
         if (oldValues != null) {
             Map<String, Object> current = rows.get(rowIndex);
-            for (Map.Entry<String, Object> entry : oldValues.entrySet()) {
+            Map<String, Object> restored = withExpressionIndexes(oldValues);
+            for (Map.Entry<String, Object> entry : restored.entrySet()) {
                 String column = entry.getKey();
                 Object oldValue = entry.getValue();
                 Object newValue = current.get(column);
@@ -3487,7 +3602,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                     }
                 }
             }
-            updateRowInPlace(rowIndex, new HashMap<>(oldValues));
+            updateRowInPlace(rowIndex, new HashMap<>(restored));
         }
         restoreMetaAfterUndo(rowIndex, oldMeta);
     }
@@ -3657,6 +3772,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             dfNames.putAll(defaultConstraintNames);
         }
         oos.writeObject(dfNames);
+        oos.writeObject(new HashMap<>(expressionIndexes));
         // Serialize secondary indexes with checksums for integrity validation.
         oos.writeInt(indexes.size());
         for (Map.Entry<String, Index> entry : indexes.entrySet()) {
@@ -3788,6 +3904,16 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             }
         }
 
+        this.expressionIndexes = new ConcurrentHashMap<>();
+        this.expressionIndexExpressions = new ConcurrentHashMap<>();
+        if (formatVersion >= 11) {
+            @SuppressWarnings("unchecked")
+            Map<String, ExpressionIndexDef> readExpressions =
+                    (Map<String, ExpressionIndexDef>) ois.readObject();
+            if (readExpressions != null) {
+                this.expressionIndexes.putAll(readExpressions);
+            }
+        }
         // Reset load counters
         this.indexesRestoredOnLoad = 0;
         this.indexesRebuiltOnLoad = 0;
@@ -3985,6 +4111,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                     validatedRow.put(col, value);
                 }
             });
+            applyExpressionIndexes(validatedRow);
 
             int rowIndex;
             if (hasClusteredIndex) {
@@ -4067,6 +4194,7 @@ if (clusteredKeyBlocked(key)) {
                     validatedRow.put(col, value);
                 }
             });
+            applyExpressionIndexes(validatedRow);
 
             int rowIndex;
             if (hasClusteredIndex) {
@@ -4702,6 +4830,9 @@ if (clusteredKeyBlocked(key)) {
     }
 
     private Map.Entry<String, Index> buildIndex(String column, Class<?> keyType, String indexType, int n) {
+        if (indexType.startsWith("BTREE_EXPR:")) {
+            return buildExpressionBTreeIndex(column, indexType, n);
+        }
         if (indexType.startsWith(ErrorMessages.INDEX_FULL_TEXT)) {
             return buildFullTextIndex(column, n, indexType);
         }
@@ -5434,6 +5565,7 @@ if (clusteredKeyBlocked(key)) {
                     validatedRow.put(col, value);
                 }
             });
+            applyExpressionIndexes(validatedRow);
 
             int rowIndex;
             if (hasClusteredIndex) {
