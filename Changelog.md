@@ -1295,3 +1295,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.90 Prompt4 #119: Row-Level Security step 1 - CREATE POLICY, ENABLE ROW LEVEL SECURITY, RlsApplier in query pipeline (R3-035)
 
 3.5.91 Prompt4 #120: RLS multiple policies - PERMISSIVE OR / RESTRICTIVE AND, FOR ALL scope, DROP POLICY
+
+3.5.92 CI: de-flake UpdateDeleteTest replication waits with Awaitility and GroupCommit p99 measurement (best-of-3 + CI-aware ceiling)

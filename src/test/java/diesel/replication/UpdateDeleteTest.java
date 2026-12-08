@@ -5,6 +5,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
+import static java.util.concurrent.TimeUnit.SECONDS;
 
 import java.util.List;
 import java.util.Map;
@@ -97,6 +99,17 @@ public class UpdateDeleteTest extends BaseReplicationTest {
         }
     }
 
+    /**
+     * Reads the replicated rows in id order. The apply pipeline polls the WAL
+     * every 100 ms, so callers must wait for the expected state instead of
+     * sleeping for one poll interval (which races under slower storage like avro).
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> subscriberProducts() {
+        return (List<Map<String, Object>>) subscriber.executeQuery(
+                "SELECT * FROM products ORDER BY id", null);
+    }
+
     @Test
     void testUpdateSynchronization() {
         // Update data on master
@@ -104,22 +117,17 @@ public class UpdateDeleteTest extends BaseReplicationTest {
         master.executeQuery("UPDATE products SET price = 900, stock = 15 WHERE id = 1", txId);
         master.executeQuery("COMMIT", txId);
 
-        // Wait for replication
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        // Wait for replication to apply the update (pipeline polls every 100 ms)
+        await().atMost(10, SECONDS).untilAsserted(() -> {
+            List<Map<String, Object>> results = subscriberProducts();
+            assertEquals(1, results.size(), "Subscriber should have 1 row");
 
-        // Verify the update was replicated to subscriber
-        List<Map<String, Object>> results = (List<Map<String, Object>>) subscriber.executeQuery("SELECT * FROM products", null);
-        assertEquals(1, results.size(), "Subscriber should have 1 row");
-
-        Map<String, Object> row = results.get(0);
-        assertEquals(1, row.get("id"), "ID should match");
-        assertEquals("Laptop", row.get("name"), "Name should match");
-        assertEquals(900, row.get("price"), "Price should be updated");
-        assertEquals(15, row.get("stock"), "Stock should be updated");
+            Map<String, Object> row = results.get(0);
+            assertEquals(1, row.get("id"), "ID should match");
+            assertEquals("Laptop", row.get("name"), "Name should match");
+            assertEquals(900, row.get("price"), "Price should be updated");
+            assertEquals(15, row.get("stock"), "Stock should be updated");
+        });
     }
 
     @Test
@@ -129,16 +137,9 @@ public class UpdateDeleteTest extends BaseReplicationTest {
         master.executeQuery("DELETE FROM products WHERE id = 1", txId);
         master.executeQuery("COMMIT", txId);
 
-        // Wait for replication
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-
-        // Verify the delete was replicated to subscriber
-        List<Map<String, Object>> results = (List<Map<String, Object>>) subscriber.executeQuery("SELECT * FROM products", null);
-        assertEquals(0, results.size(), "Subscriber should have 0 rows");
+        // Wait for replication to apply the delete (pipeline polls every 100 ms)
+        await().atMost(10, SECONDS).untilAsserted(() ->
+            assertEquals(0, subscriberProducts().size(), "Subscriber should have 0 rows"));
     }
 
     @Test
@@ -211,12 +212,13 @@ public class UpdateDeleteTest extends BaseReplicationTest {
         master.executeQuery("INSERT INTO products (id, name, price, stock) VALUES (2, 'Phone', 500, 20)", txId1);
         master.executeQuery("COMMIT", txId1);
 
-        // Wait for replication
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        // Wait for the insert to replicate before updating id=2 (the apply
+        // pipeline polls every 100 ms; a fixed sleep races on slower storage)
+        await().atMost(10, SECONDS).untilAsserted(() -> {
+            List<Map<String, Object>> rows = subscriberProducts();
+            assertEquals(2, rows.size(), "Subscriber should have 2 rows after the insert replicates");
+            assertEquals(2, rows.get(1).get("id"), "Second row should be id=2");
+        });
 
         // Update multiple products
         UUID txId2 = beginTx();
@@ -224,28 +226,23 @@ public class UpdateDeleteTest extends BaseReplicationTest {
         master.executeQuery("UPDATE products SET stock = 25 WHERE id = 2", txId2);
         master.executeQuery("COMMIT", txId2);
 
-        // Wait for replication
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        // Wait for replication to apply both updates
+        await().atMost(10, SECONDS).untilAsserted(() -> {
+            List<Map<String, Object>> results = subscriberProducts();
+            assertEquals(2, results.size(), "Subscriber should have 2 rows");
 
-        // Verify all updates were replicated to subscriber
-        List<Map<String, Object>> results = (List<Map<String, Object>>) subscriber.executeQuery("SELECT * FROM products ORDER BY id", null);
-        assertEquals(2, results.size(), "Subscriber should have 2 rows");
+            Map<String, Object> row1 = results.get(0);
+            assertEquals(1, row1.get("id"), "First row ID should match");
+            assertEquals("Laptop", row1.get("name"), "First row name should match");
+            assertEquals(900, row1.get("price"), "First row price should be updated");
+            assertEquals(10, row1.get("stock"), "First row stock should be unchanged");
 
-        Map<String, Object> row1 = results.get(0);
-        assertEquals(1, row1.get("id"), "First row ID should match");
-        assertEquals("Laptop", row1.get("name"), "First row name should match");
-        assertEquals(900, row1.get("price"), "First row price should be updated");
-        assertEquals(10, row1.get("stock"), "First row stock should be unchanged");
-
-        Map<String, Object> row2 = results.get(1);
-        assertEquals(2, row2.get("id"), "Second row ID should match");
-        assertEquals("Phone", row2.get("name"), "Second row name should match");
-        assertEquals(500, row2.get("price"), "Second row price should be unchanged");
-        assertEquals(25, row2.get("stock"), "Second row stock should be updated");
+            Map<String, Object> row2 = results.get(1);
+            assertEquals(2, row2.get("id"), "Second row ID should match");
+            assertEquals("Phone", row2.get("name"), "Second row name should match");
+            assertEquals(500, row2.get("price"), "Second row price should be unchanged");
+            assertEquals(25, row2.get("stock"), "Second row stock should be updated");
+        });
     }
 
     @Test
