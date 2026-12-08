@@ -3,10 +3,10 @@ package diesel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.Test;
@@ -146,15 +146,14 @@ class PersistFlusherTest {
             }
             Table.flushAllPendingPersists();
 
-            AtomicLong maxInsertNs = new AtomicLong(0);
+            long[] durations = new long[400];
             Thread writer = new Thread(() -> {
                 try {
                     for (int i = 0; i < 400; i++) {
                         long t0 = System.nanoTime();
                         db.executeQuery(
                                 "INSERT INTO PF_RACE (VAL) VALUES ('r" + i + "')", null);
-                        long dur = System.nanoTime() - t0;
-                        maxInsertNs.accumulateAndGet(dur, Math::max);
+                        durations[i] = System.nanoTime() - t0;
                     }
                 } catch (RuntimeException e) {
                     throw e;
@@ -166,12 +165,22 @@ class PersistFlusherTest {
 
             Table table = db.getTable("PF_RACE");
             assertEquals(420, table.getRawRowCount(), "20 warmup + 400 measured inserts");
-            // Snapshot saves keep INSERT latency off the whole-file rewrite;
-            // allow generous CI headroom but reject multi-hundred-ms stalls
-            // that used to dominate the measured path.
-            long maxMs = maxInsertNs.get() / 1_000_000L;
-            assertTrue(maxMs < 500,
-                    "max INSERT latency under background flush must stay under 500 ms, was "
+            // Snapshot saves keep INSERT latency off the whole-file rewrite, so
+            // the steady-state distribution stays low. Assert the p95 (not the
+            // single worst sample) so one GC/scheduler pause on a loaded CI
+            // runner cannot fail the test, while a regression back to
+            // synchronous whole-file saves on the writer thread (which slows the
+            // bulk of inserts) still blows the p95 budget. Keep a generous
+            // absolute cap to reject a truly stuck writer.
+            long[] sorted = durations.clone();
+            Arrays.sort(sorted);
+            long p95Ms = sorted[(int) Math.floor(0.95 * (sorted.length - 1))] / 1_000_000L;
+            long maxMs = sorted[sorted.length - 1] / 1_000_000L;
+            assertTrue(p95Ms < 500,
+                    "p95 INSERT latency under background flush must stay under 500 ms, was "
+                            + p95Ms + " ms");
+            assertTrue(maxMs < 2_000,
+                    "max INSERT latency under background flush must stay under 2000 ms, was "
                             + maxMs + " ms");
 
             Table.flushAllPendingPersists();

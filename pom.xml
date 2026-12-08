@@ -6,7 +6,7 @@
 
     <groupId>com.dieseldb</groupId>
     <artifactId>dieseldb</artifactId>
-<version>3.5.87</version>
+<version>3.5.88</version>
     <packaging>jar</packaging>
 
     <licenses>
@@ -269,7 +269,7 @@
         <profile>
             <id>fast</id>
             <properties>
-                <test.heap>512m</test.heap>
+                <test.heap>1g</test.heap>
                 <surefire.groups>smoke, query, index</surefire.groups>
                 <surefire.excludedGroups>large,flaky</surefire.excludedGroups>
             </properties>
