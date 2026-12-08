@@ -32,9 +32,10 @@ public final class ShardManager {
         List<Endpoint> endpoints = endpoints(query.getNodeSpec());
         ShardedTableDefinition definition = new ShardedTableDefinition(tableName, query.getShardKey(),
                 query.getShardCount(), "SHARD_" + tableName + "_", query.getColumnsSql(),
-                query.getNodeSpec() == null ? "" : query.getNodeSpec());
-        for (int shardId = 0; shardId < query.getShardCount(); shardId++) {
-            Endpoint endpoint = endpoints.get(shardId % endpoints.size());
+                query.getNodeSpec() == null ? "" : query.getNodeSpec(), query.isBroadcast());
+        int placementCount = query.isBroadcast() ? endpoints.size() : query.getShardCount();
+        for (int shardId = 0; shardId < placementCount; shardId++) {
+            Endpoint endpoint = query.isBroadcast() ? endpoints.get(shardId) : endpoints.get(shardId % endpoints.size());
             String physicalTable = definition.getTablePrefix() + shardId;
             definition.addPlacement(new ShardPlacement(shardId,
                     "node-" + (endpoints.indexOf(endpoint) + 1),
@@ -130,6 +131,24 @@ public final class ShardManager {
             created.connect();
             return created;
         });
+    }
+
+    public void disconnectNode(String nodeId) {
+        List<String> keys = new ArrayList<>();
+        for (String key : clients.keySet()) {
+            if (key.startsWith(nodeId + "@")) {
+                keys.add(key);
+            }
+        }
+        for (String key : keys) {
+            DatabaseClient client = clients.remove(key);
+            if (client != null) {
+                try {
+                    client.disconnect();
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
     }
 
     private void disconnect(String clientKey, DatabaseClient client) {

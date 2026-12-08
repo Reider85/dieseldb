@@ -27,6 +27,7 @@ diesel/view/*.java		query,query-full
 diesel/trigger/*.java		query,query-full
 diesel/function/*.java		query,query-full
 diesel/sharding/*.java		network,query,query-full
+diesel/tx/*.java		network,concurrency
 diesel/CreateShardedTableQuery.java	network,query,query-full
 diesel/DropShardedTableQuery.java	network,query,query-full
 diesel/fts/*.java		query,query-full
@@ -49,6 +50,10 @@ diesel/TransactionQuery.java		concurrency
 diesel/BeginTransactionQuery.java	concurrency
 diesel/CommitTransactionQuery.java	concurrency
 diesel/RollbackTransactionQuery.java	concurrency
+diesel/PrepareTransactionQuery.java	network,concurrency
+diesel/CommitPreparedTransactionQuery.java	network,concurrency
+diesel/RollbackPreparedTransactionQuery.java	network,concurrency
+diesel/PreparedTransaction.java	network,concurrency
 diesel/SetAutoCommitQuery.java		concurrency
 diesel/SetIsolationLevelQuery.java	concurrency
 diesel/Row.java				concurrency

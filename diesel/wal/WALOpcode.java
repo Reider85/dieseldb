@@ -40,7 +40,13 @@ public enum WALOpcode {
      * Savepoint release (for RELEASE statement or ROLLBACK TO cleanup).
      * Payload: savepoint name.
      */
-    RELEASE_SAVEPOINT(10);
+    RELEASE_SAVEPOINT(10),
+    /**
+     * Two-phase commit participant PREPARE (prompt4 #115/#116). Payload is the
+     * global transaction id encoded as UTF-8; appended last so older WAL
+     * segments remain readable by earlier binaries.
+     */
+    PREPARE(11);
 
     private static final WALOpcode[] BY_CODE = values();
 

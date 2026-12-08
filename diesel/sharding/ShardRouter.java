@@ -120,6 +120,9 @@ public final class ShardRouter {
             throw new IllegalArgumentException("INSERT into sharded table " + definition.getTableName()
                     + " requires sharding key " + definition.getShardKey());
         }
+        if (definition.isBroadcast() && (insert || update || delete)) {
+            key = null;
+        }
         if (explain) {
             List<Target> targets = new ArrayList<>();
             if (key == null) {
@@ -152,6 +155,10 @@ public final class ShardRouter {
                 || !Character.isLetterOrDigit(upper.charAt(keyword.length())));
     }
 
+    public static String stripExplainForPlanner(String sql) {
+        return stripExplain(sql);
+    }
+
     private static String stripExplain(String sql) {
         String rest = sql.substring("EXPLAIN".length()).trim();
         if (rest.toUpperCase(Locale.ROOT).startsWith("ANALYZE")) {
@@ -178,6 +185,10 @@ public final class ShardRouter {
     private static boolean hasJoinOn(String sql, String tableName) {
         String pattern = "(?i)\\bJOIN\\s+\"?" + Pattern.quote(tableName) + "\"?(?=\\s|$|[,;])";
         return Pattern.compile(pattern).matcher(sql).find();
+    }
+
+    public static Object extractShardKey(String sql, String column) {
+        return extractKey(sql, column);
     }
 
     private static Object extractKey(String sql, String column) {

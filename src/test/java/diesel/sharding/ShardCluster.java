@@ -69,6 +69,10 @@ public final class ShardCluster implements AutoCloseable {
         return nodeDatabases.get(node);
     }
 
+    public int port(int node) {
+        return ports.get(node);
+    }
+
     public String nodeSpec() {
         List<String> endpoints = new ArrayList<>();
         for (int port : ports) {
@@ -97,6 +101,15 @@ public final class ShardCluster implements AutoCloseable {
         @SuppressWarnings("unchecked")
         Object value = ((java.util.Map<String, Object>) rows.get(0)).get("n");
         return value instanceof Number number ? number.longValue() : 0L;
+    }
+
+    public void stopNode(int node) {
+        DatabaseServer server = servers.get(node);
+        try {
+            server.stop();
+        } catch (RuntimeException ignored) {
+        }
+        threads.get(node).interrupt();
     }
 
     Database restartCoordinator() {

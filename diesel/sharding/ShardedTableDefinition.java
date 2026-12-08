@@ -10,16 +10,24 @@ public final class ShardedTableDefinition {
     private final String tablePrefix;
     private final String columnsSql;
     private final String nodeSpec;
+    private final boolean broadcast;
     private final List<ShardPlacement> placements = new ArrayList<>();
 
     public ShardedTableDefinition(String tableName, String shardKey, int shardCount,
                                   String tablePrefix, String columnsSql, String nodeSpec) {
+        this(tableName, shardKey, shardCount, tablePrefix, columnsSql, nodeSpec, false);
+    }
+
+    public ShardedTableDefinition(String tableName, String shardKey, int shardCount,
+                                  String tablePrefix, String columnsSql, String nodeSpec,
+                                  boolean broadcast) {
         this.tableName = tableName;
         this.shardKey = shardKey;
         this.shardCount = shardCount;
         this.tablePrefix = tablePrefix;
         this.columnsSql = columnsSql;
         this.nodeSpec = nodeSpec;
+        this.broadcast = broadcast;
     }
 
     public String getTableName() {
@@ -44,6 +52,10 @@ public final class ShardedTableDefinition {
 
     public String getNodeSpec() {
         return nodeSpec;
+    }
+
+    public boolean isBroadcast() {
+        return broadcast;
     }
 
     public List<ShardPlacement> getPlacements() {

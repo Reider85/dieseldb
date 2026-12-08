@@ -8,14 +8,21 @@ public final class CreateShardedTableQuery implements Query<Void> {
     private final int shardCount;
     private final String columnsSql;
     private final String nodeSpec;
+    private final boolean broadcast;
 
     public CreateShardedTableQuery(CreateTableQuery base, String shardKey, int shardCount,
                                    String columnsSql, String nodeSpec) {
+        this(base, shardKey, shardCount, columnsSql, nodeSpec, false);
+    }
+
+    public CreateShardedTableQuery(CreateTableQuery base, String shardKey, int shardCount,
+                                   String columnsSql, String nodeSpec, boolean broadcast) {
         this.base = base;
         this.shardKey = shardKey;
         this.shardCount = shardCount;
         this.columnsSql = columnsSql;
         this.nodeSpec = nodeSpec;
+        this.broadcast = broadcast;
     }
 
     public CreateTableQuery getBase() {
@@ -40,6 +47,10 @@ public final class CreateShardedTableQuery implements Query<Void> {
 
     public String getNodeSpec() {
         return nodeSpec;
+    }
+
+    public boolean isBroadcast() {
+        return broadcast;
     }
 
     public Map<String, Class<?>> getColumnTypes() {

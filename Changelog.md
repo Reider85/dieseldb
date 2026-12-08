@@ -1283,3 +1283,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.84 Fix nightly CI reds: grouped-condition NPE in CBO access path, same-table batch insert race, Avro proof tests leaking into non-avro profiles and fragile delete timing
 
 3.5.85 Prompt4 #114: distributed query planner with WHERE push-down, fan-out merge and SUM/COUNT/MIN/MAX/AVG/GROUP BY aggregation over shards
+
+3.5.86 Prompt4 #116: 2PC coordinator with participant YES/NO votes, PREPARE/COMMIT/ROLLBACK PREPARED over shards and atomic all-or-nothing resolution

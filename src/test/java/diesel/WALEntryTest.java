@@ -422,7 +422,8 @@ class WALEntryTest {
     void opcodeFromByteRejectsUnknownValues() {
         assertThrows(IllegalArgumentException.class, () -> WALOpcode.fromByte((byte) -1));
         assertThrows(IllegalArgumentException.class, () -> WALOpcode.fromByte((byte) 99));
-        assertThrows(IllegalArgumentException.class, () -> WALOpcode.fromByte((byte) 11));
+        int firstUnknown = WALOpcode.values().length;
+        assertThrows(IllegalArgumentException.class, () -> WALOpcode.fromByte((byte) firstUnknown));
     }
 
     @Test

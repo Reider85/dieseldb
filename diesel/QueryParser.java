@@ -1436,6 +1436,39 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.PREPARE_TRANSACTION);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return new PrepareTransactionQuery(parseTwoPcGid(o));
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.COMMIT_PREPARED);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return new CommitPreparedTransactionQuery(parseTwoPcGid(o));
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.ROLLBACK_PREPARED);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return new RollbackPreparedTransactionQuery(parseTwoPcGid(o));
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.equals(SqlKeywords.COMMIT_TRANSACTION) || n.equals(SqlKeywords.COMMIT);
             }
             @Override
@@ -3060,6 +3093,19 @@ class QueryParser {
         };
     }
 
+    private static String parseTwoPcGid(String original) {
+        Matcher matcher = Pattern.compile("(?i)^\\s*(?:PREPARE\\s+TRANSACTION|COMMIT\\s+PREPARED|"
+                + "ROLLBACK\\s+PREPARED)\\s+'((?:''|[^'])*)'\\s*;?\\s*$").matcher(original);
+        if (!matcher.find()) {
+            throw new IllegalArgumentException("Invalid two-phase commit statement: " + original);
+        }
+        String gid = matcher.group(1).replace("''", "'");
+        if (!gid.matches("[A-Za-z0-9_-]+")) {
+            throw new IllegalArgumentException("Invalid 2PC transaction id: " + gid);
+        }
+        return gid;
+    }
+
     private Query<Void> parseCreateShardedTableQuery(String original) {
         Matcher nameMatcher = CREATE_SHARDED_TABLE_PATTERN.matcher(original);
         if (!nameMatcher.find()) {
@@ -3083,6 +3129,7 @@ class QueryParser {
                 .matcher(options);
         Matcher countMatcher = Pattern.compile("(?i)\\bSHARD_COUNT\\s*=\\s*(\\d+)").matcher(options);
         Matcher nodesMatcher = Pattern.compile("(?i)\\bNODES\\s*=\\s*'([^']*)'").matcher(options);
+        boolean broadcast = Pattern.compile("(?i)\\bBROADCAST\\s*=\\s*(?:TRUE|1)\\b").matcher(options).find();
         if (!keyMatcher.find() || !countMatcher.find()) {
             throw new IllegalArgumentException(
                     "CREATE SHARDED TABLE requires WITH (sharding_key=column, shard_count=N)");
@@ -3104,7 +3151,7 @@ class QueryParser {
         String nodeSpec = nodesMatcher.find() ? nodesMatcher.group(1) : null;
         CreateTableQuery base = (CreateTableQuery) parseCreateRegularTableQuery(
                 "CREATE TABLE " + rawName + " (" + columnsSql + ")");
-        return new CreateShardedTableQuery(base, shardKey, shardCount, columnsSql, nodeSpec);
+        return new CreateShardedTableQuery(base, shardKey, shardCount, columnsSql, nodeSpec, broadcast);
     }
 
     private Query<Void> parseDropShardedTableQuery(String original) {

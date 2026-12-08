@@ -34,6 +34,9 @@ import diesel.function.FunctionVolatility;
 import diesel.function.RuntimeFunctionSelectQuery;
 import diesel.function.SqlFunction;
 import diesel.function.TableReturningFunction;
+import diesel.sharding.DistributedInsertPlanner;
+import diesel.sharding.DistributedJoinExecutor;
+import diesel.sharding.DistributedJoinPlanner;
 import diesel.sharding.DistributedQueryPlanner;
 import diesel.sharding.ShardManager;
 import diesel.sharding.ShardMap;
@@ -41,6 +44,9 @@ import diesel.sharding.ShardPlacement;
 import diesel.sharding.ShardRouter;
 import diesel.sharding.ShardRouter.Route;
 import diesel.sharding.ShardedTableDefinition;
+import diesel.tx.CoordinatorLog;
+import diesel.tx.TransactionParticipant;
+import diesel.tx.TwoPhaseCommitCoordinator;
 import diesel.view.CheckOptionValidator;
 import diesel.view.CreateViewQuery;
 import diesel.view.DropViewQuery;
@@ -236,8 +242,12 @@ public class Database {
     /** Sharded table placement map, restored from DIESEL_SHARD_MAP on startup (prompt4 #113). */
     private final ShardMap shardMap = new ShardMap();
     private volatile ShardManager shardManager;
+    private final Map<String, PreparedTransaction> preparedTransactions = new ConcurrentHashMap<>();
+    private volatile TwoPhaseCommitCoordinator twoPhaseCoordinator;
     private static final ThreadLocal<Route> SHARD_ROUTE = new ThreadLocal<>();
     private static final ThreadLocal<DistributedQueryPlanner.Plan> SHARD_PLAN = new ThreadLocal<>();
+    private static final ThreadLocal<DistributedJoinPlanner.JoinPlan> SHARD_JOIN = new ThreadLocal<>();
+    private static final ThreadLocal<DistributedInsertPlanner.InsertPlan> SHARD_INSERT = new ThreadLocal<>();
     /** Row-level change journal consumed by diff-based MV refresh (prompt4 #95). */
     private final MaterializedViewDeltaJournal materializedViewDeltaJournal =
             new MaterializedViewDeltaJournal(this);
@@ -1495,6 +1505,8 @@ catalog.createTableSchema(
     Object executeQueryInternal(String query, UUID transactionId) {
         LOGGER.debug("Executing query: {}", query);
         SHARD_ROUTE.remove();
+        SHARD_JOIN.remove();
+        SHARD_INSERT.remove();
         ShardRouter.clearExplainRouting();
         // prompt4 #58: hot standby serves reads only — reject writes before
         // parsing so the gate costs one volatile read on the read path.
@@ -1519,9 +1531,19 @@ catalog.createTableSchema(
         if (viewDmlRewrite != null) {
             cleanQuery = viewDmlRewrite.sql();
         }
-        DistributedQueryPlanner.Plan shardPlan = DistributedQueryPlanner.plan(cleanQuery, shardMap);
+        DistributedInsertPlanner.InsertPlan shardInsert = DistributedInsertPlanner.plan(cleanQuery, shardMap);
+        DistributedJoinPlanner.JoinPlan shardJoin = shardInsert == null
+                ? DistributedJoinPlanner.plan(cleanQuery, shardMap) : null;
+        DistributedQueryPlanner.Plan shardPlan = (shardJoin == null && shardInsert == null)
+                ? DistributedQueryPlanner.plan(cleanQuery, shardMap) : null;
         Route shardRoute = shardPlan == null ? null : shardPlan.route();
-        if (shardPlan != null) {
+        if (shardJoin != null) {
+            if (shardJoin.isExplain()) {
+                ShardRouter.setExplainRouting(shardJoin.explainText());
+            } else {
+                cleanQuery = shardJoin.executeSql();
+            }
+        } else if (shardPlan != null) {
             if (shardPlan.isExplain()) {
                 ShardRouter.setExplainRouting(shardPlan.explainText());
             } else {
@@ -1536,7 +1558,7 @@ catalog.createTableSchema(
         QueryCache.NormalizedSql normalizedSelect = null;
         Query<?> parsedQuery = null;
         long parseNanos = 0;
-        if (maxRowsHint == null && shardRoute == null) {
+        if (maxRowsHint == null && shardRoute == null && (shardJoin == null || shardJoin.isExplain())) {
             String trimmed = cleanQuery.trim();
             // Prompt 38 (java:S2259): toUpperCasePreservingQuotedIdentifiers can
             // return null; wrap in Optional to avoid NPE.
@@ -1605,7 +1627,12 @@ catalog.createTableSchema(
                 ? new CheckOptionValidator.Check(viewDmlRewrite.viewName(), viewDmlRewrite.baseTable(),
                         viewDmlRewrite.where())
                 : null);
-        if (shardPlan != null && !shardPlan.isExplain()) {
+        if (shardInsert != null) {
+            SHARD_INSERT.set(shardInsert);
+            cleanQuery = shardInsert.works().get(0).sql();
+        } else if (shardJoin != null && !shardJoin.isExplain()) {
+            SHARD_JOIN.set(shardJoin);
+        } else if (shardPlan != null && !shardPlan.isExplain()) {
             SHARD_ROUTE.set(shardRoute);
             SHARD_PLAN.set(shardPlan);
         }
@@ -1631,6 +1658,8 @@ catalog.createTableSchema(
         } finally {
             SHARD_ROUTE.remove();
             SHARD_PLAN.remove();
+            SHARD_JOIN.remove();
+            SHARD_INSERT.remove();
             ShardRouter.clearExplainRouting();
             CheckOptionValidator.arm(previousCheck);
         }
@@ -2103,6 +2132,16 @@ catalog.createTableSchema(
     }
 
     private Object dispatchInternal(Query<?> parsedQuery, String cleanQuery, Transaction currentTransaction, UUID transactionId) {
+        DistributedInsertPlanner.InsertPlan shardInsert = SHARD_INSERT.get();
+        if (shardInsert != null) {
+            SHARD_INSERT.remove();
+            return executeDistributedInsert(shardInsert);
+        }
+        DistributedJoinPlanner.JoinPlan shardJoin = SHARD_JOIN.get();
+        if (shardJoin != null) {
+            SHARD_JOIN.remove();
+            return DistributedJoinExecutor.execute(getShardManager(), shardJoin);
+        }
         DistributedQueryPlanner.Plan shardPlan = SHARD_PLAN.get();
         if (shardPlan != null) {
             SHARD_PLAN.remove();
@@ -2124,6 +2163,15 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof CommitTransactionQuery) {
             return executeCommit(currentTransaction, transactionId);
+        }
+        if (parsedQuery instanceof PrepareTransactionQuery q) {
+            return prepareTransaction(q.gid(), transactionId);
+        }
+        if (parsedQuery instanceof CommitPreparedTransactionQuery q) {
+            return commitPreparedTransaction(q.gid());
+        }
+        if (parsedQuery instanceof RollbackPreparedTransactionQuery q) {
+            return rollbackPreparedTransaction(q.gid());
         }
         if (parsedQuery instanceof SavepointQuery q) {
             return executeSavepoint(q, currentTransaction);
@@ -3277,9 +3325,114 @@ catalog.createTableSchema(
         return "Sharded table dropped: " + tableName;
     }
 
+    private Object executeDistributedInsert(DistributedInsertPlanner.InsertPlan plan) {
+        String gid = TwoPhaseCommitCoordinator.newGid();
+        ShardManager manager = getShardManager();
+        List<diesel.tx.Work> works = new ArrayList<>();
+        for (DistributedInsertPlanner.InsertWork work : plan.works()) {
+            works.add(new diesel.tx.Work(new diesel.sharding.ShardParticipant(manager, work.placement()),
+                    work.sql()));
+        }
+        return getTwoPhaseCoordinator().execute(gid, works);
+    }
+
+    public Object prepareTransaction(String gid, UUID transactionId) {
+        Transaction transaction = transactionId == null ? null : activeTransactions.get(transactionId);
+        if (transaction == null || !transaction.isActive()) {
+            throw new TransactionException("No active transaction to prepare");
+        }
+        if (isWALEnabled() && asyncWALWriter != null && transaction.getTxid() > 0) {
+            try {
+                asyncWALWriter.appendAsync(transaction.getTxid(), WALOpcode.PREPARE, null,
+                        gid.getBytes(StandardCharsets.UTF_8)).get();
+            } catch (Exception e) {
+                throw new TransactionException("Transaction prepare failed due to WAL error: " + e.getMessage());
+            }
+        }
+        activeTransactions.remove(transactionId);
+        preparedTransactions.put(gid, new PreparedTransaction(gid, transactionId, transaction));
+        return ErrorMessages.TRANSACTION_PREPARED + gid;
+    }
+
+    public Object commitPreparedTransaction(String gid) {
+        PreparedTransaction prepared = preparedTransactions.remove(gid);
+        if (prepared == null) {
+            throw new TransactionException("No prepared transaction: " + gid);
+        }
+        activeTransactions.put(prepared.transactionId(), prepared.transaction());
+        try {
+            return executeCommit(prepared.transaction(), prepared.transactionId());
+        } catch (RuntimeException e) {
+            activeTransactions.remove(prepared.transactionId());
+            throw e;
+        }
+    }
+
+    public Object rollbackPreparedTransaction(String gid) {
+        PreparedTransaction prepared = preparedTransactions.remove(gid);
+        if (prepared == null) {
+            throw new TransactionException("No prepared transaction: " + gid);
+        }
+        return executeRollback(prepared.transaction(), prepared.transactionId());
+    }
+
+    public List<String> preparedGids() {
+        return List.copyOf(preparedTransactions.keySet());
+    }
+
+    public List<String> recoveredPreparedGids() {
+        diesel.wal.WALManager manager = getWalManager();
+        if (!isWALEnabled() || manager == null) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        try {
+            for (diesel.wal.WALEntry entry : manager.readAll()) {
+                if (entry.getOp() == WALOpcode.PREPARE && entry.getAfterImage() != null) {
+                    result.add(new String(entry.getAfterImage(), StandardCharsets.UTF_8));
+                }
+            }
+        } catch (java.io.IOException e) {
+            LOGGER.warn("Cannot read prepared transaction ids from WAL: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    public TwoPhaseCommitCoordinator getTwoPhaseCoordinator() {
+        TwoPhaseCommitCoordinator current = twoPhaseCoordinator;
+        if (current == null) {
+            synchronized (this) {
+                current = twoPhaseCoordinator;
+                if (current == null) {
+                    CoordinatorLog coordinatorLog = new CoordinatorLog(Path.of(dataDir, "2pc-coordinator.log"));
+                    current = new TwoPhaseCommitCoordinator(coordinatorLog, this::resolveTwoPcParticipant);
+                    twoPhaseCoordinator = current;
+                }
+            }
+        }
+        return current;
+    }
+
+    public void recoverTwoPhaseTransactions() {
+        getTwoPhaseCoordinator().recover();
+    }
+
+    private TransactionParticipant resolveTwoPcParticipant(String id) {
+        ShardManager manager = getShardManager();
+        for (ShardedTableDefinition definition : shardMap.all()) {
+            for (ShardPlacement placement : definition.getPlacements()) {
+                if (placement.getNodeId().equals(id)) {
+                    return new diesel.sharding.ShardParticipant(manager, placement);
+                }
+            }
+        }
+        return null;
+    }
+
     private void persistShards() {
         Table definitions = ensureShardSystemTable(ShardMap.DEFINITIONS_TABLE,
-                List.of("TABLE_NAME", "SHARD_KEY", "SHARD_COUNT", "TABLE_PREFIX", "COLUMNS_SQL", "NODE_SPEC"),
+                List.of("TABLE_NAME", "SHARD_KEY", "SHARD_COUNT", "TABLE_PREFIX", "COLUMNS_SQL", "NODE_SPEC",
+                        "BROADCAST"),
                 "TABLE_NAME");
         List<Map<String, Object>> definitionRows = new ArrayList<>();
         List<Map<String, Object>> placementRows = new ArrayList<>();
@@ -3291,6 +3444,7 @@ catalog.createTableSchema(
             row.put("TABLE_PREFIX", definition.getTablePrefix());
             row.put("COLUMNS_SQL", definition.getColumnsSql());
             row.put("NODE_SPEC", definition.getNodeSpec());
+            row.put("BROADCAST", definition.isBroadcast() ? "true" : "false");
             definitionRows.add(row);
             for (ShardPlacement placement : definition.getPlacements()) {
                 Map<String, Object> placementRow = new HashMap<>();
@@ -3341,9 +3495,10 @@ catalog.createTableSchema(
             }
             try {
                 int count = Integer.parseInt(countText);
+                boolean broadcast = Boolean.parseBoolean(String.valueOf(row.getOrDefault("BROADCAST", "false")));
                 loaded.put(name.toUpperCase(Locale.ROOT), new ShardedTableDefinition(name, key, count,
                         String.valueOf(row.get("TABLE_PREFIX")), columnsSql,
-                        String.valueOf(row.getOrDefault("NODE_SPEC", ""))));
+                        String.valueOf(row.getOrDefault("NODE_SPEC", "")), broadcast));
             } catch (NumberFormatException e) {
                 LOGGER.warn("Skipping invalid sharded table definition for {}: {}", name, e.getMessage());
             }
@@ -6024,6 +6179,11 @@ catalog.createTableSchema(
         }
         loadViewsFromSystemTable();
         loadShardsFromSystemTable();
+        try {
+            recoverTwoPhaseTransactions();
+        } catch (RuntimeException e) {
+            LOGGER.warn("2PC coordinator recovery failed: {}", e.getMessage());
+        }
         invalidateCaches();
     }
 
