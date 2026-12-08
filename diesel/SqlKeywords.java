@@ -93,6 +93,10 @@ public final class SqlKeywords {
     public static final String CREATE_TRIGGER = "CREATE TRIGGER";
     public static final String DROP_TRIGGER = "DROP TRIGGER";
     public static final String DROP_VIEW = "DROP VIEW";
+    public static final String CREATE_POLICY = "CREATE POLICY";
+    public static final String ENABLE_ROW_LEVEL_SECURITY = "ENABLE ROW LEVEL SECURITY";
+    public static final String DISABLE_ROW_LEVEL_SECURITY = "DISABLE ROW LEVEL SECURITY";
+    public static final String ROW_LEVEL_SECURITY = "ROW LEVEL SECURITY";
     public static final String BEFORE = "BEFORE";
     public static final String AFTER = "AFTER";
     public static final String TRIGGER = "TRIGGER";
@@ -173,6 +177,12 @@ public final class SqlKeywords {
     public static final String ISOLATION = "ISOLATION";
     public static final String LEVEL = "LEVEL";
     public static final String AUTOCOMMIT = "AUTOCOMMIT";
+    public static final String POLICY = "POLICY";
+    public static final String USING = "USING";
+    public static final String ENABLE = "ENABLE";
+    public static final String DISABLE = "DISABLE";
+    public static final String ROW = "ROW";
+    public static final String SECURITY = "SECURITY";
 
     // Transaction commands
     public static final String DELETE_FROM = "DELETE FROM";

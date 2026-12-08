@@ -58,6 +58,12 @@ import diesel.view.ViewNotFoundException;
 import diesel.view.ViewDmlRewriter;
 import diesel.view.ViewExpander;
 import diesel.view.ViewRegistry;
+import diesel.security.rls.AlterTableRlsQuery;
+import diesel.security.rls.CreatePolicyQuery;
+import diesel.security.rls.PolicyRegistry;
+import diesel.security.rls.RlsApplier;
+import diesel.security.rls.RlsRowValidator;
+import diesel.security.rls.RowLevelSecurityPolicy;
 import diesel.trigger.Trigger;
 import diesel.trigger.TriggerManager;
 import diesel.optimizer.CboSettings;
@@ -240,6 +246,8 @@ public class Database {
     private final MaterializedViewManager materializedViewManager = new MaterializedViewManager();
     /** Non-materialized view definitions, restored from DIESEL_VIEWS on startup (prompt4 #100). */
     private final ViewRegistry viewRegistry = new ViewRegistry();
+    /** Row-level security policies and enable flags, restored from DIESEL_RLS_* on startup (prompt4 #119). */
+    private final PolicyRegistry policyRegistry = new PolicyRegistry();
     /** Sharded table placement map, restored from DIESEL_SHARD_MAP on startup (prompt4 #113). */
     private final ShardMap shardMap = new ShardMap();
     private volatile ShardManager shardManager;
@@ -1517,7 +1525,7 @@ catalog.createTableSchema(
         Long maxRowsHint = parseMaxRowsHint(query);
         String cleanQuery = stripMaxRowsHint(query);
         if (CboSettings.enabled() && ConfigLoader.getMaterializedViewQueryRewrite()
-                && !MV_QUERY_REWRITE_SUPPRESSED.get()) {
+                && !MV_QUERY_REWRITE_SUPPRESSED.get() && !hasRlsTarget(cleanQuery)) {
             QueryRewriter.Rewrite rewrite = new QueryRewriter(materializedViewManager,
                     this::materializedViewColumns, this::isMaterializedViewUsable).rewrite(cleanQuery);
             if (rewrite != null) {
@@ -1531,6 +1539,16 @@ catalog.createTableSchema(
         ViewDmlRewriter.Rewrite viewDmlRewrite = new ViewDmlRewriter(viewRegistry).rewrite(cleanQuery);
         if (viewDmlRewrite != null) {
             cleanQuery = viewDmlRewrite.sql();
+        }
+        // Prompt4 #119: inject enabled policies before the query-cache key and
+        // parse, so cached plans can never bypass row-level security.
+        RlsApplier.Rewrite rlsRewrite = null;
+        if (!policyRegistry.isEmpty()) {
+            rlsRewrite = new RlsApplier(policyRegistry).rewrite(cleanQuery,
+                    CurrentUserContext.currentUser());
+            if (rlsRewrite != null) {
+                cleanQuery = rlsRewrite.sql();
+            }
         }
         DistributedInsertPlanner.InsertPlan shardInsert = DistributedInsertPlanner.plan(cleanQuery, shardMap);
         DistributedJoinPlanner.JoinPlan shardJoin = shardInsert == null
@@ -1628,6 +1646,12 @@ catalog.createTableSchema(
                 ? new CheckOptionValidator.Check(viewDmlRewrite.viewName(), viewDmlRewrite.baseTable(),
                         viewDmlRewrite.where())
                 : null);
+        RlsRowValidator.Check previousRlsCheck = RlsRowValidator.current();
+        RlsRowValidator.arm(rlsRewrite != null
+                && rlsRewrite.command() == RowLevelSecurityPolicy.Command.INSERT
+                ? new RlsRowValidator.Check(rlsRewrite.tableName(), rlsRewrite.expressions(),
+                        rlsRewrite.policyNames())
+                : null);
         if (shardInsert != null) {
             SHARD_INSERT.set(shardInsert);
             cleanQuery = shardInsert.works().get(0).sql();
@@ -1663,6 +1687,7 @@ catalog.createTableSchema(
             SHARD_INSERT.remove();
             ShardRouter.clearExplainRouting();
             CheckOptionValidator.arm(previousCheck);
+            RlsRowValidator.arm(previousRlsCheck);
         }
     }
 
@@ -1827,7 +1852,7 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery
                 || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery
                 || parsedQuery instanceof CreateTypeQuery || parsedQuery instanceof CreateFunctionQuery
-                || parsedQuery instanceof CreateShardedTableQuery) {
+                || parsedQuery instanceof CreateShardedTableQuery || parsedQuery instanceof CreatePolicyQuery) {
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
@@ -1855,7 +1880,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof AlterTableAddColumnQuery
                 || parsedQuery instanceof AlterTableDropColumnQuery
                     || parsedQuery instanceof AlterTableExchangePartitionQuery
-                    || parsedQuery instanceof AlterStatusQuery
+                    || parsedQuery instanceof AlterStatusQuery || parsedQuery instanceof AlterTableRlsQuery
                     || parsedQuery instanceof RefreshMaterializedViewQuery) {
             return Privilege.Action.ALTER;
         }
@@ -1939,6 +1964,10 @@ catalog.createTableSchema(
             throw new IllegalArgumentException("Cursor fetch size must be positive, got " + fetchSize);
         }
         String cleanQuery = stripMaxRowsHint(query);
+        if (hasRlsTarget(cleanQuery)) {
+            throw new AccessDeniedException(
+                    "Cursors are not supported on tables with row-level security enabled");
+        }
         // Prompt 38 (java:S2259): toUpperCasePreservingQuotedIdentifiers can
         // return null; wrap in Optional to avoid NPE.
         String normalized = Optional.ofNullable(
@@ -2042,6 +2071,10 @@ catalog.createTableSchema(
         // prepared path parses a cached AST, so the text check is mandatory.
         if (hotStandbyMode) {
             diesel.replication.HotStandbyHandler.checkAllowed(concreteSql);
+        }
+        if (hasRlsTarget(concreteSql)) {
+            throw new AccessDeniedException(
+                    "Prepared statements are not supported on tables with row-level security enabled");
         }
         Transaction currentTransaction = transactionId != null ? activeTransactions.get(transactionId) : null;
         long execStart = System.nanoTime();
@@ -2213,6 +2246,12 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof CreateViewQuery q) {
             return createView(q);
+        }
+        if (parsedQuery instanceof CreatePolicyQuery q) {
+            return createPolicy(q);
+        }
+        if (parsedQuery instanceof AlterTableRlsQuery q) {
+            return setTableRls(q);
         }
         if (parsedQuery instanceof CreateTriggerQuery q) {
             return createTrigger(q);
@@ -2437,7 +2476,7 @@ catalog.createTableSchema(
         // QueryParser so set-operation and subquery detection cannot hijack it.
         if (isMaterializedViewStatement(query) || isTriggerStatement(query) || isViewStatement(query)
                 || isTypeStatement(query) || isFunctionStatement(query) || isShardedStatement(query)
-                || isHeuristicStatement(query)) {
+                || isHeuristicStatement(query) || isRlsStatement(query)) {
             return new QueryParser().parse(query, this);
         }
         // EXPLAIN must be handled before the subquery check: SubqueryParser would
@@ -2492,6 +2531,41 @@ catalog.createTableSchema(
         String upper = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
         return upper.startsWith(SqlKeywords.CREATE_FUNCTION) || upper.startsWith(SqlKeywords.DROP_FUNCTION);
+    }
+
+    private boolean hasRlsTarget(String sql) {
+        return hasRlsTarget(sql, new HashSet<>());
+    }
+
+    private boolean hasRlsTarget(String sql, Set<String> visited) {
+        if (policyRegistry.isEmpty()) {
+            return false;
+        }
+        String table = new RlsApplier(policyRegistry).targetTable(sql);
+        if (table == null || !visited.add(RowLevelSecurityPolicy.upper(table))) {
+            return false;
+        }
+        if (policyRegistry.isEnabled(table)) {
+            return true;
+        }
+        ViewDefinition view = viewRegistry.getView(table);
+        if (view == null) {
+            return false;
+        }
+        for (String source : view.getSourceTables()) {
+            if (policyRegistry.isEnabled(source) || hasRlsTarget("SELECT * FROM " + source, visited)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isRlsStatement(String query) {
+        String upper = Optional.ofNullable(
+                QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        return upper.startsWith(SqlKeywords.CREATE_POLICY)
+                || (upper.startsWith(SqlKeywords.ALTER_TABLE)
+                    && upper.contains(SqlKeywords.ROW_LEVEL_SECURITY));
     }
 
     /** Matches the {@code /* MAX_ROWS=N *&#47;} result-limit override hint. */
@@ -3181,6 +3255,104 @@ catalog.createTableSchema(
                     && !viewName.isEmpty() && !selectSql.isEmpty()) {
                 viewRegistry.register(new ViewDefinition(viewName, selectSql));
             }
+        }
+    }
+
+    /** Prompt4 #119: registers a row-level security policy and persists it in DIESEL_RLS_POLICIES. */
+    public Object createPolicy(CreatePolicyQuery query) {
+        RowLevelSecurityPolicy policy = query.getPolicy();
+        if (tables.get(RowLevelSecurityPolicy.upper(policy.getTable())) == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + policy.getTable()
+                    + ErrorMessages.DOES_NOT_EXIST);
+        }
+        policyRegistry.register(policy);
+        persistRlsPolicies();
+        invalidateCaches();
+        return "Policy created successfully";
+    }
+
+    /** Prompt4 #119: enables or disables row-level security on a table. */
+    public Object setTableRls(AlterTableRlsQuery query) {
+        if (tables.get(RowLevelSecurityPolicy.upper(query.getTable())) == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + query.getTable()
+                    + ErrorMessages.DOES_NOT_EXIST);
+        }
+        policyRegistry.setEnabled(query.getTable(), query.isEnabled());
+        persistRlsEnabled();
+        invalidateCaches();
+        return "Table row-level security " + (query.isEnabled() ? "enabled" : "disabled");
+    }
+
+    private Table ensureRlsTable(String name, List<String> columns) {
+        Table table = tables.get(name);
+        if (table == null) {
+            synchronized (this) {
+                table = tables.get(name);
+                if (table == null) {
+                    ensureSystemTable(name, columns, PolicyRegistry.ID_COLUMN);
+                    table = tables.get(name);
+                }
+            }
+        }
+        return table;
+    }
+
+    private void persistRlsPolicies() {
+        Table table = ensureRlsTable(PolicyRegistry.POLICIES_TABLE,
+                List.of(PolicyRegistry.ID_COLUMN, PolicyRegistry.POLICY_NAME_COLUMN,
+                        PolicyRegistry.TABLE_NAME_COLUMN, PolicyRegistry.COMMAND_COLUMN,
+                        PolicyRegistry.EXPRESSION_COLUMN));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (RowLevelSecurityPolicy policy : policyRegistry.allPolicies()) {
+            Map<String, Object> row = new HashMap<>();
+            row.put(PolicyRegistry.ID_COLUMN, RowLevelSecurityPolicy.upper(policy.getTable())
+                    + ":" + policy.getCommand() + ":" + RowLevelSecurityPolicy.upper(policy.getName()));
+            row.put(PolicyRegistry.POLICY_NAME_COLUMN, policy.getName());
+            row.put(PolicyRegistry.TABLE_NAME_COLUMN, policy.getTable());
+            row.put(PolicyRegistry.COMMAND_COLUMN, policy.getCommand().name());
+            row.put(PolicyRegistry.EXPRESSION_COLUMN, policy.getExpression());
+            rows.add(row);
+        }
+        table.replaceRowsAtomically(rows);
+        table.saveToFile(PolicyRegistry.POLICIES_TABLE);
+    }
+
+    private void persistRlsEnabled() {
+        Table table = ensureRlsTable(PolicyRegistry.ENABLED_TABLE,
+                List.of(PolicyRegistry.ID_COLUMN, PolicyRegistry.TABLE_NAME_COLUMN));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (String enabled : policyRegistry.enabledTables()) {
+            Map<String, Object> row = new HashMap<>();
+            row.put(PolicyRegistry.ID_COLUMN, enabled);
+            row.put(PolicyRegistry.TABLE_NAME_COLUMN, enabled);
+            rows.add(row);
+        }
+        table.replaceRowsAtomically(rows);
+        table.saveToFile(PolicyRegistry.ENABLED_TABLE);
+    }
+
+    private void loadRlsFromSystemTables() {
+        Table policies = tables.get(PolicyRegistry.POLICIES_TABLE);
+        if (policies != null) {
+            List<RowLevelSecurityPolicy> loaded = new ArrayList<>();
+            for (Map<String, Object> row : policies.getLiveRows()) {
+                RowLevelSecurityPolicy policy = RowLevelSecurityPolicy.fromRow(row);
+                if (policy != null) {
+                    loaded.add(policy);
+                }
+            }
+            policyRegistry.loadPolicies(loaded);
+        }
+        Table enabled = tables.get(PolicyRegistry.ENABLED_TABLE);
+        if (enabled != null) {
+            List<String> loaded = new ArrayList<>();
+            for (Map<String, Object> row : enabled.getLiveRows()) {
+                Object name = row.get(PolicyRegistry.TABLE_NAME_COLUMN);
+                if (name instanceof String s && !s.isBlank()) {
+                    loaded.add(s);
+                }
+            }
+            policyRegistry.loadEnabled(loaded);
         }
     }
 
@@ -5485,6 +5657,19 @@ catalog.createTableSchema(
             }
             return firstIdentifier(rest.split("\\s+")[0]);
         }
+        if (normalized.startsWith(SqlKeywords.CREATE_POLICY)) {
+            Matcher matcher = Pattern.compile(
+                    "^CREATE\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)",
+                    Pattern.CASE_INSENSITIVE).matcher(normalized);
+            return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
+        }
+        if (normalized.startsWith(SqlKeywords.ALTER_TABLE)
+                && normalized.contains(SqlKeywords.ROW_LEVEL_SECURITY)) {
+            Matcher matcher = Pattern.compile(
+                    "^ALTER\\s+TABLE\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+(?:ENABLE|DISABLE)\\s+ROW\\s+LEVEL\\s+SECURITY",
+                    Pattern.CASE_INSENSITIVE).matcher(normalized);
+            return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
+        }
         if (normalized.startsWith(SqlKeywords.CREATE_TABLE)) {
             return extractTableFromCreateTable(normalized);
         }
@@ -5995,6 +6180,11 @@ catalog.createTableSchema(
         materializedViewManager.remove(tableName);
         materializedViewRefreshScheduler.unschedule(tableName);
         triggerManager.clearTable(tableName);
+        if (policyRegistry.hasTable(tableName)) {
+            policyRegistry.dropTable(tableName);
+            persistRlsPolicies();
+            persistRlsEnabled();
+        }
         invalidateCaches();
         // A write-behind persist may still be in flight on the shared
         // diesel-persist-flusher daemon when the table is removed from the
@@ -6200,6 +6390,7 @@ catalog.createTableSchema(
             }
         }
         loadViewsFromSystemTable();
+        loadRlsFromSystemTables();
         loadShardsFromSystemTable();
         try {
             recoverTwoPhaseTransactions();

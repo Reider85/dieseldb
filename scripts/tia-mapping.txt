@@ -185,6 +185,7 @@ pom.xml					all
 Makefile				none
 diesel/UndoLog.java		concurrency
 diesel/security/*.java		smoke,query
+diesel/security/rls/*.java	query,query-full
 diesel/CreateUserQuery.java	smoke,query
 diesel/CreateRoleQuery.java	smoke,query
 diesel/CreateTenantQuery.java	smoke,query,network

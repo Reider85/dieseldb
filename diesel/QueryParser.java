@@ -41,6 +41,9 @@ import diesel.materializedview.CreateMaterializedViewQuery;
 import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
+import diesel.security.rls.AlterTableRlsQuery;
+import diesel.security.rls.CreatePolicyQuery;
+import diesel.security.rls.RowLevelSecurityPolicy;
 import diesel.function.CreateFunctionQuery;
 import diesel.function.DefaultArgument;
 import diesel.function.DropFunctionQuery;
@@ -1046,6 +1049,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_POLICY);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreatePolicyQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_REPLICATION_SLOT);
             }
             @Override
@@ -1674,7 +1688,8 @@ class QueryParser {
                     || leading.startsWith(SqlKeywords.CREATE_TRIGGER)
                     || leading.startsWith(SqlKeywords.DROP_TRIGGER)
                     || leading.startsWith(SqlKeywords.CREATE_TYPE)
-                    || leading.startsWith(SqlKeywords.CREATE_FUNCTION));
+                    || leading.startsWith(SqlKeywords.CREATE_FUNCTION)
+                    || leading.startsWith(SqlKeywords.CREATE_POLICY));
         if (!materializedViewStatement && SetOperationParser.containsSetOperation(query)) {
             return SetOperationQuery.create(SetOperationParser.parse(query));
         }
@@ -2367,6 +2382,11 @@ class QueryParser {
      */
     private Query<?> parseAlterTableStatement(String original) {
         String cleaned = original.trim().replaceAll(";\\s*$", "");
+        java.util.regex.Matcher rls = ALTER_RLS_PATTERN.matcher(cleaned);
+        if (rls.matches()) {
+            return new AlterTableRlsQuery(unquoteIdentifier(rls.group("table")),
+                    rls.group("action").equalsIgnoreCase("ENABLE"));
+        }
         java.util.regex.Matcher validate = ALTER_VALIDATE_CONSTRAINT_PATTERN.matcher(cleaned);
         if (validate.matches()) {
             return new ValidateConstraintQuery(unquoteIdentifier(validate.group("table")),
@@ -2412,8 +2432,14 @@ class QueryParser {
                     + " or ALTER TABLE <t> ADD [CONSTRAINT <name>] FOREIGN KEY ... [NOT VALID]"
                     + " or ALTER TABLE <t> ADD [CONSTRAINT <name>] CHECK (<condition>)"
                     + " or ALTER TABLE <t> VALIDATE CONSTRAINT <name>"
-                + " or ALTER TABLE <t> DROP CONSTRAINT <name> [CASCADE|RESTRICT]");
+                 + " or ALTER TABLE <t> DROP CONSTRAINT <name> [CASCADE|RESTRICT]"
+                 + " or ALTER TABLE <t> ENABLE|DISABLE ROW LEVEL SECURITY");
     }
+
+    private static final java.util.regex.Pattern ALTER_RLS_PATTERN = java.util.regex.Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>\"[^\"]*\"|[A-Za-z_]\\w*)"
+            + "\\s+(?<action>ENABLE|DISABLE)\\s+ROW\\s+LEVEL\\s+SECURITY\\s*$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
 
     /**
      * ADD COLUMN grammar (prompt4 #39): action clause plus an optional tail of
@@ -2846,6 +2872,28 @@ class QueryParser {
             throw new IllegalArgumentException("CREATE MATERIALIZED VIEW requires a SELECT statement");
         }
         return new CreateMaterializedViewQuery(viewName, selectSql, policy, refreshInterval);
+    }
+
+    private static final java.util.regex.Pattern CREATE_POLICY_PATTERN = java.util.regex.Pattern.compile(
+            "^CREATE\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Za-z_]\\w*)"
+            + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Za-z_]\\w*)"
+            + "\\s+FOR\\s+(?<command>SELECT|INSERT|UPDATE|DELETE)"
+            + "\\s+USING\\s*\\((?<expr>.*)\\)\\s*$",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL);
+
+    private Query<?> parseCreatePolicyQuery(String original) {
+        Matcher matcher = CREATE_POLICY_PATTERN.matcher(stripTrailingSemicolon(original.trim()));
+        if (!matcher.matches()) {
+            throw new SyntaxErrorException("Invalid CREATE POLICY syntax: expected CREATE POLICY <name> ON <table> "
+                    + "FOR SELECT|INSERT|UPDATE|DELETE USING (<condition>)");
+        }
+        String expression = matcher.group("expr").trim();
+        if (expression.isEmpty()) {
+            throw new SyntaxErrorException("CREATE POLICY requires a non-empty USING condition");
+        }
+        return new CreatePolicyQuery(unquoteIdentifier(matcher.group("name")),
+                unquoteIdentifier(matcher.group("table")),
+                RowLevelSecurityPolicy.parseCommand(matcher.group("command")), expression);
     }
 
     private Query<?> parseCreateViewQuery(String original) {

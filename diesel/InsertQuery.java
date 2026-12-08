@@ -593,6 +593,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         NotNullEvaluator.validateRow(table, row);
         CheckConstraintEvaluator.validateRow(table, row);
         CheckOptionValidator.validate(table, row);
+        diesel.security.rls.RlsRowValidator.validate(table, row);
         diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, row, null);
         try {
             // MVCC: the dispatch installed the caller's context; an explicit
