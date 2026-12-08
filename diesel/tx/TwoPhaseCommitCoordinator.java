@@ -106,14 +106,20 @@ public final class TwoPhaseCommitCoordinator {
     public void recover() {
         for (String gid : log.incomplete()) {
             CoordinatorState state = log.stateOf(gid);
-            List<TransactionParticipant> participants = participants(gid);
-            if (participants.isEmpty()) {
+            List<String> ids = log.participants(gid);
+            if (ids.isEmpty()) {
                 continue;
             }
             boolean commit = state == CoordinatorState.COMMITTING;
             String sql = commit ? "COMMIT PREPARED '" + gid + "'" : "ROLLBACK PREPARED '" + gid + "'";
             boolean allResolved = true;
-            for (TransactionParticipant participant : participants) {
+            for (String id : ids) {
+                TransactionParticipant participant = resolver.apply(id);
+                if (participant == null) {
+                    allResolved = false;
+                    warnUnresolved(gid, id);
+                    continue;
+                }
                 try {
                     run(participant, sql, gid, TwoPcTimeoutManager.commitTimeoutMs());
                 } catch (RuntimeException e) {
@@ -164,6 +170,11 @@ public final class TwoPhaseCommitCoordinator {
         System.Logger logger = System.getLogger(TwoPhaseCommitCoordinator.class.getName());
         logger.log(System.Logger.Level.WARNING,
                 "2PC " + gid + " cleanup failed on " + participant.id() + ": " + e.getMessage());
+    }
+
+    private static void warnUnresolved(String gid, String id) {
+        System.getLogger(TwoPhaseCommitCoordinator.class.getName()).log(System.Logger.Level.WARNING,
+                "2PC " + gid + " participant " + id + " is unavailable; leaving transaction in-doubt");
     }
 
     private static void checkGid(String gid) {

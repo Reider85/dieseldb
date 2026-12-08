@@ -53,6 +53,7 @@ diesel/RollbackTransactionQuery.java	concurrency
 diesel/PrepareTransactionQuery.java	network,concurrency
 diesel/CommitPreparedTransactionQuery.java	network,concurrency
 diesel/RollbackPreparedTransactionQuery.java	network,concurrency
+diesel/HeuristicResolutionQuery.java	network,concurrency
 diesel/PreparedTransaction.java	network,concurrency
 diesel/SetAutoCommitQuery.java		concurrency
 diesel/SetIsolationLevelQuery.java	concurrency

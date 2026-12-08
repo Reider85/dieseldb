@@ -1,6 +1,8 @@
 package diesel.tx;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +20,7 @@ import java.util.Map;
 public final class CoordinatorLog {
     private final Path path;
     private final Map<String, Entry> entries = new LinkedHashMap<>();
+    private FileChannel channel;
 
     private record Entry(String gid, CoordinatorState state, List<String> participants,
                          HeuristicDecision heuristic) {
@@ -75,21 +78,40 @@ public final class CoordinatorLog {
     }
 
     public synchronized void close() {
+        if (channel == null) {
+            return;
+        }
+        try {
+            channel.close();
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot close 2PC coordinator log: " + e.getMessage(), e);
+        } finally {
+            channel = null;
+        }
     }
 
     private void append(Entry entry) {
         String line = String.join("|", entry.gid(), entry.state().name(),
                 String.join(",", entry.participants()), entry.heuristic().name()) + "\n";
         try {
-            if (path.getParent() != null) {
-                Files.createDirectories(path.getParent());
-            }
-            Files.writeString(path, line, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            FileChannel openChannel = channel();
+            openChannel.write(ByteBuffer.wrap(line.getBytes(StandardCharsets.UTF_8)));
+            openChannel.force(true);
         } catch (IOException e) {
             throw new IllegalStateException("Cannot persist 2PC coordinator state: " + e.getMessage(), e);
         }
         entries.put(entry.gid(), entry);
+    }
+
+    private FileChannel channel() throws IOException {
+        if (channel == null) {
+            if (path.getParent() != null) {
+                Files.createDirectories(path.getParent());
+            }
+            channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                    StandardOpenOption.APPEND);
+        }
+        return channel;
     }
 
     private void load() {

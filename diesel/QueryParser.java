@@ -78,6 +78,7 @@ import org.slf4j.LoggerFactory;
 import javax.annotation.Nullable;
 import javax.annotation.Nonnull;
 import diesel.security.Privilege;
+import diesel.tx.HeuristicDecision;
     import diesel.replication.Publication;
     import diesel.replication.Subscription;
     import diesel.storage.RowStorage;
@@ -211,6 +212,8 @@ class QueryParser {
             "(?i)^CREATE\\s+SHARDED\\s+TABLE\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\(");
     private static final Pattern DROP_SHARDED_TABLE_PATTERN = Pattern.compile(
             "(?i)^DROP\\s+SHARDED\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+    private static final Pattern HEURISTIC_RESOLUTION_PATTERN = Pattern.compile(
+            "(?i)^\\s*HEURISTIC\\s+(COMMIT|ABORT)\\s+'((?:''|[^'])*)'\\s*;?\\s*$");
     
     private static final Pattern GRANT_PRIVILEGE_PATTERN = Pattern.compile(
             "(?i)^GRANT\\s+(" + PRIVILEGE_ACTIONS_PATTERN + ")\\s+(?:ON\\s+(" + IDENTIFIER_PATTERN + ")\\s+)?TO\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
@@ -1464,6 +1467,17 @@ class QueryParser {
             @SuppressWarnings("unused")
             public Query<?> parse(String n, String o, Database d) {
                 return new RollbackPreparedTransactionQuery(parseTwoPcGid(o));
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.HEURISTIC);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseHeuristicResolutionQuery(o);
             }
         });
         strategies.add(new QueryParseStrategy() {
@@ -3099,7 +3113,21 @@ class QueryParser {
         if (!matcher.find()) {
             throw new IllegalArgumentException("Invalid two-phase commit statement: " + original);
         }
-        String gid = matcher.group(1).replace("''", "'");
+        return validatedTwoPcGid(matcher.group(1));
+    }
+
+    private static Query<String> parseHeuristicResolutionQuery(String original) {
+        Matcher matcher = HEURISTIC_RESOLUTION_PATTERN.matcher(original);
+        if (!matcher.find()) {
+            throw new IllegalArgumentException("Invalid heuristic resolution statement: " + original);
+        }
+        HeuristicDecision decision = "COMMIT".equalsIgnoreCase(matcher.group(1))
+                ? HeuristicDecision.COMMIT : HeuristicDecision.ABORT;
+        return new HeuristicResolutionQuery(validatedTwoPcGid(matcher.group(2)), decision);
+    }
+
+    private static String validatedTwoPcGid(String raw) {
+        String gid = raw.replace("''", "'");
         if (!gid.matches("[A-Za-z0-9_-]+")) {
             throw new IllegalArgumentException("Invalid 2PC transaction id: " + gid);
         }

@@ -118,6 +118,22 @@ public final class ShardCluster implements AutoCloseable {
         return coordinator;
     }
 
+    Path coordinatorLogPath() {
+        return root.resolve("coordinator").resolve("2pc-coordinator.log");
+    }
+
+    void prepare(int node, String gid, String sql) {
+        DatabaseClient client = new DatabaseClient("localhost", ports.get(node));
+        try {
+            client.connect();
+            client.executeQuery("BEGIN TRANSACTION");
+            client.executeQuery(sql);
+            client.executeQuery("PREPARE TRANSACTION '" + gid + "'");
+        } finally {
+            client.disconnect();
+        }
+    }
+
     private boolean listening(int port) {
         try (Socket socket = new Socket("localhost", port)) {
             return socket.isConnected();

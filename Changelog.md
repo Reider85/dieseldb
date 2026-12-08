@@ -1285,3 +1285,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.85 Prompt4 #114: distributed query planner with WHERE push-down, fan-out merge and SUM/COUNT/MIN/MAX/AVG/GROUP BY aggregation over shards
 
 3.5.86 Prompt4 #116: 2PC coordinator with participant YES/NO votes, PREPARE/COMMIT/ROLLBACK PREPARED over shards and atomic all-or-nothing resolution
+
+3.5.87 Prompt4 #117: forced 2PC coordinator log, startup recovery and DBA heuristic resolution

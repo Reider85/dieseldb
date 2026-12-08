@@ -169,6 +169,7 @@ public final class SqlKeywords {
     public static final String PREPARE_TRANSACTION = "PREPARE TRANSACTION";
     public static final String COMMIT_PREPARED = "COMMIT PREPARED";
     public static final String ROLLBACK_PREPARED = "ROLLBACK PREPARED";
+    public static final String HEURISTIC = "HEURISTIC";
     public static final String ISOLATION = "ISOLATION";
     public static final String LEVEL = "LEVEL";
     public static final String AUTOCOMMIT = "AUTOCOMMIT";

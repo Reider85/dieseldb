@@ -45,6 +45,7 @@ import diesel.sharding.ShardRouter;
 import diesel.sharding.ShardRouter.Route;
 import diesel.sharding.ShardedTableDefinition;
 import diesel.tx.CoordinatorLog;
+import diesel.tx.HeuristicDecision;
 import diesel.tx.TransactionParticipant;
 import diesel.tx.TwoPhaseCommitCoordinator;
 import diesel.view.CheckOptionValidator;
@@ -1843,7 +1844,8 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateUserQuery || parsedQuery instanceof CreateRoleQuery ||
             parsedQuery instanceof CreateTenantQuery || parsedQuery instanceof DropTenantQuery ||
             parsedQuery instanceof GrantRoleQuery || parsedQuery instanceof GrantPrivilegeQuery ||
-            parsedQuery instanceof RevokePrivilegeQuery || parsedQuery instanceof AlterUserQuery) {
+            parsedQuery instanceof RevokePrivilegeQuery || parsedQuery instanceof AlterUserQuery
+            || parsedQuery instanceof HeuristicResolutionQuery) {
             return Privilege.Action.ADMIN;
         }
         if (parsedQuery instanceof AlterTableAddForeignKeyQuery
@@ -2173,6 +2175,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof RollbackPreparedTransactionQuery q) {
             return rollbackPreparedTransaction(q.gid());
         }
+        if (parsedQuery instanceof HeuristicResolutionQuery q) {
+            return resolveTwoPcHeuristically(q.gid(), q.decision());
+        }
         if (parsedQuery instanceof SavepointQuery q) {
             return executeSavepoint(q, currentTransaction);
         }
@@ -2387,7 +2392,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof ValidateConstraintQuery
                 || parsedQuery instanceof DropConstraintQuery
                 || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof DropTriggerQuery
-                || parsedQuery instanceof DropViewQuery) {
+                || parsedQuery instanceof DropViewQuery || parsedQuery instanceof HeuristicResolutionQuery) {
             return "DDL";
         }
         return "OTHER";
@@ -2431,7 +2436,8 @@ catalog.createTableSchema(
         // Materialized-view DDL carries an inner SELECT; route it straight to
         // QueryParser so set-operation and subquery detection cannot hijack it.
         if (isMaterializedViewStatement(query) || isTriggerStatement(query) || isViewStatement(query)
-                || isTypeStatement(query) || isFunctionStatement(query) || isShardedStatement(query)) {
+                || isTypeStatement(query) || isFunctionStatement(query) || isShardedStatement(query)
+                || isHeuristicStatement(query)) {
             return new QueryParser().parse(query, this);
         }
         // EXPLAIN must be handled before the subquery check: SubqueryParser would
@@ -2455,6 +2461,12 @@ catalog.createTableSchema(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
         return upper.startsWith(SqlKeywords.CREATE_SHARDED_TABLE)
                 || upper.startsWith(SqlKeywords.DROP_SHARDED_TABLE);
+    }
+
+    private static boolean isHeuristicStatement(String query) {
+        String upper = Optional.ofNullable(
+                QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        return upper.startsWith(SqlKeywords.HEURISTIC);
     }
 
     private static boolean isTriggerStatement(String query) {
@@ -3415,6 +3427,16 @@ catalog.createTableSchema(
 
     public void recoverTwoPhaseTransactions() {
         getTwoPhaseCoordinator().recover();
+    }
+
+    /** Manual DBA resolution of an in-doubt distributed transaction (prompt4 #117). */
+    public String resolveTwoPcHeuristically(String gid, HeuristicDecision decision) {
+        TwoPhaseCommitCoordinator coordinator = getTwoPhaseCoordinator();
+        if (coordinator.log().stateOf(gid) == null) {
+            throw new IllegalArgumentException("Unknown 2PC transaction: " + gid);
+        }
+        coordinator.resolveHeuristically(gid, decision);
+        return "2PC resolved heuristically: " + gid + " -> " + decision;
     }
 
     private TransactionParticipant resolveTwoPcParticipant(String id) {
@@ -6328,6 +6350,10 @@ catalog.createTableSchema(
         ShardManager localShardManager = shardManager;
         if (localShardManager != null) {
             localShardManager.close();
+        }
+        TwoPhaseCommitCoordinator localCoordinator = twoPhaseCoordinator;
+        if (localCoordinator != null) {
+            localCoordinator.log().close();
         }
         // Cancel any online ALTER COPY first (prompt4 #38): rollback semantics
         // leave the tables in their pre-ALTER state, so the final persist below
