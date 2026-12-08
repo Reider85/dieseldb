@@ -60,6 +60,7 @@ import diesel.view.ViewExpander;
 import diesel.view.ViewRegistry;
 import diesel.security.rls.AlterTableRlsQuery;
 import diesel.security.rls.CreatePolicyQuery;
+import diesel.security.rls.DropPolicyQuery;
 import diesel.security.rls.PolicyRegistry;
 import diesel.security.rls.RlsApplier;
 import diesel.security.rls.RlsRowValidator;
@@ -1650,7 +1651,7 @@ catalog.createTableSchema(
         RlsRowValidator.arm(rlsRewrite != null
                 && rlsRewrite.command() == RowLevelSecurityPolicy.Command.INSERT
                 ? new RlsRowValidator.Check(rlsRewrite.tableName(), rlsRewrite.expressions(),
-                        rlsRewrite.policyNames())
+                        rlsRewrite.policyNames(), rlsRewrite.kinds())
                 : null);
         if (shardInsert != null) {
             SHARD_INSERT.set(shardInsert);
@@ -1857,7 +1858,7 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
                 || parsedQuery instanceof DropViewQuery || parsedQuery instanceof DropFunctionQuery
-                || parsedQuery instanceof DropShardedTableQuery) {
+                || parsedQuery instanceof DropShardedTableQuery || parsedQuery instanceof DropPolicyQuery) {
             return Privilege.Action.DROP;
         }
         if (parsedQuery instanceof CreateIndexQueryBase
@@ -2250,6 +2251,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreatePolicyQuery q) {
             return createPolicy(q);
         }
+        if (parsedQuery instanceof DropPolicyQuery q) {
+            return dropPolicy(q);
+        }
         if (parsedQuery instanceof AlterTableRlsQuery q) {
             return setTableRls(q);
         }
@@ -2430,8 +2434,9 @@ catalog.createTableSchema(
                 || parsedQuery instanceof AlterTableAddCheckConstraintQuery
                 || parsedQuery instanceof ValidateConstraintQuery
                 || parsedQuery instanceof DropConstraintQuery
-                || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof DropTriggerQuery
-                || parsedQuery instanceof DropViewQuery || parsedQuery instanceof HeuristicResolutionQuery) {
+                    || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof DropTriggerQuery
+                    || parsedQuery instanceof DropViewQuery || parsedQuery instanceof HeuristicResolutionQuery
+                    || parsedQuery instanceof CreatePolicyQuery || parsedQuery instanceof DropPolicyQuery) {
             return "DDL";
         }
         return "OTHER";
@@ -2564,6 +2569,7 @@ catalog.createTableSchema(
         String upper = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
         return upper.startsWith(SqlKeywords.CREATE_POLICY)
+                || upper.startsWith(SqlKeywords.DROP_POLICY)
                 || (upper.startsWith(SqlKeywords.ALTER_TABLE)
                     && upper.contains(SqlKeywords.ROW_LEVEL_SECURITY));
     }
@@ -3283,6 +3289,19 @@ catalog.createTableSchema(
         return "Table row-level security " + (query.isEnabled() ? "enabled" : "disabled");
     }
 
+    /** Prompt4 #120: drops a policy by name on a table, regardless of its command. */
+    public Object dropPolicy(DropPolicyQuery query) {
+        if (tables.get(RowLevelSecurityPolicy.upper(query.getTable())) == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + query.getTable()
+                    + ErrorMessages.DOES_NOT_EXIST);
+        }
+        int removed = policyRegistry.removeByName(query.getTable(), query.getName());
+        persistRlsPolicies();
+        invalidateCaches();
+        return removed == 0 ? "Policy not found: " + query.getName()
+                : "Policy dropped: " + query.getName();
+    }
+
     private Table ensureRlsTable(String name, List<String> columns) {
         Table table = tables.get(name);
         if (table == null) {
@@ -3294,6 +3313,17 @@ catalog.createTableSchema(
                 }
             }
         }
+        // Prompt4 #120: a database created by #119 has no KIND column; add it in
+        // place so legacy permissive policies remain readable and future writes
+        // (including RESTRICTIVE ones) are not silently dropped on save.
+        if (PolicyRegistry.POLICIES_TABLE.equals(name)
+                && table != null && !table.getColumns().contains(PolicyRegistry.KIND_COLUMN)) {
+            List<String> newColumns = new ArrayList<>(table.getColumns());
+            newColumns.add(PolicyRegistry.KIND_COLUMN);
+            Map<String, Class<?>> newTypes = new HashMap<>(table.getColumnTypes());
+            newTypes.put(PolicyRegistry.KIND_COLUMN, String.class);
+            table.applySchemaChange(newColumns, newTypes, "ADD COLUMN KIND STRING");
+        }
         return table;
     }
 
@@ -3301,7 +3331,7 @@ catalog.createTableSchema(
         Table table = ensureRlsTable(PolicyRegistry.POLICIES_TABLE,
                 List.of(PolicyRegistry.ID_COLUMN, PolicyRegistry.POLICY_NAME_COLUMN,
                         PolicyRegistry.TABLE_NAME_COLUMN, PolicyRegistry.COMMAND_COLUMN,
-                        PolicyRegistry.EXPRESSION_COLUMN));
+                        PolicyRegistry.EXPRESSION_COLUMN, PolicyRegistry.KIND_COLUMN));
         List<Map<String, Object>> rows = new ArrayList<>();
         for (RowLevelSecurityPolicy policy : policyRegistry.allPolicies()) {
             Map<String, Object> row = new HashMap<>();
@@ -3311,6 +3341,7 @@ catalog.createTableSchema(
             row.put(PolicyRegistry.TABLE_NAME_COLUMN, policy.getTable());
             row.put(PolicyRegistry.COMMAND_COLUMN, policy.getCommand().name());
             row.put(PolicyRegistry.EXPRESSION_COLUMN, policy.getExpression());
+            row.put(PolicyRegistry.KIND_COLUMN, policy.getKind().name());
             rows.add(row);
         }
         table.replaceRowsAtomically(rows);
@@ -3342,6 +3373,10 @@ catalog.createTableSchema(
                 }
             }
             policyRegistry.loadPolicies(loaded);
+            ensureRlsTable(PolicyRegistry.POLICIES_TABLE,
+                    List.of(PolicyRegistry.ID_COLUMN, PolicyRegistry.POLICY_NAME_COLUMN,
+                            PolicyRegistry.TABLE_NAME_COLUMN, PolicyRegistry.COMMAND_COLUMN,
+                            PolicyRegistry.EXPRESSION_COLUMN, PolicyRegistry.KIND_COLUMN));
         }
         Table enabled = tables.get(PolicyRegistry.ENABLED_TABLE);
         if (enabled != null) {
@@ -5660,6 +5695,12 @@ catalog.createTableSchema(
         if (normalized.startsWith(SqlKeywords.CREATE_POLICY)) {
             Matcher matcher = Pattern.compile(
                     "^CREATE\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)",
+                    Pattern.CASE_INSENSITIVE).matcher(normalized);
+            return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
+        }
+        if (normalized.startsWith(SqlKeywords.DROP_POLICY)) {
+            Matcher matcher = Pattern.compile(
+                    "^DROP\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)",
                     Pattern.CASE_INSENSITIVE).matcher(normalized);
             return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
         }

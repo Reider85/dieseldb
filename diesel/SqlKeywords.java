@@ -94,6 +94,9 @@ public final class SqlKeywords {
     public static final String DROP_TRIGGER = "DROP TRIGGER";
     public static final String DROP_VIEW = "DROP VIEW";
     public static final String CREATE_POLICY = "CREATE POLICY";
+    public static final String DROP_POLICY = "DROP POLICY";
+    public static final String PERMISSIVE = "PERMISSIVE";
+    public static final String RESTRICTIVE = "RESTRICTIVE";
     public static final String ENABLE_ROW_LEVEL_SECURITY = "ENABLE ROW LEVEL SECURITY";
     public static final String DISABLE_ROW_LEVEL_SECURITY = "DISABLE ROW LEVEL SECURITY";
     public static final String ROW_LEVEL_SECURITY = "ROW LEVEL SECURITY";

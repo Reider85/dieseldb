@@ -15,7 +15,8 @@ import java.util.regex.Pattern;
 public final class RlsApplier {
 
     public record Rewrite(String sql, String tableName, RowLevelSecurityPolicy.Command command,
-                          List<String> expressions, List<String> policyNames) {
+                           List<String> expressions, List<String> policyNames,
+                           List<RowLevelSecurityPolicy.Kind> kinds) {
     }
 
     private static final Pattern EXPLAIN_PREFIX = Pattern.compile(
@@ -55,13 +56,16 @@ public final class RlsApplier {
         }
         List<String> expressions = new ArrayList<>();
         List<String> names = new ArrayList<>();
+        List<RowLevelSecurityPolicy.Kind> kinds = new ArrayList<>();
         for (RowLevelSecurityPolicy policy : policies) {
             expressions.add(substituteCurrentUser(policy.getExpression(), currentUser));
             names.add(policy.getName());
+            kinds.add(policy.getKind());
         }
         String rewritten = command == RowLevelSecurityPolicy.Command.INSERT
-                ? candidate : injectWhere(candidate, combine(expressions));
-        return new Rewrite(prefix + rewritten, table, command, List.copyOf(expressions), List.copyOf(names));
+                ? candidate : injectWhere(candidate, combine(expressions, kinds));
+        return new Rewrite(prefix + rewritten, table, command,
+                List.copyOf(expressions), List.copyOf(names), List.copyOf(kinds));
     }
 
     /** Returns the main table found by the same scanner used for policy injection. */
@@ -99,7 +103,7 @@ public final class RlsApplier {
 
     private static String targetTable(String sql, RowLevelSecurityPolicy.Command command) {
         String anchor = switch (command) {
-            case SELECT, DELETE -> "FROM";
+            case SELECT, DELETE, ALL -> "FROM";
             case INSERT -> "INTO";
             case UPDATE -> "UPDATE";
         };
@@ -111,15 +115,42 @@ public final class RlsApplier {
         return readIdentifier(sql, pos + anchor.length());
     }
 
-    private static String combine(List<String> expressions) {
-        StringBuilder combined = new StringBuilder();
-        for (String expression : expressions) {
-            if (combined.length() > 0) {
-                combined.append(" AND ");
+    /** OR the permissive policies together, AND the restrictive ones, then AND both groups. */
+    private static String combine(List<String> expressions, List<RowLevelSecurityPolicy.Kind> kinds) {
+        List<String> permissive = new ArrayList<>();
+        List<String> restrictive = new ArrayList<>();
+        for (int i = 0; i < expressions.size(); i++) {
+            RowLevelSecurityPolicy.Kind kind = i < kinds.size()
+                    ? kinds.get(i) : RowLevelSecurityPolicy.Kind.PERMISSIVE;
+            if (kind == RowLevelSecurityPolicy.Kind.RESTRICTIVE) {
+                restrictive.add(expressions.get(i));
+            } else {
+                permissive.add(expressions.get(i));
             }
-            combined.append('(').append(expression).append(')');
         }
-        return combined.toString();
+        String permissivePart = join(permissive, " OR ");
+        String restrictivePart = join(restrictive, " AND ");
+        if (permissivePart.isEmpty()) {
+            return restrictivePart;
+        }
+        if (restrictivePart.isEmpty()) {
+            return permissivePart;
+        }
+        return "(" + permissivePart + ") AND (" + restrictivePart + ")";
+    }
+
+    private static String join(List<String> expressions, String operator) {
+        if (expressions.isEmpty()) {
+            return "";
+        }
+        StringBuilder joined = new StringBuilder();
+        for (String expression : expressions) {
+            if (joined.length() > 0) {
+                joined.append(operator);
+            }
+            joined.append('(').append(expression).append(')');
+        }
+        return joined.toString();
     }
 
     private static String injectWhere(String sql, String condition) {

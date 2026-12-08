@@ -59,10 +59,41 @@ public class RlsPersistenceTest {
         assertEquals(8, count(authenticator, "tenant_a"));
     }
 
+    @Test
+    void restrictiveAndForAllPoliciesSurviveRestart() {
+        database = new Database(tempDir.toString());
+        database.executeQuery("CREATE TABLE scoped_rows (ID INTEGER, TENANT_ID STRING, DEPT STRING)", null);
+        for (int i = 0; i < 8; i++) {
+            String tenant = i < 4 ? "tenant_a" : "tenant_b";
+            String dept = i % 2 == 0 ? "x" : "y";
+            database.executeQuery("INSERT INTO scoped_rows (ID, TENANT_ID, DEPT) VALUES ("
+                    + i + ", '" + tenant + "', '" + dept + "')", null);
+        }
+        UserStore users = database.getUserStore();
+        users.createRole("tenant_role");
+        users.createUser("tenant_a", "password");
+        users.grantRoleToUser("tenant_a", "tenant_role");
+        users.grantPrivilege("tenant_role", Privilege.Action.SELECT, "scoped_rows");
+        database.executeQuery("CREATE POLICY p_a ON scoped_rows FOR SELECT "
+                + "USING (TENANT_ID = 'tenant_a')", null);
+        database.executeQuery("CREATE POLICY r_x ON scoped_rows AS RESTRICTIVE FOR ALL "
+                + "USING (DEPT = 'x')", null);
+        database.executeQuery("ALTER TABLE scoped_rows ENABLE ROW LEVEL SECURITY", null);
+
+        database.close();
+        database = new Database(tempDir.toString());
+        Authenticator authenticator = new Authenticator(database.getUserStore());
+        assertEquals(2, count(authenticator, "tenant_a", "scoped_rows"));
+    }
+
     private int count(Authenticator authenticator, String user) {
+        return count(authenticator, user, "tenant_rows");
+    }
+
+    private int count(Authenticator authenticator, String user, String table) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rows = (List<Map<String, Object>>) database.executeQuery(
-                "SELECT ID, TENANT_ID FROM tenant_rows", null,
+                "SELECT ID, TENANT_ID FROM " + table, null,
                 authenticator.authenticate(user, "password"));
         return rows.size();
     }

@@ -43,6 +43,7 @@ import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
 import diesel.security.rls.AlterTableRlsQuery;
 import diesel.security.rls.CreatePolicyQuery;
+import diesel.security.rls.DropPolicyQuery;
 import diesel.security.rls.RowLevelSecurityPolicy;
 import diesel.function.CreateFunctionQuery;
 import diesel.function.DefaultArgument;
@@ -1060,6 +1061,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.DROP_POLICY);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseDropPolicyQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_REPLICATION_SLOT);
             }
             @Override
@@ -1689,7 +1701,8 @@ class QueryParser {
                     || leading.startsWith(SqlKeywords.DROP_TRIGGER)
                     || leading.startsWith(SqlKeywords.CREATE_TYPE)
                     || leading.startsWith(SqlKeywords.CREATE_FUNCTION)
-                    || leading.startsWith(SqlKeywords.CREATE_POLICY));
+                    || leading.startsWith(SqlKeywords.CREATE_POLICY)
+                    || leading.startsWith(SqlKeywords.DROP_POLICY));
         if (!materializedViewStatement && SetOperationParser.containsSetOperation(query)) {
             return SetOperationQuery.create(SetOperationParser.parse(query));
         }
@@ -2877,23 +2890,46 @@ class QueryParser {
     private static final java.util.regex.Pattern CREATE_POLICY_PATTERN = java.util.regex.Pattern.compile(
             "^CREATE\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Za-z_]\\w*)"
             + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Za-z_]\\w*)"
-            + "\\s+FOR\\s+(?<command>SELECT|INSERT|UPDATE|DELETE)"
+            + "(?:\\s+AS\\s+(?<kindBefore>PERMISSIVE|RESTRICTIVE))?"
+            + "(?:\\s+FOR\\s+(?<command>SELECT|INSERT|UPDATE|DELETE|ALL))?"
+            + "(?:\\s+AS\\s+(?<kindAfter>PERMISSIVE|RESTRICTIVE))?"
             + "\\s+USING\\s*\\((?<expr>.*)\\)\\s*$",
             java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL);
+
+    private static final java.util.regex.Pattern DROP_POLICY_PATTERN = java.util.regex.Pattern.compile(
+            "^DROP\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Za-z_]\\w*)"
+            + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Za-z_]\\w*)\\s*$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
 
     private Query<?> parseCreatePolicyQuery(String original) {
         Matcher matcher = CREATE_POLICY_PATTERN.matcher(stripTrailingSemicolon(original.trim()));
         if (!matcher.matches()) {
             throw new SyntaxErrorException("Invalid CREATE POLICY syntax: expected CREATE POLICY <name> ON <table> "
-                    + "FOR SELECT|INSERT|UPDATE|DELETE USING (<condition>)");
+                    + "[AS PERMISSIVE|RESTRICTIVE] [FOR SELECT|INSERT|UPDATE|DELETE|ALL] USING (<condition>)");
+        }
+        if (matcher.group("kindBefore") != null && matcher.group("kindAfter") != null) {
+            throw new SyntaxErrorException("CREATE POLICY accepts AS PERMISSIVE|RESTRICTIVE only once");
         }
         String expression = matcher.group("expr").trim();
         if (expression.isEmpty()) {
             throw new SyntaxErrorException("CREATE POLICY requires a non-empty USING condition");
         }
+        String kindValue = matcher.group("kindBefore") != null
+                ? matcher.group("kindBefore") : matcher.group("kindAfter");
+        String commandValue = matcher.group("command") == null ? "ALL" : matcher.group("command");
         return new CreatePolicyQuery(unquoteIdentifier(matcher.group("name")),
                 unquoteIdentifier(matcher.group("table")),
-                RowLevelSecurityPolicy.parseCommand(matcher.group("command")), expression);
+                RowLevelSecurityPolicy.parseCommand(commandValue), expression,
+                RowLevelSecurityPolicy.parseKind(kindValue));
+    }
+
+    private Query<?> parseDropPolicyQuery(String original) {
+        Matcher matcher = DROP_POLICY_PATTERN.matcher(stripTrailingSemicolon(original.trim()));
+        if (!matcher.matches()) {
+            throw new SyntaxErrorException("Invalid DROP POLICY syntax: expected DROP POLICY <name> ON <table>");
+        }
+        return new DropPolicyQuery(unquoteIdentifier(matcher.group("name")),
+                unquoteIdentifier(matcher.group("table")));
     }
 
     private Query<?> parseCreateViewQuery(String original) {

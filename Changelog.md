@@ -1293,3 +1293,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.89 Prompt4 #118: 2PC per-phase timeouts, exponential-backoff retries and heuristic failure handling
 
 3.5.90 Prompt4 #119: Row-Level Security step 1 - CREATE POLICY, ENABLE ROW LEVEL SECURITY, RlsApplier in query pipeline (R3-035)
+
+3.5.91 Prompt4 #120: RLS multiple policies - PERMISSIVE OR / RESTRICTIVE AND, FOR ALL scope, DROP POLICY

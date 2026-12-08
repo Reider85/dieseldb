@@ -11,7 +11,12 @@ public final class CreatePolicyQuery implements Query<Void> {
 
     public CreatePolicyQuery(String name, String table, RowLevelSecurityPolicy.Command command,
                              String expression) {
-        this.policy = new RowLevelSecurityPolicy(name, table, command, expression);
+        this(name, table, command, expression, RowLevelSecurityPolicy.Kind.PERMISSIVE);
+    }
+
+    public CreatePolicyQuery(String name, String table, RowLevelSecurityPolicy.Command command,
+                             String expression, RowLevelSecurityPolicy.Kind kind) {
+        this.policy = new RowLevelSecurityPolicy(name, table, command, expression, kind);
     }
 
     public RowLevelSecurityPolicy getPolicy() {

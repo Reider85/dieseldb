@@ -22,6 +22,7 @@ public final class PolicyRegistry {
     public static final String TABLE_NAME_COLUMN = "TABLE_NAME";
     public static final String COMMAND_COLUMN = "COMMAND";
     public static final String EXPRESSION_COLUMN = "EXPRESSION";
+    public static final String KIND_COLUMN = "KIND";
 
     private final Map<String, RowLevelSecurityPolicy> policies = new ConcurrentHashMap<>();
     private final Set<String> enabledTables = ConcurrentHashMap.newKeySet();
@@ -34,16 +35,45 @@ public final class PolicyRegistry {
         policies.remove(RowLevelSecurityPolicy.key(table, command, name));
     }
 
+    /** Removes every command's policy with this name on the table. Returns how many were removed. */
+    public int removeByName(String table, String name) {
+        if (table == null || name == null) {
+            return 0;
+        }
+        String upper = RowLevelSecurityPolicy.upper(table);
+        String upperName = RowLevelSecurityPolicy.upper(name);
+        List<String> victims = new ArrayList<>();
+        for (Map.Entry<String, RowLevelSecurityPolicy> entry : policies.entrySet()) {
+            RowLevelSecurityPolicy policy = entry.getValue();
+            if (upper.equals(RowLevelSecurityPolicy.upper(policy.getTable()))
+                    && upperName.equals(RowLevelSecurityPolicy.upper(policy.getName()))) {
+                victims.add(entry.getKey());
+            }
+        }
+        for (String key : victims) {
+            policies.remove(key);
+        }
+        return victims.size();
+    }
+
+    /**
+     * Policies of the given command plus every FOR ALL policy on the table,
+     * sorted by name so the generated expression is stable.
+     */
     public List<RowLevelSecurityPolicy> policiesFor(String table,
                                                      RowLevelSecurityPolicy.Command command) {
         if (table == null || command == null) {
             return List.of();
         }
-        String prefix = RowLevelSecurityPolicy.upper(table) + '\u0000' + command + '\u0000';
+        String prefix = RowLevelSecurityPolicy.upper(table) + '\u0000';
         List<RowLevelSecurityPolicy> matches = new ArrayList<>();
         for (Map.Entry<String, RowLevelSecurityPolicy> entry : policies.entrySet()) {
-            if (entry.getKey().startsWith(prefix)) {
-                matches.add(entry.getValue());
+            if (!entry.getKey().startsWith(prefix)) {
+                continue;
+            }
+            RowLevelSecurityPolicy policy = entry.getValue();
+            if (policy.getCommand() == command || policy.getCommand() == RowLevelSecurityPolicy.Command.ALL) {
+                matches.add(policy);
             }
         }
         matches.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
