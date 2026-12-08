@@ -73,8 +73,8 @@ public final class TwoPhaseCommitCoordinator {
                             TwoPcTimeoutManager.commitTimeoutMs());
                 } catch (RuntimeException e) {
                     log.heuristic(gid, HeuristicDecision.NONE);
-                    throw new HeuristicException(gid, "2PC commit failed for " + gid + ": " + e.getMessage(),
-                            HeuristicDecision.NONE);
+                    throw new HeuristicException(gid, "2PC commit failed for " + gid + ": " + e.getMessage()
+                            + "; in-doubt, manual DBA resolution available", HeuristicDecision.NONE);
                 }
             }
             log.state(gid, CoordinatorState.COMMITTED);
@@ -131,6 +131,27 @@ public final class TwoPhaseCommitCoordinator {
                 log.state(gid, commit ? CoordinatorState.COMMITTED : CoordinatorState.ABORTED);
             }
         }
+        String staleGid = staleHeuristicGid();
+        if (staleGid != null) {
+            throw new HeuristicException(staleGid, "2PC transaction " + staleGid
+                    + " is in-doubt longer than " + TwoPcTimeoutManager.heuristicAfterMs()
+                    + " ms; manual DBA resolution required", HeuristicDecision.NONE);
+        }
+    }
+
+    private String staleHeuristicGid() {
+        long threshold = TwoPcTimeoutManager.heuristicAfterMs();
+        long now = System.currentTimeMillis();
+        for (String gid : log.heuristicGids()) {
+            if (log.decisionOf(gid) != HeuristicDecision.NONE) {
+                continue;
+            }
+            Long since = log.heuristicAt(gid);
+            if (since != null && now - since >= threshold) {
+                return gid;
+            }
+        }
+        return null;
     }
 
     public CoordinatorLog log() {

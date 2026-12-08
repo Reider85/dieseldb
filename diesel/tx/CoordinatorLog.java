@@ -23,7 +23,7 @@ public final class CoordinatorLog {
     private FileChannel channel;
 
     private record Entry(String gid, CoordinatorState state, List<String> participants,
-                         HeuristicDecision heuristic) {
+                         HeuristicDecision heuristic, long timestamp) {
     }
 
     public CoordinatorLog(Path path) {
@@ -32,7 +32,8 @@ public final class CoordinatorLog {
     }
 
     public synchronized void begin(String gid, List<String> participants) {
-        append(new Entry(gid, CoordinatorState.PREPARING, List.copyOf(participants), HeuristicDecision.NONE));
+        append(new Entry(gid, CoordinatorState.PREPARING, List.copyOf(participants), HeuristicDecision.NONE,
+                System.currentTimeMillis()));
     }
 
     public synchronized void state(String gid, CoordinatorState state) {
@@ -40,7 +41,7 @@ public final class CoordinatorLog {
         if (current == null) {
             throw new IllegalArgumentException("Unknown 2PC transaction: " + gid);
         }
-        append(new Entry(gid, state, current.participants(), current.heuristic()));
+        append(new Entry(gid, state, current.participants(), current.heuristic(), current.timestamp()));
     }
 
     public synchronized void heuristic(String gid, HeuristicDecision decision) {
@@ -48,7 +49,9 @@ public final class CoordinatorLog {
         if (current == null) {
             throw new IllegalArgumentException("Unknown 2PC transaction: " + gid);
         }
-        append(new Entry(gid, CoordinatorState.HEURISTIC, current.participants(), decision));
+        long timestamp = current.state() == CoordinatorState.HEURISTIC
+                ? current.timestamp() : System.currentTimeMillis();
+        append(new Entry(gid, CoordinatorState.HEURISTIC, current.participants(), decision, timestamp));
     }
 
     public synchronized List<String> incomplete() {
@@ -72,9 +75,27 @@ public final class CoordinatorLog {
         return entry == null ? List.of() : entry.participants();
     }
 
+    public synchronized List<String> heuristicGids() {
+        List<String> result = new ArrayList<>();
+        for (Entry entry : entries.values()) {
+            if (entry.state() == CoordinatorState.HEURISTIC) {
+                result.add(entry.gid());
+            }
+        }
+        return result;
+    }
+
     public synchronized HeuristicDecision decisionOf(String gid) {
         Entry entry = entries.get(gid);
         return entry == null ? HeuristicDecision.NONE : entry.heuristic();
+    }
+
+    public synchronized Long heuristicAt(String gid) {
+        Entry entry = entries.get(gid);
+        if (entry == null || entry.state() != CoordinatorState.HEURISTIC || entry.timestamp() <= 0) {
+            return null;
+        }
+        return entry.timestamp();
     }
 
     public synchronized void close() {
@@ -92,7 +113,8 @@ public final class CoordinatorLog {
 
     private void append(Entry entry) {
         String line = String.join("|", entry.gid(), entry.state().name(),
-                String.join(",", entry.participants()), entry.heuristic().name()) + "\n";
+                String.join(",", entry.participants()), entry.heuristic().name(),
+                Long.toString(entry.timestamp())) + "\n";
         try {
             FileChannel openChannel = channel();
             openChannel.write(ByteBuffer.wrap(line.getBytes(StandardCharsets.UTF_8)));
@@ -136,7 +158,15 @@ public final class CoordinatorLog {
                 } catch (IllegalArgumentException e) {
                     continue;
                 }
-                entries.put(parts[0], new Entry(parts[0], state, participants, decision));
+                long timestamp = 0L;
+                if (parts.length >= 5) {
+                    try {
+                        timestamp = Long.parseLong(parts[4].trim());
+                    } catch (NumberFormatException ignored) {
+                        timestamp = 0L;
+                    }
+                }
+                entries.put(parts[0], new Entry(parts[0], state, participants, decision, timestamp));
             }
         } catch (IOException e) {
             throw new IllegalStateException("Cannot read 2PC coordinator log: " + e.getMessage(), e);

@@ -63,7 +63,7 @@ public class ConfigLoader {
         }
     }
 
-    static long getLong(String key, long defaultValue) {
+    public static long getLong(String key, long defaultValue) {
         String raw = load().getProperty(key);
         if (raw == null) {
             return defaultValue;
@@ -303,5 +303,31 @@ public class ConfigLoader {
      */
     static String getSynchronousStandbyNames() {
         return getString(SYNCHRONOUS_STANDBY_NAMES, DEFAULT_SYNCHRONOUS_STANDBY_NAMES);
+    }
+
+    // ─── Two-phase commit timeouts / failure handling (prompt4 #118) ───
+    public static final String TWO_PC_PREPARE_TIMEOUT = "2pc.prepare.timeout.ms";
+    public static final String TWO_PC_COMMIT_TIMEOUT = "2pc.commit.timeout.ms";
+    public static final String TWO_PC_MAX_RETRIES = "2pc.max.retries";
+    public static final String TWO_PC_HEURISTIC_AFTER = "2pc.heuristic.after.ms";
+    public static final String TWO_PC_RETRY_BACKOFF_BASE = "2pc.retry.backoff.base.ms";
+    public static final String TWO_PC_RETRY_MAX_BACKOFF = "2pc.retry.max.backoff.ms";
+
+    public static final long DEFAULT_TWO_PC_TIMEOUT_MS = 30_000L;
+    public static final int DEFAULT_TWO_PC_MAX_RETRIES = 3;
+    public static final long DEFAULT_TWO_PC_HEURISTIC_AFTER_MS = 3_600_000L;
+    public static final long DEFAULT_TWO_PC_RETRY_BACKOFF_BASE_MS = 10L;
+    public static final long DEFAULT_TWO_PC_RETRY_MAX_BACKOFF_MS = 1_000L;
+
+    public static long get2pcLong(String key, long defaultValue) {
+        String property = System.getProperty(key);
+        if (property != null && !property.isBlank()) {
+            try {
+                return Long.parseLong(property.trim());
+            } catch (NumberFormatException ignored) {
+                return defaultValue;
+            }
+        }
+        return getLong(key, defaultValue);
     }
 }

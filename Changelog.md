@@ -1289,3 +1289,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.87 Prompt4 #117: forced 2PC coordinator log, startup recovery and DBA heuristic resolution
 
 3.5.88 CI: make PersistFlusherTest max-insert assertion robust to GC/scheduler outliers (p95<500ms + max<2000ms), bump fast-profile test heap to 1g
+
+3.5.89 Prompt4 #118: 2PC per-phase timeouts, exponential-backoff retries and heuristic failure handling
