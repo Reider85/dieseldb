@@ -86,6 +86,32 @@ public class RlsPersistenceTest {
         assertEquals(2, count(authenticator, "tenant_a", "scoped_rows"));
     }
 
+    @Test
+    void bypassRlsAttributeSurvivesRestart() {
+        database = new Database(tempDir.toString());
+        database.executeQuery("CREATE TABLE scoped_rows (ID INTEGER, TENANT_ID STRING)", null);
+        for (int i = 0; i < 8; i++) {
+            String tenant = i < 4 ? "tenant_a" : "tenant_b";
+            database.executeQuery("INSERT INTO scoped_rows (ID, TENANT_ID) VALUES ("
+                    + i + ", '" + tenant + "')", null);
+        }
+        UserStore users = database.getUserStore();
+        database.executeQuery("CREATE ROLE bypass_role WITH BYPASSRLS", null);
+        users.createUser("tenant_a", "password");
+        users.grantRoleToUser("tenant_a", "bypass_role");
+        users.grantPrivilege("bypass_role", Privilege.Action.SELECT, "scoped_rows");
+        database.executeQuery("CREATE POLICY tenant_filter ON scoped_rows FOR SELECT "
+                + "USING (TENANT_ID = CURRENT_USER)", null);
+        database.executeQuery("ALTER TABLE scoped_rows ENABLE ROW LEVEL SECURITY", null);
+
+        database.close();
+        database = new Database(tempDir.toString());
+        Authenticator authenticator = new Authenticator(database.getUserStore());
+        assertEquals(8, count(authenticator, "tenant_a", "scoped_rows"));
+        database.executeQuery("ALTER ROLE bypass_role NOBYPASSRLS", null);
+        assertEquals(4, count(authenticator, "tenant_a", "scoped_rows"));
+    }
+
     private int count(Authenticator authenticator, String user) {
         return count(authenticator, user, "tenant_rows");
     }

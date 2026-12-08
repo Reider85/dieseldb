@@ -17,6 +17,8 @@ public final class Session {
     private final LocalDateTime createdAt;
     private volatile boolean mustChangePassword;
     private volatile String sourceIp = "embedded";
+    private volatile String activeRole;
+    private volatile String tenantId;
 
     /**
      * @param userId             the authenticated user id
@@ -72,6 +74,24 @@ public final class Session {
     /** Records the client's remote address for the audit log (prompt4 #33). */
     public void setSourceIp(String sourceIp) {
         this.sourceIp = sourceIp == null || sourceIp.isBlank() ? "embedded" : sourceIp;
+    }
+
+    /** Active role set by {@code SET ROLE}, or null when acting as the login. */
+    public String getActiveRole() {
+        return activeRole;
+    }
+
+    public void setActiveRole(String activeRole) {
+        this.activeRole = activeRole == null || activeRole.isBlank() ? null : activeRole;
+    }
+
+    /** Session tenant id used by {@code current_tenant()} (prompt4 #121). */
+    public String getTenantId() {
+        return tenantId;
+    }
+
+    public void setTenantId(String tenantId) {
+        this.tenantId = tenantId == null || tenantId.isBlank() ? null : tenantId;
     }
 
     @Override

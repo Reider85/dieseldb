@@ -82,13 +82,57 @@ public final class UserStore {
      * @throws IllegalArgumentException when the name is blank
      */
     public Role createRole(String name) {
+        return createRole(name, false);
+    }
+
+    /**
+     * Creates a role, optionally with the BYPASSRLS attribute (prompt4 #121).
+     */
+    public Role createRole(String name, boolean bypassRls) {
         requireName(name, "Role");
         if (findRole(name).isPresent()) {
             throw new RoleExistsException("Role '" + name + "' already exists");
         }
-        Role role = new Role(UUID.randomUUID(), name, LocalDateTime.now());
+        Role role = new Role(UUID.randomUUID(), name, LocalDateTime.now(), bypassRls);
         backend.appendRow(UserStoreBackend.ROLES, roleRow(role));
         return role;
+    }
+
+    /** Sets or clears the BYPASSRLS attribute of an existing role. */
+    public void setRoleBypassRls(String name, boolean bypassRls) {
+        Role role = findRole(name)
+                .orElseThrow(() -> new RoleNotFoundException("Role '" + name + "' does not exist"));
+        backend.updateRow(UserStoreBackend.ROLES,
+                roleRow(new Role(role.getId(), role.getName(), role.getCreatedAt(), bypassRls)));
+        bumpChangeCounter();
+    }
+
+    /** True when the named role carries BYPASSRLS. */
+    public boolean isBypassRlsRole(String name) {
+        return findRole(name).map(Role::isBypassRls).orElse(false);
+    }
+
+    /**
+     * Resolves RLS bypass for the effective identity: the active role when one
+     * is set, otherwise the user's inherited roles plus superuser (ADMIN).
+     */
+    public boolean hasBypassRls(String userName, String activeRole) {
+        if (activeRole != null && !activeRole.isBlank()) {
+            return isBypassRlsRole(activeRole);
+        }
+        for (Role role : rolesOfUser(userName)) {
+            if (role.isBypassRls()) {
+                return true;
+            }
+        }
+        for (Role role : rolesOfUser(userName)) {
+            for (Privilege privilege : privilegesOfRole(role.getName())) {
+                if (privilege.getAction() == Privilege.Action.ADMIN) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -402,6 +446,7 @@ public final class UserStore {
         row.put("ID", role.getId().toString());
         row.put("NAME", role.getName());
         row.put("CREATED_AT", role.getCreatedAt().toString());
+        row.put("BYPASSRLS", role.isBypassRls() ? "1" : "0");
         return row;
     }
 
@@ -414,10 +459,12 @@ public final class UserStore {
     }
 
     static Role roleFromRow(Map<String, Object> row) {
+        String attribute = String.valueOf(row.get("BYPASSRLS"));
         return new Role(
                 UUID.fromString(String.valueOf(row.get("ID"))),
                 String.valueOf(row.get("NAME")),
-                LocalDateTime.parse(String.valueOf(row.get("CREATED_AT"))));
+                LocalDateTime.parse(String.valueOf(row.get("CREATED_AT"))),
+                "1".equals(attribute) || Boolean.parseBoolean(attribute));
     }
 
     private static void requireName(String name, String kind) {

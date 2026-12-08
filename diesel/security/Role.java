@@ -13,11 +13,17 @@ public final class Role {
     private final UUID id;
     private final String name;
     private final LocalDateTime createdAt;
+    private final boolean bypassRls;
 
     public Role(UUID id, String name, LocalDateTime createdAt) {
+        this(id, name, createdAt, false);
+    }
+
+    public Role(UUID id, String name, LocalDateTime createdAt, boolean bypassRls) {
         this.id = Objects.requireNonNull(id, "id");
         this.name = Objects.requireNonNull(name, "name");
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
+        this.bypassRls = bypassRls;
     }
 
     public UUID getId() {
@@ -32,8 +38,14 @@ public final class Role {
         return createdAt;
     }
 
+    /** True when members of this role bypass row-level security (prompt4 #121). */
+    public boolean isBypassRls() {
+        return bypassRls;
+    }
+
     @Override
     public String toString() {
-        return "Role{id=" + id + ", name='" + name + "', createdAt=" + createdAt + "}";
+        return "Role{id=" + id + ", name='" + name + "', createdAt=" + createdAt
+                + ", bypassRls=" + bypassRls + "}";
     }
 }

@@ -1,1 +1,1 @@
-3.5.92 CI: de-flake UpdateDeleteTest replication waits with Awaitility and GroupCommit p99 measurement (best-of-3 + CI-aware ceiling)
+3.5.93 Prompt4 #121: BYPASSRLS role attribute, current_tenant() and SET ROLE

@@ -114,7 +114,9 @@ public final class ExpressionParser {
                 return parseFunction(identifier);
             }
             if (functionsEnabled) {
-                if (identifier.equalsIgnoreCase("CURRENT_USER") || identifier.equalsIgnoreCase("CURRENT_TIMESTAMP")) {
+                if (identifier.equalsIgnoreCase("CURRENT_USER")
+                        || identifier.equalsIgnoreCase("CURRENT_TIMESTAMP")
+                        || identifier.equalsIgnoreCase("CURRENT_TENANT")) {
                     return new FunctionExpression(identifier, List.of(), columnType);
                 }
                 if (identifier.equalsIgnoreCase("NULL") || identifier.equalsIgnoreCase("TRUE")

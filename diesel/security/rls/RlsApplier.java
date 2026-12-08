@@ -22,6 +22,8 @@ public final class RlsApplier {
     private static final Pattern EXPLAIN_PREFIX = Pattern.compile(
             "(?is)^(\\s*EXPLAIN\\s+(?:(?:ANALYZE|VERBOSE)\\s+){0,2})(SELECT\\b.*)$");
     private static final Pattern CURRENT_USER_TOKEN = Pattern.compile("(?i)\\bCURRENT_USER\\b");
+    private static final Pattern CURRENT_TENANT_TOKEN = Pattern.compile(
+            "(?i)\\bCURRENT_TENANT(?:\\s*\\(\\s*\\))?");
     private static final String[] TAIL_CLAUSES = {"UNION", "INTERSECT", "EXCEPT", "ORDER",
             "GROUP", "HAVING", "LIMIT", "OFFSET", "FETCH", "FOR"};
 
@@ -32,6 +34,10 @@ public final class RlsApplier {
     }
 
     public Rewrite rewrite(String sql, String currentUser) {
+        return rewrite(sql, currentUser, null);
+    }
+
+    public Rewrite rewrite(String sql, String currentUser, String tenant) {
         if (registry.isEmpty() || sql == null || sql.isBlank()) {
             return null;
         }
@@ -58,7 +64,7 @@ public final class RlsApplier {
         List<String> names = new ArrayList<>();
         List<RowLevelSecurityPolicy.Kind> kinds = new ArrayList<>();
         for (RowLevelSecurityPolicy policy : policies) {
-            expressions.add(substituteCurrentUser(policy.getExpression(), currentUser));
+            expressions.add(substituteContext(policy.getExpression(), currentUser, tenant));
             names.add(policy.getName());
             kinds.add(policy.getKind());
         }
@@ -169,9 +175,13 @@ public final class RlsApplier {
         return sql.substring(0, tail) + " WHERE " + condition + sql.substring(tail);
     }
 
-    private static String substituteCurrentUser(String expression, String user) {
-        String literal = "'" + (user == null ? "embedded" : user.replace("'", "''")) + "'";
-        return CURRENT_USER_TOKEN.matcher(expression).replaceAll(Matcher.quoteReplacement(literal));
+    private static String substituteContext(String expression, String user, String tenant) {
+        String userLiteral = "'" + (user == null ? "embedded" : user.replace("'", "''")) + "'";
+        String substituted = CURRENT_USER_TOKEN.matcher(expression)
+                .replaceAll(Matcher.quoteReplacement(userLiteral));
+        String tenantLiteral = "'" + (tenant == null ? "" : tenant.replace("'", "''")) + "'";
+        return CURRENT_TENANT_TOKEN.matcher(substituted)
+                .replaceAll(Matcher.quoteReplacement(tenantLiteral));
     }
 
     private static String stripTerminator(String sql) {

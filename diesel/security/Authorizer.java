@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Authorizer {
     
     private final UserStore userStore;
-    private final Map<UUID, PrivilegeCache> sessionCaches = new ConcurrentHashMap<>();
+    private final Map<String, PrivilegeCache> sessionCaches = new ConcurrentHashMap<>();
     
     /**
      * Creates an authorizer that uses the given user store.
@@ -35,7 +35,7 @@ public final class Authorizer {
         // Check must-change password policy
         if (session.isMustChangePassword()) {
             throw new AccessDeniedException(
-                "Password change required: user '" + session.getUserName() + "' must change password first");
+                "Password change required: user '" + identity(session) + "' must change password first");
         }
         
         PrivilegeCache cache = getCachedPrivileges(session);
@@ -47,7 +47,7 @@ public final class Authorizer {
         
         if (!cache.hasPrivilege(action, tableName)) {
             throw new AccessDeniedException(
-                "Access denied: user '" + session.getUserName() + 
+                "Access denied: user '" + identity(session) +
                 "' has no " + action + " privilege on " + 
                 (tableName.isEmpty() ? "database" : tableName));
         }
@@ -63,7 +63,7 @@ public final class Authorizer {
         // Check must-change password policy
         if (session.isMustChangePassword()) {
             throw new AccessDeniedException(
-                "Password change required: user '" + session.getUserName() + "' must change password first");
+                "Password change required: user '" + identity(session) + "' must change password first");
         }
         
         PrivilegeCache cache = getCachedPrivileges(session);
@@ -75,7 +75,7 @@ public final class Authorizer {
         
         if (!cache.hasAnyPrivilege(actions, tableName)) {
             throw new AccessDeniedException(
-                "Access denied: user '" + session.getUserName() + 
+                "Access denied: user '" + identity(session) +
                 "' has none of " + actions + " privilege on " + 
                 (tableName.isEmpty() ? "database" : tableName));
         }
@@ -98,16 +98,21 @@ public final class Authorizer {
      */
     private PrivilegeCache getCachedPrivileges(Session session) {
         long version = userStore.getChangeCounter();
+        String activeRole = session.getActiveRole();
         UUID tokenId = session.getToken().getId();
-        PrivilegeCache cached = sessionCaches.get(tokenId);
+        String cacheKey = tokenId + "|" + (activeRole == null ? "" : activeRole);
+        PrivilegeCache cached = sessionCaches.get(cacheKey);
         if (cached != null && cached.getEpoch() == version) {
             return cached;
         }
-        
-        // Build fresh cache
+
+        // Build fresh cache. With an active role, only that role's privileges
+        // apply (PostgreSQL SET ROLE semantics, prompt4 #121).
         boolean hasAdmin = false;
         Set<String> privileges = new HashSet<>();
-        List<Role> roles = userStore.rolesOfUser(session.getUserName());
+        List<Role> roles = activeRole == null
+                ? userStore.rolesOfUser(session.getUserName())
+                : userStore.findRole(activeRole).map(List::of).orElseGet(List::of);
         
         for (Role role : roles) {
             List<Privilege> rolePrivileges = userStore.privilegesOfRole(role.getName());
@@ -123,7 +128,11 @@ public final class Authorizer {
         }
         
         PrivilegeCache fresh = new PrivilegeCache(version, hasAdmin, privileges);
-        sessionCaches.put(tokenId, fresh);
+        sessionCaches.put(cacheKey, fresh);
         return fresh;
+    }
+
+    private String identity(Session session) {
+        return session.getActiveRole() != null ? session.getActiveRole() : session.getUserName();
     }
 }

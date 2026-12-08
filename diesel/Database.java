@@ -25,6 +25,7 @@ import diesel.materializedview.RefreshPolicy;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
 import diesel.function.CreateFunctionQuery;
+import diesel.function.CurrentTenantFunction;
 import diesel.function.DefaultArgument;
 import diesel.function.DropFunctionQuery;
 import diesel.function.FunctionBodyEvaluator;
@@ -59,6 +60,7 @@ import diesel.view.ViewDmlRewriter;
 import diesel.view.ViewExpander;
 import diesel.view.ViewRegistry;
 import diesel.security.rls.AlterTableRlsQuery;
+import diesel.security.rls.BypassRlsChecker;
 import diesel.security.rls.CreatePolicyQuery;
 import diesel.security.rls.DropPolicyQuery;
 import diesel.security.rls.PolicyRegistry;
@@ -1544,9 +1546,11 @@ catalog.createTableSchema(
         // Prompt4 #119: inject enabled policies before the query-cache key and
         // parse, so cached plans can never bypass row-level security.
         RlsApplier.Rewrite rlsRewrite = null;
-        if (!policyRegistry.isEmpty()) {
+        if (!policyRegistry.isEmpty()
+                && !BypassRlsChecker.bypass(getUserStore(), CurrentUserContext.currentLogin(),
+                        CurrentUserContext.activeRole())) {
             rlsRewrite = new RlsApplier(policyRegistry).rewrite(cleanQuery,
-                    CurrentUserContext.currentUser());
+                    CurrentUserContext.currentUser(), CurrentUserContext.currentTenant());
             if (rlsRewrite != null) {
                 cleanQuery = rlsRewrite.sql();
             }
@@ -1709,8 +1713,13 @@ catalog.createTableSchema(
         }
         String user = session != null ? session.getUserName() : AuditRecord.USER_EMBEDDED;
         String ip = session != null ? session.getSourceIp() : AuditRecord.USER_EMBEDDED;
-        String previousUser = CurrentUserContext.get();
-        CurrentUserContext.set(session != null ? user : null);
+        CurrentUserContext.State previousState = CurrentUserContext.capture();
+        String effectiveUser = session != null && session.getActiveRole() != null
+                ? session.getActiveRole() : user;
+        CurrentUserContext.set(session != null ? effectiveUser : null,
+                session != null ? session.getActiveRole() : null,
+                session != null ? session.getTenantId() : null,
+                session);
         try {
             // The authorize() call sits inside the audited body (prompt4 #33) so
             // AccessDeniedException rejections are recorded as ERROR audit events
@@ -1734,7 +1743,7 @@ catalog.createTableSchema(
             }
             return result;
         } finally {
-            CurrentUserContext.set(previousUser);
+            CurrentUserContext.restore(previousState);
         }
     }
 
@@ -1867,7 +1876,8 @@ catalog.createTableSchema(
                 || parsedQuery instanceof CreateExpressionIndexQuery) {
             return Privilege.Action.CREATE;
         }
-        if (parsedQuery instanceof CreateUserQuery || parsedQuery instanceof CreateRoleQuery ||
+        if (parsedQuery instanceof CreateUserQuery || parsedQuery instanceof CreateRoleQuery
+            || parsedQuery instanceof AlterRoleQuery ||
             parsedQuery instanceof CreateTenantQuery || parsedQuery instanceof DropTenantQuery ||
             parsedQuery instanceof GrantRoleQuery || parsedQuery instanceof GrantPrivilegeQuery ||
             parsedQuery instanceof RevokePrivilegeQuery || parsedQuery instanceof AlterUserQuery
@@ -2101,8 +2111,13 @@ catalog.createTableSchema(
         }
         String user = session != null ? session.getUserName() : AuditRecord.USER_EMBEDDED;
         String ip = session != null ? session.getSourceIp() : AuditRecord.USER_EMBEDDED;
-        String previousUser = CurrentUserContext.get();
-        CurrentUserContext.set(session != null ? user : null);
+        CurrentUserContext.State previousState = CurrentUserContext.capture();
+        String effectiveUser = session != null && session.getActiveRole() != null
+                ? session.getActiveRole() : user;
+        CurrentUserContext.set(session != null ? effectiveUser : null,
+                session != null ? session.getActiveRole() : null,
+                session != null ? session.getTenantId() : null,
+                session);
         try {
             // authorize() inside the audited body so denied prepared executions
             // are recorded as ERROR audit events (prompt4 #33).
@@ -2115,7 +2130,7 @@ catalog.createTableSchema(
                 return executeParsedPrepared(parsedQuery, concreteSql, transactionId);
             });
         } finally {
-            CurrentUserContext.set(previousUser);
+            CurrentUserContext.restore(previousState);
         }
     }
 
@@ -2193,6 +2208,12 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof SetAutoCommitQuery q) {
             return executeSetAutoCommit(q);
+        }
+        if (parsedQuery instanceof SetRoleQuery q) {
+            return executeSetRole(q);
+        }
+        if (parsedQuery instanceof SetTenantQuery q) {
+            return executeSetTenant(q);
         }
         if (parsedQuery instanceof BeginTransactionQuery q) {
             return executeBeginTransaction(q, currentTransaction);
@@ -2316,6 +2337,9 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof CreateRoleQuery q) {
             return executeCreateRole(q);
+        }
+        if (parsedQuery instanceof AlterRoleQuery q) {
+            return executeAlterRole(q);
         }
         if (parsedQuery instanceof CreateTenantQuery q) {
             return executeCreateTenant(q);
@@ -2633,6 +2657,51 @@ catalog.createTableSchema(
         boolean autoCommitValue = autoCommitQuery.isAutoCommit();
         setAutoCommit(autoCommitValue);
         return "AUTOCOMMIT set to " + (autoCommitValue ? SqlKeywords.ON : "OFF");
+    }
+
+    /** SET ROLE / RESET ROLE (prompt4 #121) — changes the effective identity. */
+    private Object executeSetRole(SetRoleQuery query) {
+        Session session = CurrentUserContext.currentSession();
+        if (session == null) {
+            throw new AccessDeniedException("SET ROLE requires an authenticated session");
+        }
+        if (query.isReset()) {
+            session.setActiveRole(null);
+            CurrentUserContext.setActiveRole(null);
+            getAuthorizer().invalidateAll();
+            return "Role reset";
+        }
+        String role = query.getRoleName();
+        UserStore store = getUserStore();
+        if (!store.roleExists(role)) {
+            throw new AccessDeniedException("Role not found: " + role);
+        }
+        boolean member = store.rolesOfUser(session.getUserName()).stream()
+                .anyMatch(candidate -> candidate.getName().equalsIgnoreCase(role));
+        if (!member) {
+            try {
+                getAuthorizer().check(session, Privilege.Action.ADMIN, "");
+            } catch (AccessDeniedException denied) {
+                throw new AccessDeniedException("Access denied: user '" + session.getUserName()
+                        + "' is not a member of role '" + role + "'");
+            }
+        }
+        session.setActiveRole(role);
+        CurrentUserContext.setActiveRole(role);
+        getAuthorizer().invalidateAll();
+        return "Role set to " + role;
+    }
+
+    /** SET TENANT_ID / RESET TENANT_ID (prompt4 #121). */
+    private Object executeSetTenant(SetTenantQuery query) {
+        Session session = CurrentUserContext.currentSession();
+        if (session == null) {
+            throw new AccessDeniedException("SET TENANT_ID requires an authenticated session");
+        }
+        String tenant = query.isReset() ? null : query.getTenantId();
+        session.setTenantId(tenant);
+        CurrentTenantFunction.setTenant(tenant);
+        return tenant == null ? "TENANT_ID reset" : "TENANT_ID set to " + tenant;
     }
 
     private Object executeBeginTransaction(BeginTransactionQuery beginQuery, Transaction currentTransaction) {
@@ -3325,6 +3394,24 @@ catalog.createTableSchema(
             table.applySchemaChange(newColumns, newTypes, "ADD COLUMN KIND STRING");
         }
         return table;
+    }
+
+    // Prompt4 #121: databases created before BYPASSRLS have a 3-column
+    // DIESEL_ROLES table; add the attribute in place so role rows stay readable.
+    private void ensureRoleBypassRlsColumn() {
+        Table table = tables.get(UserStoreBackend.ROLES);
+        if (table == null || table.getColumns().contains("BYPASSRLS")) {
+            return;
+        }
+        List<String> newColumns = new ArrayList<>(table.getColumns());
+        newColumns.add("BYPASSRLS");
+        Map<String, Class<?>> newTypes = new HashMap<>(table.getColumnTypes());
+        newTypes.put("BYPASSRLS", String.class);
+        table.applySchemaChange(newColumns, newTypes, "ADD COLUMN BYPASSRLS BOOLEAN");
+        for (Map<String, Object> row : table.getRows()) {
+            row.put("BYPASSRLS", "0");
+        }
+        table.saveToFile(UserStoreBackend.ROLES);
     }
 
     private void persistRlsPolicies() {
@@ -4825,7 +4912,8 @@ catalog.createTableSchema(
         ensureSystemTable(UserStoreBackend.USERS,
                 List.of("ID", "NAME", "PASSWORD_HASH", "CREATED_AT"), "ID");
         ensureSystemTable(UserStoreBackend.ROLES,
-                List.of("ID", "NAME", "CREATED_AT"), "ID");
+                List.of("ID", "NAME", "CREATED_AT", "BYPASSRLS"), "ID");
+        ensureRoleBypassRlsColumn();
         ensureSystemTable(UserStoreBackend.USER_ROLES,
                 List.of("ID", "USER_ID", "ROLE_ID"), "ID");
         ensureSystemTable(UserStoreBackend.PRIVILEGES,
@@ -4988,8 +5076,14 @@ catalog.createTableSchema(
 
     /** CREATE ROLE — stores the role (prompt4 #30). */
     String executeCreateRole(CreateRoleQuery query) {
-        getUserStore().createRole(query.getRoleName());
+        getUserStore().createRole(query.getRoleName(), query.isBypassRls());
         return "Role created: " + query.getRoleName();
+    }
+
+    /** ALTER ROLE — toggles the BYPASSRLS attribute (prompt4 #121). */
+    String executeAlterRole(AlterRoleQuery query) {
+        getUserStore().setRoleBypassRls(query.getRoleName(), query.isBypassRls());
+        return "Role altered: " + query.getRoleName();
     }
 
     /** GRANT role TO user — links the two (prompt4 #30). */

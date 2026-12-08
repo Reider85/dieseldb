@@ -69,6 +69,8 @@ public final class SqlKeywords {
     public static final String FOLLOWING = "FOLLOWING";
     public static final String CURRENT_ROW = "CURRENT ROW";
     public static final String SET = "SET";
+    public static final String RESET = "RESET";
+    public static final String RESET_ROLE = "RESET ROLE";
     public static final String ANALYZE = "ANALYZE";
     public static final String VACUUM = "VACUUM";
     public static final String EXPLAIN = "EXPLAIN";
@@ -130,6 +132,7 @@ public final class SqlKeywords {
     public static final String GRANT = "GRANT";
     public static final String REVOKE = "REVOKE";
     public static final String ALTER_USER = "ALTER USER";
+    public static final String ALTER_ROLE = "ALTER ROLE";
     public static final String ALTER_TABLE = "ALTER TABLE";
     public static final String ALTER_STATUS = "ALTER STATUS";
     public static final String VALIDATE_CONSTRAINT = "VALIDATE CONSTRAINT";
@@ -272,6 +275,7 @@ public final class SqlKeywords {
     public static final String CURRENT_TIMESTAMP = "CURRENT_TIMESTAMP";
     public static final String CURRENT_DATE = "CURRENT_DATE";
     public static final String CURRENT_USER = "CURRENT_USER";
+    public static final String CURRENT_TENANT = "CURRENT_TENANT";
     public static final String NEXTVAL = "NEXTVAL";
     public static final String GEN_RANDOM_UUID = "GEN_RANDOM_UUID";
     public static final String UUIDV7 = "UUIDV7";

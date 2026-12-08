@@ -188,6 +188,9 @@ diesel/security/*.java		smoke,query
 diesel/security/rls/*.java	query,query-full
 diesel/CreateUserQuery.java	smoke,query
 diesel/CreateRoleQuery.java	smoke,query
+diesel/AlterRoleQuery.java	smoke,query
+diesel/SetRoleQuery.java	smoke,query
+diesel/SetTenantQuery.java	smoke,query
 diesel/CreateTenantQuery.java	smoke,query,network
 diesel/DropTenantQuery.java	smoke,query,network
 diesel/GrantRoleQuery.java	smoke,query

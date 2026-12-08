@@ -26,7 +26,8 @@ final class DefaultExpressionEvaluator {
         }
         String key = table.getName() + '\u0000' + column + '\u0000' + text;
         Expression expression = COMPILED.computeIfAbsent(key, ignored -> compile(table, column, text));
-        EvaluationContext context = new EvaluationContext(currentUser, LocalDateTime::now,
+        EvaluationContext context = new EvaluationContext(currentUser,
+                diesel.function.CurrentTenantFunction.currentTenant(), LocalDateTime::now,
                 name -> lookupSequence(table, name));
         return expression.evaluate(row, null, context);
     }

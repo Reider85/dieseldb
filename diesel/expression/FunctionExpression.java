@@ -35,6 +35,7 @@ public final class FunctionExpression implements Expression {
             case "NOW", "CURRENT_TIMESTAMP" -> temporalValue(context.now().get());
             case "CURRENT_DATE" -> dateValue(context.now().get());
             case "CURRENT_USER" -> context.currentUser();
+            case "CURRENT_TENANT" -> context.currentTenant();
             case "NEXTVAL" -> nextValue(existingRow, excludedRow, context);
             case "LOWER" -> stringValue(argument(existingRow, excludedRow, context));
             case "UPPER" -> upperValue(argument(existingRow, excludedRow, context));

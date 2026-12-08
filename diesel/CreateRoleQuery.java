@@ -9,14 +9,24 @@ package diesel;
  */
 class CreateRoleQuery implements Query<String> {
     private final String roleName;
+    private final boolean bypassRls;
 
     /** @param roleName the role name, case-preserved */
     public CreateRoleQuery(String roleName) {
+        this(roleName, false);
+    }
+
+    public CreateRoleQuery(String roleName, boolean bypassRls) {
         this.roleName = roleName;
+        this.bypassRls = bypassRls;
     }
 
     public String getRoleName() {
         return roleName;
+    }
+
+    public boolean isBypassRls() {
+        return bypassRls;
     }
 
     @Override

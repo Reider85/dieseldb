@@ -172,7 +172,20 @@ class QueryParser {
     private static final Pattern CREATE_USER_PATTERN = Pattern.compile(
             "(?i)^CREATE\\s+USER\\s+(" + IDENTIFIER_PATTERN + ")\\s+PASSWORD\\s+'([^']*)'\\s*;?\\s*$");
     private static final Pattern CREATE_ROLE_PATTERN = Pattern.compile(
-            "(?i)^CREATE\\s+ROLE\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^CREATE\\s+ROLE\\s+(" + IDENTIFIER_PATTERN + ")"
+            + "(?:\\s+(?:WITH\\s+)?(BYPASSRLS))?\\s*;?\\s*$");
+    private static final Pattern ALTER_ROLE_PATTERN = Pattern.compile(
+            "(?i)^ALTER\\s+ROLE\\s+(" + IDENTIFIER_PATTERN + ")"
+            + "\\s+(?:WITH\\s+)?(BYPASSRLS|NOBYPASSRLS)\\s*;?\\s*$");
+    private static final Pattern SET_ROLE_PATTERN = Pattern.compile(
+            "(?i)^SET\\s+(?:SESSION\\s+)?ROLE\\s+(" + IDENTIFIER_PATTERN + "|NONE)\\s*;?\\s*$");
+    private static final Pattern SET_TENANT_PATTERN = Pattern.compile(
+            "(?i)^SET\\s+(?:SESSION\\s+)?TENANT_ID\\s*(?:=|\\s)\\s*'([^']*)'\\s*;?\\s*$");
+    private static final Pattern RESET_TENANT_PATTERN = Pattern.compile(
+            "(?i)^RESET\\s+(?:SESSION\\s+)?TENANT_ID\\s*;?\\s*$");
+    private static final Pattern CURRENT_TENANT_CONSTANT_SELECT = Pattern.compile(
+            "(?i)^SELECT\\s+CURRENT_TENANT\\s*(?:\\(\\s*\\))?"
+            + "(?:\\s+AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$");
     // Tenant DDL (prompt4 #36): CREATE TENANT <name> SNI '<host>' KEYSTORE '<path>' [PASSWORD '<pw>']
     private static final Pattern CREATE_TENANT_PATTERN = Pattern.compile(
             "(?i)^CREATE\\s+TENANT\\s+(" + IDENTIFIER_PATTERN + ")\\s+"
@@ -1028,6 +1041,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.ALTER_ROLE);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseAlterRoleQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_TENANT);
             }
             @Override
@@ -1561,6 +1585,10 @@ class QueryParser {
                 Query<String> setAutoCommitQuery = parseSetAutoCommitQuery(n);
                 if (setAutoCommitQuery != null) {
                     return setAutoCommitQuery;
+                } else if (SET_ROLE_PATTERN.matcher(n).matches()) {
+                    return parseSetRoleQuery(o);
+                } else if (SET_TENANT_PATTERN.matcher(n).matches()) {
+                    return parseSetTenantQuery(o);
                 } else if (n.equals(SqlKeywords.SET_TRANSACTION_ISOLATION_LEVEL_READ_UNCOMMITTED)) {
                     return new SetIsolationLevelQuery(IsolationLevel.READ_UNCOMMITTED);
                 } else if (n.equals(SqlKeywords.SET_TRANSACTION_ISOLATION_LEVEL_READ_COMMITTED)) {
@@ -1571,6 +1599,21 @@ class QueryParser {
                     return new SetIsolationLevelQuery(IsolationLevel.SERIALIZABLE);
                 }
                 throw new IllegalArgumentException("Unsupported query type");
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.equals(SqlKeywords.RESET_ROLE) || n.startsWith("RESET TENANT_ID")
+                        || n.startsWith("RESET SESSION TENANT_ID");
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                if (n.equals(SqlKeywords.RESET_ROLE)) {
+                    return new SetRoleQuery(null);
+                }
+                return parseSetTenantQuery(o);
             }
         });
         strategies.add(new QueryParseStrategy() {
@@ -2173,13 +2216,49 @@ class QueryParser {
         return new CreateUserQuery(unquoteIdentifier(m.group(1)), m.group(2));
     }
 
-    /** Parses {@code CREATE ROLE <name>} (prompt4 #30). */
+    /** Parses {@code CREATE ROLE <name> [WITH] [BYPASSRLS]} (prompt4 #30/#121). */
     private Query<?> parseCreateRoleQuery(String original) {
         Matcher m = CREATE_ROLE_PATTERN.matcher(original.trim());
         if (!m.matches()) {
-            throw new SyntaxErrorException("Invalid CREATE ROLE syntax: expected CREATE ROLE <name>");
+            throw new SyntaxErrorException(
+                    "Invalid CREATE ROLE syntax: expected CREATE ROLE <name> [WITH] [BYPASSRLS]");
         }
-        return new CreateRoleQuery(unquoteIdentifier(m.group(1)));
+        return new CreateRoleQuery(unquoteIdentifier(m.group(1)), m.group(2) != null);
+    }
+
+    /** Parses {@code ALTER ROLE <name> [WITH] BYPASSRLS|NOBYPASSRLS} (prompt4 #121). */
+    private Query<?> parseAlterRoleQuery(String original) {
+        Matcher m = ALTER_ROLE_PATTERN.matcher(original.trim());
+        if (!m.matches()) {
+            throw new SyntaxErrorException("Invalid ALTER ROLE syntax: expected "
+                    + "ALTER ROLE <name> [WITH] BYPASSRLS|NOBYPASSRLS");
+        }
+        return new AlterRoleQuery(unquoteIdentifier(m.group(1)), "BYPASSRLS".equalsIgnoreCase(m.group(2)));
+    }
+
+    /** Parses {@code SET ROLE <name>} / {@code SET ROLE NONE} / {@code RESET ROLE}. */
+    private Query<?> parseSetRoleQuery(String original) {
+        Matcher m = SET_ROLE_PATTERN.matcher(original.trim());
+        if (!m.matches()) {
+            throw new SyntaxErrorException("Invalid SET ROLE syntax: expected SET ROLE <name>|NONE");
+        }
+        String name = unquoteIdentifier(m.group(1));
+        return new SetRoleQuery("NONE".equalsIgnoreCase(name) ? null : name);
+    }
+
+    /** Parses {@code SET [SESSION] TENANT_ID = '<name>'} / {@code RESET TENANT_ID}. */
+    private Query<?> parseSetTenantQuery(String original) {
+        String sql = original.trim();
+        Matcher reset = RESET_TENANT_PATTERN.matcher(sql);
+        if (reset.matches()) {
+            return new SetTenantQuery(null);
+        }
+        Matcher set = SET_TENANT_PATTERN.matcher(sql);
+        if (set.matches()) {
+            return new SetTenantQuery(set.group(1));
+        }
+        throw new SyntaxErrorException(
+                "Invalid SET TENANT_ID syntax: expected SET TENANT_ID = '<name>'");
     }
 
     /**
@@ -4341,6 +4420,13 @@ LOGGER.error("Несбалансированные скобки в запрос�
         String sql = original.trim();
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1).trim();
+        }
+        Matcher currentTenant = CURRENT_TENANT_CONSTANT_SELECT.matcher(sql);
+        if (currentTenant.matches()) {
+            String alias = currentTenant.group(1) == null
+                    ? "current_tenant" : unquoteIdentifier(currentTenant.group(1));
+            String tenant = CurrentUserContext.currentTenant();
+            return new ConstantSelectQuery(alias, tenant == null ? "" : tenant);
         }
         Matcher uuidFunction = UUID_CONSTANT_SELECT.matcher(sql);
         if (uuidFunction.matches()) {
