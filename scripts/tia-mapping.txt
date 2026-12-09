@@ -187,6 +187,7 @@ diesel/UndoLog.java		concurrency
 diesel/security/*.java		smoke,query
 diesel/security/rls/*.java	query,query-full
 diesel/security/column/*.java	query,query-full
+diesel/security/tde/*.java		storage
 diesel/CreateUserQuery.java	smoke,query
 diesel/CreateRoleQuery.java	smoke,query
 diesel/AlterRoleQuery.java	smoke,query

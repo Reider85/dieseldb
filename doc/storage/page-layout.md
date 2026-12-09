@@ -121,7 +121,12 @@ The reserved fields and page type field support future enhancements:
 
 1. **Prompt 9 (CatalogTable)**: `pageType=1` for system catalog pages
 2. **Prompt 52 (CRC32C)**: Replace checksum placeholder with actual CRC32C
-3. **Prompt 123-125 (TDE)**: Use reserved bytes for encryption IV
+3. **Prompt 123-125 (TDE)**: #123 encrypts each page with AES-256-GCM at the
+   PageManager I/O boundary; the 12-byte IV and 16-byte tag live in a sidecar
+   `<pageFile>.tde` (28 bytes per page), because 12+16 bytes do not fit into the
+   four reserved header bytes without breaking the v1 page format and WAL
+   images. Decrypted pages stay in the buffer pool. WAL/tablespace encryption
+   and key rotation are deferred to #124/#125.
 4. **Prompt 11 (WAL)**: LSN field for redo log integration
 5. **Prompt 20 (Background Flusher)**: Dirty flag coordination with BufferPool
 

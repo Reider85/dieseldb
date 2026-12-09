@@ -37,6 +37,12 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
     private final int pageSize;
     private final BufferPool pool;
     private final FileChannelIO io;
+    /**
+     * Optional transparent page cipher. When set, bytes crossing the physical
+     * I/O boundary are encrypted on write and decrypted on read; plaintext
+     * pages remain cached in the buffer pool (prompt4 #123).
+     */
+    private final PageCipher cipher;
     private final AtomicLong nextFilePageNum = new AtomicLong(0);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     /**
@@ -59,11 +65,25 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
      * @throws IOException if file cannot be opened or extended
      */
     public PageManager(Path file, int capacityPages, int pageSize) throws IOException {
+        this(file, capacityPages, pageSize, null);
+    }
+
+    /**
+     * Creates a PageManager with an optional transparent page cipher.
+     *
+     * @param file path to the page file
+     * @param capacityPages maximum number of pages to cache in memory
+     * @param pageSize page size in bytes
+     * @param cipher page cipher for at-rest encryption, or {@code null} for plaintext storage
+     * @throws IOException if file cannot be opened or extended
+     */
+    public PageManager(Path file, int capacityPages, int pageSize, PageCipher cipher) throws IOException {
         this.file = file;
         this.pageSize = pageSize;
         this.io = new FileChannelIO(file, pageSize);
+        this.cipher = cipher;
         this.pool = new BufferPool(capacityPages, pageSize, this, this);
-        
+
         // Initialize next page number from current file size
         long fileSize = io.size();
         if (fileSize > 0) {
@@ -96,6 +116,20 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
     }
 
     /**
+     * Factory method with an optional transparent page cipher.
+     *
+     * @param file path to the page file
+     * @param capacityPages maximum number of pages to cache in memory
+     * @param pageSize page size in bytes
+     * @param cipher page cipher, or {@code null} for plaintext storage
+     * @return new PageManager instance
+     * @throws IOException on file or initialization failure
+     */
+    public static PageManager open(Path file, int capacityPages, int pageSize, PageCipher cipher) throws IOException {
+        return new PageManager(file, capacityPages, pageSize, cipher);
+    }
+
+    /**
      * Factory method with default page size.
      *
      * @param file path to the page file
@@ -105,6 +139,19 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
      */
     public static PageManager open(Path file, int capacityPages) throws IOException {
         return new PageManager(file, capacityPages, PageConfig.getPageSize());
+    }
+
+    /**
+     * Factory method with default page size and an optional transparent page cipher.
+     *
+     * @param file path to the page file
+     * @param capacityPages maximum number of pages to cache in memory
+     * @param cipher page cipher, or {@code null} for plaintext storage
+     * @return new PageManager instance
+     * @throws IOException on file or initialization failure
+     */
+    public static PageManager open(Path file, int capacityPages, PageCipher cipher) throws IOException {
+        return new PageManager(file, capacityPages, PageConfig.getPageSize(), cipher);
     }
 
     /**
@@ -328,6 +375,9 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
             cleanupTempFiles();
             io.close();
             pool.close();
+            if (cipher != null) {
+                cipher.close();
+            }
         }
     }
 
@@ -346,6 +396,9 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
             pool.abandon();
         } finally {
             io.close();
+            if (cipher != null) {
+                cipher.close();
+            }
         }
     }
 
@@ -373,6 +426,9 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
         ByteBuffer buffer = ByteBuffer.allocate(pageSize);
         page.writeTo(buffer); // syncs header (with checksum) into data
         buffer.flip();
+        if (cipher != null) {
+            buffer = cipher.encrypt(page.getPageId(), buffer);
+        }
         io.writePage(page.getPageId(), buffer);
     }
 
@@ -400,6 +456,9 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
 
         try {
             ByteBuffer buffer = io.readPage(pageId);
+            if (cipher != null) {
+                buffer = cipher.decrypt(pageId, buffer);
+            }
             Page page = Page.readFrom(buffer);
             page.setDirty(false); // loaded from disk - content is clean
             
@@ -468,6 +527,14 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
      */
     public FileChannelIO getFileChannelIO() {
         return io;
+    }
+
+    /**
+     * Returns the transparent page cipher, or {@code null} when at-rest
+     * encryption is disabled.
+     */
+    public PageCipher getPageCipher() {
+        return cipher;
     }
     
     /**

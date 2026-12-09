@@ -74,6 +74,10 @@ import diesel.security.rls.PolicyRegistry;
 import diesel.security.rls.RlsApplier;
 import diesel.security.rls.RlsRowValidator;
 import diesel.security.rls.RowLevelSecurityPolicy;
+import diesel.security.tde.FileMasterKeyProvider;
+import diesel.security.tde.MasterKeyProvider;
+import diesel.security.tde.TdeCipher;
+import diesel.security.tde.TdeConfig;
 import diesel.trigger.Trigger;
 import diesel.trigger.TriggerManager;
 import diesel.optimizer.CboSettings;
@@ -859,7 +863,22 @@ public class Database {
      */
     public diesel.storage.page.PageManager createPageManager() throws IOException {
         Path pageFile = Path.of(dataDir, "pages.db");
-        this.pageManager = diesel.storage.page.PageManager.open(pageFile, 100);
+        diesel.storage.page.PageCipher cipher = null;
+        if (TdeConfig.isEnabled()) {
+            String passphrase = TdeConfig.getPassphrase();
+            if (passphrase == null) {
+                throw new IOException("TDE is enabled but no passphrase is configured "
+                        + "(set tde.passphrase or DIESEL_TDE_PASSPHRASE)");
+            }
+            Path keyPath = Path.of(TdeConfig.getKeyFile());
+            if (!keyPath.isAbsolute() && !"data".equals(dataDir)) {
+                keyPath = Path.of(dataDir, keyPath.getFileName().toString());
+            }
+            MasterKeyProvider provider = FileMasterKeyProvider.openOrCreate(keyPath, passphrase);
+            cipher = new diesel.storage.page.PageCipher(pageFile, new TdeCipher(provider.getMasterKey()));
+            LOGGER.info("TDE at-rest encryption enabled: {}", cipher.getMetadataPath());
+        }
+        this.pageManager = diesel.storage.page.PageManager.open(pageFile, 100, cipher);
         return pageManager;
     }
 
