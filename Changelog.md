@@ -1299,3 +1299,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.92 CI: de-flake UpdateDeleteTest replication waits with Awaitility and GroupCommit p99 measurement (best-of-3 + CI-aware ceiling)
 
 3.5.93 Prompt4 #121: BYPASSRLS role attribute, current_tenant() and SET ROLE
+
+3.5.94 Fix UUIDv7 monotonic time-ordering across rand_a rollover (fast job UuidV7Test failure)

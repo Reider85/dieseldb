@@ -82,4 +82,16 @@ class UuidV7Test {
         sorted.sort(String::compareTo);
         assertEquals(sorted, values, "v7 UUIDs must sort by creation time");
     }
+
+    @Test
+    void manyValuesInSameMillisecondStayStrictlyOrdered() {
+        long fixedTimestamp = 1_700_000_000_000L;
+        UUID previous = UuidType.timeOrderedV7(fixedTimestamp);
+        for (int i = 1; i < 5_000; i++) {
+            UUID current = UuidType.timeOrderedV7(fixedTimestamp);
+            assertTrue(previous.compareTo(current) < 0,
+                    "UUID " + current + " must sort after " + previous + " within one millisecond");
+            previous = current;
+        }
+    }
 }

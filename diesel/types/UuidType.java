@@ -8,8 +8,18 @@ public final class UuidType {
     public static final String TYPE_NAME = "UUID";
 
     private static final Object V7_LOCK = new Object();
+
+    // Within one millisecond the random payload is a 74-bit monotonic counter:
+    // rand_a (12 bits) is the most-significant part and rand_b (62 bits) the
+    // least-significant part of the UUID string. Increments must therefore
+    // advance rand_b first and carry into rand_a, otherwise a rand_a rollover
+    // (0xFFF -> 0x000) would make the next UUID sort before its predecessor.
+    private static final int RAND_A_MASK = 0x0FFF;
+    private static final long RAND_B_MASK = 0x3FFF_FFFF_FFFF_FFFFL;
+
     private static long lastTimestamp = -1L;
-    private static long lastRandom = 0L;
+    private static int lastRandA = 0;
+    private static long lastRandB = 0L;
 
     private UuidType() {
         throw new AssertionError("No instances");
@@ -28,22 +38,23 @@ public final class UuidType {
     public static UUID timeOrderedV7(long epochMillis) {
         synchronized (V7_LOCK) {
             long timestamp = epochMillis & 0xFFFF_FFFF_FFFFL;
-            long random;
             if (timestamp == lastTimestamp) {
-                random = lastRandom + 1;
-                if (random == 0L) {
-                    timestamp = System.currentTimeMillis() & 0xFFFF_FFFF_FFFFL;
-                    random = ThreadLocalRandom.current().nextLong();
+                if (++lastRandB > RAND_B_MASK) {
+                    lastRandB = 0L;
+                    if (++lastRandA > RAND_A_MASK) {
+                        lastRandA = 0;
+                        timestamp = (timestamp + 1) & 0xFFFF_FFFF_FFFFL;
+                    }
                 }
             } else {
-                random = ThreadLocalRandom.current().nextLong();
+                lastRandA = ThreadLocalRandom.current().nextInt() & RAND_A_MASK;
+                lastRandB = ThreadLocalRandom.current().nextLong() & RAND_B_MASK;
             }
             lastTimestamp = timestamp;
-            lastRandom = random;
             long mostSignificant = (timestamp << 16)
                     | (0x7L << 12)
-                    | (random & 0x0FFFL);
-            long leastSignificant = 0x8000_0000_0000_0000L | (random & 0x3FFF_FFFF_FFFF_FFFFL);
+                    | lastRandA;
+            long leastSignificant = 0x8000_0000_0000_0000L | lastRandB;
             return new UUID(mostSignificant, leastSignificant);
         }
     }
