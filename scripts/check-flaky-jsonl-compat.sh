@@ -5,9 +5,11 @@
 # Usage: ./scripts/check-flaky-jsonl-compat.sh
 #
 # Why this exists: profile `flaky-jsonl` runs every @Tag("flaky") class
-# under diesel.storage.type=jsonl. Two of those classes (FlusherTest,
-# GroupCommitThroughputTest) take hours under jsonl and are explicitly
-# excluded in pom.xml. The exclude list is a manually-maintained allowlist
+# under diesel.storage.type=jsonl. Some of those classes are jsonl-incompatible
+# and are explicitly excluded in pom.xml: FlusherTest and
+# GroupCommitThroughputTest take hours under jsonl, and AlterLockTest's LOCK=NONE
+# consistency check is a default-storage test (mixed schemas on jsonl). The
+# exclude list is a manually-maintained allowlist
 # — a new flaky test added without a jsonl-compat decision will silently
 # inherit the jsonl storage type and may run for hours on the next
 # `make test-flaky` invocation. This script fails the build at compile

@@ -258,6 +258,8 @@ public class Database {
     private final java.util.ArrayDeque<Map<String, Object>> alterHistory = new java.util.ArrayDeque<>();
     private static final int ALTER_HISTORY_LIMIT = 32;
     private volatile java.util.concurrent.ExecutorService alterCopyExecutor;     // single daemon thread for background copies
+    /** Set once {@link #close()} starts so the JVM-global persist flusher stops touching this data dir. */
+    private volatile boolean closed;
     private final Map<String, ConstraintValidationJob> activeConstraintValidations = new ConcurrentHashMap<>();
     private final Map<String, java.util.concurrent.Future<?>> constraintValidationFutures = new ConcurrentHashMap<>();
     private volatile java.util.concurrent.ExecutorService constraintValidationExecutor;
@@ -6988,11 +6990,21 @@ catalog.createTableSchema(
     }
 
     /**
+     * Whether {@link #close()} has started. Background persistence must stop
+     * writing to this database's data directory once this is true, otherwise a
+     * flush can land while JUnit is deleting a {@code @TempDir}.
+     */
+    boolean isClosed() {
+        return closed;
+    }
+
+    /**
      * Flushes all pending writes and closes the database.
      * Equivalent to {@code saveTablesToDisk()}. Also stops the auto-vacuum
      * daemon and unregisters its JMX MBean.
      */
     public void close() {
+        closed = true;
         ShardManager localShardManager = shardManager;
         if (localShardManager != null) {
             localShardManager.close();

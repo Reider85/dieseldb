@@ -5160,8 +5160,26 @@ if (clusteredKeyBlocked(key)) {
      * Re-registers the table when the write fails so a later flush retries.
      */
     public void flushPendingPersist(String tableName) {
+        flushPendingPersist(tableName, false);
+    }
+
+    /**
+     * Background-persist entry point used by {@link PersistFlusher}. Re-checks
+     * the database's closed flag under the table write lock: a flusher that was
+     * already queued on the lock when {@link Database#close()} started must not
+     * land a rewrite in the data directory after close returned.
+     */
+    void flushPendingPersistFromBackground(String tableName) {
+        flushPendingPersist(tableName, true);
+    }
+
+    private void flushPendingPersist(String tableName, boolean background) {
         tableLock.writeLock().lock();
         try {
+            if (background && database.isClosed()) {
+                unregisterPendingPersist(this);
+                return;
+            }
             if (!persistDirty) {
                 unregisterPendingPersist(this);
                 return;
@@ -5231,6 +5249,15 @@ if (clusteredKeyBlocked(key)) {
     public static void flushAllPendingPersists() {
         for (Set<Table> tables : PENDING_PERSISTS.values()) {
             for (Table table : tables) {
+                // A closing/closed database must not be rewritten: JUnit deletes
+                // its @TempDir as soon as close() returns, so a late background
+                // flush would race the cleanup (DirectoryNotEmpty on <dir>).
+                if (table.database.isClosed()) {
+                    unregisterPendingPersist(table);
+                    LOGGER.debug("Skipped persist for table {} (database closed): {}",
+                            table.name, table.database.getDataDir());
+                    continue;
+                }
                 // Skip tables whose data directory no longer exists (e.g., @TempDir deleted by JUnit)
                 if (!Files.exists(Path.of(table.database.getDataDir()))) {
                     unregisterPendingPersist(table);
@@ -5239,7 +5266,7 @@ if (clusteredKeyBlocked(key)) {
                     continue;
                 }
                 try {
-                    table.flushPendingPersist(table.name);
+                    table.flushPendingPersistFromBackground(table.name);
                 } catch (RuntimeException e) {
                     LOGGER.warn("Failed to flush pending persist for table " + table.name, e);
                 }
@@ -5264,6 +5291,9 @@ if (clusteredKeyBlocked(key)) {
     }
 
     private static void registerPendingPersist(Table table) {
+        if (table.database.isClosed()) {
+            return;
+        }
         PENDING_PERSISTS.computeIfAbsent(table.database.getDataDir(), k -> ConcurrentHashMap.newKeySet()).add(table);
         PersistFlusher.ensureStarted();
     }
