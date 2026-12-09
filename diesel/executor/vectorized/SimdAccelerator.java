@@ -175,6 +175,159 @@ public final class SimdAccelerator {
         return out;
     }
 
+    public static long sumInt(int[] src, int n) {
+        int size = length(src, n);
+        if (size == 0) {
+            return 0L;
+        }
+        if (isAvailable()) {
+            VECTOR_CALLS.incrementAndGet();
+            return VectorKernels.sumInt(src, size);
+        }
+        SCALAR_CALLS.incrementAndGet();
+        long total = 0L;
+        for (int i = 0; i < size; i++) {
+            total += src[i];
+        }
+        return total;
+    }
+
+    public static long sumLong(long[] src, int n) {
+        int size = length(src, n);
+        if (size == 0) {
+            return 0L;
+        }
+        if (isAvailable()) {
+            VECTOR_CALLS.incrementAndGet();
+            return VectorKernels.sumLong(src, size);
+        }
+        SCALAR_CALLS.incrementAndGet();
+        long total = 0L;
+        for (int i = 0; i < size; i++) {
+            total += src[i];
+        }
+        return total;
+    }
+
+    public static double sumDouble(double[] src, int n) {
+        int size = length(src, n);
+        if (size == 0) {
+            return 0.0d;
+        }
+        if (isAvailable()) {
+            VECTOR_CALLS.incrementAndGet();
+            return VectorKernels.sumDouble(src, size);
+        }
+        SCALAR_CALLS.incrementAndGet();
+        double total = 0.0d;
+        for (int i = 0; i < size; i++) {
+            total += src[i];
+        }
+        return total;
+    }
+
+    public static int minInt(int[] src, int n) {
+        int size = length(src, n);
+        if (size == 0) {
+            return 0;
+        }
+        if (isAvailable()) {
+            VECTOR_CALLS.incrementAndGet();
+            return VectorKernels.minInt(src, size);
+        }
+        SCALAR_CALLS.incrementAndGet();
+        int min = src[0];
+        for (int i = 1; i < size; i++) {
+            min = Math.min(min, src[i]);
+        }
+        return min;
+    }
+
+    public static long minLong(long[] src, int n) {
+        int size = length(src, n);
+        if (size == 0) {
+            return 0L;
+        }
+        if (isAvailable()) {
+            VECTOR_CALLS.incrementAndGet();
+            return VectorKernels.minLong(src, size);
+        }
+        SCALAR_CALLS.incrementAndGet();
+        long min = src[0];
+        for (int i = 1; i < size; i++) {
+            min = Math.min(min, src[i]);
+        }
+        return min;
+    }
+
+    public static double minDouble(double[] src, int n) {
+        int size = length(src, n);
+        if (size == 0) {
+            return 0.0d;
+        }
+        if (isAvailable()) {
+            VECTOR_CALLS.incrementAndGet();
+            return VectorKernels.minDouble(src, size);
+        }
+        SCALAR_CALLS.incrementAndGet();
+        double min = src[0];
+        for (int i = 1; i < size; i++) {
+            min = Math.min(min, src[i]);
+        }
+        return min;
+    }
+
+    public static int maxInt(int[] src, int n) {
+        int size = length(src, n);
+        if (size == 0) {
+            return 0;
+        }
+        if (isAvailable()) {
+            VECTOR_CALLS.incrementAndGet();
+            return VectorKernels.maxInt(src, size);
+        }
+        SCALAR_CALLS.incrementAndGet();
+        int max = src[0];
+        for (int i = 1; i < size; i++) {
+            max = Math.max(max, src[i]);
+        }
+        return max;
+    }
+
+    public static long maxLong(long[] src, int n) {
+        int size = length(src, n);
+        if (size == 0) {
+            return 0L;
+        }
+        if (isAvailable()) {
+            VECTOR_CALLS.incrementAndGet();
+            return VectorKernels.maxLong(src, size);
+        }
+        SCALAR_CALLS.incrementAndGet();
+        long max = src[0];
+        for (int i = 1; i < size; i++) {
+            max = Math.max(max, src[i]);
+        }
+        return max;
+    }
+
+    public static double maxDouble(double[] src, int n) {
+        int size = length(src, n);
+        if (size == 0) {
+            return 0.0d;
+        }
+        if (isAvailable()) {
+            VECTOR_CALLS.incrementAndGet();
+            return VectorKernels.maxDouble(src, size);
+        }
+        SCALAR_CALLS.incrementAndGet();
+        double max = src[0];
+        for (int i = 1; i < size; i++) {
+            max = Math.max(max, src[i]);
+        }
+        return max;
+    }
+
     /**
      * Every Vector API type reference is confined here, so the outer class
      * initializes normally without the module and never links these symbols.
@@ -300,6 +453,132 @@ public final class SimdAccelerator {
             for (; i < n; i++) {
                 out[i] = left[i] || right[i];
             }
+        }
+
+        static long sumInt(int[] src, int n) {
+            int upper = INT_SPECIES.loopBound(n);
+            int i = 0;
+            long total = 0L;
+            for (; i < upper; i += INT_SPECIES.length()) {
+                total += jdk.incubator.vector.IntVector.fromArray(INT_SPECIES, src, i)
+                        .reduceLanes(jdk.incubator.vector.VectorOperators.ADD);
+            }
+            for (; i < n; i++) {
+                total += src[i];
+            }
+            return total;
+        }
+
+        static long sumLong(long[] src, int n) {
+            int upper = LONG_SPECIES.loopBound(n);
+            int i = 0;
+            long total = 0L;
+            for (; i < upper; i += LONG_SPECIES.length()) {
+                total += jdk.incubator.vector.LongVector.fromArray(LONG_SPECIES, src, i)
+                        .reduceLanes(jdk.incubator.vector.VectorOperators.ADD);
+            }
+            for (; i < n; i++) {
+                total += src[i];
+            }
+            return total;
+        }
+
+        static double sumDouble(double[] src, int n) {
+            int upper = DOUBLE_SPECIES.loopBound(n);
+            int i = 0;
+            double total = 0.0d;
+            for (; i < upper; i += DOUBLE_SPECIES.length()) {
+                total += jdk.incubator.vector.DoubleVector.fromArray(DOUBLE_SPECIES, src, i)
+                        .reduceLanes(jdk.incubator.vector.VectorOperators.ADD);
+            }
+            for (; i < n; i++) {
+                total += src[i];
+            }
+            return total;
+        }
+
+        static int minInt(int[] src, int n) {
+            int upper = INT_SPECIES.loopBound(n);
+            int min = src[0];
+            int i = 0;
+            for (; i < upper; i += INT_SPECIES.length()) {
+                min = Math.min(min, jdk.incubator.vector.IntVector.fromArray(INT_SPECIES, src, i)
+                        .reduceLanes(jdk.incubator.vector.VectorOperators.MIN));
+            }
+            for (; i < n; i++) {
+                min = Math.min(min, src[i]);
+            }
+            return min;
+        }
+
+        static long minLong(long[] src, int n) {
+            int upper = LONG_SPECIES.loopBound(n);
+            long min = src[0];
+            int i = 0;
+            for (; i < upper; i += LONG_SPECIES.length()) {
+                min = Math.min(min, jdk.incubator.vector.LongVector.fromArray(LONG_SPECIES, src, i)
+                        .reduceLanes(jdk.incubator.vector.VectorOperators.MIN));
+            }
+            for (; i < n; i++) {
+                min = Math.min(min, src[i]);
+            }
+            return min;
+        }
+
+        static double minDouble(double[] src, int n) {
+            int upper = DOUBLE_SPECIES.loopBound(n);
+            double min = src[0];
+            int i = 0;
+            for (; i < upper; i += DOUBLE_SPECIES.length()) {
+                min = Math.min(min, jdk.incubator.vector.DoubleVector.fromArray(DOUBLE_SPECIES, src, i)
+                        .reduceLanes(jdk.incubator.vector.VectorOperators.MIN));
+            }
+            for (; i < n; i++) {
+                min = Math.min(min, src[i]);
+            }
+            return min;
+        }
+
+        static int maxInt(int[] src, int n) {
+            int upper = INT_SPECIES.loopBound(n);
+            int max = src[0];
+            int i = 0;
+            for (; i < upper; i += INT_SPECIES.length()) {
+                max = Math.max(max, jdk.incubator.vector.IntVector.fromArray(INT_SPECIES, src, i)
+                        .reduceLanes(jdk.incubator.vector.VectorOperators.MAX));
+            }
+            for (; i < n; i++) {
+                max = Math.max(max, src[i]);
+            }
+            return max;
+        }
+
+        static long maxLong(long[] src, int n) {
+            int upper = LONG_SPECIES.loopBound(n);
+            long max = src[0];
+            int i = 0;
+            for (; i < upper; i += LONG_SPECIES.length()) {
+                max = Math.max(max, jdk.incubator.vector.LongVector.fromArray(LONG_SPECIES, src, i)
+                        .reduceLanes(jdk.incubator.vector.VectorOperators.MAX));
+            }
+            for (; i < n; i++) {
+                max = Math.max(max, src[i]);
+            }
+            return max;
+        }
+
+        static double maxDouble(double[] src, int n) {
+            int upper = DOUBLE_SPECIES.loopBound(n);
+            double max = src[0];
+            int i = 0;
+            for (; i < upper; i += DOUBLE_SPECIES.length()) {
+                max = Math.max(max, jdk.incubator.vector.DoubleVector.fromArray(DOUBLE_SPECIES, src, i)
+                        .reduceLanes(jdk.incubator.vector.VectorOperators.MAX));
+            }
+            for (; i < n; i++) {
+                max = Math.max(max, src[i]);
+            }
+            return max;
         }
     }
 }

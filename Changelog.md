@@ -1317,3 +1317,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.1 Prompt4 #127: vectorized filter/project/expressions with SIMD kernels and opt-in SELECT path
 
 3.6.2 Fix Hybrid CI/CD red: checkpoint interval trigger compared wall-clock time to the last checkpoint duration (always true), so the daemon checkpointed immediately on start and raced WALManager.append (Entry LSN out of order). Track a start-time timestamp, add a no-checkpoint-before-interval regression test, and give the quarantined WAL-bytes trigger test a short interval.
+
+3.6.3 Prompt4 #128: vectorized aggregate/group-by with SIMD reductions, RowBatchAdapter and executor.mode

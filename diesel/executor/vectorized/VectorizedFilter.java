@@ -1,5 +1,6 @@
 package diesel.executor.vectorized;
 
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,22 @@ public final class VectorizedFilter {
             kept++;
         }
         return kept;
+    }
+
+    /** Lazily applies the predicate to every batch of an input iterator. */
+    public Iterator<Batch> applyAll(Iterator<Batch> input) {
+        Objects.requireNonNull(input, "input");
+        return new Iterator<>() {
+            @Override
+            public boolean hasNext() {
+                return input.hasNext();
+            }
+
+            @Override
+            public Batch next() {
+                return apply(input.next());
+            }
+        };
     }
 
     static Batch newBatch(List<String> names, Map<String, Class<?>> types, int capacity) {

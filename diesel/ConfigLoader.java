@@ -376,4 +376,43 @@ public class ConfigLoader {
         }
         return cached;
     }
+
+    // ─── Vectorized aggregate execution mode (prompt4 #128, R3-038) ───
+    public static final String EXECUTOR_MODE = "executor.mode";
+    public static final String DEFAULT_EXECUTOR_MODE = "row";
+    private static volatile String executorModeFileValue;
+
+    /**
+     * Resolves {@code executor.mode} (row|vectorized). An explicit value from a
+     * system property or config.properties wins; when unset, the legacy
+     * {@link #EXECUTOR_VECTORIZED_ENABLED} flag from #127 decides, preserving
+     * existing deployments and tests.
+     */
+    public static String getExecutorMode() {
+        String property = System.getProperty(EXECUTOR_MODE);
+        if (property != null && !property.isBlank()) {
+            return normalizeExecutorMode(property);
+        }
+        String legacyProperty = System.getProperty(EXECUTOR_VECTORIZED_ENABLED);
+        if (legacyProperty != null && !legacyProperty.isBlank()) {
+            return Boolean.parseBoolean(legacyProperty.trim()) ? "vectorized" : DEFAULT_EXECUTOR_MODE;
+        }
+        String fileValue = executorModeFileValue;
+        if (fileValue == null) {
+            fileValue = normalizeExecutorMode(getString(EXECUTOR_MODE, ""));
+            executorModeFileValue = fileValue;
+        }
+        if (!fileValue.isEmpty()) {
+            return fileValue;
+        }
+        return getExecutorVectorizedEnabled() ? "vectorized" : DEFAULT_EXECUTOR_MODE;
+    }
+
+    private static String normalizeExecutorMode(String value) {
+        if (value == null) {
+            return "";
+        }
+        String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
+        return normalized.equals("vectorized") ? "vectorized" : DEFAULT_EXECUTOR_MODE;
+    }
 }

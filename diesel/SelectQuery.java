@@ -68,9 +68,12 @@ import diesel.join.CrossApplyExecutor;
 import diesel.join.FullOuterJoinExecutor;
 import diesel.join.LateralJoinExecutor;
 import diesel.join.OuterApplyExecutor;
+import diesel.executor.RowBatchAdapter;
 import diesel.executor.vectorized.Batch;
+import diesel.executor.vectorized.VectorizedAggregate;
 import diesel.executor.vectorized.VectorizedExpression;
 import diesel.executor.vectorized.VectorizedFilter;
+import diesel.executor.vectorized.VectorizedGroupBy;
 import diesel.executor.vectorized.VectorizedProject;
 import diesel.executor.vectorized.VectorizedScan;
 import diesel.ErrorMessages;
@@ -1431,7 +1434,13 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             List<Map<String, Object>> filteredRows = applyWhereFilter(joinedRows, useStreaming,
                     spill, spillActive, spillFallback, combinedColumnTypes, tables);
 
-            List<Map<String, Object>> finalRows = applyGroupBy(filteredRows, database, combinedColumnTypes);
+            List<Map<String, Object>> vectorizedGroups = null;
+            if (vectorizedAggregateEligible(table)) {
+                vectorizedGroups = vectorizedAggregateRows(table, filteredRows, combinedColumnTypes);
+            }
+            List<Map<String, Object>> finalRows = vectorizedGroups != null
+                    ? vectorizedGroups
+                    : applyGroupBy(filteredRows, database, combinedColumnTypes);
 
             beforeSort = System.nanoTime();
             lastExecuteNanos += beforeSort - execStart;
@@ -1445,7 +1454,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             execStart = sortStart;
 
             applyWindowFunctions(finalRows);
-            List<Map<String, Object>> result = applyLimitOffset(finalRows, combinedColumnTypes);
+            List<Map<String, Object>> result = applyLimitOffset(finalRows, combinedColumnTypes,
+                    vectorizedGroups != null);
 
             LOGGER.debug("Selected {} rows from table {} with joins {}, aggregates {}, groupBy={}, having={}, limit={}, offset={}, orderBy={}",
                     result.size(), mainTableName, joins, aggregates, groupBy, havingConditions, limit, offset, orderBy);
@@ -2223,7 +2233,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     // Prompt 29: applies LIMIT/OFFSET (and the single-row aggregates-without-
     // GROUP BY case), projects the selected columns and returns the result.
     private List<Map<String, Object>> applyLimitOffset(List<Map<String, Object>> finalRows,
-            Map<String, Class<?>> combinedColumnTypes) {
+            Map<String, Class<?>> combinedColumnTypes, boolean aggregateComputed) {
         List<Map<String, Object>> result = new ArrayList<>();
         if (offset != null && limit == null) {
             LOGGER.warn("OFFSET without LIMIT may be inefficient");
@@ -2235,10 +2245,15 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             // then applies to that single result row, so
             // SELECT COUNT(*) FROM t LIMIT 1 returns the full count and
             // SELECT COUNT(*) FROM t LIMIT 0 returns an empty result.
-            Map<String, Object> resultRow = new LinkedHashMap<>();
-            for (QueryParser.AggregateFunction agg : aggregates) {
-                String resultKey = agg.alias != null ? agg.alias : agg.toString();
-                resultRow.put(resultKey, computeAggregate(agg, finalRows, combinedColumnTypes));
+            Map<String, Object> resultRow;
+            if (aggregateComputed) {
+                resultRow = finalRows.isEmpty() ? new LinkedHashMap<>() : finalRows.get(0);
+            } else {
+                resultRow = new LinkedHashMap<>();
+                for (QueryParser.AggregateFunction agg : aggregates) {
+                    String resultKey = agg.alias != null ? agg.alias : agg.toString();
+                    resultRow.put(resultKey, computeAggregate(agg, finalRows, combinedColumnTypes));
+                }
             }
             int rowsSkipped = (offset != null) ? offset : 0;
             int maxRows = (limit != null) ? limit : Integer.MAX_VALUE;
@@ -4908,7 +4923,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * Everything else keeps the proven row-at-a-time execution path.
      */
     private boolean vectorizedShapeEligible(Table table) {
-        if (!ConfigLoader.getExecutorVectorizedEnabled()
+        if (!vectorizedExecutionEnabled()
                 || !joins.isEmpty() || derivedMainTable != null
                 || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
                 || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
@@ -5000,6 +5015,167 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             }
         }
         return null;
+    }
+
+    private boolean vectorizedExecutionEnabled() {
+        return "vectorized".equals(ConfigLoader.getExecutorMode());
+    }
+
+    /**
+     * Prompt4 #128: the aggregate path stays as narrow as the #127 scan path —
+     * a single ordinary table, supported scalar WHERE comparisons, no HAVING /
+     * joins / subqueries / window functions / Avro, and only SUM/AVG/COUNT/
+     * MIN/MAX over supported column types. Everything else keeps the original
+     * row-at-a-time GROUP BY and aggregate pipeline.
+     */
+    private boolean vectorizedAggregateEligible(Table table) {
+        if (!vectorizedExecutionEnabled() || aggregates.isEmpty()
+                || !joins.isEmpty() || derivedMainTable != null
+                || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
+                || !groupBySubQueries.isEmpty()
+                || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
+                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()
+                || !functionCalls.isEmpty() || table.getColumns().isEmpty()
+                || table.getStorage() instanceof AvroRowStorage) {
+            return false;
+        }
+        for (QueryParser.AggregateFunction agg : aggregates) {
+            if (agg.subQuery != null || !vectorizedAggregateFunction(agg.functionName)) {
+                return false;
+            }
+            if (agg.column == null) {
+                if (!SqlKeywords.COUNT.equalsIgnoreCase(agg.functionName)) {
+                    return false;
+                }
+            } else {
+                String column = vectorizedColumnName(agg.column, table);
+                if (column == null || !vectorizedTypeSupported(table.getColumnTypes().get(column))) {
+                    return false;
+                }
+            }
+        }
+        for (String column : groupBy) {
+            String name = vectorizedColumnName(column, table);
+            if (name == null || !vectorizedTypeSupported(table.getColumnTypes().get(name))) {
+                return false;
+            }
+        }
+        if (!conditions.isEmpty() && compileVectorizedConditions(conditions, table) == null) {
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean vectorizedAggregateFunction(String function) {
+        return SqlKeywords.SUM.equalsIgnoreCase(function) || SqlKeywords.AVG.equalsIgnoreCase(function)
+                || SqlKeywords.COUNT.equalsIgnoreCase(function) || SqlKeywords.MIN.equalsIgnoreCase(function)
+                || SqlKeywords.MAX.equalsIgnoreCase(function);
+    }
+
+    /** Streams row-shaped filtered rows back into columnar batches through the adapter. */
+    private Iterator<Batch> vectorizedRowBatches(Table table, List<Map<String, Object>> filteredRows) {
+        List<String> names = table.getColumns();
+        Map<String, Class<?>> types = table.getColumnTypes();
+        int batchSize = ConfigLoader.getExecutorBatchSize();
+        return new Iterator<>() {
+            private int cursor;
+
+            @Override
+            public boolean hasNext() {
+                return cursor < filteredRows.size();
+            }
+
+            @Override
+            public Batch next() {
+                int end = Math.min(cursor + batchSize, filteredRows.size());
+                List<Map<String, Object>> plain = new ArrayList<>(end - cursor);
+                for (int i = cursor; i < end; i++) {
+                    Map<String, Object> source = filteredRows.get(i);
+                    Map<String, Object> row = new LinkedHashMap<>(names.size());
+                    for (String name : names) {
+                        Object value = source.get(name);
+                        if (value == null) {
+                            value = source.get(mainTableName + "." + name);
+                        }
+                        row.put(name, value);
+                    }
+                    plain.add(row);
+                }
+                cursor = end;
+                return RowBatchAdapter.toBatch(plain, names, types, batchSize);
+            }
+        };
+    }
+
+    private List<Map<String, Object>> vectorizedAggregateRows(Table table, List<Map<String, Object>> filteredRows,
+            Map<String, Class<?>> combinedColumnTypes) {
+        List<VectorizedAggregate.Spec> specs = new ArrayList<>(aggregates.size());
+        for (QueryParser.AggregateFunction agg : aggregates) {
+            String column = agg.column == null ? null : vectorizedColumnName(agg.column, table);
+            specs.add(new VectorizedAggregate.Spec(agg.functionName, column,
+                    agg.alias != null ? agg.alias : agg.toString()));
+        }
+
+        Iterator<Batch> batches = vectorizedRowBatches(table, filteredRows);
+        Batch result;
+        if (groupBy.isEmpty()) {
+            result = new VectorizedAggregate(specs).apply(batches);
+        } else {
+            List<String> groupColumns = new ArrayList<>(groupBy.size());
+            for (String column : groupBy) {
+                groupColumns.add(vectorizedColumnName(column, table));
+            }
+            result = new VectorizedGroupBy(groupColumns, specs).apply(batches);
+        }
+        List<Map<String, Object>> rows = RowBatchAdapter.toRows(result);
+
+        for (int i = 0; i < aggregates.size(); i++) {
+            QueryParser.AggregateFunction agg = aggregates.get(i);
+            if (agg.column == null) {
+                continue;
+            }
+            String alias = specs.get(i).alias;
+            Class<?> type = combinedColumnTypes.get(normalizeColumnName(agg.column, mainTableName));
+            for (Map<String, Object> row : rows) {
+                Object value = row.get(alias);
+                if (!(value instanceof Number number)) {
+                    continue;
+                }
+                BigDecimal decimal = number instanceof Long exact
+                        ? BigDecimal.valueOf(exact) : BigDecimal.valueOf(number.doubleValue());
+                row.put(alias, coerceNumericResult(decimal, type));
+            }
+        }
+
+        if (!groupBy.isEmpty()) {
+            initializeGroupAggregateKeys();
+            Set<String> aliases = new HashSet<>();
+            for (VectorizedAggregate.Spec spec : specs) {
+                aliases.add(spec.alias.toLowerCase(Locale.ROOT));
+            }
+            for (Map<String, Object> row : rows) {
+                Map<String, Object> qualified = new LinkedHashMap<>();
+                for (Map.Entry<String, Object> entry : row.entrySet()) {
+                    String key = entry.getKey();
+                    String column = aliases.contains(key.toLowerCase(Locale.ROOT)) ? null
+                            : vectorizedColumnName(key, table);
+                    qualified.put(column == null ? key : normalizeColumnName(column, mainTableName),
+                            entry.getValue());
+                }
+                row.clear();
+                row.putAll(qualified);
+                if (!filteredRows.isEmpty()) {
+                    Map<String, Object> first = filteredRows.get(0);
+                    for (String column : columns) {
+                        String key = normalizeColumnName(column, mainTableName);
+                        if (!row.containsKey(key)) {
+                            row.put(key, first.get(key));
+                        }
+                    }
+                }
+            }
+        }
+        return rows;
     }
 
     private List<Map<String, Object>> vectorizedMainRows(Table table) {
@@ -6111,6 +6287,10 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         if (vectorizedShapeEligible(mainTable)
                 && (conditions.isEmpty() || compileVectorizedConditions(conditions, mainTable) != null)) {
             sb.append("  Vectorized: enabled (batch=")
+                    .append(ConfigLoader.getExecutorBatchSize()).append(")\n");
+        }
+        if (vectorizedAggregateEligible(mainTable)) {
+            sb.append("  Vectorized aggregate: enabled (batch=")
                     .append(ConfigLoader.getExecutorBatchSize()).append(")\n");
         }
 
