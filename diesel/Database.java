@@ -75,7 +75,11 @@ import diesel.security.rls.RlsApplier;
 import diesel.security.rls.RlsRowValidator;
 import diesel.security.rls.RowLevelSecurityPolicy;
 import diesel.security.tde.FileMasterKeyProvider;
+import diesel.security.tde.KeyRotationManager;
 import diesel.security.tde.MasterKeyProvider;
+import diesel.security.tde.MasterKeyProviderFactory;
+import diesel.security.tde.RotatableMasterKeyProvider;
+import diesel.security.tde.RotatingTdeCipher;
 import diesel.security.tde.TdeCipher;
 import diesel.security.tde.TdeConfig;
 import diesel.trigger.Trigger;
@@ -219,6 +223,7 @@ public class Database {
     private final ConflictDetector conflictDetector = new ConflictDetector();     // MVCC: SERIALIZABLE SSI conflict detection (prompt4 #5)
     private CatalogTable catalog;                                               // System catalog for table schemas
     private diesel.storage.page.PageManager pageManager;                             // Page manager for catalog storage
+    private volatile KeyRotationManager keyRotationManager;                          // TDE background master-key rotation (#124)
     private volatile diesel.storage.page.PageScrubber pageScrubber;                  // Background page scrubber (prompt4 #53)
     private IsolationLevel defaultIsolationLevel = IsolationLevel.READ_UNCOMMITTED;
     private boolean autoCommit = true;
@@ -862,23 +867,33 @@ public class Database {
      * @throws IOException if the PageManager cannot be created
      */
     public diesel.storage.page.PageManager createPageManager() throws IOException {
+        if (keyRotationManager != null) {
+            keyRotationManager.close();
+            keyRotationManager = null;
+        }
         Path pageFile = Path.of(dataDir, "pages.db");
         diesel.storage.page.PageCipher cipher = null;
+        RotatableMasterKeyProvider provider = null;
         if (TdeConfig.isEnabled()) {
             String passphrase = TdeConfig.getPassphrase();
-            if (passphrase == null) {
+            if ("file".equals(TdeConfig.getKeyProvider()) && passphrase == null) {
                 throw new IOException("TDE is enabled but no passphrase is configured "
                         + "(set tde.passphrase or DIESEL_TDE_PASSPHRASE)");
             }
-            Path keyPath = Path.of(TdeConfig.getKeyFile());
-            if (!keyPath.isAbsolute() && !"data".equals(dataDir)) {
-                keyPath = Path.of(dataDir, keyPath.getFileName().toString());
-            }
-            MasterKeyProvider provider = FileMasterKeyProvider.openOrCreate(keyPath, passphrase);
-            cipher = new diesel.storage.page.PageCipher(pageFile, new TdeCipher(provider.getMasterKey()));
-            LOGGER.info("TDE at-rest encryption enabled: {}", cipher.getMetadataPath());
+            provider = MasterKeyProviderFactory.create(dataDir, passphrase);
+            byte[] previous = provider.getPreviousMasterKey();
+            RotatingTdeCipher rotating = new RotatingTdeCipher(
+                    new TdeCipher(provider.getMasterKey()),
+                    previous == null ? null : new TdeCipher(previous));
+            cipher = new diesel.storage.page.PageCipher(pageFile, rotating);
+            LOGGER.info("TDE at-rest encryption enabled (provider={}): {}",
+                    TdeConfig.getKeyProvider(), cipher.getMetadataPath());
         }
         this.pageManager = diesel.storage.page.PageManager.open(pageFile, 100, cipher);
+        if (cipher != null && TdeConfig.isRotationEnabled()) {
+            keyRotationManager = KeyRotationManager.create(provider, pageManager, cipher);
+            keyRotationManager.start();
+        }
         return pageManager;
     }
 
@@ -6879,7 +6894,14 @@ catalog.createTableSchema(
         
         // Stop page flusher (final flush)
         stopPageFlusher();
-        
+
+        // Stop TDE key rotation before the page manager it rewrites is closed (#124)
+        KeyRotationManager rotation = keyRotationManager;
+        if (rotation != null) {
+            rotation.close();
+            keyRotationManager = null;
+        }
+
         // Close WAL subsystem to ensure all commits are flushed
         if (recoveryManager != null) {
             recoveryManager.close();
@@ -6925,7 +6947,12 @@ catalog.createTableSchema(
     void closeForCrashSimulation() {
         // Stop page flusher without final flush (crash simulation expects dirty pages)
         stopPageFlusherWithoutFinalFlush();
-        
+        KeyRotationManager rotation = keyRotationManager;
+        if (rotation != null) {
+            rotation.close();
+            keyRotationManager = null;
+        }
+
         if (recoveryManager != null) {
             recoveryManager.close();
         }

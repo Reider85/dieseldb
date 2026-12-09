@@ -1,0 +1,193 @@
+package diesel;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Clock;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import diesel.security.tde.FileMasterKeyProvider;
+import diesel.security.tde.KeyRotationManager;
+import diesel.security.tde.RotationJournal;
+import diesel.security.tde.RotatingTdeCipher;
+import diesel.storage.page.Page;
+import diesel.storage.page.PageCipher;
+import diesel.storage.page.PageId;
+import diesel.storage.page.PageManager;
+import diesel.storage.page.PinnedPage;
+
+/** Full master-key rotation acceptance test (prompt4 #124). */
+@Tag("storage")
+@Isolated
+class RotationTest {
+
+    private static final int PAGE_SIZE = 8192;
+    private static final int PAGES = 256;
+    private static final byte[] SECRET = "TOP_SECRET_SALARY_12345".getBytes(StandardCharsets.UTF_8);
+    private static final PageId PAGE_ID = new PageId(1, 1, 0);
+    private static final String PASSPHRASE = "correct horse battery staple";
+
+    @TempDir
+    Path tempDir;
+
+    private Path pageFile;
+    private Path keyFile;
+    private FileMasterKeyProvider provider;
+    private RotatingTdeCipher rotating;
+    private PageCipher pageCipher;
+    private PageManager manager;
+    private KeyRotationManager rotation;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        pageFile = tempDir.resolve("pages.db");
+        keyFile = tempDir.resolve("master.key");
+        provider = FileMasterKeyProvider.create(keyFile, PASSPHRASE);
+        rotating = new RotatingTdeCipher(provider.getMasterKey());
+        pageCipher = new PageCipher(pageFile, rotating);
+        manager = PageManager.open(pageFile, 10, PAGE_SIZE, pageCipher);
+        Page page = new Page(PAGE_ID, PAGE_SIZE);
+        page.insert(SECRET);
+        manager.writePage(page);
+        manager.flush();
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        if (rotation != null) {
+            rotation.close();
+        }
+        if (manager != null) {
+            manager.close();
+        }
+    }
+
+    @Test
+    void dataStillReadableAfterRotationAndReopen() throws Exception {
+        byte[] oldKey = provider.getMasterKey();
+        rotation = KeyRotationManager.create(provider, manager, pageCipher, Clock.systemUTC(), -1);
+
+        rotation.rotate();
+
+        assertFalse(rotating.hasPrevious(), "previous key must be dropped after a complete rotation");
+        assertNotEqualsBytes(oldKey, provider.getMasterKey());
+        try (PinnedPage pinned = manager.readPage(PAGE_ID)) {
+            assertArrayEquals(SECRET, pinned.getPage().get(0));
+        }
+
+        manager.close();
+        manager = null;
+        FileMasterKeyProvider reopened = FileMasterKeyProvider.open(keyFile, PASSPHRASE);
+        PageCipher fresh = new PageCipher(pageFile, new diesel.security.tde.TdeCipher(reopened.getMasterKey()));
+        manager = PageManager.open(pageFile, 10, PAGE_SIZE, fresh);
+        try (PinnedPage pinned = manager.readPage(PAGE_ID)) {
+            assertArrayEquals(SECRET, pinned.getPage().get(0), "new master key alone must decrypt all pages");
+        }
+        assertFalse(contains(Files.readAllBytes(pageFile), SECRET), "rotated page file must stay encrypted");
+    }
+
+    @Test
+    void crashMidRotationRollsBackFromJournal() throws Exception {
+        Path journalPath = pageFile.resolveSibling("pages.db.tde.rotation");
+        byte[] originalPage = Files.readAllBytes(pageFile);
+        byte[] originalMeta = pageCipher.readMetadataRecord(PAGE_ID);
+        RotationJournal journal = RotationJournal.open(journalPath);
+        journal.record(0, originalPage, originalMeta);
+        journal.close();
+
+        byte[] corrupted = originalPage.clone();
+        corrupted[100] ^= 0x7f;
+        Files.write(pageFile, corrupted);
+
+        rotation = KeyRotationManager.create(provider, manager, pageCipher, Clock.systemUTC(), -1);
+        rotation.rotate();
+
+        assertFalse(Files.exists(journalPath), "journal must be removed after a successful retry");
+        try (PinnedPage pinned = manager.readPage(PAGE_ID)) {
+            assertArrayEquals(SECRET, pinned.getPage().get(0));
+        }
+    }
+
+    @Test
+    void writersAreNotBlockedMoreThan100ms() throws Exception {
+        int pageSize = PAGE_SIZE;
+        try (FileChannel channel = FileChannel.open(pageFile, StandardOpenOption.WRITE)) {
+            for (int i = 0; i < PAGES; i++) {
+                ByteBuffer sealed = pageCipher.encrypt(new PageId(1, 1, i),
+                        ByteBuffer.wrap(new byte[pageSize]));
+                channel.write(sealed, (long) i * pageSize);
+            }
+            channel.force(true);
+        }
+
+        rotation = KeyRotationManager.create(provider, manager, pageCipher, Clock.systemUTC(), -1, 8);
+        AtomicBoolean rotating = new AtomicBoolean(false);
+        AtomicLong maxWriterMs = new AtomicLong();
+        AtomicInteger iterations = new AtomicInteger();
+        CountDownLatch start = new CountDownLatch(1);
+        Thread writer = new Thread(() -> {
+            try (FileChannel writerChannel = FileChannel.open(pageFile,
+                    StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+                start.await();
+                while (rotating.get()) {
+                    long t0 = System.nanoTime();
+                    pageCipher.reencryptPage(PAGE_ID, writerChannel, 0, pageSize, (oldText, oldMeta) -> { });
+                    long ms = (System.nanoTime() - t0) / 1_000_000L;
+                    maxWriterMs.accumulateAndGet(ms, Math::max);
+                    iterations.incrementAndGet();
+                }
+            } catch (Exception e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "rotation-writer-probe");
+        writer.setDaemon(true);
+        writer.start();
+
+        start.countDown();
+        rotating.set(true);
+        rotation.rotate();
+        rotating.set(false);
+        writer.join(10_000);
+        assertFalse(writer.isAlive(), "writer probe must finish");
+
+        assertNotNull(provider.getMasterKey());
+        assertTrue(iterations.get() > 0, "writer must run while rotation is in progress");
+        assertTrue(maxWriterMs.get() < 100,
+                "rotation blocked a writer for " + maxWriterMs.get() + " ms (limit 100 ms)");
+    }
+
+    private static void assertNotEqualsBytes(byte[] a, byte[] b) {
+        assertFalse(java.util.Arrays.equals(a, b));
+    }
+
+    private static boolean contains(byte[] haystack, byte[] needle) {
+        outer:
+        for (int i = 0; i <= haystack.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (haystack[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+}

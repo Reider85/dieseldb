@@ -7,12 +7,14 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
+import diesel.security.tde.RotatingTdeCipher;
 import diesel.security.tde.TdeCipher;
 
 /**
  * Transparent page cipher wrapper: encrypts a serialized page on its way to
- * disk and decrypts it on the way back (prompt4 #123, R3-037).
+ * disk and decrypts it on the way back (prompt4 #123).
  *
  * <p>The page file keeps its exact format and size — a page occupies
  * {@code pageNum * pageSize} bytes as before. The per-page 12-byte IV and
@@ -21,18 +23,30 @@ import diesel.security.tde.TdeCipher;
  * them and changing it would invalidate existing page files and WAL images.
  * The page bytes on disk are ciphertext only; plaintext pages (and therefore
  * decrypted bytes) live exclusively in the {@link BufferPool}.
+ *
+ * <p>Since prompt4 #124 the cipher can rotate its master key. Each page has a
+ * striped read/write lock: normal reads and writes hold a read lock for a few
+ * microseconds, while {@link #reencrypt} holds the write lock for one page only,
+ * so background rotation never blocks writers for a measurable time.
  */
 public final class PageCipher implements AutoCloseable {
 
     /** Size of one sidecar record: 12-byte IV followed by 16-byte GCM tag. */
     public static final int METADATA_LENGTH = TdeCipher.IV_LENGTH + TdeCipher.TAG_LENGTH;
 
-    private final TdeCipher cipher;
+    private static final int LOCK_STRIPES = 256;
+
+    private final RotatingTdeCipher cipher;
     private final Path metadataPath;
     private final FileChannel metadata;
+    private final ReentrantReadWriteLock[] locks = new ReentrantReadWriteLock[LOCK_STRIPES];
     private volatile boolean closed;
 
     public PageCipher(Path pageFile, TdeCipher cipher) throws IOException {
+        this(pageFile, new RotatingTdeCipher(cipher, null));
+    }
+
+    public PageCipher(Path pageFile, RotatingTdeCipher cipher) throws IOException {
         if (pageFile == null || cipher == null) {
             throw new IllegalArgumentException("pageFile and cipher must not be null");
         }
@@ -40,6 +54,9 @@ public final class PageCipher implements AutoCloseable {
         this.metadataPath = pageFile.resolveSibling(pageFile.getFileName().toString() + ".tde");
         this.metadata = FileChannel.open(metadataPath,
                 StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE);
+        for (int i = 0; i < LOCK_STRIPES; i++) {
+            locks[i] = new ReentrantReadWriteLock();
+        }
     }
 
     /**
@@ -47,6 +64,145 @@ public final class PageCipher implements AutoCloseable {
      * ciphertext and the authentication metadata is durably written to the sidecar.
      */
     public ByteBuffer encrypt(PageId pageId, ByteBuffer plaintext) throws IOException {
+        ReentrantReadWriteLock.ReadLock lock = lockFor(pageId).readLock();
+        lock.lock();
+        try {
+            return encryptLocked(pageId, plaintext);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Decrypts one page read from disk. Missing or tampered metadata and a bad
+     * GCM tag are surfaced as I/O errors so the caller's existing checksum/WAL
+     * recovery path can react.
+     */
+    public ByteBuffer decrypt(PageId pageId, ByteBuffer ciphertext) throws IOException {
+        ReentrantReadWriteLock.ReadLock lock = lockFor(pageId).readLock();
+        lock.lock();
+        try {
+            return decryptLocked(pageId, ciphertext);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Re-encrypts one on-disk page under the current master key, returning the
+     * new ciphertext. Decryption falls back to the previous key for pages that
+     * have not been rotated yet. The sidecar is updated in the same critical
+     * section so a concurrent flush/load of this page cannot observe a mismatch.
+     */
+    public ByteBuffer reencrypt(PageId pageId, ByteBuffer ciphertext) throws IOException {
+        ReentrantReadWriteLock.WriteLock lock = lockFor(pageId).writeLock();
+        lock.lock();
+        try {
+            ByteBuffer plaintext = decryptLocked(pageId, ciphertext);
+            return encryptLocked(pageId, plaintext);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Hook invoked under the page lock before a re-encrypted page is made durable. */
+    @FunctionalInterface
+    public interface BeforeWrite {
+        void accept(byte[] oldCiphertext, byte[] oldMetadata) throws IOException;
+    }
+
+    /**
+     * Atomically (for this page) reads an on-disk page, rewrites it under the
+     * current master key and persists both the page bytes and IV/tag record.
+     * The page is never read or written outside the per-page write lock, so a
+     * concurrent writer cannot make rotation observe a stale page/metadata pair.
+     */
+    public void reencryptPage(PageId pageId, FileChannel pageChannel, long offset, int pageSize,
+                              BeforeWrite beforeWrite) throws IOException {
+        ReentrantReadWriteLock.WriteLock lock = lockFor(pageId).writeLock();
+        lock.lock();
+        try {
+            ensureOpen();
+            ByteBuffer ciphertext = ByteBuffer.allocate(pageSize);
+            readFully(pageChannel, ciphertext, offset);
+            ciphertext.flip();
+            byte[] oldCiphertext = ciphertext.array().clone();
+            byte[] oldMetadata = readMetadata(pageId);
+            beforeWrite.accept(oldCiphertext, oldMetadata);
+            ByteBuffer plaintext = decryptLocked(pageId, ciphertext);
+            ByteBuffer reencrypted = encryptLocked(pageId, plaintext);
+            writeFully(pageChannel, reencrypted, offset);
+            pageChannel.force(true);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private static void readFully(FileChannel channel, ByteBuffer buffer, long offset) throws IOException {
+        int total = 0;
+        while (buffer.hasRemaining()) {
+            int read = channel.read(buffer, offset + total);
+            if (read < 0) {
+                throw new IOException("Truncated page at offset " + offset);
+            }
+            total += read;
+        }
+    }
+
+    private static void writeFully(FileChannel channel, ByteBuffer buffer, long offset) throws IOException {
+        int total = 0;
+        while (buffer.hasRemaining()) {
+            int written = channel.write(buffer, offset + total);
+            if (written <= 0) {
+                throw new IOException("Failed to write page at offset " + offset);
+            }
+            total += written;
+        }
+    }
+
+    /** Returns the stored IV/tag record for rotation-journal rollback. */
+    public byte[] readMetadataRecord(PageId pageId) throws IOException {
+        ReentrantReadWriteLock.ReadLock lock = lockFor(pageId).readLock();
+        lock.lock();
+        try {
+            return readMetadata(pageId);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Restores an IV/tag record during rotation-journal recovery. */
+    public void restoreMetadata(PageId pageId, byte[] record) throws IOException {
+        ReentrantReadWriteLock.WriteLock lock = lockFor(pageId).writeLock();
+        lock.lock();
+        try {
+            writeMetadata(pageId, record);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The key-switching cipher used by KeyRotationManager. */
+    public RotatingTdeCipher getRotatingCipher() {
+        return cipher;
+    }
+
+    /** Number of page encryptions performed by the underlying cipher. */
+    public long getEncryptCount() {
+        return cipher.getEncryptCount();
+    }
+
+    /** Number of page decryptions performed by the underlying cipher. */
+    public long getDecryptCount() {
+        return cipher.getDecryptCount();
+    }
+
+    /** Path of the sidecar file, exposed for diagnostics and tests. */
+    public Path getMetadataPath() {
+        return metadataPath;
+    }
+
+    private ByteBuffer encryptLocked(PageId pageId, ByteBuffer plaintext) throws IOException {
         ensureOpen();
         int pageSize = plaintext.remaining();
         byte[] plain = new byte[pageSize];
@@ -71,12 +227,7 @@ public final class PageCipher implements AutoCloseable {
         return ByteBuffer.wrap(sealed, 0, pageSize);
     }
 
-    /**
-     * Decrypts one page read from disk. Missing or tampered metadata and a bad
-     * GCM tag are surfaced as I/O errors so the caller's existing checksum/WAL
-     * recovery path can react.
-     */
-    public ByteBuffer decrypt(PageId pageId, ByteBuffer ciphertext) throws IOException {
+    private ByteBuffer decryptLocked(PageId pageId, ByteBuffer ciphertext) throws IOException {
         ensureOpen();
         int pageSize = ciphertext.remaining();
         byte[] record = readMetadata(pageId);
@@ -100,19 +251,8 @@ public final class PageCipher implements AutoCloseable {
         return ByteBuffer.wrap(plain);
     }
 
-    /** Number of page encryptions performed by the underlying cipher. */
-    public long getEncryptCount() {
-        return cipher.getEncryptCount();
-    }
-
-    /** Number of page decryptions performed by the underlying cipher. */
-    public long getDecryptCount() {
-        return cipher.getDecryptCount();
-    }
-
-    /** Path of the sidecar file, exposed for diagnostics and tests. */
-    public Path getMetadataPath() {
-        return metadataPath;
+    private ReentrantReadWriteLock lockFor(PageId pageId) {
+        return locks[(int) Math.floorMod(pageId.pageNum(), LOCK_STRIPES)];
     }
 
     private void writeMetadata(PageId pageId, byte[] record) throws IOException {

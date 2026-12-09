@@ -1305,3 +1305,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.95 Prompt4 #122: column-level privileges + masking
 
 3.5.96 Prompt4 #123: AES-256-GCM TDE page cipher with sidecar IV/tag, FileMasterKeyProvider and buffer-pool caching
+
+3.5.97 Prompt4 #124: external KMS/Vault master keys and background TDE key rotation
