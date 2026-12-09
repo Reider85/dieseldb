@@ -165,9 +165,13 @@ public class CheckpointManagerTest {
 
     @Test
     void walBytesTriggerFiresCheckpoint() throws Exception {
-        // Enable checkpoint manager with small WAL threshold
+        // Enable checkpoint manager with small WAL threshold. A short interval is
+        // required because the daemon evaluates triggers once per interval (it
+        // sleeps between checks); relying on a 300s interval to fire within the
+        // test's 5s window only "worked" because shouldTriggerCheckpoint()
+        // previously compared wall-clock time to a duration and always fired.
         CheckpointManager enabledManager = new CheckpointManager(walManager, flusher, bufferPool, new TxStatusTracker(),
-                                                               300000, 100, true); // 100 bytes threshold
+                                                               100, 100, true); // 100ms interval, 100 bytes threshold
         enabledManager.start();
         
         try {

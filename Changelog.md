@@ -1315,3 +1315,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.0 CI: fence background persist flusher after Database.close (fix @TempDir DirectoryNotEmpty race) and harden Avro bzip2 throughput budget (120s + Isolated); exclude jsonl-incompatible AlterLockTest from flaky-jsonl profile
 
 3.6.1 Prompt4 #127: vectorized filter/project/expressions with SIMD kernels and opt-in SELECT path
+
+3.6.2 Fix Hybrid CI/CD red: checkpoint interval trigger compared wall-clock time to the last checkpoint duration (always true), so the daemon checkpointed immediately on start and raced WALManager.append (Entry LSN out of order). Track a start-time timestamp, add a no-checkpoint-before-interval regression test, and give the quarantined WAL-bytes trigger test a short interval.

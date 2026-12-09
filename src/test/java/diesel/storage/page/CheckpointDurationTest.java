@@ -307,6 +307,34 @@ public class CheckpointDurationTest {
         }
     }
 
+    /**
+     * Regression for the Hybrid CI/CD red (run 48404667531, 3.6.0): the interval
+     * trigger compared wall-clock time with the last checkpoint <em>duration</em>,
+     * which is always true, so the daemon checkpointed immediately on start().
+     * That raced {@code WALManager.append()} (checkpoint and append both advance
+     * lastAppendedLsn/lastAllocatedLsn) and threw
+     * "Entry LSN 2 must be > last appended LSN 3". With a correct trigger no
+     * checkpoint may fire until the interval has actually elapsed.
+     */
+    @Test
+    void checkpointDoesNotFireBeforeInterval() throws Exception {
+        long intervalMs = 1000;
+        CheckpointManager enabledManager = new CheckpointManager(walManager, flusher, bufferPool, null,
+                                                               intervalMs, 268435456, true);
+        enabledManager.start();
+        try {
+            // Nothing may checkpoint within the first 400ms (well below interval).
+            org.awaitility.Awaitility.await().during(400, TimeUnit.MILLISECONDS)
+                    .atMost(2, TimeUnit.SECONDS)
+                    .until(() -> enabledManager.getCheckpointCount() == 0);
+            // Once the interval elapses, the daemon must checkpoint normally.
+            org.awaitility.Awaitility.await().atMost(3, TimeUnit.SECONDS)
+                    .until(() -> enabledManager.getCheckpointCount() > 0);
+        } finally {
+            enabledManager.stopWithoutCheckpoint();
+        }
+    }
+
     // Helper methods
     private Path createTempDir(String prefix) throws IOException {
         Path dir = Path.of(System.getProperty("java.io.tmpdir"), prefix + "-" + java.util.UUID.randomUUID());

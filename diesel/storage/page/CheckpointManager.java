@@ -51,6 +51,8 @@ public final class CheckpointManager implements AutoCloseable, CheckpointManager
     private final AtomicLong totalCheckpoints = new AtomicLong(0);
     private final AtomicLong lastCheckpointLsn = new AtomicLong(0);
     private final AtomicLong lastCheckpointDurationMs = new AtomicLong(0);
+    /** Wall-clock time of the last checkpoint (or start); drives the interval trigger. */
+    private final AtomicLong lastCheckpointTimeMs = new AtomicLong(0);
     private final AtomicLong totalFlushedPages = new AtomicLong(0);
     private final AtomicLong totalFlushDurationMs = new AtomicLong(0);
     private volatile ObjectName registeredName;
@@ -159,6 +161,7 @@ public final class CheckpointManager implements AutoCloseable, CheckpointManager
 
         shutdownRequested.set(false);
         running.set(true);
+        lastCheckpointTimeMs.set(System.currentTimeMillis());
         registerMBean();
         checkpointThread = new Thread(this::checkpointLoop, "diesel-checkpoint");
         checkpointThread.setDaemon(true);
@@ -272,6 +275,7 @@ public final class CheckpointManager implements AutoCloseable, CheckpointManager
         
         if (checkpointLsn > 0) {
             lastCheckpointLsn.set(checkpointLsn);
+            lastCheckpointTimeMs.set(System.currentTimeMillis());
             totalCheckpoints.incrementAndGet();
             checkpointCount.incrementAndGet();
             totalFlushDurationMs.addAndGet(duration);
@@ -441,8 +445,14 @@ public final class CheckpointManager implements AutoCloseable, CheckpointManager
         long currentBytes = walManager.getTotalAppendedBytes();
         long bytesSinceLast = currentBytes - bytesAtLastCheckpoint;
         
+        // Compare wall-clock time against the timestamp of the last checkpoint (or
+        // start). Using lastCheckpointDurationMs here was a bug: a duration of a few
+        // ms is always below currentTimeMillis(), so the daemon checkpointed
+        // immediately on start() and could race WALManager.append() (checkpoint and
+        // append both advance lastAppendedLsn/lastAllocatedLsn ->
+        // "Entry LSN X must be > last appended LSN Y").
         boolean timeTriggered = System.currentTimeMillis() >= 
-            (lastCheckpointDurationMs.get() + intervalMs);
+            (lastCheckpointTimeMs.get() + intervalMs);
         boolean walTriggered = bytesSinceLast >= maxWalBytes;
         
         if (timeTriggered || walTriggered) {
