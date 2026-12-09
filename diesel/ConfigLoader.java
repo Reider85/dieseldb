@@ -358,4 +358,22 @@ public class ConfigLoader {
         int value = getInt(EXECUTOR_BATCH_SIZE, DEFAULT_EXECUTOR_BATCH_SIZE);
         return value > 0 ? value : DEFAULT_EXECUTOR_BATCH_SIZE;
     }
+
+    // ─── Vectorized SELECT operators (prompt4 #127, R3-038) ───
+    public static final String EXECUTOR_VECTORIZED_ENABLED = "executor.vectorized.enabled";
+    public static final boolean DEFAULT_EXECUTOR_VECTORIZED_ENABLED = false;
+    private static volatile Boolean executorVectorizedEnabledFileValue;
+
+    public static boolean getExecutorVectorizedEnabled() {
+        String property = System.getProperty(EXECUTOR_VECTORIZED_ENABLED);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property.trim());
+        }
+        Boolean cached = executorVectorizedEnabledFileValue;
+        if (cached == null) {
+            cached = getBoolean(EXECUTOR_VECTORIZED_ENABLED, DEFAULT_EXECUTOR_VECTORIZED_ENABLED);
+            executorVectorizedEnabledFileValue = cached;
+        }
+        return cached;
+    }
 }

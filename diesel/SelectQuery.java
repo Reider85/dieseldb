@@ -68,6 +68,11 @@ import diesel.join.CrossApplyExecutor;
 import diesel.join.FullOuterJoinExecutor;
 import diesel.join.LateralJoinExecutor;
 import diesel.join.OuterApplyExecutor;
+import diesel.executor.vectorized.Batch;
+import diesel.executor.vectorized.VectorizedExpression;
+import diesel.executor.vectorized.VectorizedFilter;
+import diesel.executor.vectorized.VectorizedProject;
+import diesel.executor.vectorized.VectorizedScan;
 import diesel.ErrorMessages;
 
 /**
@@ -1385,6 +1390,15 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                         // fast path, no per-row materialization).
                         mainRows = table.getLiveRows();
                     }
+                }
+            }
+
+            // Prompt4 #127: opt-in batch path. Replaces only main-row production;
+            // joins, WHERE, GROUP BY, ORDER BY and projection stay unchanged.
+            if (vectorizedShapeEligible(table)) {
+                List<Map<String, Object>> vectorizedRows = vectorizedMainRows(table);
+                if (vectorizedRows != null) {
+                    mainRows = vectorizedRows;
                 }
             }
 
@@ -4888,6 +4902,132 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         }
     }
 
+    /**
+     * Prompt4 #127: the columnar path is opt-in and deliberately narrow — a
+     * single ordinary table with only simple scalar comparisons in WHERE.
+     * Everything else keeps the proven row-at-a-time execution path.
+     */
+    private boolean vectorizedShapeEligible(Table table) {
+        if (!ConfigLoader.getExecutorVectorizedEnabled()
+                || !joins.isEmpty() || derivedMainTable != null
+                || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
+                || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
+                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()
+                || !functionCalls.isEmpty() || table.getColumns().isEmpty()
+                || table.getStorage() instanceof AvroRowStorage) {
+            return false;
+        }
+        for (Class<?> type : table.getColumnTypes().values()) {
+            if (!vectorizedTypeSupported(type)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean vectorizedTypeSupported(Class<?> type) {
+        return type == null || type == String.class || type == CharSequence.class
+                || type == int.class || type == Integer.class
+                || type == short.class || type == Short.class || type == byte.class || type == Byte.class
+                || type == long.class || type == Long.class
+                || type == double.class || type == Double.class
+                || type == float.class || type == Float.class;
+    }
+
+    private VectorizedExpression compileVectorizedConditions(List<QueryParser.Condition> list, Table table) {
+        VectorizedExpression orPart = null;
+        VectorizedExpression andPart = null;
+        for (int i = 0; i < list.size(); i++) {
+            QueryParser.Condition condition = list.get(i);
+            if (i > 0 && Objects.equals(condition.conjunction, SqlKeywords.OR)) {
+                if (andPart == null) {
+                    return null;
+                }
+                orPart = orPart == null ? andPart : VectorizedExpression.or(orPart, andPart);
+                andPart = null;
+            }
+            VectorizedExpression term = compileVectorizedCondition(condition, table);
+            if (term == null) {
+                return null;
+            }
+            andPart = andPart == null ? term : VectorizedExpression.and(andPart, term);
+        }
+        if (andPart == null) {
+            return null;
+        }
+        return orPart == null ? andPart : VectorizedExpression.or(orPart, andPart);
+    }
+
+    private VectorizedExpression compileVectorizedCondition(QueryParser.Condition condition, Table table) {
+        if (condition.not || condition.isGrouped()) {
+            return condition.isGrouped() && !condition.not
+                    ? compileVectorizedConditions(condition.subConditions, table) : null;
+        }
+        if (condition.value == null || condition.rightColumn != null || condition.subQuery != null
+                || condition.inValues != null) {
+            return null;
+        }
+        String column = vectorizedColumnName(condition.column, table);
+        if (column == null || table.isCaseInsensitiveColumn(column)) {
+            return null;
+        }
+        VectorizedExpression left = VectorizedExpression.column(column);
+        return switch (condition.operator) {
+            case EQUALS -> VectorizedExpression.equalTo(left, condition.value);
+            case LESS_THAN -> VectorizedExpression.lessThan(left, condition.value);
+            case GREATER_THAN -> VectorizedExpression.greaterThan(left, condition.value);
+            default -> null;
+        };
+    }
+
+    private String vectorizedColumnName(String raw, Table table) {
+        if (raw == null) {
+            return null;
+        }
+        String name = raw;
+        int dot = raw.lastIndexOf('.');
+        if (dot >= 0) {
+            String qualifier = raw.substring(0, dot);
+            if (!qualifier.equalsIgnoreCase(mainTableName)
+                    && !qualifier.equalsIgnoreCase(table.getName())) {
+                return null;
+            }
+            name = raw.substring(dot + 1);
+        }
+        for (String column : table.getColumns()) {
+            if (column.equalsIgnoreCase(name)) {
+                return column;
+            }
+        }
+        return null;
+    }
+
+    private List<Map<String, Object>> vectorizedMainRows(Table table) {
+        VectorizedExpression predicate = conditions.isEmpty() ? null
+                : compileVectorizedConditions(conditions, table);
+        if (!conditions.isEmpty() && predicate == null) {
+            return null;
+        }
+        List<String> names = table.getColumns();
+        VectorizedScan scan = new VectorizedScan(table, names, ConfigLoader.getExecutorBatchSize());
+        VectorizedFilter filter = predicate == null ? null : new VectorizedFilter(predicate);
+        VectorizedProject project = new VectorizedProject(names);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        while (scan.hasNext()) {
+            Batch batch = scan.nextBatch();
+            if (batch.isEmpty()) {
+                continue;
+            }
+            Batch filtered = filter == null ? batch : filter.apply(batch);
+            if (filtered.isEmpty()) {
+                continue;
+            }
+            rows.addAll(project.apply(filtered).toRows());
+            checkResultRowLimit(rows.size(), "vectorized scan");
+        }
+        return rows;
+    }
+
     private boolean evaluateConditions(Map<String, Object> row, List<QueryParser.Condition> conditions, Map<String, Class<?>> combinedColumnTypes, Map<String, Table> tables) {
         return evaluateConditions3vl(row, conditions, combinedColumnTypes, tables).isTrue();
     }
@@ -5968,6 +6108,11 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             sb.append("  Access path: ").append(accessPath.describe()).append('\n');
         }
         sb.append(MessageConstants.SQL_INDEX_PREFIX).append(describeScanIndex(mainTable, mainTableName, conditions)).append('\n');
+        if (vectorizedShapeEligible(mainTable)
+                && (conditions.isEmpty() || compileVectorizedConditions(conditions, mainTable) != null)) {
+            sb.append("  Vectorized: enabled (batch=")
+                    .append(ConfigLoader.getExecutorBatchSize()).append(")\n");
+        }
 
         Map<String, Table> planTables = new HashMap<>();
         planTables.put(mainTableName, mainTable);

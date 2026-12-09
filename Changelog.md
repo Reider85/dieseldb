@@ -1313,3 +1313,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.99 Prompt4 #126: columnar Batch container and VectorizedScan foundation
 
 3.6.0 CI: fence background persist flusher after Database.close (fix @TempDir DirectoryNotEmpty race) and harden Avro bzip2 throughput budget (120s + Isolated); exclude jsonl-incompatible AlterLockTest from flaky-jsonl profile
+
+3.6.1 Prompt4 #127: vectorized filter/project/expressions with SIMD kernels and opt-in SELECT path
