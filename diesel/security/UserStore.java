@@ -1,7 +1,9 @@
 package diesel.security;
 
+import diesel.security.column.ColumnPrivilege;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -331,6 +333,15 @@ public final class UserStore {
      * @throws IllegalArgumentException when action or table name is null/empty
      */
     public void grantPrivilege(String roleName, Privilege.Action action, String tableName) {
+        grantPrivilege(roleName, action, tableName, List.of());
+    }
+
+    /**
+     * Grants a privilege scoped to the given columns (prompt4 #122). An empty
+     * column list remains a table-wide grant.
+     */
+    public void grantPrivilege(String roleName, Privilege.Action action, String tableName,
+                               Collection<String> columns) {
         requireName(roleName, "Role");
         if (action == null) {
             throw new IllegalArgumentException("Action must not be null");
@@ -338,12 +349,15 @@ public final class UserStore {
         if (tableName == null) {
             tableName = "";
         }
+        String encodedColumns = new ColumnPrivilege(action, tableName, columns).encodedColumns();
         Role role = findRole(roleName)
                 .orElseThrow(() -> new RoleNotFoundException("Role '" + roleName + "' does not exist"));
         for (Map<String, Object> row : backend.readAll(UserStoreBackend.PRIVILEGES)) {
             if (role.getId().toString().equals(row.get("ROLE_ID"))
                     && action.name().equals(row.get("ACTION"))
-                    && tableName.equals(row.get("TABLE_NAME"))) {
+                    && tableName.equals(row.get("TABLE_NAME"))
+                    && encodedColumns.equals(ColumnPrivilege.decodeColumns(row.get("COLUMNS")).stream()
+                            .sorted().collect(java.util.stream.Collectors.joining(",")))) {
                 return;
             }
         }
@@ -352,6 +366,7 @@ public final class UserStore {
         grant.put("ROLE_ID", role.getId().toString());
         grant.put("ACTION", action.name());
         grant.put("TABLE_NAME", tableName);
+        grant.put("COLUMNS", encodedColumns);
         backend.appendRow(UserStoreBackend.PRIVILEGES, grant);
         bumpChangeCounter();
     }
@@ -364,6 +379,12 @@ public final class UserStore {
      * @throws IllegalArgumentException when action or table name is null/empty
      */
     public void revokePrivilege(String roleName, Privilege.Action action, String tableName) {
+        revokePrivilege(roleName, action, tableName, List.of());
+    }
+
+    /** Revokes a privilege scoped to the given columns (prompt4 #122). */
+    public void revokePrivilege(String roleName, Privilege.Action action, String tableName,
+                                Collection<String> columns) {
         requireName(roleName, "Role");
         if (action == null) {
             throw new IllegalArgumentException("Action must not be null");
@@ -371,14 +392,37 @@ public final class UserStore {
         if (tableName == null) {
             tableName = "";
         }
+        String encodedColumns = new ColumnPrivilege(action, tableName, columns).encodedColumns();
         Role role = findRole(roleName)
                 .orElseThrow(() -> new RoleNotFoundException("Role '" + roleName + "' does not exist"));
         List<Map<String, Object>> privileges = backend.readAll(UserStoreBackend.PRIVILEGES);
         for (int i = 0; i < privileges.size(); i++) {
             Map<String, Object> row = privileges.get(i);
-            if (role.getId().toString().equals(row.get("ROLE_ID"))
-                    && action.name().equals(row.get("ACTION"))
-                    && tableName.equals(row.get("TABLE_NAME"))) {
+            if (!role.getId().toString().equals(row.get("ROLE_ID"))
+                    || !action.name().equals(row.get("ACTION"))
+                    || !tableName.equals(row.get("TABLE_NAME"))) {
+                continue;
+            }
+            if (!columns.isEmpty()) {
+                // Column-scoped revoke removes just those columns from an
+                // existing grant, deleting it when nothing is left (prompt4 #122).
+                java.util.Set<String> remaining = ColumnPrivilege.decodeColumns(row.get("COLUMNS"));
+                if (remaining.isEmpty() || !remaining.containsAll(columns)) {
+                    continue;
+                }
+                remaining.removeAll(columns);
+                if (remaining.isEmpty()) {
+                    backend.deleteRow(UserStoreBackend.PRIVILEGES, row.get("ID").toString());
+                } else {
+                    Map<String, Object> updated = new LinkedHashMap<>(row);
+                    updated.put("COLUMNS", String.join(",", remaining));
+                    backend.updateRow(UserStoreBackend.PRIVILEGES, updated);
+                }
+                bumpChangeCounter();
+                return;
+            }
+            if (encodedColumns.equals(ColumnPrivilege.decodeColumns(row.get("COLUMNS")).stream()
+                    .sorted().collect(java.util.stream.Collectors.joining(",")))) {
                 backend.deleteRow(UserStoreBackend.PRIVILEGES, row.get("ID").toString());
                 bumpChangeCounter();
                 return;
@@ -402,7 +446,8 @@ public final class UserStore {
             }
             Privilege.Action action = Privilege.Action.valueOf(String.valueOf(row.get("ACTION")));
             String tableName = String.valueOf(row.get("TABLE_NAME"));
-            privileges.add(new Privilege(UUID.randomUUID(), roleName, action, tableName));
+            privileges.add(new Privilege(UUID.randomUUID(), roleName, action, tableName,
+                    ColumnPrivilege.decodeColumns(row.get("COLUMNS"))));
         }
         return privileges;
     }

@@ -1,6 +1,9 @@
 package diesel.security;
 
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -21,16 +24,23 @@ public final class Privilege {
     private final String roleName;
     private final Action action;
     private final String tableName;
+    private final Set<String> columns;
 
     /**
      * @param tableName the target table, or an empty string for a
      *                  database-wide privilege
      */
     public Privilege(UUID id, String roleName, Action action, String tableName) {
+        this(id, roleName, action, tableName, Set.of());
+    }
+
+    /** Creates a privilege, optionally scoped to a set of columns (prompt4 #122). */
+    public Privilege(UUID id, String roleName, Action action, String tableName, Collection<String> columns) {
         this.id = Objects.requireNonNull(id, "id");
         this.roleName = Objects.requireNonNull(roleName, "roleName");
         this.action = Objects.requireNonNull(action, "action");
         this.tableName = Objects.requireNonNull(tableName, "tableName");
+        this.columns = Set.copyOf(new LinkedHashSet<>(columns == null ? Set.of() : columns));
     }
 
     public UUID getId() {
@@ -49,6 +59,11 @@ public final class Privilege {
         return tableName;
     }
 
+    /** Uppercase column names, empty for a table-wide privilege. */
+    public Set<String> getColumns() {
+        return columns;
+    }
+
     /** True when this privilege applies to the whole database, not one table. */
     public boolean isDatabaseWide() {
         return tableName.isEmpty();
@@ -57,6 +72,6 @@ public final class Privilege {
     @Override
     public String toString() {
         return "Privilege{id=" + id + ", role='" + roleName + "', action=" + action
-                + ", table='" + tableName + "'}";
+                + ", table='" + tableName + "', columns=" + columns + '}';
     }
 }

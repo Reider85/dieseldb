@@ -79,6 +79,31 @@ final class PrivilegeCache {
     }
     
     /**
+     * True when a privilege covers at least one column of the table (prompt4
+     * #122); per-column checks then decide which projections are allowed.
+     */
+    boolean hasAnyColumnPrivilege(Privilege.Action action, String tableName) {
+        if (hasPrivilege(action, tableName)) {
+            return true;
+        }
+        String prefix = action.name() + "|" + normalizeTableName(tableName) + "|";
+        return grantedPrivileges.stream().anyMatch(entry -> entry.startsWith(prefix));
+    }
+
+    /**
+     * Returns true if the given column (or the whole table) is covered by the
+     * privilege (prompt4 #122). Column grants are cached as ACTION|TABLE|COLUMN.
+     */
+    boolean hasColumnPrivilege(Privilege.Action action, String tableName, String column) {
+        if (hasPrivilege(action, tableName)) {
+            return true;
+        }
+        String table = normalizeTableName(tableName);
+        String normalizedColumn = column == null ? "" : column.toUpperCase(Locale.ROOT);
+        return grantedPrivileges.contains(action.name() + "|" + table + "|" + normalizedColumn);
+    }
+
+    /**
      * Returns true if the user has the specified privilege database-wide.
      * ADMIN privilege grants access to everything. Database-wide grants are
      * stored with an empty table name ("ACTION|"); the legacy wildcard form

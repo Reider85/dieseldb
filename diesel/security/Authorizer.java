@@ -45,7 +45,7 @@ public final class Authorizer {
             return;
         }
         
-        if (!cache.hasPrivilege(action, tableName)) {
+        if (!cache.hasAnyColumnPrivilege(action, tableName)) {
             throw new AccessDeniedException(
                 "Access denied: user '" + identity(session) +
                 "' has no " + action + " privilege on " + 
@@ -73,7 +73,14 @@ public final class Authorizer {
             return;
         }
         
-        if (!cache.hasAnyPrivilege(actions, tableName)) {
+        boolean any = false;
+        for (Privilege.Action candidate : actions) {
+            if (cache.hasAnyColumnPrivilege(candidate, tableName)) {
+                any = true;
+                break;
+            }
+        }
+        if (!any) {
             throw new AccessDeniedException(
                 "Access denied: user '" + identity(session) +
                 "' has none of " + actions + " privilege on " + 
@@ -81,6 +88,20 @@ public final class Authorizer {
         }
     }
     
+    /**
+     * Returns true when the acting identity may access one column for the
+     * given action. ADMIN and table-wide grants cover every column; a
+     * column-scoped grant covers only its listed columns (prompt4 #122).
+     */
+    public boolean hasColumnPrivilege(Session session, Privilege.Action action,
+                                      String tableName, String column) {
+        if (session.isMustChangePassword()) {
+            throw new AccessDeniedException(
+                    "Password change required: user '" + identity(session) + "' must change password first");
+        }
+        return getCachedPrivileges(session).hasColumnPrivilege(action, tableName, column);
+    }
+
     /**
      * Invalidates all privilege caches. Call this after any GRANT or REVOKE
      * operation. The caches are additionally keyed off the UserStore's
@@ -123,7 +144,13 @@ public final class Authorizer {
                 // Normalize like PrivilegeCache does for lookups: unquoted SQL
                 // identifiers are stored uppercase, so grants must match that.
                 String table = priv.getTableName() == null ? "" : priv.getTableName().toUpperCase(Locale.ROOT);
-                privileges.add(priv.getAction().name() + "|" + table);
+                if (priv.getColumns().isEmpty()) {
+                    privileges.add(priv.getAction().name() + "|" + table);
+                }
+                for (String column : priv.getColumns()) {
+                    privileges.add(priv.getAction().name() + "|" + table + "|"
+                            + column.toUpperCase(Locale.ROOT));
+                }
             }
         }
         

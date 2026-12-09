@@ -59,6 +59,13 @@ import diesel.view.ViewNotFoundException;
 import diesel.view.ViewDmlRewriter;
 import diesel.view.ViewExpander;
 import diesel.view.ViewRegistry;
+import diesel.security.column.ColumnAccessChecker;
+import diesel.security.column.ColumnGrantQuery;
+import diesel.security.column.ColumnRevokeQuery;
+import diesel.security.column.CreateMaskingPolicyQuery;
+import diesel.security.column.MaskingApplier;
+import diesel.security.column.MaskingPolicy;
+import diesel.security.column.MaskingPolicyRegistry;
 import diesel.security.rls.AlterTableRlsQuery;
 import diesel.security.rls.BypassRlsChecker;
 import diesel.security.rls.CreatePolicyQuery;
@@ -251,6 +258,8 @@ public class Database {
     private final ViewRegistry viewRegistry = new ViewRegistry();
     /** Row-level security policies and enable flags, restored from DIESEL_RLS_* on startup (prompt4 #119). */
     private final PolicyRegistry policyRegistry = new PolicyRegistry();
+    /** Column masking policies, restored from DIESEL_MASKING_POLICIES on startup (prompt4 #122). */
+    private final MaskingPolicyRegistry maskingPolicyRegistry = new MaskingPolicyRegistry();
     /** Sharded table placement map, restored from DIESEL_SHARD_MAP on startup (prompt4 #113). */
     private final ShardMap shardMap = new ShardMap();
     private volatile ShardManager shardManager;
@@ -1676,7 +1685,8 @@ catalog.createTableSchema(
             }
             recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
             recordQueryMetrics(metricType, true, System.nanoTime() - execStart);
-            return result;
+            return MaskingApplier.apply(cleanQuery, result, maskingPolicyRegistry,
+                    CurrentUserContext.currentUser());
         } catch (DieselException e) {
             recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
             recordQueryMetrics(metricType, false, System.nanoTime() - execStart);
@@ -1848,6 +1858,25 @@ catalog.createTableSchema(
                 getAuthorizer().checkAny(session, actions, table);
             }
         }
+
+        // Prompt4 #122: column-scoped SELECT/UPDATE grants are checked after
+        // the table-level gate. A bare "*" requires a table-wide grant.
+        if (!tables.isEmpty()) {
+            if (parsedQuery instanceof SelectQuery select && action == Privilege.Action.SELECT) {
+                checkColumnAccess(session, action, tables, select.getColumns());
+            } else if (parsedQuery instanceof UpdateQuery update && action == Privilege.Action.UPDATE) {
+                checkColumnAccess(session, action, tables, update.getUpdates().keySet());
+            }
+        }
+    }
+
+    private void checkColumnAccess(Session session, Privilege.Action action,
+                                   List<String> tables, Collection<String> columns) {
+        if (tables.size() == 1) {
+            ColumnAccessChecker.check(getAuthorizer(), session, action, tables.get(0), columns);
+        } else {
+            ColumnAccessChecker.checkAnyTable(getAuthorizer(), session, action, tables, columns);
+        }
     }
 
     /**
@@ -1862,7 +1891,8 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery
                 || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery
                 || parsedQuery instanceof CreateTypeQuery || parsedQuery instanceof CreateFunctionQuery
-                || parsedQuery instanceof CreateShardedTableQuery || parsedQuery instanceof CreatePolicyQuery) {
+                || parsedQuery instanceof CreateShardedTableQuery || parsedQuery instanceof CreatePolicyQuery
+                || parsedQuery instanceof CreateMaskingPolicyQuery) {
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
@@ -1881,6 +1911,7 @@ catalog.createTableSchema(
             parsedQuery instanceof CreateTenantQuery || parsedQuery instanceof DropTenantQuery ||
             parsedQuery instanceof GrantRoleQuery || parsedQuery instanceof GrantPrivilegeQuery ||
             parsedQuery instanceof RevokePrivilegeQuery || parsedQuery instanceof AlterUserQuery
+            || parsedQuery instanceof ColumnGrantQuery || parsedQuery instanceof ColumnRevokeQuery
             || parsedQuery instanceof HeuristicResolutionQuery) {
             return Privilege.Action.ADMIN;
         }
@@ -2275,6 +2306,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof DropPolicyQuery q) {
             return dropPolicy(q);
         }
+        if (parsedQuery instanceof CreateMaskingPolicyQuery q) {
+            return createMaskingPolicy(q);
+        }
         if (parsedQuery instanceof AlterTableRlsQuery q) {
             return setTableRls(q);
         }
@@ -2355,6 +2389,12 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof RevokePrivilegeQuery q) {
             return executeRevokePrivilege(q);
+        }
+        if (parsedQuery instanceof ColumnGrantQuery q) {
+            return executeColumnGrant(q);
+        }
+        if (parsedQuery instanceof ColumnRevokeQuery q) {
+            return executeColumnRevoke(q);
         }
         if (parsedQuery instanceof AlterUserQuery q) {
             return executeAlterUser(q);
@@ -2594,6 +2634,7 @@ catalog.createTableSchema(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
         return upper.startsWith(SqlKeywords.CREATE_POLICY)
                 || upper.startsWith(SqlKeywords.DROP_POLICY)
+                || upper.startsWith(SqlKeywords.CREATE_MASKING_POLICY)
                 || (upper.startsWith(SqlKeywords.ALTER_TABLE)
                     && upper.contains(SqlKeywords.ROW_LEVEL_SECURITY));
     }
@@ -3394,6 +3435,28 @@ catalog.createTableSchema(
             table.applySchemaChange(newColumns, newTypes, "ADD COLUMN KIND STRING");
         }
         return table;
+    }
+
+    // Prompt4 #122: databases created before column grants have a 4-column
+    // DIESEL_PRIVILEGES table; add the column list in place so legacy grants
+    // stay table-wide instead of being silently dropped on save.
+    private void ensurePrivilegeColumnsColumn() {
+        Table table = tables.get(UserStoreBackend.PRIVILEGES);
+        if (table == null || table.getColumns().contains("COLUMNS")) {
+            return;
+        }
+        List<String> newColumns = new ArrayList<>(table.getColumns());
+        newColumns.add("COLUMNS");
+        Map<String, Class<?>> newTypes = new HashMap<>(table.getColumnTypes());
+        newTypes.put("COLUMNS", String.class);
+        table.applySchemaChange(newColumns, newTypes, "ADD COLUMN COLUMNS STRING");
+        List<Map<String, Object>> current = table.getRows();
+        for (int i = 0; i < current.size(); i++) {
+            Map<String, Object> row = new HashMap<>(current.get(i));
+            row.put("COLUMNS", "");
+            table.updateRowInPlace(i, row);
+        }
+        table.saveToFile(UserStoreBackend.PRIVILEGES);
     }
 
     // Prompt4 #121: databases created before BYPASSRLS have a 3-column
@@ -4884,6 +4947,7 @@ catalog.createTableSchema(
         synchronized (this) {
             if (userStore == null) {
                 ensureSystemTables();
+                ensurePrivilegeColumnsColumn();
                 int iterations = ConfigLoader.getInt("security.pbkdf2.iterations",
                         PasswordHasher.DEFAULT_ITERATIONS);
                 userStore = new UserStore(new SystemTableBackend(), new PasswordHasher(iterations));
@@ -4917,7 +4981,7 @@ catalog.createTableSchema(
         ensureSystemTable(UserStoreBackend.USER_ROLES,
                 List.of("ID", "USER_ID", "ROLE_ID"), "ID");
         ensureSystemTable(UserStoreBackend.PRIVILEGES,
-                List.of("ID", "ROLE_ID", "ACTION", "TABLE_NAME"), "ID");
+                List.of("ID", "ROLE_ID", "ACTION", "TABLE_NAME", "COLUMNS"), "ID");
     }
 
     private void ensureSystemTable(String name, List<String> columns, String primaryKey) {
@@ -5160,6 +5224,65 @@ catalog.createTableSchema(
         return "Privilege revoked: " + String.join(", ", actionNames(query.getActions())) + 
                " on " + (query.getTableName().isEmpty() ? "database" : query.getTableName()) + 
                " -> " + query.getRoleName();
+    }
+
+    /** GRANT SELECT|UPDATE (columns) ON table TO role (prompt4 #122). */
+    public String executeColumnGrant(ColumnGrantQuery query) {
+        getUserStore().grantPrivilege(query.getRoleName(), query.getAction(), query.getTableName(),
+                query.getColumns());
+        getAuthorizer().invalidateAll();
+        return "Privilege granted: " + query.getAction() + " (" + String.join(", ", query.getColumns())
+                + ") on " + query.getTableName() + " -> " + query.getRoleName();
+    }
+
+    /** REVOKE SELECT|UPDATE (columns) ON table FROM role (prompt4 #122). */
+    public String executeColumnRevoke(ColumnRevokeQuery query) {
+        getUserStore().revokePrivilege(query.getRoleName(), query.getAction(), query.getTableName(),
+                query.getColumns());
+        getAuthorizer().invalidateAll();
+        return "Privilege revoked: " + query.getAction() + " (" + String.join(", ", query.getColumns())
+                + ") on " + query.getTableName() + " -> " + query.getRoleName();
+    }
+
+    /** CREATE MASKING POLICY (prompt4 #122): register, persist and evict plans. */
+    public Object createMaskingPolicy(CreateMaskingPolicyQuery query) {
+        MaskingPolicy policy = query.getPolicy();
+        if (tables.get(MaskingPolicy.upper(policy.getTable())) == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + policy.getTable()
+                    + ErrorMessages.DOES_NOT_EXIST);
+        }
+        maskingPolicyRegistry.register(policy);
+        persistMaskingPolicies();
+        invalidateCaches();
+        return "Masking policy created: " + policy.getName();
+    }
+
+    private void persistMaskingPolicies() {
+        Table table = ensureRlsTable(MaskingPolicy.POLICIES_TABLE,
+                List.of(MaskingPolicy.ID_COLUMN, MaskingPolicy.POLICY_NAME_COLUMN,
+                        MaskingPolicy.TABLE_NAME_COLUMN, MaskingPolicy.COLUMN_NAME_COLUMN,
+                        MaskingPolicy.EXPRESSION_COLUMN));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (MaskingPolicy policy : maskingPolicyRegistry.allPolicies()) {
+            rows.add(policy.toRow());
+        }
+        table.replaceRowsAtomically(rows);
+        table.saveToFile(MaskingPolicy.POLICIES_TABLE);
+    }
+
+    private void loadMaskingPoliciesFromSystemTable() {
+        Table table = tables.get(MaskingPolicy.POLICIES_TABLE);
+        if (table == null) {
+            return;
+        }
+        List<MaskingPolicy> loaded = new ArrayList<>();
+        for (Map<String, Object> row : table.getLiveRows()) {
+            MaskingPolicy policy = MaskingPolicy.fromRow(row);
+            if (policy != null) {
+                loaded.add(policy);
+            }
+        }
+        maskingPolicyRegistry.loadPolicies(loaded);
     }
 
     private static List<String> actionNames(List<Privilege.Action> actions) {
@@ -5792,6 +5915,12 @@ catalog.createTableSchema(
                     Pattern.CASE_INSENSITIVE).matcher(normalized);
             return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
         }
+        if (normalized.startsWith(SqlKeywords.CREATE_MASKING_POLICY)) {
+            Matcher matcher = Pattern.compile(
+                    "^CREATE\\s+MASKING\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)",
+                    Pattern.CASE_INSENSITIVE).matcher(normalized);
+            return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
+        }
         if (normalized.startsWith(SqlKeywords.DROP_POLICY)) {
             Matcher matcher = Pattern.compile(
                     "^DROP\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)",
@@ -6320,6 +6449,10 @@ catalog.createTableSchema(
             persistRlsPolicies();
             persistRlsEnabled();
         }
+        if (maskingPolicyRegistry.hasTable(tableName)) {
+            maskingPolicyRegistry.dropTable(tableName);
+            persistMaskingPolicies();
+        }
         invalidateCaches();
         // A write-behind persist may still be in flight on the shared
         // diesel-persist-flusher daemon when the table is removed from the
@@ -6526,6 +6659,7 @@ catalog.createTableSchema(
         }
         loadViewsFromSystemTable();
         loadRlsFromSystemTables();
+        loadMaskingPoliciesFromSystemTable();
         loadShardsFromSystemTable();
         try {
             recoverTwoPhaseTransactions();

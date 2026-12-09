@@ -41,6 +41,10 @@ import diesel.materializedview.CreateMaterializedViewQuery;
 import diesel.materializedview.RefreshMaterializedViewQuery;
 import diesel.trigger.CreateTriggerQuery;
 import diesel.trigger.DropTriggerQuery;
+import diesel.security.column.ColumnGrantQuery;
+import diesel.security.column.ColumnRevokeQuery;
+import diesel.security.column.CreateMaskingPolicyQuery;
+import diesel.security.column.MaskingPolicy;
 import diesel.security.rls.AlterTableRlsQuery;
 import diesel.security.rls.CreatePolicyQuery;
 import diesel.security.rls.DropPolicyQuery;
@@ -232,6 +236,22 @@ class QueryParser {
     private static final Pattern HEURISTIC_RESOLUTION_PATTERN = Pattern.compile(
             "(?i)^\\s*HEURISTIC\\s+(COMMIT|ABORT)\\s+'((?:''|[^'])*)'\\s*;?\\s*$");
     
+    // Prompt4 #122: accept the acceptance-criteria form SELECT (col1, col2) FROM t
+    // as a synonym for the ordinary comma-separated projection list.
+    private static final Pattern PARENTHESIZED_SELECT_LIST = Pattern.compile(
+            "(?is)^(\\s*SELECT\\s+)\\(\\s*([A-Za-z_][\\w\\s,.]*?)\\)\\s+(FROM\\b.*)$");
+    private static final Pattern GRANT_COLUMN_PRIVILEGE_PATTERN = Pattern.compile(
+            "(?i)^GRANT\\s+(SELECT|UPDATE)\\s*\\((?<columns>[^()]+)\\)\\s+ON\\s+(?<table>"
+            + IDENTIFIER_PATTERN + ")\\s+TO\\s+(?<role>" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+    private static final Pattern REVOKE_COLUMN_PRIVILEGE_PATTERN = Pattern.compile(
+            "(?i)^REVOKE\\s+(SELECT|UPDATE)\\s*\\((?<columns>[^()]+)\\)\\s+ON\\s+(?<table>"
+            + IDENTIFIER_PATTERN + ")\\s+FROM\\s+(?<role>" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+    private static final Pattern CREATE_MASKING_POLICY_PATTERN = Pattern.compile(
+            "(?is)^CREATE\\s+MASKING\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Za-z_]\\w*)"
+            + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Za-z_]\\w*)"
+            + "\\s+COLUMN\\s+(?<column>\"[^\"]*\"|[A-Za-z_]\\w*)"
+            + "\\s+USING\\s*\\((?<expression>.*)\\)\\s*;?\\s*$");
+
     private static final Pattern GRANT_PRIVILEGE_PATTERN = Pattern.compile(
             "(?i)^GRANT\\s+(" + PRIVILEGE_ACTIONS_PATTERN + ")\\s+(?:ON\\s+(" + IDENTIFIER_PATTERN + ")\\s+)?TO\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
     private static final Pattern REVOKE_PRIVILEGE_PATTERN = Pattern.compile(
@@ -1096,6 +1116,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_MASKING_POLICY);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateMaskingPolicyQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_REPLICATION_SLOT);
             }
             @Override
@@ -1734,6 +1765,12 @@ class QueryParser {
         if (query == null) {
             throw new IllegalArgumentException(ErrorMessages.QUERY_NULL);
         }
+        // Prompt4 #122: normalize SELECT (col1, col2) FROM t to the ordinary
+        // projection list before lexing/parsing.
+        Matcher selectList = PARENTHESIZED_SELECT_LIST.matcher(query.trim());
+        if (selectList.matches()) {
+            query = selectList.group(1) + selectList.group(2) + " " + selectList.group(3);
+        }
         String leading = toUpperCasePreservingQuotedIdentifiers(query.trim());
         boolean materializedViewStatement = leading != null
                 && (leading.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW)
@@ -1745,7 +1782,8 @@ class QueryParser {
                     || leading.startsWith(SqlKeywords.CREATE_TYPE)
                     || leading.startsWith(SqlKeywords.CREATE_FUNCTION)
                     || leading.startsWith(SqlKeywords.CREATE_POLICY)
-                    || leading.startsWith(SqlKeywords.DROP_POLICY));
+                    || leading.startsWith(SqlKeywords.DROP_POLICY)
+                    || leading.startsWith(SqlKeywords.CREATE_MASKING_POLICY));
         if (!materializedViewStatement && SetOperationParser.containsSetOperation(query)) {
             return SetOperationQuery.create(SetOperationParser.parse(query));
         }
@@ -2400,6 +2438,15 @@ class QueryParser {
 
     /** Parses {@code GRANT <action>[, ...] [ON <table>] TO <role>} (prompt4 #32). */
     private Query<?> parseGrantQuery(String original) {
+        // Prompt4 #122: column-scoped grants carry a parenthesized column list.
+        Matcher columnMatcher = GRANT_COLUMN_PRIVILEGE_PATTERN.matcher(original.trim());
+        if (columnMatcher.matches()) {
+            String actionName = columnMatcher.group(1).toUpperCase(Locale.ROOT);
+            return new ColumnGrantQuery(unquoteIdentifier(columnMatcher.group("role")),
+                    Privilege.Action.valueOf(actionName),
+                    unquoteIdentifier(columnMatcher.group("table")),
+                    parseColumnList(columnMatcher.group("columns")));
+        }
         // Try privilege grant first (has ON clause or starts with action keyword)
         Matcher m = GRANT_PRIVILEGE_PATTERN.matcher(original.trim());
         if (m.matches()) {
@@ -2422,6 +2469,15 @@ class QueryParser {
 
     /** Parses {@code REVOKE <action>[, ...] [ON <table>] FROM <role>} (prompt4 #32). */
     private Query<?> parseRevokePrivilegeQuery(String original) {
+        // Prompt4 #122: column-scoped revocation mirrors the GRANT form.
+        Matcher columnMatcher = REVOKE_COLUMN_PRIVILEGE_PATTERN.matcher(original.trim());
+        if (columnMatcher.matches()) {
+            String actionName = columnMatcher.group(1).toUpperCase(Locale.ROOT);
+            return new ColumnRevokeQuery(unquoteIdentifier(columnMatcher.group("role")),
+                    Privilege.Action.valueOf(actionName),
+                    unquoteIdentifier(columnMatcher.group("table")),
+                    parseColumnList(columnMatcher.group("columns")));
+        }
         Matcher m = REVOKE_PRIVILEGE_PATTERN.matcher(original.trim());
         if (!m.matches()) {
             throw new SyntaxErrorException("Invalid REVOKE syntax: expected REVOKE <action>[, ...] [ON <table>] FROM <role>");
@@ -3009,6 +3065,35 @@ class QueryParser {
         }
         return new DropPolicyQuery(unquoteIdentifier(matcher.group("name")),
                 unquoteIdentifier(matcher.group("table")));
+    }
+
+    private static List<String> parseColumnList(String text) {
+        List<String> columns = new ArrayList<>();
+        for (String item : text.split("\\s*,\\s*")) {
+            if (item.isBlank()) {
+                throw new SyntaxErrorException("Invalid column list: empty column name");
+            }
+            columns.add(unquoteIdentifier(item.trim()).toUpperCase(Locale.ROOT));
+        }
+        return List.copyOf(columns);
+    }
+
+    private Query<?> parseCreateMaskingPolicyQuery(String original) {
+        Matcher matcher = CREATE_MASKING_POLICY_PATTERN.matcher(stripTrailingSemicolon(original.trim()));
+        if (!matcher.matches()) {
+            throw new SyntaxErrorException("Invalid CREATE MASKING POLICY syntax: expected "
+                    + "CREATE MASKING POLICY <name> ON <table> COLUMN <col> USING (<case expression>)");
+        }
+        String expression = matcher.group("expression").trim();
+        try {
+            // Validate early so malformed CASE expressions fail at parse time.
+            new MaskingPolicy("validation", "validation", "validation", expression);
+        } catch (IllegalArgumentException invalid) {
+            throw new SyntaxErrorException("Invalid masking expression: " + invalid.getMessage());
+        }
+        return new CreateMaskingPolicyQuery(unquoteIdentifier(matcher.group("name")),
+                unquoteIdentifier(matcher.group("table")),
+                unquoteIdentifier(matcher.group("column")).toUpperCase(Locale.ROOT), expression);
     }
 
     private Query<?> parseCreateViewQuery(String original) {
