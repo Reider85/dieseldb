@@ -340,4 +340,22 @@ public class ConfigLoader {
         }
         return getLong(key, defaultValue);
     }
+
+    // ─── Vectorized execution (prompt4 #126, R3-038) ───
+    public static final String EXECUTOR_BATCH_SIZE = "executor.batch.size";
+    public static final int DEFAULT_EXECUTOR_BATCH_SIZE = 1024;
+
+    public static int getExecutorBatchSize() {
+        String property = System.getProperty(EXECUTOR_BATCH_SIZE);
+        if (property != null && !property.isBlank()) {
+            try {
+                int value = Integer.parseInt(property.trim());
+                return value > 0 ? value : DEFAULT_EXECUTOR_BATCH_SIZE;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_EXECUTOR_BATCH_SIZE;
+            }
+        }
+        int value = getInt(EXECUTOR_BATCH_SIZE, DEFAULT_EXECUTOR_BATCH_SIZE);
+        return value > 0 ? value : DEFAULT_EXECUTOR_BATCH_SIZE;
+    }
 }

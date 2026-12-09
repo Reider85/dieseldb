@@ -1309,3 +1309,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.5.97 Prompt4 #124: external KMS/Vault master keys and background TDE key rotation
 
 3.5.98 Prompt4 #125: per-tablespace TDE encryption and AES-GCM WAL segments
+
+3.5.99 Prompt4 #126: columnar Batch container and VectorizedScan foundation
