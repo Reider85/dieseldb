@@ -116,7 +116,12 @@ public final class WALWriter implements AutoCloseable, DynamicMBean {
      * @throws IOException if the WAL manager cannot be created
      */
     public static WALWriter open(WALConfig config, diesel.Database database) throws IOException {
-        WALManager manager = new WALManager(config, java.time.Clock.systemUTC(), database);
+        return open(config, database, null);
+    }
+
+    public static WALWriter open(WALConfig config, diesel.Database database,
+                                 diesel.security.tde.RotatingTdeCipher cipher) throws IOException {
+        WALManager manager = new WALManager(config, java.time.Clock.systemUTC(), database, cipher);
         return new WALWriter(manager, config);
     }
 

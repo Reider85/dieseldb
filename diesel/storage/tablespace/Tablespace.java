@@ -6,34 +6,35 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import diesel.security.tde.EncryptionPolicy;
+import diesel.security.tde.RotatingTdeCipher;
 import diesel.storage.page.PageManager;
 
-/**
- * Represents a tablespace as a directory containing page files.
- * Each tablespace manages multiple files (file-001.dat, file-002.dat, etc.)
- * and routes page requests to the appropriate file based on page number.
- */
+/** A directory-backed tablespace with optional per-tablespace page encryption. */
 public class Tablespace {
+    private static final Pattern FILE_PATTERN = Pattern.compile("file-(\\d{3,})\\.dat");
+
+    private final EncryptionPolicy policy;
     private final Path directoryPath;
     private final long maxFileSizeBytes;
-    private final List<TablespaceFile> files;
-    private final AtomicInteger nextFileId;
-    
-    /**
-     * Creates a new tablespace.
-     * 
-     * @param directoryPath the directory path for the tablespace
-     * @param maxFileSizeBytes maximum file size in bytes
-     */
+    private final List<TablespaceFile> files = new ArrayList<>();
+    private final AtomicInteger nextFileId = new AtomicInteger(1);
+    private RotatingTdeCipher cipher;
+
     public Tablespace(Path directoryPath, long maxFileSizeBytes) {
-        this.directoryPath = directoryPath;
+        this(new EncryptionPolicy(0, EncryptionPolicy.DEFAULT_NAME, directoryPath.toString(),
+                EncryptionPolicy.ALGORITHM_NONE, false), maxFileSizeBytes, null);
+    }
+
+    public Tablespace(EncryptionPolicy policy, long maxFileSizeBytes, RotatingTdeCipher cipher) {
+        this.policy = policy;
+        this.directoryPath = Path.of(policy.directoryPath());
         this.maxFileSizeBytes = maxFileSizeBytes;
-        this.files = new ArrayList<>();
-        this.nextFileId = new AtomicInteger(1);
-        
-        // Create the directory if it doesn't exist
+        this.cipher = cipher;
         if (!Files.exists(directoryPath)) {
             try {
                 Files.createDirectories(directoryPath);
@@ -41,106 +42,99 @@ public class Tablespace {
                 throw new RuntimeException("Failed to create tablespace directory: " + directoryPath, e);
             }
         }
+        rehydrateFiles();
     }
-    
-    /**
-     * Writes a page to the tablespace.
-     * 
-     * @param pageNumber the page number (0-based)
-     * @param pageData the page data to write
-     * @throws IOException if the write fails
-     */
+
+    private void rehydrateFiles() {
+        try (java.util.stream.Stream<Path> paths = Files.list(directoryPath)) {
+            List<Path> existing = new ArrayList<>();
+            for (Path path : (Iterable<Path>) paths.filter(p -> FILE_PATTERN.matcher(p.getFileName().toString()).matches())::iterator) {
+                existing.add(path);
+            }
+            existing.sort(java.util.Comparator.comparing(p -> p.getFileName().toString()));
+            for (Path path : existing) {
+                Matcher matcher = FILE_PATTERN.matcher(path.getFileName().toString());
+                if (matcher.matches()) {
+                    int id = Integer.parseInt(matcher.group(1));
+                    files.add(new TablespaceFile(getId(), id, path, maxFileSizeBytes, cipher));
+                    nextFileId.accumulateAndGet(id + 1, Math::max);
+                }
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
     public synchronized void writePage(int pageNumber, ByteBuffer pageData) throws IOException {
         int fileId = getFileIdForPage(pageNumber);
         TablespaceFile file = getFile(fileId);
-        
-        // Calculate page offset within the file
         int offsetInFile = pageNumber % (int) (maxFileSizeBytes / PageManager.PAGE_SIZE);
         file.writePage(offsetInFile, pageData);
     }
-    
-    /**
-     * Reads a page from the tablespace.
-     * 
-     * @param pageNumber the page number (0-based)
-     * @param pageData the buffer to read into
-     * @throws IOException if the read fails
-     */
+
     public synchronized void readPage(int pageNumber, ByteBuffer pageData) throws IOException {
         int fileId = getFileIdForPage(pageNumber);
         TablespaceFile file = getFile(fileId);
-        
-        // Calculate page offset within the file
         int offsetInFile = pageNumber % (int) (maxFileSizeBytes / PageManager.PAGE_SIZE);
         file.readPage(offsetInFile, pageData);
     }
-    
-    /**
-     * Gets the file ID for a given page number.
-     * 
-     * @param pageNumber the page number
-     * @return the file ID
-     */
+
     private int getFileIdForPage(int pageNumber) {
-        // Each file can store this many pages
         int pagesPerFile = (int) (maxFileSizeBytes / PageManager.PAGE_SIZE);
         return pageNumber / pagesPerFile;
     }
-    
-    /**
-     * Gets or creates a file for the given file ID.
-     * 
-     * @param fileId the file ID
-     * @return the TablespaceFile
-     * @throws IOException if the file cannot be created
-     */
+
     private synchronized TablespaceFile getFile(int fileId) throws IOException {
-        // Ensure we have enough files
         while (files.size() <= fileId) {
             createNextFile();
         }
-        
         return files.get(fileId);
     }
-    
-    /**
-     * Creates the next file in the tablespace.
-     * 
-     * @throws IOException if the file cannot be created
-     */
+
     private synchronized void createNextFile() throws IOException {
         int fileId = nextFileId.getAndIncrement();
-        String fileName = String.format("file-%03d.dat", fileId);
-        Path filePath = directoryPath.resolve(fileName);
-        
-        TablespaceFile file = new TablespaceFile(filePath, maxFileSizeBytes);
-        files.add(file);
+        Path filePath = directoryPath.resolve(String.format("file-%03d.dat", fileId));
+        files.add(new TablespaceFile(getId(), fileId, filePath, maxFileSizeBytes, cipher));
     }
-    
-    /**
-     * Gets the directory path of this tablespace.
-     * 
-     * @return the directory path
-     */
+
+    public String getName() {
+        return policy.name();
+    }
+
+    public long getId() {
+        return policy.id();
+    }
+
+    public EncryptionPolicy getPolicy() {
+        return policy;
+    }
+
+    public RotatingTdeCipher getCipher() {
+        return cipher;
+    }
+
+    public synchronized void setCipher(RotatingTdeCipher cipher) throws IllegalStateException {
+        try {
+            closeFiles();
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot reopen tablespace " + getName() + " for key rotation", e);
+        }
+        this.cipher = cipher;
+        files.clear();
+        rehydrateFiles();
+    }
+
     public Path getDirectoryPath() {
         return directoryPath;
     }
-    
-    /**
-     * Gets the number of files in this tablespace.
-     * 
-     * @return the number of files
-     */
+
+    public Path getPageFile() {
+        return directoryPath.resolve("pages.db");
+    }
+
     public int getFileCount() {
         return files.size();
     }
-    
-    /**
-     * Gets the total size of all files in this tablespace.
-     * 
-     * @return total size in bytes
-     * @throws IOException if an I/O error occurs
-     */
+
     public long getTotalSize() throws IOException {
         long total = 0;
         for (TablespaceFile file : files) {
@@ -148,26 +142,21 @@ public class Tablespace {
         }
         return total;
     }
-    
-    /**
-     * Flushes all files in the tablespace.
-     * 
-     * @throws IOException if an I/O error occurs
-     */
+
     public synchronized void flush() throws IOException {
         for (TablespaceFile file : files) {
             file.flush();
         }
     }
-    
-    /**
-     * Closes all files in the tablespace.
-     * 
-     * @throws IOException if an I/O error occurs
-     */
+
     public synchronized void close() throws IOException {
+        closeFiles();
+    }
+
+    private void closeFiles() throws IOException {
         for (TablespaceFile file : files) {
             file.close();
         }
+        files.clear();
     }
 }

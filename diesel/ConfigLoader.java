@@ -144,14 +144,24 @@ public class ConfigLoader {
     // Tablespace configuration keys
     static final String TABLESPACE_DEFAULT_PATH = "tablespace.default.path";
     static final String TABLESPACE_FILE_MAX_SIZE_MB = "tablespace.file.max.size.mb";
-    
+    static final String TABLESPACE_DEFAULT_ENCRYPTION = "tablespace.default.encryption";
+
     // Tablespace configuration methods
-    static String getTablespaceDefaultPath(String defaultValue) {
+    public static String getTablespaceDefaultPath(String defaultValue) {
         return getString(TABLESPACE_DEFAULT_PATH, defaultValue);
     }
-    
-    static long getTablespaceFileMaxSizeMB(long defaultValue) {
+
+    public static long getTablespaceFileMaxSizeMB(long defaultValue) {
         return getLong(TABLESPACE_FILE_MAX_SIZE_MB, defaultValue);
+    }
+
+    public static boolean getTablespaceDefaultEncryption() {
+        String property = System.getProperty(TABLESPACE_DEFAULT_ENCRYPTION);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property.trim());
+        }
+        String raw = load().getProperty(TABLESPACE_DEFAULT_ENCRYPTION);
+        return raw != null && Boolean.parseBoolean(raw.trim());
     }
 
     // ─── Metrics HTTP endpoint (prompt4 #45) ────────────────────────

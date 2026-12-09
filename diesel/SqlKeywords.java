@@ -79,6 +79,7 @@ public final class SqlKeywords {
     public static final String COMMIT_TRANSACTION = "COMMIT TRANSACTION";
     public static final String ROLLBACK_TRANSACTION = "ROLLBACK TRANSACTION";
     public static final String CREATE_TABLE = "CREATE TABLE";
+    public static final String CREATE_TABLESPACE = "CREATE TABLESPACE";
     public static final String CREATE_SHARDED_TABLE = "CREATE SHARDED TABLE";
     public static final String DROP_SHARDED_TABLE = "DROP SHARDED TABLE";
     public static final String CREATE_TYPE = "CREATE TYPE";
@@ -190,6 +191,9 @@ public final class SqlKeywords {
     public static final String DISABLE = "DISABLE";
     public static final String ROW = "ROW";
     public static final String SECURITY = "SECURITY";
+    public static final String TABLESPACE = "TABLESPACE";
+    public static final String ENCRYPTION = "ENCRYPTION";
+    public static final String LOCATION = "LOCATION";
 
     // Transaction commands
     public static final String DELETE_FROM = "DELETE FROM";

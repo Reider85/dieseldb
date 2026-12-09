@@ -49,6 +49,7 @@ import diesel.security.rls.AlterTableRlsQuery;
 import diesel.security.rls.CreatePolicyQuery;
 import diesel.security.rls.DropPolicyQuery;
 import diesel.security.rls.RowLevelSecurityPolicy;
+import diesel.security.tde.EncryptionPolicy;
 import diesel.function.CreateFunctionQuery;
 import diesel.function.DefaultArgument;
 import diesel.function.DropFunctionQuery;
@@ -282,6 +283,12 @@ class QueryParser {
             "(?is)^SELECT\\s*('(?:''|\\\\.|[^'\\\\])*+')\\s*::\\s*([\\w\\[\\]]+)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
     private static final Pattern CREATE_TYPE_PATTERN = Pattern.compile(
             "(?is)^CREATE\\s+TYPE\\s+(" + IDENTIFIER_PATTERN + ")\\s+AS\\s+ENUM\\s*\\((.*)\\)\\s*;?\\s*$");
+    private static final Pattern CREATE_TABLESPACE_PATTERN = Pattern.compile(
+            "(?is)^CREATE\\s+TABLESPACE\\s+(" + IDENTIFIER_PATTERN + ")"
+                    + "(?:\\s+LOCATION\\s*=\\s*('(?:''|[^'])*+'|[^\\s]+))?"
+                    + "(?:\\s+ENCRYPTION\\s*=\\s*('(?:''|[^'])*+'|[\\w-]+))?\\s*;?\\s*$");
+    private static final Pattern TABLESPACE_CLAUSE_PATTERN = Pattern.compile(
+            "(?i)\\bTABLESPACE\\s+(" + IDENTIFIER_PATTERN + ")");
     private static final Pattern CREATE_FUNCTION_PATTERN = Pattern.compile(
             "(?is)^CREATE\\s+FUNCTION\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\(([^)]*)\\)\\s+RETURNS\\s+"
                     + "(TABLE\\s*\\([^)]*\\)|[\\w\\[\\]]+)"
@@ -1321,6 +1328,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_TABLESPACE);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateTablespaceQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_TABLE);
             }
             @Override
@@ -1783,7 +1801,8 @@ class QueryParser {
                     || leading.startsWith(SqlKeywords.CREATE_FUNCTION)
                     || leading.startsWith(SqlKeywords.CREATE_POLICY)
                     || leading.startsWith(SqlKeywords.DROP_POLICY)
-                    || leading.startsWith(SqlKeywords.CREATE_MASKING_POLICY));
+                    || leading.startsWith(SqlKeywords.CREATE_MASKING_POLICY)
+                    || leading.startsWith(SqlKeywords.CREATE_TABLESPACE));
         if (!materializedViewStatement && SetOperationParser.containsSetOperation(query)) {
             return SetOperationQuery.create(SetOperationParser.parse(query));
         }
@@ -3260,6 +3279,35 @@ class QueryParser {
         return new CreateTypeQuery(name, labels);
     }
 
+    private Query<Void> parseCreateTablespaceQuery(String original) {
+        Matcher matcher = CREATE_TABLESPACE_PATTERN.matcher(stripTrailingSemicolon(original));
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Invalid CREATE TABLESPACE syntax: " + original);
+        }
+        String name = unquoteIdentifier(matcher.group(1));
+        String location = unquoteSqlLiteral(matcher.group(2));
+        String algorithm = unquoteSqlLiteral(matcher.group(3));
+        if (algorithm != null) {
+            algorithm = algorithm.toUpperCase(java.util.Locale.ROOT);
+            if (!EncryptionPolicy.ALGORITHM_AES_GCM.equals(algorithm)
+                    && !EncryptionPolicy.ALGORITHM_NONE.equals(algorithm)) {
+                throw new IllegalArgumentException("Unsupported tablespace encryption algorithm: " + algorithm);
+            }
+        }
+        return new CreateTablespaceQuery(name, location, algorithm, algorithm != null);
+    }
+
+    private static String unquoteSqlLiteral(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        if (trimmed.length() >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+            return trimmed.substring(1, trimmed.length() - 1).replace("''", "'");
+        }
+        return trimmed;
+    }
+
     private Query<Void> parseCreateFunctionQuery(String original) {
         Matcher matcher = CREATE_FUNCTION_PATTERN.matcher(original.trim());
         if (!matcher.matches()) {
@@ -3537,9 +3585,16 @@ class QueryParser {
         validateDefaultExpressions(defaultExpressions, columnTypes);
         LOGGER.info("Parsed CREATE TABLE query: table={}, columns={}, types={}, primaryKey={}, sequences={}", tableName, columns, columnTypes, primaryKeyColumn, sequences.keySet());
 
+        String tablespaceName = null;
+        Matcher tablespaceMatcher = TABLESPACE_CLAUSE_PATTERN.matcher(
+                stripTrailingSemicolon(original.substring(lastParen + 1)));
+        if (tablespaceMatcher.find()) {
+            tablespaceName = unquoteIdentifier(tablespaceMatcher.group(1));
+        }
+
         return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn,
                 sequences, columnCollations, null, foreignKeys, checkConstraints,
-                notNullColumns, defaultExpressions, notNullNames, defaultNames);
+                notNullColumns, defaultExpressions, notNullNames, defaultNames, tablespaceName);
     }
     
     private Query<Void> parseCreatePartitionedTableQuery(String original) {

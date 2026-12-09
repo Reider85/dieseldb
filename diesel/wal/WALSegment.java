@@ -5,6 +5,9 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+
+import diesel.security.tde.RotatingTdeCipher;
+import diesel.security.tde.WalCipher;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
@@ -30,6 +33,7 @@ public final class WALSegment implements AutoCloseable {
     private final boolean readOnly;
     private final long createdAtEpochMs;
     private FileChannel channel;
+    private WalCipher walCipher;
     private long writePosition;
     private boolean headerWritten;
     private long firstLsn;
@@ -55,9 +59,13 @@ public final class WALSegment implements AutoCloseable {
      * @throws IOException if the file cannot be created
      */
     public static WALSegment create(Path dir, int segmentNumber) throws IOException {
+        return create(dir, segmentNumber, null);
+    }
+
+    public static WALSegment create(Path dir, int segmentNumber, RotatingTdeCipher cipher) throws IOException {
         Path filePath = dir.resolve("wal-" + String.format("%04d", segmentNumber) + ".log");
         Files.createFile(filePath);
-        return openInternal(filePath, segmentNumber, false, System.currentTimeMillis());
+        return openInternal(filePath, segmentNumber, false, System.currentTimeMillis(), cipher);
     }
 
     /**
@@ -70,6 +78,10 @@ public final class WALSegment implements AutoCloseable {
      * @throws IOException if the file cannot be opened
      */
     public static WALSegment open(Path dir, int segmentNumber, boolean readOnly) throws IOException {
+        return open(dir, segmentNumber, readOnly, null);
+    }
+
+    public static WALSegment open(Path dir, int segmentNumber, boolean readOnly, RotatingTdeCipher cipher) throws IOException {
         Path filePath = dir.resolve("wal-" + String.format("%04d", segmentNumber) + ".log");
         long createdAtEpochMs = System.currentTimeMillis(); // Fallback
         try {
@@ -83,22 +95,43 @@ public final class WALSegment implements AutoCloseable {
                 // Keep fallback to current time
             }
         }
-        return openInternal(filePath, segmentNumber, readOnly, createdAtEpochMs);
+        return openInternal(filePath, segmentNumber, readOnly, createdAtEpochMs, cipher);
     }
 
     private static WALSegment openInternal(Path filePath, int segmentNumber, boolean readOnly) throws IOException {
-        return openInternal(filePath, segmentNumber, readOnly, System.currentTimeMillis());
+        return openInternal(filePath, segmentNumber, readOnly, System.currentTimeMillis(), null);
     }
 
-    private static WALSegment openInternal(Path filePath, int segmentNumber, boolean readOnly, long createdAtEpochMs) throws IOException {
+    private static WALSegment openInternal(Path filePath, int segmentNumber, boolean readOnly,
+                                           long createdAtEpochMs, RotatingTdeCipher cipher) throws IOException {
         WALSegment segment = new WALSegment(segmentNumber, filePath, readOnly, createdAtEpochMs);
         segment.channel = readOnly
                 ? FileChannel.open(filePath, StandardOpenOption.READ)
                 : FileChannel.open(filePath, StandardOpenOption.READ, StandardOpenOption.WRITE,
                         StandardOpenOption.CREATE);
+        segment.walCipher = cipher == null ? null : new WalCipher(segment.channel, filePath, cipher);
         segment.writePosition = segment.channel.size();
         segment.readHeader();
         return segment;
+    }
+
+    private int readAt(ByteBuffer buffer, long position) throws IOException {
+        if (walCipher == null) {
+            return channel.read(buffer, position);
+        }
+        byte[] plain = walCipher.read(position, buffer.remaining());
+        buffer.put(plain);
+        return plain.length;
+    }
+
+    private int writeAt(ByteBuffer buffer, long position) throws IOException {
+        if (walCipher == null) {
+            return channel.write(buffer, position);
+        }
+        byte[] plain = new byte[buffer.remaining()];
+        buffer.get(plain);
+        walCipher.write(position, plain);
+        return plain.length;
     }
 
     private WALSegment(int segmentNumber, Path filePath, boolean readOnly, long createdAtEpochMs) {
@@ -128,7 +161,7 @@ public final class WALSegment implements AutoCloseable {
 
         // Read magic and version first to determine header size
         ByteBuffer probeBuffer = ByteBuffer.allocate(6);
-        channel.read(probeBuffer, 0);
+        readAt(probeBuffer, 0);
         probeBuffer.flip();
 
         byte[] magicBytes = new byte[4];
@@ -156,7 +189,7 @@ public final class WALSegment implements AutoCloseable {
         }
 
         ByteBuffer headerBuffer = ByteBuffer.allocate(headerSize);
-        channel.read(headerBuffer, 0);
+        readAt(headerBuffer, 0);
         headerBuffer.flip();
 
         // Skip magic (4) + version (2) + reserved (2)
@@ -237,7 +270,7 @@ public final class WALSegment implements AutoCloseable {
             
             // Write header
             header.rewind();
-            channel.write(header, 0);
+            writeAt(header, 0);
             writePosition = headerSize;
             headerWritten = true;
         }
@@ -265,7 +298,7 @@ public final class WALSegment implements AutoCloseable {
         ByteBuffer buffer = ByteBuffer.allocate(entrySize);
         entry.writeTo(buffer);
         buffer.flip();
-        channel.write(buffer, writePosition);
+        writeAt(buffer, writePosition);
         writePosition += entrySize;
 
         // Update first LSN if this is the first entry
@@ -319,7 +352,7 @@ public final class WALSegment implements AutoCloseable {
 
         long filePos = writePosition;
         while (buffer.hasRemaining()) {
-            filePos += channel.write(buffer, filePos);
+            filePos += writeAt(buffer, filePos);
         }
         writePosition += totalSize;
 
@@ -374,7 +407,7 @@ public final class WALSegment implements AutoCloseable {
         
         // Rewrite header
         header.rewind();
-        channel.write(header, 0);
+        writeAt(header, 0);
     }
 
     /**
@@ -394,7 +427,7 @@ public final class WALSegment implements AutoCloseable {
         }
 
         ByteBuffer buffer = ByteBuffer.allocate((int) (writePosition - headerSize));
-        channel.read(buffer, headerSize);
+        readAt(buffer, headerSize);
         buffer.flip();
 
         while (buffer.remaining() >= WALFormat.MIN_ENTRY_SIZE) {
@@ -437,7 +470,7 @@ public final class WALSegment implements AutoCloseable {
         final int CHUNK_SIZE = 64 * 1024;
         ByteBuffer buffer = ByteBuffer.allocate(CHUNK_SIZE);
         long filePos = headerSize;
-        int n = channel.read(buffer, filePos);
+        int n = readAt(buffer, filePos);
         if (n > 0) {
             filePos += n;
         }
@@ -507,7 +540,7 @@ public final class WALSegment implements AutoCloseable {
 
             // Prepare next chunk
             buffer.compact();
-            n = channel.read(buffer, filePos);
+            n = readAt(buffer, filePos);
             if (n > 0) {
                 filePos += n;
             }
@@ -532,6 +565,9 @@ public final class WALSegment implements AutoCloseable {
         }
         
         channel.force(true);
+        if (walCipher != null) {
+            walCipher.force();
+        }
     }
 
     /**
@@ -541,6 +577,10 @@ public final class WALSegment implements AutoCloseable {
      */
     @Override
     public void close() throws IOException {
+        if (walCipher != null) {
+            walCipher.close();
+            walCipher = null;
+        }
         if (channel != null) {
             channel.close();
             channel = null;
@@ -696,7 +736,7 @@ public final class WALSegment implements AutoCloseable {
         long start = Math.max(headerSize, end - CHUNK_SIZE);
         int len = (int) (end - start);
         ByteBuffer buffer = ByteBuffer.allocate(len);
-        channel.read(buffer, start);
+        readAt(buffer, start);
         buffer.flip();
 
         // Scan backwards from the end of the buffer
@@ -794,7 +834,7 @@ public final class WALSegment implements AutoCloseable {
         while (currentLsn <= toLsnInclusive && (!eof || buffer.remaining() >= WALFormat.MIN_ENTRY_SIZE)) {
             if (filePos < writePosition && (needMore || buffer.remaining() < WALFormat.MIN_ENTRY_SIZE)) {
                 buffer.compact();
-                int read = channel.read(buffer, filePos);
+                int read = readAt(buffer, filePos);
                 if (read > 0) {
                     filePos += read;
                 } else {

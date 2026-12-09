@@ -145,26 +145,32 @@ class TablespaceTest {
         // Getting default should work
         assertEquals(registry.getDefaultTablespace(), registry.getTablespace("default"));
         
-        // Non-default should throw exception
-        assertThrows(UnsupportedOperationException.class, 
+        // Unknown tablespaces are rejected
+        assertThrows(IllegalArgumentException.class, 
             () -> registry.getTablespace("nonexistent"),
-            "Should throw exception for non-default tablespace");
+            "Should throw exception for unknown tablespace");
         
         registry.close();
     }
     
     @Test
-    void testTablespaceRegistryCreateThrowsException() throws IOException {
+    void testTablespaceRegistryCreatesAndLooksUpTablespaces() throws IOException {
         TablespaceRegistry registry = new TablespaceRegistry(
             tablespaceDir, 
             TEST_FILE_SIZE_MB * 1024 * 1024
         );
-        
-        // Creating new tablespace should throw exception
-        assertThrows(UnsupportedOperationException.class,
-            () -> registry.createTablespace("new", Paths.get("/tmp/new"), 1024 * 1024),
-            "Should throw exception for creating new tablespace");
-        
+
+        Path newDir = tempDir.resolve("new_tablespace");
+        registry.createTablespace("new", newDir, 1024 * 1024);
+
+        assertEquals(2, registry.listTablespaces().size());
+        assertTrue(registry.listTablespaces().contains("new"));
+        assertNotNull(registry.getTablespace("new"));
+        assertTrue(Files.isDirectory(newDir));
+        assertThrows(IllegalArgumentException.class,
+            () -> registry.createTablespace("new", newDir, 1024 * 1024),
+            "Duplicate tablespace names must be rejected");
+
         registry.close();
     }
     

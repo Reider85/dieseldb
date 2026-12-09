@@ -372,6 +372,7 @@ public class Table implements Serializable {
     private transient BTreeClusteredIndex clusteredIndex;
     private transient Database database;
     private transient ReentrantReadWriteLock tableLock;
+    private String tablespaceName;
     private int formatVersion = CURRENT_FORMAT_VERSION;
 
     /**
@@ -4991,8 +4992,33 @@ if (clusteredKeyBlocked(key)) {
     }
 
     private String resolveFilePath(String tableName, String extension) {
-        String dir = database != null && database.getDataDir() != null ? database.getDataDir() : ".";
+        String dir = tablespaceStorageDir();
         return dir + File.separator + tableName + extension;
+    }
+
+    public String getTablespaceName() {
+        return tablespaceName;
+    }
+
+    public void setTablespaceName(String name) {
+        this.tablespaceName = name;
+        rebindTablespaceStorage();
+    }
+
+    public void rebindTablespaceStorage() {
+        String dir = tablespaceStorageDir();
+        RowStorage.callWith(storage, s -> {
+            if (s instanceof AbstractRowStorage ars) {
+                ars.setDataDir(dir);
+            }
+        });
+    }
+
+    private String tablespaceStorageDir() {
+        if (tablespaceName != null && database != null && database.getTablespaceRegistry() != null) {
+            return database.getTablespaceRegistry().getTablespace(tablespaceName).getDirectoryPath().toString();
+        }
+        return database != null && database.getDataDir() != null ? database.getDataDir() : ".";
     }
 
     private static String getConfigProperty(String key, String defaultValue) {

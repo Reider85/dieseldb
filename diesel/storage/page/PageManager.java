@@ -6,12 +6,16 @@ import diesel.wal.WALManager;
 import diesel.checksum.ChecksummedPage;
 import diesel.checksum.PageValidator;
 import diesel.observability.MetricsRegistry;
+import diesel.storage.tablespace.Tablespace;
+import diesel.storage.tablespace.TablespaceRegistry;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -43,8 +47,25 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
      * pages remain cached in the buffer pool (prompt4 #123).
      */
     private final PageCipher cipher;
+    private final TablespaceRegistry tablespaceRegistry;
+    private final Map<Long, PageStore> extraStores = new ConcurrentHashMap<>();
     private final AtomicLong nextFilePageNum = new AtomicLong(0);
     private final AtomicBoolean closed = new AtomicBoolean(false);
+
+    private static final class PageStore {
+        private final FileChannelIO io;
+        private final PageCipher cipher;
+        private final AtomicLong watermark = new AtomicLong();
+
+        private PageStore(FileChannelIO io, PageCipher cipher, int pageSize) throws IOException {
+            this.io = io;
+            this.cipher = cipher;
+            long size = io.size();
+            if (size > 0) {
+                watermark.set(size / pageSize);
+            }
+        }
+    }
     /**
      * Write gate for checkpoint synchronization. Set by CheckpointManager
      * to block page writes during checkpoint. Nullable.
@@ -78,17 +99,44 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
      * @throws IOException if file cannot be opened or extended
      */
     public PageManager(Path file, int capacityPages, int pageSize, PageCipher cipher) throws IOException {
+        this(file, capacityPages, pageSize, cipher, null);
+    }
+
+    public PageManager(Path file, int capacityPages, int pageSize, PageCipher cipher,
+                       TablespaceRegistry tablespaceRegistry) throws IOException {
         this.file = file;
         this.pageSize = pageSize;
         this.io = new FileChannelIO(file, pageSize);
         this.cipher = cipher;
+        this.tablespaceRegistry = tablespaceRegistry;
         this.pool = new BufferPool(capacityPages, pageSize, this, this);
 
-        // Initialize next page number from current file size
         long fileSize = io.size();
         if (fileSize > 0) {
             this.nextFilePageNum.set(fileSize / pageSize);
         }
+    }
+
+    private PageStore resolveStore(long tablespaceId) throws IOException {
+        if (tablespaceId == 0 || tablespaceRegistry == null) {
+            return new PageStore(io, cipher, pageSize);
+        }
+        return extraStores.computeIfAbsent(tablespaceId, id -> {
+            Tablespace tablespace = tablespaceRegistry.getTablespace(id);
+            Path pageFile = tablespace.getPageFile();
+            try {
+                PageCipher pageCipher = tablespace.getCipher() == null
+                        ? null : new PageCipher(pageFile, tablespace.getCipher());
+                return new PageStore(new FileChannelIO(pageFile, pageSize), pageCipher, pageSize);
+            } catch (IOException e) {
+                throw new java.util.concurrent.CompletionException(e);
+            }
+        });
+    }
+
+    public PageCipher getPageCipher(long tablespaceId) throws IOException {
+        PageCipher found = resolveStore(tablespaceId).cipher;
+        return found == null ? cipher : found;
     }
 
     /**
@@ -127,6 +175,16 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
      */
     public static PageManager open(Path file, int capacityPages, int pageSize, PageCipher cipher) throws IOException {
         return new PageManager(file, capacityPages, pageSize, cipher);
+    }
+
+    public static PageManager open(Path file, int capacityPages, int pageSize, PageCipher cipher,
+                                   TablespaceRegistry tablespaceRegistry) throws IOException {
+        return new PageManager(file, capacityPages, pageSize, cipher, tablespaceRegistry);
+    }
+
+    public static PageManager open(Path file, int capacityPages, PageCipher cipher,
+                                   TablespaceRegistry tablespaceRegistry) throws IOException {
+        return new PageManager(file, capacityPages, PageConfig.getPageSize(), cipher, tablespaceRegistry);
     }
 
     /**
@@ -259,12 +317,15 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
         }
 
         try {
-            long pageNum = nextFilePageNum.getAndIncrement();
-            PageId pageId = new PageId(tablespaceId, 1, pageNum); // fileId=1 for now (prompt 10 stub)
+            PageStore store = resolveStore(tablespaceId);
+            long pageNum = store.watermark.getAndIncrement();
+            if (tablespaceId == 0 || tablespaceRegistry == null) {
+                nextFilePageNum.set(store.watermark.get());
+            }
+            PageId pageId = new PageId(tablespaceId, 1, pageNum);
 
-            // Extend file to accommodate the new page
             long requiredSize = (pageNum + 1L) * pageSize;
-            io.extendTo(requiredSize);
+            store.io.extendTo(requiredSize);
 
             // Create empty page and insert into pool (will be pinned)
             Page newPage = new Page(pageId, pageSize);
@@ -326,7 +387,8 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
         // check and must be created from the after-image.
         long currentLsn = -1L;
         long offset = pageId.fileOffset(pageSize);
-        if (offset >= 0 && offset + pageSize <= io.size()) {
+        PageStore redoStore = resolveStore(pageId.tablespaceId());
+        if (offset >= 0 && offset + pageSize <= redoStore.io.size()) {
             try (PinnedPage pinned = readPage(pageId)) {
                 currentLsn = pinned.getPage().getLsn();
             } catch (IOException e) {
@@ -343,7 +405,10 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
         writePage(image);
         // Redo may create a page past the allocator's watermark; advance it so
         // allocatePage cannot hand out an address that already holds data.
-        nextFilePageNum.accumulateAndGet(pageId.pageNum() + 1, Math::max);
+        redoStore.watermark.accumulateAndGet(pageId.pageNum() + 1, Math::max);
+        if (pageId.tablespaceId() == 0 || tablespaceRegistry == null) {
+            nextFilePageNum.accumulateAndGet(pageId.pageNum() + 1, Math::max);
+        }
         return true;
     }
 
@@ -355,6 +420,9 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
     public void flush() throws IOException {
         pool.flushDirty();
         io.force();
+        for (PageStore store : extraStores.values()) {
+            store.io.force();
+        }
     }
 
     /**
@@ -371,13 +439,35 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
         try {
             flush();
         } finally {
-            // Clean up leftover temporary files
             cleanupTempFiles();
             io.close();
+            closeExtraStores();
             pool.close();
             if (cipher != null) {
                 cipher.close();
             }
+        }
+    }
+
+    private void closeExtraStores() throws IOException {
+        IOException failure = null;
+        for (PageStore store : extraStores.values()) {
+            try {
+                store.io.close();
+            } catch (IOException e) {
+                failure = e;
+            }
+            if (store.cipher != null) {
+                try {
+                    store.cipher.close();
+                } catch (IOException e) {
+                    failure = e;
+                }
+            }
+        }
+        extraStores.clear();
+        if (failure != null) {
+            throw failure;
         }
     }
 
@@ -395,9 +485,13 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
         try {
             pool.abandon();
         } finally {
-            io.close();
-            if (cipher != null) {
-                cipher.close();
+            try {
+                io.close();
+                closeExtraStores();
+            } finally {
+                if (cipher != null) {
+                    cipher.close();
+                }
             }
         }
     }
@@ -424,12 +518,13 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
         ChecksummedPage.updateChecksum(page);
         
         ByteBuffer buffer = ByteBuffer.allocate(pageSize);
-        page.writeTo(buffer); // syncs header (with checksum) into data
+        page.writeTo(buffer);
         buffer.flip();
-        if (cipher != null) {
-            buffer = cipher.encrypt(page.getPageId(), buffer);
+        PageStore store = resolveStore(page.getPageId().tablespaceId());
+        if (store.cipher != null) {
+            buffer = store.cipher.encrypt(page.getPageId(), buffer);
         }
-        io.writePage(page.getPageId(), buffer);
+        store.io.writePage(page.getPageId(), buffer);
     }
 
     // --- PageLoader implementation (called by BufferPool under lock) ---
@@ -448,16 +543,16 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
             throw new IllegalArgumentException("pageId must not be null");
         }
 
-        // Check if page exists in file (offset + pageSize <= file size)
+        PageStore store = resolveStore(pageId.tablespaceId());
         long offset = pageId.fileOffset(pageSize);
-        if (offset + pageSize > io.size()) {
-            return null; // page doesn't exist yet
+        if (offset + pageSize > store.io.size()) {
+            return null;
         }
 
         try {
-            ByteBuffer buffer = io.readPage(pageId);
-            if (cipher != null) {
-                buffer = cipher.decrypt(pageId, buffer);
+            ByteBuffer buffer = store.io.readPage(pageId);
+            if (store.cipher != null) {
+                buffer = store.cipher.decrypt(pageId, buffer);
             }
             Page page = Page.readFrom(buffer);
             page.setDirty(false); // loaded from disk - content is clean

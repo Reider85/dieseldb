@@ -37,6 +37,7 @@ import diesel.recovery.CheckpointFormatException;
 public final class WALManager implements AutoCloseable {
 
     private final WALConfig config;
+    private final diesel.security.tde.RotatingTdeCipher walCipher;
     private final Clock clock;
     private final WALSegmentRotator rotator;
     private final WALArchiver archiver;
@@ -80,7 +81,7 @@ public final class WALManager implements AutoCloseable {
      * @throws IOException if the WAL directory cannot be created or opened
      */
     public WALManager(WALConfig config) throws IOException {
-        this(config, Clock.systemUTC(), null);
+        this(config, Clock.systemUTC(), null, null);
     }
 
     /**
@@ -92,7 +93,13 @@ public final class WALManager implements AutoCloseable {
      * @throws IOException if the WAL directory cannot be created or opened
      */
     public WALManager(WALConfig config, Clock clock, diesel.Database database) throws IOException {
+        this(config, clock, database, null);
+    }
+
+    public WALManager(WALConfig config, Clock clock, diesel.Database database,
+                      diesel.security.tde.RotatingTdeCipher walCipher) throws IOException {
         this.config = config;
+        this.walCipher = walCipher;
         this.clock = clock;
         this.rotator = WALSegmentRotator.create(config, clock);
         this.archiver = new WALArchiver(config, this, clock, database);
@@ -116,7 +123,7 @@ public final class WALManager implements AutoCloseable {
             currentSegment = segments.lastEntry().getValue();
         } else {
             // Create first segment
-            currentSegment = WALSegment.create(config.getWalDir(), nextSegmentNumber);
+            currentSegment = WALSegment.create(config.getWalDir(), nextSegmentNumber, walCipher);
             segments.put(nextSegmentNumber, currentSegment);
             nextSegmentNumber++;
         }
@@ -179,7 +186,7 @@ public final class WALManager implements AutoCloseable {
             try {
                 // The newest segment becomes currentSegment and must accept appends after restart.
                 boolean readOnly = segmentNumber != lastSegmentNumber;
-                WALSegment segment = WALSegment.open(config.getWalDir(), segmentNumber, readOnly);
+                WALSegment segment = WALSegment.open(config.getWalDir(), segmentNumber, readOnly, walCipher);
                 segments.put(segmentNumber, segment);
                 // Index the segment if it has entries
                 indexSegment(segment);
@@ -437,7 +444,7 @@ public final class WALManager implements AutoCloseable {
         // segments keeps working; close() releases every channel.
         currentSegment.force();
 
-        currentSegment = WALSegment.create(config.getWalDir(), nextSegmentNumber);
+        currentSegment = WALSegment.create(config.getWalDir(), nextSegmentNumber, walCipher);
         segments.put(nextSegmentNumber, currentSegment);
         nextSegmentNumber++;
         

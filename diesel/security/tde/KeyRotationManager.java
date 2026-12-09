@@ -110,6 +110,12 @@ public final class KeyRotationManager implements AutoCloseable {
      * Performs a full rotation. Exceptions leave the journal and the previous
      * key in place so the next cycle can roll back and retry.
      */
+    private volatile Runnable afterKeyChange;
+
+    public void setAfterKeyChange(Runnable hook) {
+        this.afterKeyChange = hook;
+    }
+
     public synchronized void rotate() throws IOException {
         if (!running.get()) {
             return;
@@ -126,6 +132,9 @@ public final class KeyRotationManager implements AutoCloseable {
 
             byte[] newKey = provider.generateMasterKey();
             pageCipher.getRotatingCipher().rotate(newKey);
+            if (afterKeyChange != null) {
+                afterKeyChange.run();
+            }
 
             int pageSize = pageManager.pageSize();
             long fileSize = pageManager.getFileSize();
@@ -158,6 +167,9 @@ public final class KeyRotationManager implements AutoCloseable {
 
             journal.complete();
             provider.commitRotation();
+            if (afterKeyChange != null) {
+                afterKeyChange.run();
+            }
             pageCipher.getRotatingCipher().dropPrevious();
             lastRotationMs = clock.millis();
             LOGGER.info("TDE master-key rotation complete: {} pages re-encrypted", processed);

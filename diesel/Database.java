@@ -74,6 +74,7 @@ import diesel.security.rls.PolicyRegistry;
 import diesel.security.rls.RlsApplier;
 import diesel.security.rls.RlsRowValidator;
 import diesel.security.rls.RowLevelSecurityPolicy;
+import diesel.security.tde.EncryptionPolicy;
 import diesel.security.tde.FileMasterKeyProvider;
 import diesel.security.tde.KeyRotationManager;
 import diesel.security.tde.MasterKeyProvider;
@@ -224,6 +225,11 @@ public class Database {
     private CatalogTable catalog;                                               // System catalog for table schemas
     private diesel.storage.page.PageManager pageManager;                             // Page manager for catalog storage
     private volatile KeyRotationManager keyRotationManager;                          // TDE background master-key rotation (#124)
+    private volatile diesel.storage.tablespace.TablespaceRegistry tablespaceRegistry; // Per-tablespace encryption (#125)
+    private volatile MasterKeyProvider masterKeyProvider;                            // Shared TDE master-key provider
+    private volatile byte[] masterKeyBytes;                                          // Current master key copy
+    private volatile byte[] previousMasterKeyBytes;                                  // Previous master key copy
+    private volatile RotatingTdeCipher tdeMasterCipher;                              // Cipher shared by pages/WAL
     private volatile diesel.storage.page.PageScrubber pageScrubber;                  // Background page scrubber (prompt4 #53)
     private IsolationLevel defaultIsolationLevel = IsolationLevel.READ_UNCOMMITTED;
     private boolean autoCommit = true;
@@ -441,7 +447,7 @@ public class Database {
         
         try {
             // Initialize WAL writer with async wrapper and group coordinator
-            this.walWriter = WALWriter.open(walConfig, this);
+            this.walWriter = WALWriter.open(walConfig, this, tdeMasterCipher);
             this.asyncWALWriter = new AsyncWALWriter(walWriter, walConfig.getFsyncPolicy(),
                 walConfig.getGroupWindowMs(), walConfig.getGroupMaxSize(), walScheduler);
             this.groupCoordinator = asyncWALWriter.getCoordinator();
@@ -565,6 +571,14 @@ public class Database {
      */
     public diesel.storage.page.PageManager getPageManager() {
         return pageManager;
+    }
+
+    public diesel.storage.tablespace.TablespaceRegistry getTablespaceRegistry() {
+        return tablespaceRegistry;
+    }
+
+    public RotatingTdeCipher getTdeMasterCipher() {
+        return tdeMasterCipher;
     }
 
     /**
@@ -874,6 +888,9 @@ public class Database {
         Path pageFile = Path.of(dataDir, "pages.db");
         diesel.storage.page.PageCipher cipher = null;
         RotatableMasterKeyProvider provider = null;
+        byte[] current = null;
+        byte[] previous = null;
+        RotatingTdeCipher rotating = null;
         if (TdeConfig.isEnabled()) {
             String passphrase = TdeConfig.getPassphrase();
             if ("file".equals(TdeConfig.getKeyProvider()) && passphrase == null) {
@@ -881,17 +898,39 @@ public class Database {
                         + "(set tde.passphrase or DIESEL_TDE_PASSPHRASE)");
             }
             provider = MasterKeyProviderFactory.create(dataDir, passphrase);
-            byte[] previous = provider.getPreviousMasterKey();
-            RotatingTdeCipher rotating = new RotatingTdeCipher(
-                    new TdeCipher(provider.getMasterKey()),
+            previous = provider.getPreviousMasterKey();
+            current = provider.getMasterKey();
+            rotating = new RotatingTdeCipher(new TdeCipher(current),
                     previous == null ? null : new TdeCipher(previous));
             cipher = new diesel.storage.page.PageCipher(pageFile, rotating);
             LOGGER.info("TDE at-rest encryption enabled (provider={}): {}",
                     TdeConfig.getKeyProvider(), cipher.getMetadataPath());
         }
-        this.pageManager = diesel.storage.page.PageManager.open(pageFile, 100, cipher);
+        this.masterKeyProvider = provider;
+        this.masterKeyBytes = current;
+        this.previousMasterKeyBytes = previous;
+        this.tdeMasterCipher = rotating;
+        if (tablespaceRegistry == null) {
+            Path defaultPath = Path.of(ConfigLoader.getTablespaceDefaultPath(dataDir + "/tablespaces/default"));
+            tablespaceRegistry = new diesel.storage.tablespace.TablespaceRegistry(defaultPath,
+                    diesel.storage.tablespace.TablespaceRegistry.defaultMaxFileSizeBytes(), current, previous);
+        } else {
+            tablespaceRegistry.updateMasterKeys(current, previous);
+        }
+        this.pageManager = diesel.storage.page.PageManager.open(pageFile, 100, cipher, tablespaceRegistry);
         if (cipher != null && TdeConfig.isRotationEnabled()) {
             keyRotationManager = KeyRotationManager.create(provider, pageManager, cipher);
+            final RotatableMasterKeyProvider rotationProvider = provider;
+            keyRotationManager.setAfterKeyChange(() -> {
+                if (tablespaceRegistry != null) {
+                    try {
+                        tablespaceRegistry.updateMasterKeys(rotationProvider.getMasterKey(),
+                                rotationProvider.getPreviousMasterKey());
+                    } catch (IOException e) {
+                        LOGGER.warn("Failed to refresh tablespace keys after rotation: " + e.getMessage(), e);
+                    }
+                }
+            });
             keyRotationManager.start();
         }
         return pageManager;
@@ -1086,14 +1125,32 @@ public class Database {
                             PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
                             List<CheckConstraint> checkConstraints, Set<String> notNullColumns,
                             Map<String, String> defaultExpressions,
+                             Map<String, String> notNullConstraintNames,
+                             Map<String, String> defaultConstraintNames) {
+        createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations,
+                partitionInfo, foreignKeys, checkConstraints, notNullColumns, defaultExpressions,
+                notNullConstraintNames, defaultConstraintNames, null);
+    }
+
+    public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
+                            String primaryKeyColumn, Map<String, String> columnCollations,
+                            PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
+                            List<CheckConstraint> checkConstraints, Set<String> notNullColumns,
+                            Map<String, String> defaultExpressions,
                             Map<String, String> notNullConstraintNames,
-                            Map<String, String> defaultConstraintNames) {
+                            Map<String, String> defaultConstraintNames, String tablespaceName) {
         if (tables.containsKey(tableName)) {
             throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + " already exists");
         }
-        
-        // Create table
+
+        if (tablespaceName != null && tablespaceRegistry != null) {
+            tablespaceRegistry.getTablespace(tablespaceName);
+        }
+
         Table newTable = new Table(this, tableName, columns, columnTypes, primaryKeyColumn, new HashMap<String, Sequence>());
+        if (tablespaceName != null && tablespaceRegistry != null) {
+            newTable.setTablespaceName(tablespaceName);
+        }
         // Prompt 4 #49: collations are installed after construction (the Table
         // ctor has no collation parameter - many call sites use the 6-arg form).
         newTable.setColumnCollations(columnCollations);
@@ -1926,7 +1983,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery
                 || parsedQuery instanceof CreateTypeQuery || parsedQuery instanceof CreateFunctionQuery
                 || parsedQuery instanceof CreateShardedTableQuery || parsedQuery instanceof CreatePolicyQuery
-                || parsedQuery instanceof CreateMaskingPolicyQuery) {
+                || parsedQuery instanceof CreateMaskingPolicyQuery || parsedQuery instanceof CreateTablespaceQuery) {
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
@@ -2343,6 +2400,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateMaskingPolicyQuery q) {
             return createMaskingPolicy(q);
         }
+        if (parsedQuery instanceof CreateTablespaceQuery q) {
+            return createTablespace(q);
+        }
         if (parsedQuery instanceof AlterTableRlsQuery q) {
             return setTableRls(q);
         }
@@ -2534,7 +2594,8 @@ catalog.createTableSchema(
                 || parsedQuery instanceof DropConstraintQuery
                     || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof DropTriggerQuery
                     || parsedQuery instanceof DropViewQuery || parsedQuery instanceof HeuristicResolutionQuery
-                    || parsedQuery instanceof CreatePolicyQuery || parsedQuery instanceof DropPolicyQuery) {
+                    || parsedQuery instanceof CreatePolicyQuery || parsedQuery instanceof DropPolicyQuery
+                    || parsedQuery instanceof CreateTablespaceQuery) {
             return "DDL";
         }
         return "OTHER";
@@ -2620,7 +2681,7 @@ catalog.createTableSchema(
     private static boolean isTypeStatement(String query) {
         String upper = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
-        return upper.startsWith(SqlKeywords.CREATE_TYPE);
+        return upper.startsWith(SqlKeywords.CREATE_TYPE) || upper.startsWith(SqlKeywords.CREATE_TABLESPACE);
     }
 
     private static boolean isViewStatement(String query) {
@@ -3225,7 +3286,7 @@ catalog.createTableSchema(
                 createQuery.getPartitionInfo(), createQuery.getForeignKeys(),
                 createQuery.getCheckConstraints(), createQuery.getNotNullColumns(),
                 createQuery.getDefaultExpressions(), createQuery.getNotNullConstraintNames(),
-                createQuery.getDefaultConstraintNames());
+                createQuery.getDefaultConstraintNames(), createQuery.getTablespaceName());
         Table table = getTable(createQuery.getTableName());
         for (Map.Entry<String, Sequence> entry : createQuery.getSequences().entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());
@@ -3626,6 +3687,96 @@ catalog.createTableSchema(
                 } catch (IllegalArgumentException e) {
                     LOGGER.warn("Skipping invalid ENUM definition for {}: {}", typeName, e.getMessage());
                 }
+            }
+        }
+    }
+
+    public Object createTablespace(CreateTablespaceQuery query) {
+        if (tablespaceRegistry == null) {
+            throw new IllegalStateException("Tablespace registry is not initialized");
+        }
+        String name = query.getName();
+        String algorithm = query.isExplicitEncryption() ? query.getAlgorithm()
+                : ConfigLoader.getTablespaceDefaultEncryption()
+                    ? EncryptionPolicy.ALGORITHM_AES_GCM : EncryptionPolicy.ALGORITHM_NONE;
+        String location = query.getLocation() != null ? query.getLocation()
+                : Path.of(dataDir, "tablespaces", name).toString();
+        tablespaceRegistry.createTablespace(name, Path.of(location),
+                diesel.storage.tablespace.TablespaceRegistry.defaultMaxFileSizeBytes(), algorithm);
+        persistEncryptionPolicies();
+        return "Tablespace created: " + name;
+    }
+
+    private Table ensureEncryptionTable() {
+        Table encryption = tables.get(EncryptionPolicy.TABLE);
+        if (encryption == null) {
+            synchronized (this) {
+                encryption = tables.get(EncryptionPolicy.TABLE);
+                if (encryption == null) {
+                    ensureSystemTable(EncryptionPolicy.TABLE,
+                            List.of(EncryptionPolicy.ID_COLUMN, EncryptionPolicy.NAME_COLUMN,
+                                    EncryptionPolicy.DIRECTORY_COLUMN, EncryptionPolicy.ALGORITHM_COLUMN,
+                                    EncryptionPolicy.ENABLED_COLUMN),
+                            EncryptionPolicy.NAME_COLUMN);
+                    encryption = tables.get(EncryptionPolicy.TABLE);
+                }
+            }
+        }
+        return encryption;
+    }
+
+    private static final String TABLE_BINDING_KIND = "TABLE_BINDING";
+
+    private void persistEncryptionPolicies() {
+        Table encryption = ensureEncryptionTable();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (tablespaceRegistry != null) {
+            for (EncryptionPolicy policy : tablespaceRegistry.policies()) {
+                rows.add(policy.toRow());
+            }
+        }
+        for (Table table : tables.values()) {
+            if (table.getTablespaceName() != null) {
+                Map<String, Object> row = new HashMap<>();
+                row.put(EncryptionPolicy.ID_COLUMN, "-1");
+                row.put(EncryptionPolicy.NAME_COLUMN, table.getName());
+                row.put(EncryptionPolicy.DIRECTORY_COLUMN, table.getTablespaceName());
+                row.put(EncryptionPolicy.ALGORITHM_COLUMN, TABLE_BINDING_KIND);
+                row.put(EncryptionPolicy.ENABLED_COLUMN, "true");
+                rows.add(row);
+            }
+        }
+        encryption.replaceRowsAtomically(rows);
+        encryption.saveToFile(EncryptionPolicy.TABLE);
+    }
+
+    private void loadEncryptionFromSystemTable() {
+        Table encryption = tables.get(EncryptionPolicy.TABLE);
+        if (encryption == null || tablespaceRegistry == null) {
+            return;
+        }
+        List<EncryptionPolicy> policies = new ArrayList<>();
+        Map<String, String> bindings = new HashMap<>();
+        for (Map<String, Object> row : encryption.getLiveRows()) {
+            Object algorithm = row.get(EncryptionPolicy.ALGORITHM_COLUMN);
+            if (TABLE_BINDING_KIND.equals(String.valueOf(algorithm))) {
+                bindings.put(String.valueOf(row.get(EncryptionPolicy.NAME_COLUMN)),
+                        String.valueOf(row.get(EncryptionPolicy.DIRECTORY_COLUMN)));
+                continue;
+            }
+            try {
+                policies.add(EncryptionPolicy.fromRow(row));
+            } catch (RuntimeException e) {
+                LOGGER.warn("Skipping invalid encryption policy row: {}", e.getMessage());
+            }
+        }
+        for (EncryptionPolicy policy : policies) {
+            tablespaceRegistry.applyPolicy(policy);
+        }
+        for (Map.Entry<String, String> binding : bindings.entrySet()) {
+            Table table = tables.get(binding.getKey());
+            if (table != null) {
+                table.setTablespaceName(binding.getValue());
             }
         }
     }
@@ -6664,6 +6815,7 @@ catalog.createTableSchema(
                         tableName, e.getMessage());
             }
         }
+        loadEncryptionFromSystemTable();
         loadTypesFromSystemTable();
         loadFunctionsFromSystemTable();
         if (catalog != null) {
@@ -6927,6 +7079,15 @@ catalog.createTableSchema(
         
         vacuumManager.stop();
         materializedViewRefreshScheduler.stop();
+        if (tablespaceRegistry != null) {
+            try {
+                tablespaceRegistry.flush();
+                tablespaceRegistry.close();
+            } catch (IOException e) {
+                LOGGER.warn("Failed to close tablespace registry: " + e.getMessage(), e);
+            }
+            tablespaceRegistry = null;
+        }
         saveTablesToDisk();
         
         // Close catalog page manager if available
@@ -6975,6 +7136,14 @@ catalog.createTableSchema(
             } catch (IOException e) {
                 LOGGER.warn("Failed to close WAL writer during crash simulation: " + e.getMessage(), e);
             }
+        }
+        if (tablespaceRegistry != null) {
+            try {
+                tablespaceRegistry.close();
+            } catch (IOException e) {
+                LOGGER.warn("Failed to close tablespace registry during crash simulation: " + e.getMessage(), e);
+            }
+            tablespaceRegistry = null;
         }
         if (pageManager != null) {
             try {

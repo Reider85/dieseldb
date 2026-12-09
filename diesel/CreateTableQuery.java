@@ -27,6 +27,7 @@ class CreateTableQuery implements Query<Void> {
     private final Map<String, String> defaultExpressions;
     private final Map<String, String> notNullConstraintNames;
     private final Map<String, String> defaultConstraintNames;
+    private final String tablespaceName;
 
     /**
      * Creates a CREATE TABLE query with the given schema (no collations).
@@ -108,8 +109,20 @@ class CreateTableQuery implements Query<Void> {
                             Map<String, String> columnCollations, PartitionInfo partitionInfo,
                             List<ForeignKeyConstraint> foreignKeys, List<CheckConstraint> checkConstraints,
                             Set<String> notNullColumns, Map<String, String> defaultExpressions,
+                             Map<String, String> notNullConstraintNames,
+                             Map<String, String> defaultConstraintNames) {
+        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations,
+                partitionInfo, foreignKeys, checkConstraints, notNullColumns, defaultExpressions,
+                notNullConstraintNames, defaultConstraintNames, null);
+    }
+
+    public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
+                            String primaryKeyColumn, Map<String, Sequence> sequences,
+                            Map<String, String> columnCollations, PartitionInfo partitionInfo,
+                            List<ForeignKeyConstraint> foreignKeys, List<CheckConstraint> checkConstraints,
+                            Set<String> notNullColumns, Map<String, String> defaultExpressions,
                             Map<String, String> notNullConstraintNames,
-                            Map<String, String> defaultConstraintNames) {
+                            Map<String, String> defaultConstraintNames, String tablespaceName) {
         this.tableName = tableName;
         this.columns = columns;
         this.columnTypes = columnTypes;
@@ -128,6 +141,11 @@ class CreateTableQuery implements Query<Void> {
                 ? Collections.emptyMap() : Map.copyOf(notNullConstraintNames);
         this.defaultConstraintNames = defaultConstraintNames == null
                 ? Collections.emptyMap() : Map.copyOf(defaultConstraintNames);
+        this.tablespaceName = tablespaceName;
+    }
+
+    public String getTablespaceName() {
+        return tablespaceName;
     }
 
     /**
@@ -238,7 +256,8 @@ class CreateTableQuery implements Query<Void> {
         Database database = table.getDatabase(); // Assuming Table has a method to get the Database
         database.createTable(tableName, columns, columnTypes, primaryKeyColumn,
                 columnCollations, partitionInfo, foreignKeys, checkConstraints,
-                notNullColumns, defaultExpressions, notNullConstraintNames, defaultConstraintNames);
+                notNullColumns, defaultExpressions, notNullConstraintNames, defaultConstraintNames,
+                tablespaceName);
         for (Map.Entry<String, Sequence> entry : sequences.entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());
         }
