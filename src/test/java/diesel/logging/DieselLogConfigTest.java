@@ -39,6 +39,11 @@ class DieselLogConfigTest {
         // Capture logging events for verification
         loggerContext = (LoggerContext) LoggerFactory.getILoggerFactory();
         listAppender = new ListAppender<>();
+        // The appender is attached to the global root logger, so parallel test
+        // classes append events concurrently. A plain ArrayList makes the test's
+        // stream()/forEach reads throw ConcurrentModificationException; a
+        // copy-on-write list gives lock-free, snapshot-safe iteration.
+        listAppender.list = new java.util.concurrent.CopyOnWriteArrayList<>();
         listAppender.setContext(loggerContext);
         listAppender.start();
         

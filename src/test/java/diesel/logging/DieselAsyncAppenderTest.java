@@ -63,6 +63,9 @@ class DieselAsyncAppenderTest {
         // Capture logging events for verification
         loggerContext = (LoggerContext) LoggerFactory.getILoggerFactory();
         listAppender = new ListAppender<>();
+        // Root-logger appender receives events from parallel test classes; keep
+        // its backing list safe for concurrent append/read.
+        listAppender.list = new java.util.concurrent.CopyOnWriteArrayList<>();
         listAppender.setContext(loggerContext);
         listAppender.start();
         

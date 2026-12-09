@@ -47,6 +47,9 @@ public class Slf4jLogCapture implements AutoCloseable {
     public Slf4jLogCapture(String loggerName, Level level) {
         this.logger = (Logger) LoggerFactory.getLogger(loggerName);
         this.appender = new ListAppender<>();
+        // Attached to a shared (non-isolated) logger, so other parallel tests may
+        // append concurrently while events() copies the list.
+        this.appender.list = new java.util.concurrent.CopyOnWriteArrayList<>();
         this.appender.start();
         this.originalLevel = this.logger.getLevel();
         this.logger.setLevel(level);

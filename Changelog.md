@@ -1319,3 +1319,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.2 Fix Hybrid CI/CD red: checkpoint interval trigger compared wall-clock time to the last checkpoint duration (always true), so the daemon checkpointed immediately on start and raced WALManager.append (Entry LSN out of order). Track a start-time timestamp, add a no-checkpoint-before-interval regression test, and give the quarantined WAL-bytes trigger test a short interval.
 
 3.6.3 Prompt4 #128: vectorized aggregate/group-by with SIMD reductions, RowBatchAdapter and executor.mode
+
+3.6.4 Fix fast-job ConcurrentModificationException: back global-root-logger ListAppenders (DieselLogConfigTest, DieselAsyncAppenderTest, Slf4jLogCapture) with CopyOnWriteArrayList so parallel test classes cannot corrupt iteration.
