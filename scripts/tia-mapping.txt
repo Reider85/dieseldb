@@ -194,6 +194,7 @@ diesel/CreateRoleQuery.java	smoke,query
 diesel/AlterRoleQuery.java	smoke,query
 diesel/SetRoleQuery.java	smoke,query
 diesel/SetTenantQuery.java	smoke,query
+diesel/ResetPlanFeedbackQuery.java	smoke,query,query-full
 diesel/CreateTenantQuery.java	smoke,query,network
 diesel/DropTenantQuery.java	smoke,query,network
 diesel/GrantRoleQuery.java	smoke,query

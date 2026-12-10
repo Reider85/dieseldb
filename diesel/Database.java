@@ -89,6 +89,8 @@ import diesel.optimizer.CboSettings;
 import diesel.optimizer.PlanCache;
 import diesel.optimizer.PlanCacheKey;
 import diesel.optimizer.PlanDecision;
+import diesel.optimizer.PlanFeedback;
+import diesel.optimizer.PlanFeedbackStore;
 import diesel.optimizer.RuntimeStatisticsCollector;
 import diesel.optimizer.StatisticsCollector;
 import diesel.cte.CteRegistry;
@@ -280,6 +282,8 @@ public class Database {
     private final MaskingPolicyRegistry maskingPolicyRegistry = new MaskingPolicyRegistry();
     /** Sharded table placement map, restored from DIESEL_SHARD_MAP on startup (prompt4 #113). */
     private final ShardMap shardMap = new ShardMap();
+    /** Cardinality feedback restored from DIESEL_PLAN_FEEDBACK on startup (prompt4 #131). */
+    private final PlanFeedbackStore planFeedbackStore = new PlanFeedbackStore();
     private volatile ShardManager shardManager;
     private final Map<String, PreparedTransaction> preparedTransactions = new ConcurrentHashMap<>();
     private volatile TwoPhaseCommitCoordinator twoPhaseCoordinator;
@@ -1683,6 +1687,7 @@ catalog.createTableSchema(
         // values match an entry from the current schema epoch; the MAX_ROWS
         // hint is excluded because it mutates the parsed AST per execution.
         QueryCache.NormalizedSql normalizedSelect = null;
+        boolean feedbackContextSet = false;
         Query<?> parsedQuery = null;
         long parseNanos = 0;
         if (maxRowsHint == null && shardRoute == null && (shardJoin == null || shardJoin.isExplain())) {
@@ -1737,6 +1742,10 @@ catalog.createTableSchema(
             select.setCachedPlan(cachedPlan);
         } else if (!CboSettings.enabled() && parsedQuery instanceof SelectQuery select) {
             select.setCachedPlan(null);
+        }
+        if (normalizedSelect != null && parsedQuery instanceof SelectQuery && planFeedbackStore.enabled()) {
+            PlanFeedbackStore.setCurrentQuery(this, normalizedSelect.key);
+            feedbackContextSet = true;
         }
         applyMaxRowsHint(parsedQuery, maxRowsHint);
         Transaction currentTransaction = transactionId != null ? activeTransactions.get(transactionId) : null;
@@ -1797,6 +1806,9 @@ catalog.createTableSchema(
             ShardRouter.clearExplainRouting();
             CheckOptionValidator.arm(previousCheck);
             RlsRowValidator.arm(previousRlsCheck);
+            if (feedbackContextSet) {
+                PlanFeedbackStore.clearCurrentQuery();
+            }
         }
     }
 
@@ -2340,6 +2352,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof SetTenantQuery q) {
             return executeSetTenant(q);
         }
+        if (parsedQuery instanceof ResetPlanFeedbackQuery) {
+            return executeResetPlanFeedback();
+        }
         if (parsedQuery instanceof BeginTransactionQuery q) {
             return executeBeginTransaction(q, currentTransaction);
         }
@@ -2638,6 +2653,18 @@ catalog.createTableSchema(
                 || upper.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW);
     }
 
+    /** Stable literal-free identity used as the persisted plan-feedback query hash (prompt4 #131). */
+    public static String normalizedSqlKey(String sql) {
+        if (sql == null || sql.isBlank()) {
+            return "";
+        }
+        try {
+            return QueryCache.normalize(sql.trim()).key;
+        } catch (RuntimeException e) {
+            return sql.trim();
+        }
+    }
+
     private Query<?> parse(String query) {
         // Materialized-view DDL carries an inner SELECT; route it straight to
         // QueryParser so set-operation and subquery detection cannot hijack it.
@@ -2841,6 +2868,13 @@ catalog.createTableSchema(
         session.setTenantId(tenant);
         CurrentTenantFunction.setTenant(tenant);
         return tenant == null ? "TENANT_ID reset" : "TENANT_ID set to " + tenant;
+    }
+
+    /** RESET PLAN FEEDBACK (prompt4 #131): drops learned cardinalities and their persisted rows. */
+    private Object executeResetPlanFeedback() {
+        planFeedbackStore.clear(this);
+        invalidateCaches();
+        return "Plan feedback cleared";
     }
 
     private Object executeBeginTransaction(BeginTransactionQuery beginQuery, Transaction currentTransaction) {
@@ -5175,6 +5209,40 @@ catalog.createTableSchema(
         return history;
     }
 
+    /** Persistent cardinality feedback for the CBO (prompt4 #131). */
+    public PlanFeedbackStore getPlanFeedbackStore() {
+        return planFeedbackStore;
+    }
+
+    public Table ensurePlanFeedbackTable() {
+        Table feedback = tables.get(PlanFeedback.TABLE);
+        if (feedback == null) {
+            synchronized (this) {
+                feedback = tables.get(PlanFeedback.TABLE);
+                if (feedback == null) {
+                    ensureSystemTable(PlanFeedback.TABLE, PlanFeedback.COLUMNS, null);
+                    feedback = tables.get(PlanFeedback.TABLE);
+                }
+            }
+        }
+        return feedback;
+    }
+
+    private void loadPlanFeedbackFromSystemTable() {
+        Table table = tables.get(PlanFeedback.TABLE);
+        if (table == null) {
+            return;
+        }
+        List<PlanFeedback> loaded = new ArrayList<>();
+        for (Map<String, Object> row : table.getLiveRows()) {
+            PlanFeedback feedback = PlanFeedback.fromRow(row);
+            if (feedback != null) {
+                loaded.add(feedback);
+            }
+        }
+        planFeedbackStore.loadFrom(loaded);
+    }
+
     private void ensureSystemTables() {
         ensureSystemTable(UserStoreBackend.USERS,
                 List.of("ID", "NAME", "PASSWORD_HASH", "CREATED_AT"), "ID");
@@ -6557,11 +6625,7 @@ catalog.createTableSchema(
     }
 
     public Table getTable(String tableName) {
-        Table cteTable = CteRegistry.resolveTable(tableName);
-        if (cteTable != null) {
-            return cteTable;
-        }
-        Table table = tables.get(tableName);
+        Table table = findTable(tableName);
         if (table == null) {
             throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
         }
@@ -6601,7 +6665,7 @@ catalog.createTableSchema(
      * @param tableName the table name
      * @return the registered table, or null if not found
      */
-    Table findTable(String tableName) {
+    public Table findTable(String tableName) {
         Table cteTable = CteRegistry.resolveTable(tableName);
         return cteTable != null ? cteTable : tables.get(tableName);
     }
@@ -6864,6 +6928,7 @@ catalog.createTableSchema(
         loadViewsFromSystemTable();
         loadRlsFromSystemTables();
         loadMaskingPoliciesFromSystemTable();
+        loadPlanFeedbackFromSystemTable();
         loadShardsFromSystemTable();
         try {
             recoverTwoPhaseTransactions();
@@ -7021,6 +7086,7 @@ catalog.createTableSchema(
      */
     public void close() {
         closed = true;
+        planFeedbackStore.flush(this);
         ShardManager localShardManager = shardManager;
         if (localShardManager != null) {
             localShardManager.close();

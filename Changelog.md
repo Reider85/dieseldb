@@ -1325,3 +1325,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.5 Prompt4 #129: AdaptiveJoinExecutor runtime cardinality hash/nested-loop switching
 
 3.6.6 Prompt4 #130: RuntimeStatisticsCollector - EXPLAIN ANALYZE actual vs estimated cardinality/time, >10x divergence auto-ANALYZE, DIESEL_STATS_HISTORY
+
+3.6.7 Prompt4 #131: persistent PlanFeedback with CBO correction, 90-day decay and RESET PLAN FEEDBACK

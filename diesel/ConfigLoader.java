@@ -433,4 +433,71 @@ public class ConfigLoader {
         long value = getLong(ADAPTIVE_JOIN_HASH_THRESHOLD, DEFAULT_ADAPTIVE_JOIN_HASH_THRESHOLD);
         return value > 0 ? value : DEFAULT_ADAPTIVE_JOIN_HASH_THRESHOLD;
     }
+
+    // ─── Persistent plan feedback (prompt4 #131, R3-039) ───
+    public static final String PLAN_FEEDBACK_ENABLED = "plan_feedback.enabled";
+    public static final String PLAN_FEEDBACK_DECAY_DAYS = "plan_feedback.decay.days";
+    public static final String PLAN_FEEDBACK_MAX_ENTRIES = "plan_feedback.max.entries";
+    public static final String PLAN_FEEDBACK_MAX_FACTOR = "plan_feedback.correction.max.factor";
+    public static final boolean DEFAULT_PLAN_FEEDBACK_ENABLED = true;
+    public static final long DEFAULT_PLAN_FEEDBACK_DECAY_DAYS = 90L;
+    public static final int DEFAULT_PLAN_FEEDBACK_MAX_ENTRIES = 500;
+    public static final double DEFAULT_PLAN_FEEDBACK_MAX_FACTOR = 10.0;
+
+    private static final class PlanFeedbackFileConfig {
+        static final boolean ENABLED = getBoolean(PLAN_FEEDBACK_ENABLED, DEFAULT_PLAN_FEEDBACK_ENABLED);
+        static final long DECAY_DAYS = getLong(PLAN_FEEDBACK_DECAY_DAYS, DEFAULT_PLAN_FEEDBACK_DECAY_DAYS);
+        static final int MAX_ENTRIES = getInt(PLAN_FEEDBACK_MAX_ENTRIES, DEFAULT_PLAN_FEEDBACK_MAX_ENTRIES);
+        static final double MAX_FACTOR = getDouble(PLAN_FEEDBACK_MAX_FACTOR, DEFAULT_PLAN_FEEDBACK_MAX_FACTOR);
+    }
+
+    public static boolean getPlanFeedbackEnabled() {
+        String property = System.getProperty(PLAN_FEEDBACK_ENABLED);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property.trim());
+        }
+        return PlanFeedbackFileConfig.ENABLED;
+    }
+
+    public static long getPlanFeedbackDecayDays() {
+        String property = System.getProperty(PLAN_FEEDBACK_DECAY_DAYS);
+        if (property != null && !property.isBlank()) {
+            try {
+                long value = Long.parseLong(property.trim());
+                return value > 0 ? value : DEFAULT_PLAN_FEEDBACK_DECAY_DAYS;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_PLAN_FEEDBACK_DECAY_DAYS;
+            }
+        }
+        long value = PlanFeedbackFileConfig.DECAY_DAYS;
+        return value > 0 ? value : DEFAULT_PLAN_FEEDBACK_DECAY_DAYS;
+    }
+
+    public static int getPlanFeedbackMaxEntries() {
+        String property = System.getProperty(PLAN_FEEDBACK_MAX_ENTRIES);
+        if (property != null && !property.isBlank()) {
+            try {
+                int value = Integer.parseInt(property.trim());
+                return value > 0 ? value : DEFAULT_PLAN_FEEDBACK_MAX_ENTRIES;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_PLAN_FEEDBACK_MAX_ENTRIES;
+            }
+        }
+        int value = PlanFeedbackFileConfig.MAX_ENTRIES;
+        return value > 0 ? value : DEFAULT_PLAN_FEEDBACK_MAX_ENTRIES;
+    }
+
+    public static double getPlanFeedbackMaxFactor() {
+        String property = System.getProperty(PLAN_FEEDBACK_MAX_FACTOR);
+        if (property != null && !property.isBlank()) {
+            try {
+                double value = Double.parseDouble(property.trim());
+                return value > 0 ? value : DEFAULT_PLAN_FEEDBACK_MAX_FACTOR;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_PLAN_FEEDBACK_MAX_FACTOR;
+            }
+        }
+        double value = PlanFeedbackFileConfig.MAX_FACTOR;
+        return value > 0 ? value : DEFAULT_PLAN_FEEDBACK_MAX_FACTOR;
+    }
 }

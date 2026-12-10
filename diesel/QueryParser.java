@@ -1654,13 +1654,17 @@ class QueryParser {
             @Override
             public boolean matches(String n) {
                 return n.equals(SqlKeywords.RESET_ROLE) || n.startsWith("RESET TENANT_ID")
-                        || n.startsWith("RESET SESSION TENANT_ID");
+                        || n.startsWith("RESET SESSION TENANT_ID")
+                        || n.equals(SqlKeywords.RESET_PLAN_FEEDBACK);
             }
             @Override
             @SuppressWarnings("unused")
             public Query<?> parse(String n, String o, Database d) {
                 if (n.equals(SqlKeywords.RESET_ROLE)) {
                     return new SetRoleQuery(null);
+                }
+                if (n.equals(SqlKeywords.RESET_PLAN_FEEDBACK)) {
+                    return new ResetPlanFeedbackQuery();
                 }
                 return parseSetTenantQuery(o);
             }

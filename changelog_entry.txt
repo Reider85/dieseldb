@@ -1,1 +1,1 @@
-3.6.6 Prompt4 #130: RuntimeStatisticsCollector - EXPLAIN ANALYZE actual vs estimated cardinality/time, >10x divergence auto-ANALYZE, DIESEL_STATS_HISTORY
+3.6.7 Prompt4 #131: persistent PlanFeedback with CBO correction, 90-day decay and RESET PLAN FEEDBACK

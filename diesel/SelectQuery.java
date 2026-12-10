@@ -58,6 +58,7 @@ import diesel.optimizer.CostEstimator;
 import diesel.optimizer.FilterOperator;
 import diesel.optimizer.PlanCacheKey;
 import diesel.optimizer.PlanDecision;
+import diesel.optimizer.PlanFeedbackStore;
 import diesel.optimizer.SubqueryUnnester;
 import diesel.optimizer.JoinAlgorithm;
 import diesel.optimizer.JoinCostModel;
@@ -1294,6 +1295,12 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     // (setup + orchestration), applyJoins, applyWhereFilter, applyGroupBy,
     // applyOrderBy and applyLimitOffset. All phases are behavior-preserving.
     private List<Map<String, Object>> executeSelect(Table table, Database database) {
+        String feedbackHash = PlanFeedbackStore.currentHash();
+        boolean feedbackStarted = false;
+        if (feedbackHash != null && !RuntimeStatisticsCollector.isActive()) {
+            RuntimeStatisticsCollector.beginQuery();
+            feedbackStarted = true;
+        }
         // Prompt 18: per-query phase timing. The plan phase covers the setup
         // below (join reordering, ORDER BY key resolution, projection plan);
         // the execute phase covers everything between the main scan and the
@@ -1439,7 +1446,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
             if (RuntimeStatisticsCollector.isActive()) {
                 RuntimeStatisticsCollector.record(table, RuntimeStats.SCAN,
-                        RuntimeStatisticsCollector.estimatedRows(table), mainRows.size(),
+                        RuntimeStatisticsCollector.estimatedRows(table, RuntimeStats.SCAN), mainRows.size(),
                         System.nanoTime() - execStart);
             }
 
@@ -1453,7 +1460,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 for (QueryParser.JoinInfo join : joins) {
                     Table joinTable = tables.get(join.tableName);
                     if (joinTable != null) {
-                        joinEstimate += RuntimeStatisticsCollector.estimatedRows(joinTable);
+                        joinEstimate += RuntimeStatisticsCollector.estimatedRows(joinTable, RuntimeStats.JOIN);
                     }
                 }
                 Table statsTable = tables.get(joins.get(0).tableName);
@@ -1493,7 +1500,14 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             QUERY_MEMORY.get().sample(result.size());
             if (RuntimeStatisticsCollector.isActive()) {
                 RuntimeStatisticsCollector.record(table, RuntimeStats.SELECT,
-                        RuntimeStatisticsCollector.estimatedRows(table), result.size(), lastExecuteNanos);
+                        RuntimeStatisticsCollector.estimatedRows(table, RuntimeStats.SELECT), result.size(),
+                        lastExecuteNanos);
+            }
+            if (feedbackStarted) {
+                List<RuntimeStats> samples = RuntimeStatisticsCollector.endQuery();
+                if (database != null && feedbackHash != null) {
+                    database.getPlanFeedbackStore().learn(database, feedbackHash, samples);
+                }
             }
 
             // Prompt 82: record execution outcome for adaptive learning.
@@ -1726,12 +1740,30 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     }
 
     private long countAdaptiveBuildSide(QueryParser.JoinInfo join, Table joinTable, JoinContext ctx) {
+        Database db = joinTable.getDatabase();
+        String hash = PlanFeedbackStore.currentHash();
+        if (db != null && hash != null && db.getPlanFeedbackStore().enabled()) {
+            long learned = db.getPlanFeedbackStore().correctedRows(hash, RuntimeStats.JOIN_BUILD,
+                    joinTable.getName(), 0L);
+            if (learned > 0) {
+                return learned;
+            }
+        }
+        long start = System.nanoTime();
+        long count;
         List<Map<String, Object>> prefiltered = getIndexedRowsForJoin(
                 joinTable, conditionsForJoin(join, join.tableName), join.tableName, ctx.combinedColumnTypes);
         if (prefiltered != null) {
-            return AdaptiveJoinExecutor.countRows(prefiltered.iterator());
+            count = AdaptiveJoinExecutor.countRows(prefiltered.iterator());
+        } else {
+            count = AdaptiveJoinExecutor.countVisibleRows(joinTable);
         }
-        return AdaptiveJoinExecutor.countVisibleRows(joinTable);
+        if (RuntimeStatisticsCollector.isActive()) {
+            RuntimeStatisticsCollector.record(joinTable, RuntimeStats.JOIN_BUILD,
+                    RuntimeStatisticsCollector.rawEstimatedRows(joinTable), count,
+                    System.nanoTime() - start);
+        }
+        return count;
     }
 
     private List<Map<String, Map<String, Object>>> executeHashJoin(QueryParser.JoinInfo join,
@@ -5884,11 +5916,25 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         return null;
     }
 
+    private long feedbackMatchingRows(Table table) {
+        Database db = table == null ? null : table.getDatabase();
+        if (db == null) {
+            return 0L;
+        }
+        PlanFeedbackStore store = db.getPlanFeedbackStore();
+        String hash = PlanFeedbackStore.currentHash();
+        if (!store.enabled() || hash == null) {
+            return 0L;
+        }
+        return store.correctedRows(hash, RuntimeStats.SCAN, table.getName(), 0L);
+    }
+
     private AccessPath chooseAccessPath(Table table, String tableName) {
         if (table.getStorage() instanceof AvroRowStorage || !CboSettings.enabled()) {
             return null;
         }
-        if (planDecision != null && planDecision.getAccessPath() != null
+        long feedbackRows = feedbackMatchingRows(table);
+        if (feedbackRows == 0L && planDecision != null && planDecision.getAccessPath() != null
                 && Objects.equals(tableName, planDecision.getTableName())) {
             return planDecision.getAccessPath();
         }
@@ -5899,7 +5945,8 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                         Math.max(1, table.rowCount() / 100), 1, 4, 1, 0.01);
             }
         }
-        AccessPath path = COST_ESTIMATOR.choosePath(table, costFilters(tableName), collectRequiredSelectColumns());
+        AccessPath path = COST_ESTIMATOR.choosePath(table, costFilters(tableName),
+                collectRequiredSelectColumns(), feedbackRows);
         if (planDecision == null && planCacheKey != null) {
             planDecision = new PlanDecision(tableName, path, false, planCacheKey.getStatsVersion(),
                     describeCostBreakdown(path));

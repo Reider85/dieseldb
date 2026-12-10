@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import diesel.cte.CteRegistry;
 import diesel.optimizer.AdaptiveJoinExecutor;
+import diesel.optimizer.PlanFeedbackStore;
 import diesel.optimizer.RuntimeStatisticsCollector;
 import diesel.optimizer.RuntimeStats;
 import diesel.partition.PartitionManager;
@@ -85,6 +86,13 @@ class ExplainQuery implements Query<String> {
     }
 
     private String executeSelect(SelectQuery select, Table table) {
+        String feedbackHash = null;
+        Database database = table.getDatabase();
+        if (analyze && database != null && database.getPlanFeedbackStore().enabled()) {
+            feedbackHash = Database.normalizedSqlKey(innerSql);
+            PlanFeedbackStore.setCurrentQuery(database, feedbackHash);
+        }
+        try {
         StringBuilder sb = new StringBuilder(select.describePlan(table, verbose));
         String shardRouting = ShardRouter.currentExplainRouting();
         if (shardRouting != null) {
@@ -114,7 +122,7 @@ class ExplainQuery implements Query<String> {
                 rows = select.execute(table);
             } finally {
                 List<RuntimeStats> runtimeSamples = RuntimeStatisticsCollector.endQuery();
-                RuntimeStatisticsCollector.process(table.getDatabase(), runtimeSamples);
+                RuntimeStatisticsCollector.process(database, runtimeSamples);
                 if (!runtimeSamples.isEmpty()) {
                     sb.append('\n').append("Runtime statistics:").append('\n');
                     for (RuntimeStats sample : runtimeSamples) {
@@ -143,6 +151,11 @@ class ExplainQuery implements Query<String> {
             sb.append("  index-only scans: ").append(select.getLastIndexOnlyScanCount()).append('\n');
         }
         return sb.toString();
+        } finally {
+            if (feedbackHash != null) {
+                PlanFeedbackStore.clearCurrentQuery();
+            }
+        }
     }
 
     private String executeDml(Query<?> query, Table table) {

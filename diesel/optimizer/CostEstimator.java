@@ -69,6 +69,12 @@ public final class CostEstimator {
     }
 
     public AccessPath choosePath(Table table, List<ColumnFilter> filters, Set<String> projectedColumns) {
+        return choosePath(table, filters, projectedColumns, 0L);
+    }
+
+    /** As {@link #choosePath(Table, List, Set)} with a feedback-corrected matching row count (0 = none). */
+    public AccessPath choosePath(Table table, List<ColumnFilter> filters, Set<String> projectedColumns,
+                                 long feedbackMatchingRows) {
         if (table == null) {
             return null;
         }
@@ -93,6 +99,9 @@ public final class CostEstimator {
         Map<String, ColumnStatistics> stats = table.getColumnStatistics();
         double selectivity = combinedSelectivity(stats, usable, totalRows);
         long matchingRows = Math.max(1, Math.round(selectivity * totalRows));
+        if (feedbackMatchingRows > 0) {
+            matchingRows = Math.max(1, Math.min(totalRows, feedbackMatchingRows));
+        }
         Set<String> projection = normalizeColumns(projectedColumns);
         Set<String> considered = new HashSet<>();
 

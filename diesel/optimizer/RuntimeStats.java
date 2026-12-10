@@ -7,6 +7,7 @@ public record RuntimeStats(String operator, String tableName, long estimatedRows
                            long actualRows, long elapsedNanos, long recordedAtMillis) {
     public static final String SCAN = "scan";
     public static final String JOIN = "join";
+    public static final String JOIN_BUILD = "join-build";
     public static final String SELECT = "select";
 
     public double divergenceFactor() {

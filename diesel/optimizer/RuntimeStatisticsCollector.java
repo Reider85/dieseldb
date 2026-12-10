@@ -88,6 +88,12 @@ public final class RuntimeStatisticsCollector {
             return;
         }
         persist(database, samples);
+        String queryHash = PlanFeedbackStore.currentHash();
+        if (database != null && queryHash != null) {
+            PlanFeedbackStore store = database.getPlanFeedbackStore();
+            store.learn(database, queryHash, samples);
+            store.flush(database);
+        }
         if (!autoAnalyzeEnabled()) {
             return;
         }
@@ -127,6 +133,24 @@ public final class RuntimeStatisticsCollector {
     }
 
     public static long estimatedRows(Table table) {
+        return estimatedRows(table, RuntimeStats.SCAN);
+    }
+
+    public static long estimatedRows(Table table, String operator) {
+        long rows = rawEstimatedRows(table);
+        String queryHash = PlanFeedbackStore.currentHash();
+        if (queryHash != null && table.getDatabase() != null) {
+            double factor = table.getDatabase().getPlanFeedbackStore()
+                    .factor(queryHash, operator, table.getName(), rows);
+            if (factor > 0 && factor != 1.0) {
+                rows = Math.max(0, Math.round(rows * factor));
+            }
+        }
+        return Math.max(0, rows);
+    }
+
+    /** Estimate straight from stored ANALYZE statistics, without feedback correction. */
+    public static long rawEstimatedRows(Table table) {
         if (table == null) {
             return 0;
         }
