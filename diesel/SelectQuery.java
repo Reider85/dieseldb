@@ -51,6 +51,7 @@ import diesel.storage.json.JsonPathResolver;
 import diesel.storage.avro.AvroQueryExecutor;
 import diesel.storage.avro.AvroRowStorage;
 import diesel.optimizer.AccessPath;
+import diesel.optimizer.AdaptiveJoinExecutor;
 import diesel.optimizer.ColumnFilter;
 import diesel.optimizer.CboSettings;
 import diesel.optimizer.CostEstimator;
@@ -226,6 +227,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private long lastHashJoinBuildTimeMs;
     private long lastHashJoinProbeTimeMs;
     private boolean lastJoinUsedPartitioning;
+    private AdaptiveJoinExecutor.Decision lastAdaptiveJoinDecision;
 
     /**
      * Prompt 83: index-only scan metrics. {@code lastIndexLookupCount} tracks
@@ -277,6 +279,10 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
     boolean isLastJoinUsedPartitioning() {
         return lastJoinUsedPartitioning;
+    }
+
+    AdaptiveJoinExecutor.Decision getLastAdaptiveJoinDecision() {
+        return lastAdaptiveJoinDecision;
     }
 
     /** @return the number of index lookups performed in the last execution (Prompt 83) */
@@ -1210,6 +1216,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         lastHashJoinBuildTimeMs = 0;
         lastHashJoinProbeTimeMs = 0;
         lastJoinUsedPartitioning = false;
+        lastAdaptiveJoinDecision = null;
         lastIndexLookupCount = 0;
         lastIndexOnlyScanCount = 0;
         resultLimitWarningLogged = false;
@@ -1333,6 +1340,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         lastHashJoinBuildTimeMs = 0;
         lastHashJoinProbeTimeMs = 0;
         lastJoinUsedPartitioning = false;
+        lastAdaptiveJoinDecision = null;
         lastIndexLookupCount = 0;
         lastIndexOnlyScanCount = 0;
         resultLimitWarningLogged = false;
@@ -1691,10 +1699,29 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 && !adaptiveState.replanned;
     }
 
+    private long countAdaptiveBuildSide(QueryParser.JoinInfo join, Table joinTable, JoinContext ctx) {
+        List<Map<String, Object>> prefiltered = getIndexedRowsForJoin(
+                joinTable, conditionsForJoin(join, join.tableName), join.tableName, ctx.combinedColumnTypes);
+        if (prefiltered != null) {
+            return AdaptiveJoinExecutor.countRows(prefiltered.iterator());
+        }
+        return AdaptiveJoinExecutor.countVisibleRows(joinTable);
+    }
+
     private List<Map<String, Map<String, Object>>> executeHashJoin(QueryParser.JoinInfo join,
             Table joinTable, List<Map<String, Object>> mainRows,
             List<Map<String, Map<String, Object>>> joinedRows,
             boolean lastStream, JoinContext ctx) throws IOException {
+        AdaptiveJoinExecutor.Decision decision = AdaptiveJoinExecutor.decide(
+                countAdaptiveBuildSide(join, joinTable, ctx),
+                ConfigLoader.getAdaptiveJoinHashThreshold());
+        lastAdaptiveJoinDecision = decision;
+        if (decision.switchedToNestedLoop()) {
+            LOGGER.info("Adaptive join: switching to nested loop for join on {} (build rows={}, threshold={})",
+                    join.tableName, decision.buildRows(), decision.threshold());
+            ctx.forJoin(join, false, lastStream, null, null);
+            return runBlockNestedLoopJoin(joinedRows, joinTable, ctx);
+        }
         HashJoinSetup setup = resolveHashJoinSideTables(join, joinTable, mainRows, ctx);
 
         long estimatedRows = setup.buildRows().size();
@@ -6412,10 +6439,9 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         }
         long estimatedRows = buildTable.rowCount();
         long estimatedBytes = estimateHashTableSizeBytes(buildTable.getLiveRows(), buildTable);
-        if (estimatedRows > maxInMemoryRows || estimatedBytes > maxHashTableSizeBytes) {
-            return "Partitioned Hash Join (spill to disk)";
-        }
-        return "In-Memory Hash Join";
+        String hashPlan = estimatedRows > maxInMemoryRows || estimatedBytes > maxHashTableSizeBytes
+                ? "Partitioned Hash Join (spill to disk)" : "In-Memory Hash Join";
+        return hashPlan + " (adaptive threshold=" + ConfigLoader.getAdaptiveJoinHashThreshold() + ")";
     }
 
     /**

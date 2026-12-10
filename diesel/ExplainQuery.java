@@ -3,6 +3,7 @@ package diesel;
 import java.util.List;
 import java.util.Map;
 import diesel.cte.CteRegistry;
+import diesel.optimizer.AdaptiveJoinExecutor;
 import diesel.partition.PartitionManager;
 import diesel.partition.PartitionPruningIntegration;
 import diesel.partition.RangePartition;
@@ -115,6 +116,13 @@ class ExplainQuery implements Query<String> {
                 sb.append("  hash join build time: ").append(select.getLastHashJoinBuildTimeMs()).append(" ms").append('\n');
                 sb.append("  hash join probe time: ").append(select.getLastHashJoinProbeTimeMs()).append(" ms").append('\n');
                 sb.append("  hash join partitioned: ").append(select.isLastJoinUsedPartitioning()).append('\n');
+                AdaptiveJoinExecutor.Decision decision = select.getLastAdaptiveJoinDecision();
+                if (decision != null) {
+                    sb.append("  adaptive join: build rows=").append(decision.buildRows())
+                            .append(", threshold=").append(decision.threshold())
+                            .append(", algorithm=").append(decision.algorithm())
+                            .append(", switched=").append(decision.switchedToNestedLoop()).append('\n');
+                }
             }
             sb.append("  index lookups: ").append(select.getLastIndexLookupCount()).append('\n');
             sb.append("  index-only scans: ").append(select.getLastIndexOnlyScanCount()).append('\n');

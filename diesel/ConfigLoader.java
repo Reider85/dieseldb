@@ -415,4 +415,22 @@ public class ConfigLoader {
         String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
         return normalized.equals("vectorized") ? "vectorized" : DEFAULT_EXECUTOR_MODE;
     }
+
+    // ─── Adaptive join runtime cardinality (prompt4 #129, R3-039) ───
+    public static final String ADAPTIVE_JOIN_HASH_THRESHOLD = "adaptive.join.hash.threshold";
+    public static final long DEFAULT_ADAPTIVE_JOIN_HASH_THRESHOLD = 10_000L;
+
+    public static long getAdaptiveJoinHashThreshold() {
+        String property = System.getProperty(ADAPTIVE_JOIN_HASH_THRESHOLD);
+        if (property != null && !property.isBlank()) {
+            try {
+                long value = Long.parseLong(property.trim());
+                return value > 0 ? value : DEFAULT_ADAPTIVE_JOIN_HASH_THRESHOLD;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_ADAPTIVE_JOIN_HASH_THRESHOLD;
+            }
+        }
+        long value = getLong(ADAPTIVE_JOIN_HASH_THRESHOLD, DEFAULT_ADAPTIVE_JOIN_HASH_THRESHOLD);
+        return value > 0 ? value : DEFAULT_ADAPTIVE_JOIN_HASH_THRESHOLD;
+    }
 }

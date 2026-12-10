@@ -1321,3 +1321,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.3 Prompt4 #128: vectorized aggregate/group-by with SIMD reductions, RowBatchAdapter and executor.mode
 
 3.6.4 Fix fast-job ConcurrentModificationException: back global-root-logger ListAppenders (DieselLogConfigTest, DieselAsyncAppenderTest, Slf4jLogCapture) with CopyOnWriteArrayList so parallel test classes cannot corrupt iteration.
+
+3.6.5 Prompt4 #129: AdaptiveJoinExecutor runtime cardinality hash/nested-loop switching
