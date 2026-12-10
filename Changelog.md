@@ -1331,3 +1331,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.8 De-flake CheckpointDurationTest: replace wall-clock duration>0 assert with deterministic checkpoint-count check (Hybrid CI run 48591610150 failed because a sub-ms checkpoint yields 0ms on Linux)
 
 3.6.9 Prompt4 #132: opt-in parallel query scan with RangeSplitter, ParallelScanExecutor, GatherNode and SET/RESET max_parallel_workers
+
+3.6.10 De-flake nightly CI: CheckpointManagerTest duration>=0 (sub-ms=0ms) and VacuumTest writer-overlap via interval intersection + bounded retry with fresh tombstones

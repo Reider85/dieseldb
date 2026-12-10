@@ -336,7 +336,12 @@ public class CheckpointManagerTest {
             // Verify metrics
             assertTrue(enabledManager.getCheckpointCount() > 0, "Checkpoint count should be > 0");
             assertTrue(enabledManager.getLastCheckpointLsn() > 0, "Last checkpoint LSN should be > 0");
-            assertTrue(enabledManager.getLastCheckpointDurationMs() > 0, "Duration should be > 0");
+            // getLastCheckpointDurationMs() has millisecond resolution, so a
+            // sub-millisecond (or no-op) checkpoint legitimately records 0 ms
+            // (same de-flake as CheckpointDurationTest in 3.6.8). The count and
+            // LSN assertions above already prove the checkpoint ran.
+            assertTrue(enabledManager.getLastCheckpointDurationMs() >= 0,
+                       "Duration should be non-negative (0 ms is valid for sub-ms checkpoints)");
             assertEquals(300000, enabledManager.getCurrentIntervalMs(), "Current interval should match");
             assertEquals(300000, enabledManager.getBaseIntervalMs(), "Base interval should match");
         } finally {

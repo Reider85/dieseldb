@@ -55,6 +55,8 @@ class VacuumTest {
     private static final int WRITER_TABLE_ROWS = 100_000;
     private static final int WRITER_TABLE_DELETED = 10_000;
     private static final long MAX_WRITER_BLOCK_NS = 100_000_000L;
+    /** Vacuum attempts used to guarantee at least one writer op overlaps the window. */
+    private static final int VACUUM_ATTEMPTS = 3;
     private static final String ABORTED_PAYLOAD =
             "dead-version-payload-0123456789".repeat(100);
 
@@ -224,11 +226,19 @@ class VacuumTest {
                     long dur = t1 - t0;
                     long start = vacuumStartNs.get();
                     long end = vacuumEndNs.get();
-                    if (start == 0 || t0 < start) {
+                    // Overlap is judged by interval intersection, not just by
+                    // t0 landing inside the window. An INSERT already in flight
+                    // when the vacuum starts (t0 < start, t1 > start) is
+                    // genuinely concurrent with it; using only t0 made
+                    // opsDuringVacuum spuriously 0 whenever a fast vacuum fit
+                    // between two writer iterations.
+                    boolean beforeWindow = start == 0 || t1 <= start;
+                    boolean afterWindow = end != 0 && t0 >= end;
+                    if (beforeWindow) {
                         if (gcDeltaMs == 0) {
                             baselineCleanMaxNs.accumulateAndGet(dur, Math::max);
                         }
-                    } else if (end == 0 || t0 < end) {
+                    } else if (!afterWindow) {
                         opsDuringVacuum.incrementAndGet();
                         // GC-overlap is coarse (MXBean collectionTime lags).
                         // An op slower than the measured no-vacuum baseline
@@ -254,25 +264,52 @@ class VacuumTest {
         // JIT). Persist is write-behind on the flusher daemon.
         Thread.sleep(1_500);
 
-        long gcBeforeVacuum = gcTimeMs();
-        vacuumStartNs.set(System.nanoTime());
-        String result = (String) db.executeQuery("VACUUM " + heavy, null);
-        vacuumEndNs.set(System.nanoTime());
-        long gcDuringVacuum = gcTimeMs() - gcBeforeVacuum;
+        // Retry the vacuum a bounded number of times if no writer op overlapped
+        // its window: a sub-iteration vacuum can complete between two writer
+        // operations (or while the writer is paused by the OS/GC), which says
+        // nothing about lock blocking. Each retry first re-creates a fresh
+        // batch of tombstones so the vacuum does real work again; a real
+        // database-wide block would starve the writer on every attempt.
+        int attempts = 0;
+        String result = null;
+        boolean overlapped = false;
+        long gcDuringVacuum = 0;
+        while (!overlapped && attempts < VACUUM_ATTEMPTS) {
+            attempts++;
+            if (attempts > 1) {
+                long hi = (long) WRITER_TABLE_ROWS - (long) (attempts - 1) * WRITER_TABLE_DELETED;
+                long lo = hi - WRITER_TABLE_DELETED;
+                db.executeQuery("DELETE FROM " + heavy + " WHERE ID > " + lo + " AND ID <= " + hi, null);
+            }
+            long gcBeforeVacuum = gcTimeMs();
+            vacuumStartNs.set(System.nanoTime());
+            result = (String) db.executeQuery("VACUUM " + heavy, null);
+            vacuumEndNs.set(System.nanoTime());
+            gcDuringVacuum += gcTimeMs() - gcBeforeVacuum;
+            overlapped = opsDuringVacuum.get() >= 1;
+            if (!overlapped) {
+                vacuumStartNs.set(0);
+                vacuumEndNs.set(0);
+            }
+        }
         stop.set(true);
         writer.join(60_000);
 
         long baselineMs = baselineCleanMaxNs.get() / 1_000_000L;
         long cleanMs = vacuumCleanMaxNs.get() / 1_000_000L;
         long gcMs = vacuumGcMaxNs.get() / 1_000_000L;
+        final long gcDuringVacuumFinal = gcDuringVacuum;
+        final int attemptsFinal = attempts;
         LOGGER.info(() -> "writer latency: baselineClean=" + baselineMs + " ms, vacuumClean="
                 + cleanMs + " ms, vacuumGcOverlapped=" + gcMs + " ms, gcDuringVacuumWindow="
-                + gcDuringVacuum + " ms, opsDuringVacuum=" + opsDuringVacuum.get());
+                + gcDuringVacuumFinal + " ms, opsDuringVacuum=" + opsDuringVacuum.get()
+                + " over " + attemptsFinal + " vacuum attempt(s)");
         assertNull(writerError.get(), "writer must not fail during the vacuum: " + writerError.get());
         assertTrue(result.contains("10000 dead tuples removed"),
                 "unexpected VACUUM result: " + result);
         assertTrue(opsDuringVacuum.get() >= 1,
-                "at least one writer operation must overlap the vacuum window");
+                "at least one writer operation must overlap the vacuum window after "
+                        + attempts + " attempt(s)");
         // The vacuum must not stall writers through locks. Operations that
         // overlap a JVM garbage collection (or are slower than the no-vacuum
         // baseline) are reported separately: JVM-wide background work cannot
@@ -281,7 +318,8 @@ class VacuumTest {
                 "clean writer latency during the vacuum must stay below 100 ms, was " + cleanMs
                         + " ms (baseline max " + baselineMs + " ms; GC-overlapped max " + gcMs
                         + " ms; GC time during vacuum window " + gcDuringVacuum + " ms)");
-        assertEquals(WRITER_TABLE_ROWS - WRITER_TABLE_DELETED, heavyTable.getRawRowCount());
+        assertEquals(WRITER_TABLE_ROWS - WRITER_TABLE_DELETED * attempts,
+                heavyTable.getRawRowCount());
     }
 
     private static void restoreSysProp(String key, String previous) {
