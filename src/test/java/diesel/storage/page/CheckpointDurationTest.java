@@ -283,16 +283,14 @@ public class CheckpointDurationTest {
             System.arraycopy(data, 0, dirtyPage.getData(), 0, data.length);
             pageManager.writePage(dirtyPage);
             
-            // Measure checkpoint duration with write gate
-            long startTime = System.currentTimeMillis();
+            // Run checkpoint with the write gate active
+            long countBefore = enabledManager.getCheckpointCount();
             long checkpointLsn = enabledManager.checkpointNow();
-            long duration = System.currentTimeMillis() - startTime;
-            
+
             // Verify checkpoint completed
             assertTrue(checkpointLsn > 0, "Checkpoint should have positive LSN");
-            
-            // Verify write gate blocks writes during checkpoint
-            assertTrue(duration > 0, "Checkpoint should take some time with write gate");
+            assertTrue(enabledManager.getCheckpointCount() > countBefore,
+                      "Checkpoint count should advance after checkpointNow()");
             
             // Verify writes can continue after checkpoint
             Page postCheckpointPage = new Page(new PageId(0, 1, 1), 8192);

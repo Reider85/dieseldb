@@ -1327,3 +1327,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.6 Prompt4 #130: RuntimeStatisticsCollector - EXPLAIN ANALYZE actual vs estimated cardinality/time, >10x divergence auto-ANALYZE, DIESEL_STATS_HISTORY
 
 3.6.7 Prompt4 #131: persistent PlanFeedback with CBO correction, 90-day decay and RESET PLAN FEEDBACK
+
+3.6.8 De-flake CheckpointDurationTest: replace wall-clock duration>0 assert with deterministic checkpoint-count check (Hybrid CI run 48591610150 failed because a sub-ms checkpoint yields 0ms on Linux)
