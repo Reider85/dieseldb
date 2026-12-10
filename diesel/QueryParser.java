@@ -188,6 +188,12 @@ class QueryParser {
             "(?i)^SET\\s+(?:SESSION\\s+)?TENANT_ID\\s*(?:=|\\s)\\s*'([^']*)'\\s*;?\\s*$");
     private static final Pattern RESET_TENANT_PATTERN = Pattern.compile(
             "(?i)^RESET\\s+(?:SESSION\\s+)?TENANT_ID\\s*;?\\s*$");
+    private static final Pattern SET_MAX_PARALLEL_WORKERS_PATTERN = Pattern.compile(
+            "^" + SqlKeywords.SET + "\\s+(?:SESSION\\s+)?"
+                    + SqlKeywords.MAX_PARALLEL_WORKERS + "\\s*(?:=|\\s)\\s*(\\d+)\\s*;?\\s*$");
+    private static final Pattern RESET_MAX_PARALLEL_WORKERS_PATTERN = Pattern.compile(
+            "^" + SqlKeywords.RESET + "\\s+(?:SESSION\\s+)?"
+                    + SqlKeywords.MAX_PARALLEL_WORKERS + "\\s*;?\\s*$");
     private static final Pattern CURRENT_TENANT_CONSTANT_SELECT = Pattern.compile(
             "(?i)^SELECT\\s+CURRENT_TENANT\\s*(?:\\(\\s*\\))?"
             + "(?:\\s+AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$");
@@ -1634,6 +1640,8 @@ class QueryParser {
                 Query<String> setAutoCommitQuery = parseSetAutoCommitQuery(n);
                 if (setAutoCommitQuery != null) {
                     return setAutoCommitQuery;
+                } else if (SET_MAX_PARALLEL_WORKERS_PATTERN.matcher(n).matches()) {
+                    return parseSetMaxParallelWorkersQuery(n);
                 } else if (SET_ROLE_PATTERN.matcher(n).matches()) {
                     return parseSetRoleQuery(o);
                 } else if (SET_TENANT_PATTERN.matcher(n).matches()) {
@@ -1655,7 +1663,9 @@ class QueryParser {
             public boolean matches(String n) {
                 return n.equals(SqlKeywords.RESET_ROLE) || n.startsWith("RESET TENANT_ID")
                         || n.startsWith("RESET SESSION TENANT_ID")
-                        || n.equals(SqlKeywords.RESET_PLAN_FEEDBACK);
+                        || n.equals(SqlKeywords.RESET_PLAN_FEEDBACK)
+                        || n.equals(SqlKeywords.RESET_MAX_PARALLEL_WORKERS)
+                        || RESET_MAX_PARALLEL_WORKERS_PATTERN.matcher(n).matches();
             }
             @Override
             @SuppressWarnings("unused")
@@ -1665,6 +1675,9 @@ class QueryParser {
                 }
                 if (n.equals(SqlKeywords.RESET_PLAN_FEEDBACK)) {
                     return new ResetPlanFeedbackQuery();
+                }
+                if (RESET_MAX_PARALLEL_WORKERS_PATTERN.matcher(n).matches()) {
+                    return parseSetMaxParallelWorkersQuery(n);
                 }
                 return parseSetTenantQuery(o);
             }
@@ -2320,6 +2333,28 @@ class QueryParser {
         }
         throw new SyntaxErrorException(
                 "Invalid SET TENANT_ID syntax: expected SET TENANT_ID = '<name>'");
+    }
+
+    /** Parses {@code SET max_parallel_workers = N} / {@code RESET max_parallel_workers} (prompt4 #132). */
+    private Query<?> parseSetMaxParallelWorkersQuery(String normalized) {
+        String sql = normalized.trim();
+        Matcher reset = RESET_MAX_PARALLEL_WORKERS_PATTERN.matcher(sql);
+        if (reset.matches()) {
+            return new SetMaxParallelWorkersQuery(null);
+        }
+        Matcher set = SET_MAX_PARALLEL_WORKERS_PATTERN.matcher(sql);
+        if (set.matches()) {
+            try {
+                int workers = Integer.parseInt(set.group(1));
+                if (workers > 0) {
+                    return new SetMaxParallelWorkersQuery(workers);
+                }
+            } catch (NumberFormatException ignored) {
+                // falls through to the syntax error below
+            }
+        }
+        throw new SyntaxErrorException(
+                "Invalid SET max_parallel_workers syntax: expected a positive integer");
     }
 
     /**

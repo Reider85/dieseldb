@@ -73,6 +73,9 @@ import diesel.join.FullOuterJoinExecutor;
 import diesel.join.LateralJoinExecutor;
 import diesel.join.OuterApplyExecutor;
 import diesel.executor.RowBatchAdapter;
+import diesel.executor.parallel.GatherNode;
+import diesel.executor.parallel.ParallelScanExecutor;
+import diesel.executor.parallel.RangeSplitter;
 import diesel.executor.vectorized.Batch;
 import diesel.executor.vectorized.VectorizedAggregate;
 import diesel.executor.vectorized.VectorizedExpression;
@@ -1415,7 +1418,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
             // Prompt4 #127: opt-in batch path. Replaces only main-row production;
             // joins, WHERE, GROUP BY, ORDER BY and projection stay unchanged.
-            if (vectorizedShapeEligible(table)) {
+            // Prompt4 #132: the parallel main scan takes precedence over the
+            // vectorized scan; the two main-row hooks are mutually exclusive.
+            if (parallelScanEligible(table)) {
+                mainRows = parallelMainRows(table);
+            } else if (vectorizedShapeEligible(table)) {
                 List<Map<String, Object>> vectorizedRows = vectorizedMainRows(table);
                 if (vectorizedRows != null) {
                     mainRows = vectorizedRows;
@@ -5003,6 +5010,33 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
     }
 
     /**
+     * Prompt4 #132: the parallel scan is opt-in and deliberately narrow — one
+     * ordinary table, no join/derived table/window/HAVING/FTS/JSONB/function
+     * calls, no Avro pushdown and no index/bitmap access path. Everything else
+     * keeps the proven sequential main-row production.
+     */
+    private boolean parallelScanEligible(Table table) {
+        Database database = table.getDatabase();
+        if (!ConfigLoader.getParallelScanEnabled() || database == null
+                || database.getMaxParallelWorkers() <= 1
+                || !joins.isEmpty() || derivedMainTable != null
+                || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
+                || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
+                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()
+                || !functionCalls.isEmpty() || table.getColumns().isEmpty()
+                || table.getStorage() instanceof AvroRowStorage) {
+            return false;
+        }
+        AccessPath path = chooseAccessPath(table, mainTableName);
+        return path == null || path.getType() == AccessPath.Type.SEQ_SCAN;
+    }
+
+    private List<Map<String, Object>> parallelMainRows(Table table) {
+        int workers = Math.max(1, table.getDatabase().getMaxParallelWorkers());
+        return GatherNode.gather(ParallelScanExecutor.scan(table, workers));
+    }
+
+    /**
      * Prompt4 #127: the columnar path is opt-in and deliberately narrow — a
      * single ordinary table with only simple scalar comparisons in WHERE.
      * Everything else keeps the proven row-at-a-time execution path.
@@ -6379,6 +6413,13 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         StringBuilder sb = new StringBuilder("Execution Plan\n");
         sb.append("  Operation: ").append(SqlKeywords.SELECT).append('\n');
         sb.append("  Scan ").append(scanName).append(" (estimated rows: ").append(mainTable.rowCount()).append(")\n");
+        if (parallelScanEligible(mainTable)) {
+            int workers = mainTable.getDatabase().getMaxParallelWorkers();
+            sb.append("  Parallel Scan ").append(scanName)
+                    .append(" (workers=").append(workers)
+                    .append(", ranges=").append(RangeSplitter.split(mainTable.getRawRowCount(), workers).size())
+                    .append(")\n");
+        }
         AccessPath accessPath = chooseAccessPath(mainTable, mainTableName);
         if (accessPath != null) {
             sb.append("  Access path: ").append(accessPath.describe()).append('\n');

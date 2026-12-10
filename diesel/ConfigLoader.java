@@ -434,6 +434,41 @@ public class ConfigLoader {
         return value > 0 ? value : DEFAULT_ADAPTIVE_JOIN_HASH_THRESHOLD;
     }
 
+    // ─── Parallel query scan (prompt4 #132, R3-040) ───
+    public static final String PARALLEL_SCAN_ENABLED = "parallel_scan.enabled";
+    public static final boolean DEFAULT_PARALLEL_SCAN_ENABLED = false;
+    public static final String MAX_PARALLEL_WORKERS = "max_parallel_workers";
+    public static final int DEFAULT_MAX_PARALLEL_WORKERS =
+            Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
+    private static volatile Boolean parallelScanEnabledFileValue;
+
+    public static boolean getParallelScanEnabled() {
+        String property = System.getProperty(PARALLEL_SCAN_ENABLED);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property.trim());
+        }
+        Boolean cached = parallelScanEnabledFileValue;
+        if (cached == null) {
+            cached = getBoolean(PARALLEL_SCAN_ENABLED, DEFAULT_PARALLEL_SCAN_ENABLED);
+            parallelScanEnabledFileValue = cached;
+        }
+        return cached;
+    }
+
+    public static int getMaxParallelWorkers() {
+        String property = System.getProperty(MAX_PARALLEL_WORKERS);
+        if (property != null && !property.isBlank()) {
+            try {
+                int value = Integer.parseInt(property.trim());
+                return value > 0 ? value : DEFAULT_MAX_PARALLEL_WORKERS;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_MAX_PARALLEL_WORKERS;
+            }
+        }
+        int value = getInt(MAX_PARALLEL_WORKERS, DEFAULT_MAX_PARALLEL_WORKERS);
+        return value > 0 ? value : DEFAULT_MAX_PARALLEL_WORKERS;
+    }
+
     // ─── Persistent plan feedback (prompt4 #131, R3-039) ───
     public static final String PLAN_FEEDBACK_ENABLED = "plan_feedback.enabled";
     public static final String PLAN_FEEDBACK_DECAY_DAYS = "plan_feedback.decay.days";

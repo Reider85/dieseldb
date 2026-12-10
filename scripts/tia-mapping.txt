@@ -194,6 +194,7 @@ diesel/CreateRoleQuery.java	smoke,query
 diesel/AlterRoleQuery.java	smoke,query
 diesel/SetRoleQuery.java	smoke,query
 diesel/SetTenantQuery.java	smoke,query
+diesel/SetMaxParallelWorkersQuery.java	smoke,query
 diesel/ResetPlanFeedbackQuery.java	smoke,query,query-full
 diesel/CreateTenantQuery.java	smoke,query,network
 diesel/DropTenantQuery.java	smoke,query,network
@@ -286,6 +287,7 @@ diesel/DropReplicationSlotQuery.java	query,storage
 diesel/ReplicationCoordinator.java	query,storage
 diesel/optimizer/*.java	query,query-full
 diesel/executor/vectorized/*.java	query,query-full,perf
+diesel/executor/parallel/*.java	query,query-full,perf
 diesel/executor/*.java	query,query-full,perf
 diesel/SyncAck.java	query,storage
 diesel/SyncReplicationCoordinator.java	query,storage

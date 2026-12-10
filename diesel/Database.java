@@ -284,6 +284,8 @@ public class Database {
     private final ShardMap shardMap = new ShardMap();
     /** Cardinality feedback restored from DIESEL_PLAN_FEEDBACK on startup (prompt4 #131). */
     private final PlanFeedbackStore planFeedbackStore = new PlanFeedbackStore();
+    /** Worker count for the opt-in parallel scan (prompt4 #132), changed by SET. */
+    private volatile int maxParallelWorkers = ConfigLoader.getMaxParallelWorkers();
     private volatile ShardManager shardManager;
     private final Map<String, PreparedTransaction> preparedTransactions = new ConcurrentHashMap<>();
     private volatile TwoPhaseCommitCoordinator twoPhaseCoordinator;
@@ -2352,6 +2354,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof SetTenantQuery q) {
             return executeSetTenant(q);
         }
+        if (parsedQuery instanceof SetMaxParallelWorkersQuery q) {
+            return executeSetMaxParallelWorkers(q);
+        }
         if (parsedQuery instanceof ResetPlanFeedbackQuery) {
             return executeResetPlanFeedback();
         }
@@ -2868,6 +2873,16 @@ catalog.createTableSchema(
         session.setTenantId(tenant);
         CurrentTenantFunction.setTenant(tenant);
         return tenant == null ? "TENANT_ID reset" : "TENANT_ID set to " + tenant;
+    }
+
+    /** SET / RESET max_parallel_workers (prompt4 #132): runtime worker count, not persisted. */
+    private Object executeSetMaxParallelWorkers(SetMaxParallelWorkersQuery query) {
+        maxParallelWorkers = query.isReset()
+                ? ConfigLoader.getMaxParallelWorkers() : query.getWorkers();
+        invalidateCaches();
+        return query.isReset()
+                ? "max_parallel_workers reset to " + maxParallelWorkers
+                : "max_parallel_workers set to " + maxParallelWorkers;
     }
 
     /** RESET PLAN FEEDBACK (prompt4 #131): drops learned cardinalities and their persisted rows. */
@@ -5212,6 +5227,11 @@ catalog.createTableSchema(
     /** Persistent cardinality feedback for the CBO (prompt4 #131). */
     public PlanFeedbackStore getPlanFeedbackStore() {
         return planFeedbackStore;
+    }
+
+    /** Worker count for the parallel scan (prompt4 #132); default from config. */
+    public int getMaxParallelWorkers() {
+        return maxParallelWorkers;
     }
 
     public Table ensurePlanFeedbackTable() {

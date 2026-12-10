@@ -72,6 +72,8 @@ public final class SqlKeywords {
     public static final String RESET = "RESET";
     public static final String RESET_ROLE = "RESET ROLE";
     public static final String RESET_PLAN_FEEDBACK = "RESET PLAN FEEDBACK";
+    public static final String MAX_PARALLEL_WORKERS = "MAX_PARALLEL_WORKERS";
+    public static final String RESET_MAX_PARALLEL_WORKERS = "RESET MAX_PARALLEL_WORKERS";
     public static final String ANALYZE = "ANALYZE";
     public static final String VACUUM = "VACUUM";
     public static final String EXPLAIN = "EXPLAIN";

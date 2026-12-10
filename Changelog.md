@@ -1329,3 +1329,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.7 Prompt4 #131: persistent PlanFeedback with CBO correction, 90-day decay and RESET PLAN FEEDBACK
 
 3.6.8 De-flake CheckpointDurationTest: replace wall-clock duration>0 assert with deterministic checkpoint-count check (Hybrid CI run 48591610150 failed because a sub-ms checkpoint yields 0ms on Linux)
+
+3.6.9 Prompt4 #132: opt-in parallel query scan with RangeSplitter, ParallelScanExecutor, GatherNode and SET/RESET max_parallel_workers
