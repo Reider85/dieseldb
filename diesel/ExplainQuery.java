@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Map;
 import diesel.cte.CteRegistry;
 import diesel.optimizer.AdaptiveJoinExecutor;
+import diesel.optimizer.RuntimeStatisticsCollector;
+import diesel.optimizer.RuntimeStats;
 import diesel.partition.PartitionManager;
 import diesel.partition.PartitionPruningIntegration;
 import diesel.partition.RangePartition;
@@ -106,7 +108,20 @@ class ExplainQuery implements Query<String> {
         
         if (analyze) {
             long start = System.nanoTime();
-            List<Map<String, Object>> rows = select.execute(table);
+            RuntimeStatisticsCollector.beginQuery();
+            List<Map<String, Object>> rows;
+            try {
+                rows = select.execute(table);
+            } finally {
+                List<RuntimeStats> runtimeSamples = RuntimeStatisticsCollector.endQuery();
+                RuntimeStatisticsCollector.process(table.getDatabase(), runtimeSamples);
+                if (!runtimeSamples.isEmpty()) {
+                    sb.append('\n').append("Runtime statistics:").append('\n');
+                    for (RuntimeStats sample : runtimeSamples) {
+                        sb.append(sample.describe()).append('\n');
+                    }
+                }
+            }
             long elapsedMs = (System.nanoTime() - start) / 1_000_000;
             sb.append('\n').append("Actual metrics (ANALYZE):").append('\n');
             sb.append("  rows: ").append(rows.size()).append('\n');

@@ -63,6 +63,8 @@ import diesel.optimizer.JoinAlgorithm;
 import diesel.optimizer.JoinCostModel;
 import diesel.optimizer.JoinOrderEnumerator;
 import diesel.optimizer.PredicatePushDown;
+import diesel.optimizer.RuntimeStatisticsCollector;
+import diesel.optimizer.RuntimeStats;
 import diesel.window.WindowFunctionEvaluator;
 import diesel.window.WindowSpec;
 import diesel.join.CrossApplyExecutor;
@@ -1435,9 +1437,29 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 }
             }
 
+            if (RuntimeStatisticsCollector.isActive()) {
+                RuntimeStatisticsCollector.record(table, RuntimeStats.SCAN,
+                        RuntimeStatisticsCollector.estimatedRows(table), mainRows.size(),
+                        System.nanoTime() - execStart);
+            }
+
             JoinContext joinCtx = new JoinContext(spill, spillActive, spillFallback, conditions,
-                combinedColumnTypes, tables, acquiredLocks);
+                    combinedColumnTypes, tables, acquiredLocks);
+            long joinStart = System.nanoTime();
             joinedRows = applyJoins(mainRows, joinedRows, useStreaming, joinCtx, database);
+            long joinNanos = System.nanoTime() - joinStart;
+            if (RuntimeStatisticsCollector.isActive() && !joins.isEmpty()) {
+                long joinEstimate = 0;
+                for (QueryParser.JoinInfo join : joins) {
+                    Table joinTable = tables.get(join.tableName);
+                    if (joinTable != null) {
+                        joinEstimate += RuntimeStatisticsCollector.estimatedRows(joinTable);
+                    }
+                }
+                Table statsTable = tables.get(joins.get(0).tableName);
+                RuntimeStatisticsCollector.record(statsTable != null ? statsTable : table,
+                        RuntimeStats.JOIN, joinEstimate, joinedRows.size(), joinNanos);
+            }
 
             List<Map<String, Object>> filteredRows = applyWhereFilter(joinedRows, useStreaming,
                     spill, spillActive, spillFallback, combinedColumnTypes, tables);
@@ -1469,6 +1491,10 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                     result.size(), mainTableName, joins, aggregates, groupBy, havingConditions, limit, offset, orderBy);
             lastExecuteNanos += System.nanoTime() - execStart;
             QUERY_MEMORY.get().sample(result.size());
+            if (RuntimeStatisticsCollector.isActive()) {
+                RuntimeStatisticsCollector.record(table, RuntimeStats.SELECT,
+                        RuntimeStatisticsCollector.estimatedRows(table), result.size(), lastExecuteNanos);
+            }
 
             // Prompt 82: record execution outcome for adaptive learning.
             if (adaptiveState != null) {

@@ -89,6 +89,7 @@ import diesel.optimizer.CboSettings;
 import diesel.optimizer.PlanCache;
 import diesel.optimizer.PlanCacheKey;
 import diesel.optimizer.PlanDecision;
+import diesel.optimizer.RuntimeStatisticsCollector;
 import diesel.optimizer.StatisticsCollector;
 import diesel.cte.CteRegistry;
 import diesel.setop.SetOperationParser;
@@ -5157,6 +5158,21 @@ catalog.createTableSchema(
             }
         }
         return stats;
+    }
+
+    public Table ensureStatsHistoryTable() {
+        Table history = tables.get(RuntimeStatisticsCollector.HISTORY_TABLE);
+        if (history == null) {
+            synchronized (this) {
+                history = tables.get(RuntimeStatisticsCollector.HISTORY_TABLE);
+                if (history == null) {
+                    ensureSystemTable(RuntimeStatisticsCollector.HISTORY_TABLE,
+                            RuntimeStatisticsCollector.HISTORY_COLUMNS, null);
+                    history = tables.get(RuntimeStatisticsCollector.HISTORY_TABLE);
+                }
+            }
+        }
+        return history;
     }
 
     private void ensureSystemTables() {

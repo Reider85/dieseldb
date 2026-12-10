@@ -151,6 +151,13 @@ public final class StatisticsCollector {
                 || changes <= limit * Math.max(1L, table.getLiveRowCount())) {
             return;
         }
+        analyzeAsync(database, table);
+    }
+
+    public static void analyzeAsync(Database database, Table table) {
+        if (database == null || table == null || STATS_TABLE.equals(table.getName())) {
+            return;
+        }
         String tableName = table.getName();
         if (!SCHEDULED.add(tableName)) {
             return;
