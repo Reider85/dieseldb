@@ -74,6 +74,8 @@ import diesel.join.LateralJoinExecutor;
 import diesel.join.OuterApplyExecutor;
 import diesel.executor.RowBatchAdapter;
 import diesel.executor.parallel.GatherNode;
+import diesel.executor.parallel.PartialAggregate;
+import diesel.executor.parallel.ParallelAggregationExecutor;
 import diesel.executor.parallel.ParallelScanExecutor;
 import diesel.executor.parallel.RangeSplitter;
 import diesel.executor.vectorized.Batch;
@@ -1416,16 +1418,21 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 }
             }
 
+            // Prompt4 #133: a fused parallel scan+aggregate produces the result
+            // rows directly, so main-row production is skipped entirely.
+            boolean parallelAggregate = parallelAggregateEligible(table);
             // Prompt4 #127: opt-in batch path. Replaces only main-row production;
             // joins, WHERE, GROUP BY, ORDER BY and projection stay unchanged.
             // Prompt4 #132: the parallel main scan takes precedence over the
             // vectorized scan; the two main-row hooks are mutually exclusive.
-            if (parallelScanEligible(table)) {
-                mainRows = parallelMainRows(table);
-            } else if (vectorizedShapeEligible(table)) {
-                List<Map<String, Object>> vectorizedRows = vectorizedMainRows(table);
-                if (vectorizedRows != null) {
-                    mainRows = vectorizedRows;
+            if (!parallelAggregate) {
+                if (parallelScanEligible(table)) {
+                    mainRows = parallelMainRows(table);
+                } else if (vectorizedShapeEligible(table)) {
+                    List<Map<String, Object>> vectorizedRows = vectorizedMainRows(table);
+                    if (vectorizedRows != null) {
+                        mainRows = vectorizedRows;
+                    }
                 }
             }
 
@@ -1452,8 +1459,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             }
 
             if (RuntimeStatisticsCollector.isActive()) {
+                int scannedRows = parallelAggregate ? table.rowCount() : mainRows.size();
                 RuntimeStatisticsCollector.record(table, RuntimeStats.SCAN,
-                        RuntimeStatisticsCollector.estimatedRows(table, RuntimeStats.SCAN), mainRows.size(),
+                        RuntimeStatisticsCollector.estimatedRows(table, RuntimeStats.SCAN), scannedRows,
                         System.nanoTime() - execStart);
             }
 
@@ -1478,12 +1486,15 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             List<Map<String, Object>> filteredRows = applyWhereFilter(joinedRows, useStreaming,
                     spill, spillActive, spillFallback, combinedColumnTypes, tables);
 
+            List<Map<String, Object>> parallelGroups = parallelAggregate
+                    ? parallelAggregateRows(table, combinedColumnTypes) : null;
             List<Map<String, Object>> vectorizedGroups = null;
-            if (vectorizedAggregateEligible(table)) {
+            if (parallelGroups == null && vectorizedAggregateEligible(table)) {
                 vectorizedGroups = vectorizedAggregateRows(table, filteredRows, combinedColumnTypes);
             }
-            List<Map<String, Object>> finalRows = vectorizedGroups != null
-                    ? vectorizedGroups
+            List<Map<String, Object>> finalRows = parallelGroups != null
+                    ? parallelGroups
+                    : vectorizedGroups != null ? vectorizedGroups
                     : applyGroupBy(filteredRows, database, combinedColumnTypes);
 
             beforeSort = System.nanoTime();
@@ -1499,7 +1510,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
             applyWindowFunctions(finalRows);
             List<Map<String, Object>> result = applyLimitOffset(finalRows, combinedColumnTypes,
-                    vectorizedGroups != null);
+                    parallelGroups != null || vectorizedGroups != null);
 
             LOGGER.debug("Selected {} rows from table {} with joins {}, aggregates {}, groupBy={}, having={}, limit={}, offset={}, orderBy={}",
                     result.size(), mainTableName, joins, aggregates, groupBy, havingConditions, limit, offset, orderBy);
@@ -5010,6 +5021,83 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
     }
 
     /**
+     * Prompt4 #133: fused parallel scan+aggregation is opt-in and deliberately
+     * narrow — aggregates are computed over the raw visible rows of each range,
+     * so a WHERE filter cannot be applied before aggregation. Everything else
+     * keeps the proven sequential or vectorized aggregate path.
+     */
+    private boolean parallelAggregateEligible(Table table) {
+        Database database = table.getDatabase();
+        if (!ConfigLoader.getParallelAggregationEnabled() || database == null
+                || database.getMaxParallelWorkers() <= 1
+                || aggregates.isEmpty() || !conditions.isEmpty()
+                || !joins.isEmpty() || derivedMainTable != null
+                || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
+                || !groupBySubQueries.isEmpty()
+                || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
+                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()
+                || !functionCalls.isEmpty() || table.getColumns().isEmpty()
+                || table.getStorage() instanceof AvroRowStorage) {
+            return false;
+        }
+        for (QueryParser.AggregateFunction agg : aggregates) {
+            if (agg.subQuery != null || !vectorizedAggregateFunction(agg.functionName)) {
+                return false;
+            }
+            if (agg.column == null) {
+                if (!SqlKeywords.COUNT.equalsIgnoreCase(agg.functionName)) {
+                    return false;
+                }
+            } else if (normalizeColumnName(agg.column, mainTableName) == null) {
+                return false;
+            }
+        }
+        for (String column : groupBy) {
+            if (normalizeColumnName(column, mainTableName) == null) {
+                return false;
+            }
+        }
+        AccessPath path = chooseAccessPath(table, mainTableName);
+        return path == null || path.getType() == AccessPath.Type.SEQ_SCAN;
+    }
+
+    private List<Map<String, Object>> parallelAggregateRows(Table table,
+            Map<String, Class<?>> combinedColumnTypes) {
+        List<PartialAggregate.Spec> specs = new ArrayList<>(aggregates.size());
+        for (QueryParser.AggregateFunction agg : aggregates) {
+            String rawColumn = agg.column == null ? null : rawColumnName(agg.column);
+            String normalized = agg.column == null ? null : normalizeColumnName(agg.column, mainTableName);
+            specs.add(new PartialAggregate.Spec(agg.functionName, rawColumn,
+                    agg.alias != null ? agg.alias : agg.toString(),
+                    normalized == null ? null : combinedColumnTypes.get(normalized)));
+        }
+        List<String> groupColumns = new ArrayList<>(groupBy.size());
+        List<String> groupOutputs = new ArrayList<>(groupBy.size());
+        for (String column : groupBy) {
+            groupColumns.add(rawColumnName(column));
+            groupOutputs.add(normalizeColumnName(column, mainTableName));
+        }
+        List<String> selectedColumns = new ArrayList<>(columns.size());
+        for (String column : columns) {
+            selectedColumns.add(normalizeColumnName(column, mainTableName));
+        }
+        int workers = Math.max(1, table.getDatabase().getMaxParallelWorkers());
+        List<PartialAggregate> parts = ParallelAggregationExecutor.aggregate(table, workers,
+                () -> new PartialAggregate(specs, groupColumns, groupOutputs));
+        List<Map<String, Object>> rows = GatherNode.mergeAggregates(parts, specs, groupOutputs, selectedColumns);
+        if (!groupBy.isEmpty()) {
+            initializeGroupAggregateKeys();
+        }
+        return rows;
+    }
+
+    private static String rawColumnName(String column) {
+        int dot = column.lastIndexOf('.');
+        String raw = dot < 0 ? column : column.substring(dot + 1);
+        return raw.trim();
+    }
+
+    /**
      * Prompt4 #132: the parallel scan is opt-in and deliberately narrow — one
      * ordinary table, no join/derived table/window/HAVING/FTS/JSONB/function
      * calls, no Avro pushdown and no index/bitmap access path. Everything else
@@ -6416,6 +6504,13 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         if (parallelScanEligible(mainTable)) {
             int workers = mainTable.getDatabase().getMaxParallelWorkers();
             sb.append("  Parallel Scan ").append(scanName)
+                    .append(" (workers=").append(workers)
+                    .append(", ranges=").append(RangeSplitter.split(mainTable.getRawRowCount(), workers).size())
+                    .append(")\n");
+        }
+        if (parallelAggregateEligible(mainTable)) {
+            int workers = mainTable.getDatabase().getMaxParallelWorkers();
+            sb.append("  Parallel Aggregate ").append(scanName)
                     .append(" (workers=").append(workers)
                     .append(", ranges=").append(RangeSplitter.split(mainTable.getRawRowCount(), workers).size())
                     .append(")\n");

@@ -442,6 +442,24 @@ public class ConfigLoader {
             Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
     private static volatile Boolean parallelScanEnabledFileValue;
 
+    // ─── Parallel aggregation (prompt4 #133, R3-040) ───
+    public static final String PARALLEL_AGGREGATION_ENABLED = "parallel_aggregation.enabled";
+    public static final boolean DEFAULT_PARALLEL_AGGREGATION_ENABLED = false;
+    private static volatile Boolean parallelAggregationEnabledFileValue;
+
+    public static boolean getParallelAggregationEnabled() {
+        String property = System.getProperty(PARALLEL_AGGREGATION_ENABLED);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property.trim());
+        }
+        Boolean cached = parallelAggregationEnabledFileValue;
+        if (cached == null) {
+            cached = getBoolean(PARALLEL_AGGREGATION_ENABLED, DEFAULT_PARALLEL_AGGREGATION_ENABLED);
+            parallelAggregationEnabledFileValue = cached;
+        }
+        return cached;
+    }
+
     public static boolean getParallelScanEnabled() {
         String property = System.getProperty(PARALLEL_SCAN_ENABLED);
         if (property != null && !property.isBlank()) {
