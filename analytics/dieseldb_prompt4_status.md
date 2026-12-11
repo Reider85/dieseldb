@@ -68,7 +68,7 @@
 | R3-038 Vectorized execution | 126–128 | 0 | 0 | 3 | Не начато |
 | R3-039 Adaptive joins | 129–131 | 0 | 0 | 3 | Не начато |
 | R3-040 Parallel query | 132–134 | 0 | 0 | 3 | Не начато |
-| R3-041 Bitmap indexes | 135–137 | 0 | 0 | 3 | Не начато |
+| R3-041 Bitmap indexes | 135–137 | 1 | 0 | 2 | Частично готово (#135: BitmapIndex + WAH) |
 | R3-042 Covering indexes (INCLUDE) | 138 | 1 | 0 | 0 | Готово (через `COVERING(...)`) |
 | R3-044 TPC-C / TPC-H | 139–141 | 0 | 0 | 3 | Не начато |
 | R3-045 Web admin UI | 142–144 | 0 | 0 | 3 | Не начато (только Grafana JSON) |
@@ -224,8 +224,8 @@
 | 132 | R3-040 | ParallelScanExecutor + RangeSplitter | MISSING | — | — | Нет `diesel/executor/parallel/` |
 | 133 | R3-040 | ParallelAggregationExecutor + Gather | MISSING | — | — | Зависит от #132 |
 | 134 | R3-040 | Adaptive parallelism + partition-aware | MISSING | — | — | Зависит от #132/#133 |
-| 135 | R3-041 | BitmapIndex + WAH | MISSING | — | — | Нет `diesel/index/bitmap/` |
-| 136 | R3-041 | Bitwise ops + BitmapScanExecutor | MISSING | — | — | Зависит от #135 |
+| 135 | R3-041 | BitmapIndex + WAH | DONE | `diesel/index/bitmap/{BitmapIndex,CompressedBitmap,WahCompressor}.java`, `diesel/BitmapIndexAdapter.java`, `diesel/CreateBitmapIndexQuery.java`, `QueryParser.java` (CREATE BITMAP INDEX) | `BitmapCreateTest.java`, `WahCompressionTest.java`, `NullBitmapTest.java` | WAH literal/fill words, отдельный NULL bitmap, bit-ops подготовлены для #136 |
+| 136 | R3-041 | Bitwise ops + BitmapScanExecutor | MISSING | — | — | Зависит от #135 (groundwork: `CompressedBitmap.and/or/andNot/xor`) |
 | 137 | R3-041 | CBO integration for bitmap scan | MISSING | — | — | Зависит от #135 |
 | 138 | R3-042 | Covering indexes (INCLUDE) | DONE | `diesel/CoveringBTreeIndex.java`, `diesel/CreateCoveringIndexQuery.java`, `diesel/QueryParser.java` (COVERING clause) | `CoveringIndexTest.java`, `PersistenceTest.java` | SQL-keyword `COVERING(...)` вместо `INCLUDE` |
 | 139 | R3-044 | TPC-C workload (10 warehouses) | MISSING | — | — | Нет `benchmarks/tpcc/` |
@@ -299,7 +299,7 @@ PARTIAL (близко к готовности, можно добить):
 - **RLS + column-level privileges (#119–122)** — нет RLS (tenants есть, RLS нет)
 - **TDE at rest (#123–125)** — нет шифрования страниц/WAL
 - **Vectorized execution + Adaptive joins + Parallel query (#126–134)** — нет executor packages
-- **Bitmap indexes (#135–137)** — нет пакета
+- **Bitmap indexes (#135–137)** — #135 готов (`diesel/index/bitmap/` + WAH), #136–137 остаются
 - **TPC-C/TPC-H (#139–141)** — нет benchmark suite
 - **Web admin UI (#142–144)** — нет frontend, только Grafana dashboard
 - **Deadlock prevention strategies (#145–147)** — только detection, нет wait-die/wound-wait

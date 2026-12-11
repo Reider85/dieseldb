@@ -1,1 +1,1 @@
-3.6.13 Prompt4 #134: adaptive/partition-aware parallel scan and CBO parallel cost model
+3.6.14 Prompt4 #135: BitmapIndex + WAH compression, CREATE BITMAP INDEX and separate NULL bitmap

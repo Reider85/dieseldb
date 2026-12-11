@@ -174,8 +174,11 @@ diesel/CreateIndexQueryBase.java	index,query-full
 diesel/CreateExpressionIndexQuery.java	index,query-full
 diesel/CreateCompositeIndexQuery.java	index,query-full
 diesel/CreateCoveringIndexQuery.java	index,query-full
-diesel/CreateHashIndexQuery.java	index,query-full
-diesel/CreateUniqueIndexQuery.java	index,query-full
+diesel/CreateHashIndexQuery.java		index,query-full
+diesel/CreateBitmapIndexQuery.java		index,query-full
+diesel/BitmapIndexAdapter.java		index,query-full
+diesel/index/bitmap/*.java		index,query-full
+diesel/CreateUniqueIndexQuery.java		index,query-full
 diesel/CreateUniqueClusteredIndexQuery.java	index,query-full
 diesel/ErrorMessages.java		query,query-full
 diesel/MessageConstants.java		network

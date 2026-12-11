@@ -1509,6 +1509,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_BITMAP_INDEX);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateBitmapIndexQuery(n);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.CREATE_INDEX);
             }
             @Override
@@ -2999,6 +3010,31 @@ class QueryParser {
         String tableName = tableAndColumn.substring(0, tableAndColumn.indexOf("(")).trim();
         String columnName = tableAndColumn.substring(tableAndColumn.indexOf("(") + 1, tableAndColumn.indexOf(")")).trim();
         return new CreateHashIndexQuery(tableName, columnName);
+    }
+
+    private Query<Void> parseCreateBitmapIndexQuery(String normalized) {
+        String[] parts = normalized.split(SqlKeywords.ON);
+        if (parts.length != 2) {
+            throw new SyntaxErrorException("Invalid CREATE BITMAP INDEX query format");
+        }
+        String tableAndColumn = parts[1].trim();
+        int open = tableAndColumn.indexOf('(');
+        int close = tableAndColumn.indexOf(')');
+        if (open < 0 || close < open) {
+            throw new SyntaxErrorException("Invalid CREATE BITMAP INDEX query format");
+        }
+        String tableName = tableAndColumn.substring(0, open).trim();
+        String columnName = tableAndColumn.substring(open + 1, close).trim();
+        if (tableName.isEmpty() || columnName.isEmpty()) {
+            throw new SyntaxErrorException("Invalid CREATE BITMAP INDEX query format");
+        }
+        String indexName = null;
+        Matcher nameMatcher = Pattern
+                .compile("(?i)^CREATE\\s+BITMAP\\s+INDEX\\s+(.+)$").matcher(parts[0].trim());
+        if (nameMatcher.matches()) {
+            indexName = unquoteIdentifier(nameMatcher.group(1).trim());
+        }
+        return new CreateBitmapIndexQuery(tableName, columnName, indexName);
     }
 
     private Query<Void> parseCreateUniqueIndexQuery(String normalized) {

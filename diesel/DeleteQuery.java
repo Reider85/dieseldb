@@ -351,7 +351,9 @@ class DeleteQuery implements Query<List<Map<String, Object>>> {
             String column = entry.getKey();
             Index index = entry.getValue();
             Object key = row.get(column);
-            if (key != null) {
+            if (index instanceof BitmapIndexAdapter bitmap) {
+                bitmap.remove(key, rowIndex);
+            } else if (key != null) {
                 index.remove(key, rowIndex);
             }
         }

@@ -1339,3 +1339,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.12 De-flake CI fast: VectorizedSelectTest races the new parallel-aggregation tests on executor.mode; add EXECUTOR_MODE resource lock so the vectorized EXPLAIN assertion is isolated
 
 3.6.13 Prompt4 #134: adaptive/partition-aware parallel scan and CBO parallel cost model
+
+3.6.14 Prompt4 #135: BitmapIndex + WAH compression, CREATE BITMAP INDEX and separate NULL bitmap

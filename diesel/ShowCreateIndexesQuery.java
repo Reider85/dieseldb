@@ -65,7 +65,8 @@ class ShowCreateIndexesQuery implements Query<List<Map<String, Object>>> {
             if (columnName == null) {
                 continue; // Skip if we can't find the column
             }
-            
+            String ddlName = indexName;
+
             StringBuilder ddl = new StringBuilder();
             ddl.append("CREATE ");
             
@@ -82,8 +83,15 @@ class ShowCreateIndexesQuery implements Query<List<Map<String, Object>>> {
             if (indexType.equals(ErrorMessages.INDEX_GIN)) {
                 ddl.append("GIN ");
             }
+            if (indexType.startsWith(ErrorMessages.INDEX_BITMAP)) {
+                ddl.append("BITMAP ");
+                String storedName = indexType.substring(ErrorMessages.INDEX_BITMAP.length());
+                if (storedName.startsWith(":") && storedName.length() > 1) {
+                    ddlName = storedName.substring(1);
+                }
+            }
             
-            ddl.append("INDEX ").append(indexName).append(" ON ").append(table.getName());
+            ddl.append("INDEX ").append(ddlName).append(" ON ").append(table.getName());
             ddl.append(" (").append(columnName).append(")");
             
             if (indexType.contains("COVERING")) {

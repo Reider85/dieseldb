@@ -127,6 +127,7 @@ public final class SqlKeywords {
     public static final String CREATE_INDEX = "CREATE INDEX";
     public static final String CREATE_UNIQUE_INDEX = "CREATE UNIQUE INDEX";
     public static final String CREATE_HASH_INDEX = "CREATE HASH INDEX";
+    public static final String CREATE_BITMAP_INDEX = "CREATE BITMAP INDEX";
     public static final String CREATE_UNIQUE_CLUSTERED_INDEX = "CREATE UNIQUE CLUSTERED INDEX";
     public static final String CREATE_FTS_INDEX = "CREATE FTS INDEX";
     public static final String CREATE_GIN_INDEX = "CREATE GIN INDEX";
@@ -156,6 +157,7 @@ public final class SqlKeywords {
     public static final String INTERVAL = "INTERVAL";
     public static final String INDEX = "INDEX";
     public static final String HASH = "HASH";
+    public static final String BITMAP = "BITMAP";
     public static final String UNIQUE = "UNIQUE";
     public static final String CLUSTERED = "CLUSTERED";
     public static final String PRIMARY = "PRIMARY";

@@ -4893,6 +4893,12 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         // the typed keys stored in the index (e.g. parsed Integer → stored Long).
         Class<?> colType = table.getColumnTypes().get(unqualifiedColumn);
         ConditionEvaluator evaluator = new ConditionEvaluator();
+        if (condition.operator == QueryParser.Operator.IS_NULL && index instanceof BitmapIndexAdapter bitmap) {
+            List<Integer> nullRows = bitmap.search(null);
+            LOGGER.debug("Used bitmap NULL bitmap on {}.{}, found {} rows",
+                    tableName, unqualifiedColumn, nullRows.size());
+            return nullRows;
+        }
         if (condition.operator == QueryParser.Operator.EQUALS && condition.value != null) {
             Object val = colType != null ? evaluator.convertConditionValue(condition.value, unqualifiedColumn, colType) : condition.value;
             List<Integer> rowIndices = index.search(val);

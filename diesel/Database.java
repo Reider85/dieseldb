@@ -5789,6 +5789,9 @@ catalog.createTableSchema(
         if (indexQuery instanceof CreateHashIndexQuery) {
             return "Hash index";
         }
+        if (indexQuery instanceof CreateBitmapIndexQuery) {
+            return "Bitmap index";
+        }
         if (indexQuery instanceof CreateUniqueIndexQuery) {
             return "Unique index";
         }

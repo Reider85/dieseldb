@@ -368,7 +368,10 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
                 if (!Objects.equals(oldValue, convertedValue)) {
                     if (manageIndexes) {
                         Index index = table.getIndex(column);
-                        if (index != null) {
+                        if (index instanceof BitmapIndexAdapter bitmap) {
+                            bitmap.remove(oldValue, rowIndex);
+                            bitmap.insert(convertedValue, rowIndex);
+                        } else if (index != null) {
                             if (oldValue != null) {
                                 index.remove(oldValue, rowIndex);
                             }

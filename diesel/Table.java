@@ -1015,6 +1015,40 @@ public class Table implements Serializable {
     }
 
     /**
+     * Builds a bitmap index over a low-cardinality column (Prompt4 #135).
+     * Unlike the other secondary indexes, NULL values are indexed in a
+     * dedicated bitmap so they can be searched explicitly.
+     *
+     * @param columnName the column to index
+     * @throws IllegalArgumentException if the column does not exist
+     */
+    public void createBitmapIndex(String columnName) {
+        createBitmapIndex(columnName, null);
+    }
+
+    /**
+     * Builds a named bitmap index over a low-cardinality column.
+     *
+     * @param columnName the column to index
+     * @param indexName  optional DDL name, kept in the definition for SHOW CREATE INDEXES
+     */
+    public void createBitmapIndex(String columnName, String indexName) {
+        if (!columnTypes.containsKey(columnName)) {
+            throw new ColumnNotFoundException(ErrorMessages.COLUMN_PREFIX + columnName + ErrorMessages.DOES_NOT_EXIST);
+        }
+        rejectCaseInsensitiveIndex(columnName);
+        BitmapIndexAdapter index = new BitmapIndexAdapter(columnName, columnTypes.get(columnName));
+        for (int i = 0; i < rows.size(); i++) {
+            index.insert(rows.get(i).get(columnName), i);
+        }
+        indexes.put(columnName, index);
+        String name = indexName == null || indexName.isBlank()
+                ? columnName : indexName.toUpperCase(Locale.ROOT);
+        indexDefinitions.put(columnName, ErrorMessages.INDEX_BITMAP + ":" + name);
+        LOGGER.info("Created bitmap index {} on column {} for table {}", name, columnName, this.name);
+    }
+
+    /**
      * Builds an inverted full-text index over an already-populated text column.
      */
     public void createFullTextIndex(String columnName, Language language) {
@@ -2515,6 +2549,11 @@ public class Table implements Serializable {
                         if (index == null) {
                             continue;
                         }
+                        if (index instanceof BitmapIndexAdapter bitmap) {
+                            bitmap.remove(oldValue, rowIndex);
+                            bitmap.insert(newValue, rowIndex);
+                            continue;
+                        }
                         if (oldValue != null) {
                             index.remove(oldValue, rowIndex);
                         }
@@ -3593,7 +3632,10 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                     continue;
                 }
                 Index index = indexes == null ? null : indexes.get(column);
-                if (index != null) {
+                if (index instanceof BitmapIndexAdapter bitmap) {
+                    bitmap.remove(newValue, rowIndex);
+                    bitmap.insert(oldValue, rowIndex);
+                } else if (index != null) {
                     if (newValue != null) {
                         index.remove(newValue, rowIndex);
                     }
@@ -4487,6 +4529,8 @@ if (clusteredKeyBlocked(key)) {
                 if (key != null) {
                     coverIndex.insertWithRow(key, rowIndex, row);
                 }
+            } else if (entry.getValue() instanceof BitmapIndexAdapter bitmap) {
+                bitmap.insert(row.get(entry.getKey()), rowIndex);
             } else {
                 Object key = row.get(entry.getKey());
                 if (key != null) {
@@ -4837,6 +4881,9 @@ if (clusteredKeyBlocked(key)) {
         if (indexType.startsWith(ErrorMessages.INDEX_FULL_TEXT)) {
             return buildFullTextIndex(column, n, indexType);
         }
+        if (indexType.startsWith(ErrorMessages.INDEX_BITMAP)) {
+            return buildBitmapIndex(column, n);
+        }
         return switch (indexType) {
             case ErrorMessages.INDEX_GIN -> buildGinIndex(column, n);
             case ErrorMessages.INDEX_BTREE -> buildBTreeIndex(column, keyType, n);
@@ -4851,6 +4898,14 @@ if (clusteredKeyBlocked(key)) {
                 yield null;
             }
         };
+    }
+
+    private Map.Entry<String, Index> buildBitmapIndex(String column, int n) {
+        BitmapIndexAdapter index = new BitmapIndexAdapter(column, columnTypes.get(column));
+        for (int i = 0; i < n; i++) {
+            index.insert(rows.get(i).get(column), i);
+        }
+        return Map.entry(column, index);
     }
 
     private Map.Entry<String, Index> buildGinIndex(String column, int n) {
@@ -4968,7 +5023,9 @@ if (clusteredKeyBlocked(key)) {
     private void insertOneByOne(Index index, String column, int n) {
         for (int i = 0; i < n; i++) {
             Object key = rows.get(i).get(column);
-            if (key != null) {
+            if (index instanceof BitmapIndexAdapter bitmap) {
+                bitmap.insert(key, i);
+            } else if (key != null) {
                 index.insert(key, i);
             }
         }
