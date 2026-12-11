@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import diesel.ConfigLoader;
 import diesel.Database;
 import diesel.Table;
+import diesel.optimizer.ParallelCostModel;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -22,6 +23,9 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 @Tag("query")
 @ResourceLock(ConfigLoader.PARALLEL_SCAN_ENABLED)
 @ResourceLock(ConfigLoader.MAX_PARALLEL_WORKERS)
+@ResourceLock(ConfigLoader.PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD)
+@ResourceLock(ParallelCostModel.PARALLEL_SETUP_COST)
+@ResourceLock(ParallelCostModel.PARALLEL_TUPLE_COST)
 class ParallelScanTest {
 
     private static final int ROWS = 2500;
@@ -32,13 +36,22 @@ class ParallelScanTest {
     private Database database;
     private String originalFlag;
     private String originalWorkers;
+    private String originalThreshold;
+    private String originalSetupCost;
+    private String originalTupleCost;
 
     @BeforeEach
     void setUp() {
         originalFlag = System.getProperty(ConfigLoader.PARALLEL_SCAN_ENABLED);
         originalWorkers = System.getProperty(ConfigLoader.MAX_PARALLEL_WORKERS);
+        originalThreshold = System.getProperty(ConfigLoader.PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD);
+        originalSetupCost = System.getProperty(ParallelCostModel.PARALLEL_SETUP_COST);
+        originalTupleCost = System.getProperty(ParallelCostModel.PARALLEL_TUPLE_COST);
         System.setProperty(ConfigLoader.PARALLEL_SCAN_ENABLED, "true");
         System.setProperty(ConfigLoader.MAX_PARALLEL_WORKERS, "4");
+        System.setProperty(ConfigLoader.PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD, "1");
+        System.setProperty(ParallelCostModel.PARALLEL_SETUP_COST, "0");
+        System.setProperty(ParallelCostModel.PARALLEL_TUPLE_COST, "0");
         database = new Database(tempDir.toString());
         database.executeQuery("CREATE TABLE PSCAN (ID INTEGER, VAL DOUBLE, NAME STRING)", null);
         Table table = database.getTable("PSCAN");
@@ -62,6 +75,9 @@ class ParallelScanTest {
         }
         restore(ConfigLoader.PARALLEL_SCAN_ENABLED, originalFlag);
         restore(ConfigLoader.MAX_PARALLEL_WORKERS, originalWorkers);
+        restore(ConfigLoader.PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD, originalThreshold);
+        restore(ParallelCostModel.PARALLEL_SETUP_COST, originalSetupCost);
+        restore(ParallelCostModel.PARALLEL_TUPLE_COST, originalTupleCost);
     }
 
     @Test

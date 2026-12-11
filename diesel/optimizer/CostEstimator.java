@@ -264,12 +264,16 @@ public final class CostEstimator {
         return totalRows > 0 ? 1.0 / totalRows : 0.0;
     }
 
-    private double pageCount(Table table, long totalRows) {
+    public static double estimatePages(Table table, long totalRows) {
         long averageRowBytes = table.getStatistics().getAvgRowSizeBytes();
         if (averageRowBytes <= 0) {
             averageRowBytes = 64;
         }
         return Math.max(1, Math.ceil((double) totalRows * averageRowBytes / PAGE_SIZE_BYTES));
+    }
+
+    private double pageCount(Table table, long totalRows) {
+        return estimatePages(table, totalRows);
     }
 
     private double indexPageCount(long totalRows, boolean indexOnly) {

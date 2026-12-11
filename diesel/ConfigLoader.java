@@ -487,6 +487,26 @@ public class ConfigLoader {
         return value > 0 ? value : DEFAULT_MAX_PARALLEL_WORKERS;
     }
 
+    // ─── Adaptive parallelism (prompt4 #134, R3-040) ───
+    public static final String PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD =
+            "parallel.adaptive.cardinality.threshold";
+    public static final long DEFAULT_PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD = 100_000L;
+
+    public static long getParallelAdaptiveCardinalityThreshold() {
+        String property = System.getProperty(PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD);
+        if (property != null && !property.isBlank()) {
+            try {
+                long value = Long.parseLong(property.trim());
+                return value > 0 ? value : DEFAULT_PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD;
+            }
+        }
+        long value = getLong(PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD,
+                DEFAULT_PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD);
+        return value > 0 ? value : DEFAULT_PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD;
+    }
+
     // ─── Persistent plan feedback (prompt4 #131, R3-039) ───
     public static final String PLAN_FEEDBACK_ENABLED = "plan_feedback.enabled";
     public static final String PLAN_FEEDBACK_DECAY_DAYS = "plan_feedback.decay.days";

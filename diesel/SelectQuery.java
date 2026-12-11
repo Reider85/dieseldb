@@ -59,6 +59,7 @@ import diesel.optimizer.FilterOperator;
 import diesel.optimizer.PlanCacheKey;
 import diesel.optimizer.PlanDecision;
 import diesel.optimizer.PlanFeedbackStore;
+import diesel.optimizer.ParallelCostModel;
 import diesel.optimizer.SubqueryUnnester;
 import diesel.optimizer.JoinAlgorithm;
 import diesel.optimizer.JoinCostModel;
@@ -77,6 +78,7 @@ import diesel.executor.parallel.GatherNode;
 import diesel.executor.parallel.PartialAggregate;
 import diesel.executor.parallel.ParallelAggregationExecutor;
 import diesel.executor.parallel.ParallelScanExecutor;
+import diesel.executor.parallel.PartitionAwareParallelScan;
 import diesel.executor.parallel.RangeSplitter;
 import diesel.executor.vectorized.Batch;
 import diesel.executor.vectorized.VectorizedAggregate;
@@ -236,6 +238,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private long lastHashJoinProbeTimeMs;
     private boolean lastJoinUsedPartitioning;
     private AdaptiveJoinExecutor.Decision lastAdaptiveJoinDecision;
+    private ParallelCostModel.Decision lastParallelDecision;
 
     /**
      * Prompt 83: index-only scan metrics. {@code lastIndexLookupCount} tracks
@@ -291,6 +294,10 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
     AdaptiveJoinExecutor.Decision getLastAdaptiveJoinDecision() {
         return lastAdaptiveJoinDecision;
+    }
+
+    ParallelCostModel.Decision getLastParallelDecision() {
+        return lastParallelDecision;
     }
 
     /** @return the number of index lookups performed in the last execution (Prompt 83) */
@@ -1225,6 +1232,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         lastHashJoinProbeTimeMs = 0;
         lastJoinUsedPartitioning = false;
         lastAdaptiveJoinDecision = null;
+        lastParallelDecision = null;
         lastIndexLookupCount = 0;
         lastIndexOnlyScanCount = 0;
         resultLimitWarningLogged = false;
@@ -1355,6 +1363,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         lastHashJoinProbeTimeMs = 0;
         lastJoinUsedPartitioning = false;
         lastAdaptiveJoinDecision = null;
+        lastParallelDecision = null;
         lastIndexLookupCount = 0;
         lastIndexOnlyScanCount = 0;
         resultLimitWarningLogged = false;
@@ -5058,7 +5067,10 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             }
         }
         AccessPath path = chooseAccessPath(table, mainTableName);
-        return path == null || path.getType() == AccessPath.Type.SEQ_SCAN;
+        if (path != null && path.getType() != AccessPath.Type.SEQ_SCAN) {
+            return false;
+        }
+        return parallelDecision(table, path).parallel();
     }
 
     private List<Map<String, Object>> parallelAggregateRows(Table table,
@@ -5116,12 +5128,32 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             return false;
         }
         AccessPath path = chooseAccessPath(table, mainTableName);
-        return path == null || path.getType() == AccessPath.Type.SEQ_SCAN;
+        if (path != null && path.getType() != AccessPath.Type.SEQ_SCAN) {
+            return false;
+        }
+        return parallelDecision(table, path).parallel();
     }
 
     private List<Map<String, Object>> parallelMainRows(Table table) {
         int workers = Math.max(1, table.getDatabase().getMaxParallelWorkers());
-        return GatherNode.gather(ParallelScanExecutor.scan(table, workers));
+        List<List<Map<String, Object>>> parts = PartitionAwareParallelScan.partitionCount(table) > 0
+                ? PartitionAwareParallelScan.scan(table, workers)
+                : ParallelScanExecutor.scan(table, workers);
+        return GatherNode.gather(parts);
+    }
+
+    private ParallelCostModel.Decision parallelDecision(Table table, AccessPath path) {
+        Database database = table.getDatabase();
+        int workers = database == null ? 1 : Math.max(1, database.getMaxParallelWorkers());
+        ParallelCostModel.Decision decision =
+                ParallelCostModel.fromConfig().choose(table, COST_ESTIMATOR, path, workers);
+        lastParallelDecision = decision;
+        return decision;
+    }
+
+    private static int parallelRangeCount(Table table, int workers) {
+        int partitions = PartitionAwareParallelScan.partitionCount(table);
+        return partitions > 0 ? partitions : RangeSplitter.split(table.getRawRowCount(), workers).size();
     }
 
     /**
@@ -6505,15 +6537,28 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             int workers = mainTable.getDatabase().getMaxParallelWorkers();
             sb.append("  Parallel Scan ").append(scanName)
                     .append(" (workers=").append(workers)
-                    .append(", ranges=").append(RangeSplitter.split(mainTable.getRawRowCount(), workers).size())
+                    .append(", ranges=").append(parallelRangeCount(mainTable, workers))
                     .append(")\n");
         }
         if (parallelAggregateEligible(mainTable)) {
             int workers = mainTable.getDatabase().getMaxParallelWorkers();
             sb.append("  Parallel Aggregate ").append(scanName)
                     .append(" (workers=").append(workers)
-                    .append(", ranges=").append(RangeSplitter.split(mainTable.getRawRowCount(), workers).size())
+                    .append(", ranges=").append(parallelRangeCount(mainTable, workers))
                     .append(")\n");
+        }
+        if (ConfigLoader.getParallelScanEnabled() || ConfigLoader.getParallelAggregationEnabled()) {
+            ParallelCostModel.Decision decision = lastParallelDecision != null ? lastParallelDecision
+                    : parallelDecision(mainTable, chooseAccessPath(mainTable, mainTableName));
+            sb.append("  Parallelism: rows=").append(decision.rows())
+                    .append(", threshold=").append(decision.threshold())
+                    .append(", workers=").append(decision.workers())
+                    .append(", sequential cost=")
+                    .append(String.format(java.util.Locale.ROOT, "%.3f", decision.sequentialCost()))
+                    .append(", parallel cost=")
+                    .append(String.format(java.util.Locale.ROOT, "%.3f", decision.parallelCost()))
+                    .append(", decision=").append(decision.parallel() ? "parallel" : "sequential")
+                    .append('\n');
         }
         AccessPath accessPath = chooseAccessPath(mainTable, mainTableName);
         if (accessPath != null) {

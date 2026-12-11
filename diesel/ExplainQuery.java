@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import diesel.cte.CteRegistry;
 import diesel.optimizer.AdaptiveJoinExecutor;
+import diesel.optimizer.ParallelCostModel;
 import diesel.optimizer.PlanFeedbackStore;
 import diesel.optimizer.RuntimeStatisticsCollector;
 import diesel.optimizer.RuntimeStats;
@@ -146,6 +147,18 @@ class ExplainQuery implements Query<String> {
                             .append(", algorithm=").append(decision.algorithm())
                             .append(", switched=").append(decision.switchedToNestedLoop()).append('\n');
                 }
+            }
+            ParallelCostModel.Decision parallelDecision = select.getLastParallelDecision();
+            if (parallelDecision != null) {
+                sb.append("  parallel plan: rows=").append(parallelDecision.rows())
+                        .append(", threshold=").append(parallelDecision.threshold())
+                        .append(", workers=").append(parallelDecision.workers())
+                        .append(", sequential cost=")
+                        .append(String.format(java.util.Locale.ROOT, "%.3f", parallelDecision.sequentialCost()))
+                        .append(", parallel cost=")
+                        .append(String.format(java.util.Locale.ROOT, "%.3f", parallelDecision.parallelCost()))
+                        .append(", chosen=").append(parallelDecision.parallel() ? "parallel" : "sequential")
+                        .append('\n');
             }
             sb.append("  index lookups: ").append(select.getLastIndexLookupCount()).append('\n');
             sb.append("  index-only scans: ").append(select.getLastIndexOnlyScanCount()).append('\n');

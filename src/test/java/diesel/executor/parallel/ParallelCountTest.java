@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import diesel.ConfigLoader;
 import diesel.Database;
+import diesel.optimizer.ParallelCostModel;
 import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,9 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 @ResourceLock(ConfigLoader.PARALLEL_SCAN_ENABLED)
 @ResourceLock(ConfigLoader.MAX_PARALLEL_WORKERS)
 @ResourceLock(ConfigLoader.EXECUTOR_MODE)
+@ResourceLock(ConfigLoader.PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD)
+@ResourceLock(ParallelCostModel.PARALLEL_SETUP_COST)
+@ResourceLock(ParallelCostModel.PARALLEL_TUPLE_COST)
 class ParallelCountTest {
 
     @TempDir
@@ -27,6 +31,9 @@ class ParallelCountTest {
     private String originalScan;
     private String originalWorkers;
     private String originalMode;
+    private String originalThreshold;
+    private String originalSetupCost;
+    private String originalTupleCost;
 
     @BeforeEach
     void setUp() {
@@ -34,10 +41,16 @@ class ParallelCountTest {
         originalScan = System.getProperty(ConfigLoader.PARALLEL_SCAN_ENABLED);
         originalWorkers = System.getProperty(ConfigLoader.MAX_PARALLEL_WORKERS);
         originalMode = System.getProperty(ConfigLoader.EXECUTOR_MODE);
+        originalThreshold = System.getProperty(ConfigLoader.PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD);
+        originalSetupCost = System.getProperty(ParallelCostModel.PARALLEL_SETUP_COST);
+        originalTupleCost = System.getProperty(ParallelCostModel.PARALLEL_TUPLE_COST);
         System.setProperty(ConfigLoader.EXECUTOR_MODE, "row");
         System.setProperty(ConfigLoader.PARALLEL_AGGREGATION_ENABLED, "true");
         System.setProperty(ConfigLoader.PARALLEL_SCAN_ENABLED, "false");
         System.setProperty(ConfigLoader.MAX_PARALLEL_WORKERS, "4");
+        System.setProperty(ConfigLoader.PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD, "1");
+        System.setProperty(ParallelCostModel.PARALLEL_SETUP_COST, "0");
+        System.setProperty(ParallelCostModel.PARALLEL_TUPLE_COST, "0");
         database = new Database(tempDir.toString());
         database.executeQuery(ParallelAggregationTestData.CREATE, null);
         ParallelAggregationTestData.seed(database);
@@ -53,6 +66,9 @@ class ParallelCountTest {
         ParallelAggregationTestData.restore(ConfigLoader.PARALLEL_SCAN_ENABLED, originalScan);
         ParallelAggregationTestData.restore(ConfigLoader.MAX_PARALLEL_WORKERS, originalWorkers);
         ParallelAggregationTestData.restore(ConfigLoader.EXECUTOR_MODE, originalMode);
+        ParallelAggregationTestData.restore(ConfigLoader.PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD, originalThreshold);
+        ParallelAggregationTestData.restore(ParallelCostModel.PARALLEL_SETUP_COST, originalSetupCost);
+        ParallelAggregationTestData.restore(ParallelCostModel.PARALLEL_TUPLE_COST, originalTupleCost);
     }
 
     @Test
