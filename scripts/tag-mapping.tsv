@@ -15,6 +15,9 @@ WhereIndexTest	index
 BitmapCreateTest	index
 NullBitmapTest	index
 WahCompressionTest	index
+BitwiseAndTest	index
+BitwiseOrTest	index
+BitmapScanExecutorTest	index
 AutoWhereIndexTest	index
 AutoJoinIndexTest	index
 AdvancedQueryTest	query

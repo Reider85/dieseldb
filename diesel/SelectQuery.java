@@ -29,6 +29,8 @@ import java.nio.file.Files;
 import java.util.Objects;
 import java.util.stream.IntStream;
 
+import diesel.index.bitmap.BitmapOperations;
+import diesel.index.bitmap.BitmapScanExecutor;
 import diesel.fts.FtsPredicate;
 import diesel.fts.FullTextIndex;
 import diesel.fts.Highlighter;
@@ -1384,7 +1386,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
         try {
             List<Map<String, Object>> mainRows = prepareFtsAndTryPushdown(table, mainTableName);
-            if (mainRows == null) {
+            boolean bitmapScan = bitmapScanEligible(table);
+            if (mainRows == null && !bitmapScan) {
                 ensureWhereIndexes(table, conditions, mainTableName);
                 AccessPath selectedPath = chooseAccessPath(table, mainTableName);
                 if (selectedPath != null) {
@@ -1427,6 +1430,17 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 }
             }
 
+            // Prompt4 #136: the bitmap scan combines bitmap-indexed WHERE
+            // predicates with bitwise operations. It takes precedence over the
+            // parallel and vectorized main-row hooks when explicitly enabled.
+            boolean bitmapRowsApplied = false;
+            if (bitmapScan) {
+                List<Map<String, Object>> bitmapRows = bitmapMainRows(table);
+                if (bitmapRows != null) {
+                    mainRows = bitmapRows;
+                    bitmapRowsApplied = true;
+                }
+            }
             // Prompt4 #133: a fused parallel scan+aggregate produces the result
             // rows directly, so main-row production is skipped entirely.
             boolean parallelAggregate = parallelAggregateEligible(table);
@@ -1434,7 +1448,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             // joins, WHERE, GROUP BY, ORDER BY and projection stay unchanged.
             // Prompt4 #132: the parallel main scan takes precedence over the
             // vectorized scan; the two main-row hooks are mutually exclusive.
-            if (!parallelAggregate) {
+            if (!parallelAggregate && !bitmapRowsApplied) {
                 if (parallelScanEligible(table)) {
                     mainRows = parallelMainRows(table);
                 } else if (vectorizedShapeEligible(table)) {
@@ -5116,6 +5130,121 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
     }
 
     /**
+     * Prompt4 #136: the bitmap scan is opt-in and deliberately narrow — one
+     * ordinary table whose WHERE conditions are all simple predicates on
+     * bitmap-indexed columns. Joins, derived tables, grouped predicates,
+     * subqueries, column comparisons, functions, Avro pushdown and other
+     * executors keep the proven row-at-a-time path.
+     */
+    private boolean bitmapScanEligible(Table table) {
+        if (!ConfigLoader.getBitmapScanEnabled() || table == null
+                || !joins.isEmpty() || derivedMainTable != null
+                || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
+                || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
+                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()
+                || !functionCalls.isEmpty() || table.getColumns().isEmpty()
+                || conditions.isEmpty() || table.getStorage() instanceof AvroRowStorage) {
+            return false;
+        }
+        for (QueryParser.Condition condition : conditions) {
+            if (bitmapConditionBitmap(table, condition) == null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Builds a length-normalised bitmap for one WHERE predicate. Returns null
+     * when the predicate cannot be served by a bitmap index.
+     */
+    private BitSet bitmapConditionBitmap(Table table, QueryParser.Condition condition) {
+        if (condition == null || condition.isGrouped() || condition.isColumnComparison()
+                || condition.isSubQueryCondition() || condition.operator == null) {
+            return null;
+        }
+        QueryParser.Operator operator = condition.operator;
+        if (operator != QueryParser.Operator.EQUALS && operator != QueryParser.Operator.NOT_EQUALS
+                && operator != QueryParser.Operator.IN && operator != QueryParser.Operator.IS_NULL
+                && operator != QueryParser.Operator.IS_NOT_NULL) {
+            return null;
+        }
+        if ((operator == QueryParser.Operator.EQUALS || operator == QueryParser.Operator.NOT_EQUALS)
+                && condition.value == null) {
+            return null;
+        }
+        if (operator == QueryParser.Operator.IN && condition.inValues == null) {
+            return null;
+        }
+        String columnName = normalizeColumnName(condition.column, mainTableName);
+        String unqualified = normalizeColumnKey(columnName, mainTableName);
+        Index index = table.getIndex(unqualified);
+        if (!(index instanceof BitmapIndexAdapter bitmapAdapter)) {
+            return null;
+        }
+        int rowCount = Math.max(0, table.getRawRowCount());
+        Class<?> colType = table.getColumnTypes().get(unqualified);
+        ConditionEvaluator evaluator = new ConditionEvaluator();
+        BitSet result;
+        if (operator == QueryParser.Operator.IS_NULL) {
+            result = BitmapOperations.valueBits(bitmapAdapter.bitmap(), null);
+        } else if (operator == QueryParser.Operator.IS_NOT_NULL) {
+            result = BitmapOperations.notBits(BitmapOperations.valueBits(bitmapAdapter.bitmap(), null), rowCount);
+        } else if (operator == QueryParser.Operator.IN) {
+            result = new BitSet(rowCount);
+            for (Object inValue : condition.inValues) {
+                Object converted = colType != null
+                        ? evaluator.convertConditionValue(inValue, unqualified, colType) : inValue;
+                result = BitmapOperations.orBits(result,
+                        BitmapOperations.valueBits(bitmapAdapter.bitmap(), converted));
+            }
+        } else {
+            Object converted = colType != null
+                    ? evaluator.convertConditionValue(condition.value, unqualified, colType) : condition.value;
+            result = BitmapOperations.valueBits(bitmapAdapter.bitmap(), converted);
+            if (operator == QueryParser.Operator.NOT_EQUALS) {
+                result = BitmapOperations.notBits(result, rowCount);
+            }
+        }
+        if (condition.not) {
+            result = BitmapOperations.notBits(result, rowCount);
+        }
+        return result;
+    }
+
+    /**
+     * Prompt4 #136: combines the bitmap predicates with SQL precedence
+     * (AND inside a segment, OR between segments) and fetches the matching
+     * rows. A null result means the predicate shape was not eligible.
+     */
+    private List<Map<String, Object>> bitmapMainRows(Table table) {
+        BitSet segment = null;
+        BitSet result = null;
+        for (QueryParser.Condition condition : conditions) {
+            BitSet bitmap = bitmapConditionBitmap(table, condition);
+            if (bitmap == null) {
+                return null;
+            }
+            if (segment == null) {
+                segment = bitmap;
+            } else if (SqlKeywords.OR.equals(condition.conjunction)) {
+                result = result == null ? segment : BitmapOperations.orBits(result, segment);
+                segment = bitmap;
+            } else {
+                segment = BitmapOperations.andBits(segment, bitmap);
+            }
+        }
+        if (segment != null) {
+            result = result == null ? segment : BitmapOperations.orBits(result, segment);
+        }
+        if (result == null) {
+            return null;
+        }
+        List<Integer> rowIds = BitmapScanExecutor.rowIdList(result);
+        return collectRowsFromIndices(table, rowIds);
+    }
+
+    /**
      * Prompt4 #132: the parallel scan is opt-in and deliberately narrow — one
      * ordinary table, no join/derived table/window/HAVING/FTS/JSONB/function
      * calls, no Avro pushdown and no index/bitmap access path. Everything else
@@ -6539,6 +6668,9 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         StringBuilder sb = new StringBuilder("Execution Plan\n");
         sb.append("  Operation: ").append(SqlKeywords.SELECT).append('\n');
         sb.append("  Scan ").append(scanName).append(" (estimated rows: ").append(mainTable.rowCount()).append(")\n");
+        if (bitmapScanEligible(mainTable)) {
+            sb.append("  Bitmap Scan ").append(scanName).append('\n');
+        }
         if (parallelScanEligible(mainTable)) {
             int workers = mainTable.getDatabase().getMaxParallelWorkers();
             sb.append("  Parallel Scan ").append(scanName)

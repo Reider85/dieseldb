@@ -1341,3 +1341,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.13 Prompt4 #134: adaptive/partition-aware parallel scan and CBO parallel cost model
 
 3.6.14 Prompt4 #135: BitmapIndex + WAH compression, CREATE BITMAP INDEX and separate NULL bitmap
+
+3.6.15 Prompt4 #136: Bitwise AND/OR/NOT + BitmapScanExecutor for combined WHERE

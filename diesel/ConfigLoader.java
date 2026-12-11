@@ -487,6 +487,24 @@ public class ConfigLoader {
         return value > 0 ? value : DEFAULT_MAX_PARALLEL_WORKERS;
     }
 
+    // ─── Bitmap index scan (prompt4 #136, R3-041) ───
+    public static final String BITMAP_SCAN_ENABLED = "bitmap_scan.enabled";
+    public static final boolean DEFAULT_BITMAP_SCAN_ENABLED = false;
+    private static volatile Boolean bitmapScanEnabledFileValue;
+
+    public static boolean getBitmapScanEnabled() {
+        String property = System.getProperty(BITMAP_SCAN_ENABLED);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property.trim());
+        }
+        Boolean cached = bitmapScanEnabledFileValue;
+        if (cached == null) {
+            cached = getBoolean(BITMAP_SCAN_ENABLED, DEFAULT_BITMAP_SCAN_ENABLED);
+            bitmapScanEnabledFileValue = cached;
+        }
+        return cached;
+    }
+
     // ─── Adaptive parallelism (prompt4 #134, R3-040) ───
     public static final String PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD =
             "parallel.adaptive.cardinality.threshold";
