@@ -56,7 +56,7 @@ class BitmapScanTest {
             rows.add(Map.of("ID", (long) i, "CATEGORY", i < 500 ? "X" : "Y"));
         }
         table.bulkInsert(rows);
-        table.createBTreeIndex("CATEGORY");
+        table.createBitmapIndex("CATEGORY");
         database.executeQuery("ANALYZE TABLE BITMAP_SELECTIVITY", null);
 
         String plan = (String) database.executeQuery(

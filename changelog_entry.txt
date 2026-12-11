@@ -1,1 +1,1 @@
-3.6.15 Prompt4 #136: Bitwise AND/OR/NOT + BitmapScanExecutor for combined WHERE
+3.6.16 Prompt4 #137: bitmap scan cost model, cardinality gate and combined bitmap+B-tree plans

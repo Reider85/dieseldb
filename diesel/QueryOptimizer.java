@@ -10,7 +10,8 @@ import org.slf4j.LoggerFactory;
  * when the deviation exceeds a configurable threshold. Also maintains a
  * learned plan cache (LRU) keyed by a normalized query fingerprint so that
  * subsequent executions of structurally similar queries can skip re-optimisation
- * and pick the best-known join strategy directly.
+ * and pick the best-known join strategy directly. Since Prompt4 #137 it also
+ * owns the cardinality gate that admits bitmap scan paths into the CBO.
  *
  * <p>Thread-safety: every mutable field lives inside a single
  * {@link QueryExecutionState} instance that is created per query execution and
@@ -19,7 +20,7 @@ import org.slf4j.LoggerFactory;
  *
  * @see SelectQuery
  */
-final class QueryOptimizer {
+public final class QueryOptimizer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(QueryOptimizer.class);
 
@@ -59,6 +60,21 @@ final class QueryOptimizer {
 
     static QueryOptimizer getInstance() {
         return INSTANCE;
+    }
+
+    /**
+     * Prompt4 #137 (R3-041, step 3): decides whether the CBO may consider a
+     * bitmap scan path for a column with the given distinct-value cardinality.
+     * Bitmap indexes only pay off for low-cardinality columns, so the gate is
+     * shared by scan-path costing and the optimizer's plan decisions.
+     *
+     * @param distinctValues number of distinct values in the column (<= 0 means unknown)
+     * @return true when a bitmap path is eligible
+     */
+    public static boolean bitmapPathAllowed(int distinctValues) {
+        return ConfigLoader.getEnableCbo()
+                && distinctValues > 0
+                && distinctValues < ConfigLoader.getBitmapCardinalityThreshold();
     }
 
     /* ──────────────────────────────────────────────

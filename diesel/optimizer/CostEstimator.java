@@ -1,6 +1,7 @@
 package diesel.optimizer;
 
 import diesel.ConfigLoader;
+import diesel.QueryOptimizer;
 import diesel.Table;
 
 import java.util.ArrayList;
@@ -27,6 +28,7 @@ public final class CostEstimator {
     private final double seqPageCost;
     private final double randomPageCost;
     private final double cpuTupleCost;
+    private final BitmapScanCostModel bitmapCostModel;
 
     public CostEstimator() {
         this(configDouble(SEQ_PAGE_COST, DEFAULT_SEQ_PAGE_COST),
@@ -38,6 +40,7 @@ public final class CostEstimator {
         this.seqPageCost = seqPageCost;
         this.randomPageCost = randomPageCost;
         this.cpuTupleCost = cpuTupleCost;
+        this.bitmapCostModel = new BitmapScanCostModel(ConfigLoader.getBitmapDecodeCost(), cpuTupleCost);
     }
 
     public static CostEstimator fromConfig() {
@@ -66,6 +69,17 @@ public final class CostEstimator {
 
     public double getCpuTupleCost() {
         return cpuTupleCost;
+    }
+
+    public BitmapScanCostModel getBitmapCostModel() {
+        return bitmapCostModel;
+    }
+
+    /** A candidate access path fragment used to assemble combined bitmap + B-tree plans. */
+    private record Candidate(String column, long matchingRows, double ioCost, double cpuCost) {
+        double totalCost() {
+            return ioCost + cpuCost;
+        }
     }
 
     public AccessPath choosePath(Table table, List<ColumnFilter> filters, Set<String> projectedColumns) {
@@ -104,6 +118,8 @@ public final class CostEstimator {
         }
         Set<String> projection = normalizeColumns(projectedColumns);
         Set<String> considered = new HashSet<>();
+        List<Candidate> bitmapCandidates = new ArrayList<>();
+        List<Candidate> btreeCandidates = new ArrayList<>();
 
         for (ColumnFilter filter : usable) {
             String column = normalizeColumn(filter.getColumn());
@@ -112,19 +128,52 @@ public final class CostEstimator {
             }
             boolean indexOnly = canUseIndexOnly(table, column, projection, filter);
             double indexPages = indexPageCount(totalRows, indexOnly);
+            long filterRows = Math.max(1, Math.round(selectivity(stats, filter, totalRows) * totalRows));
+
+            if (table.isBitmapIndexOn(column)
+                    && (filter.getOperator() != FilterOperator.EQUALS || filter.getValue() != null)
+                    && QueryOptimizer.bitmapPathAllowed(table.bitmapDistinctValueCount(column))) {
+                long bitmapsRead = bitmapCostModel.bitmapsRead(table, column, filter);
+                if (bitmapsRead >= 0) {
+                    Candidate bitmap = new Candidate(column, filterRows,
+                            bitmapCostModel.cost(bitmapsRead, 0L), filterRows * cpuTupleCost);
+                    bitmapCandidates.add(bitmap);
+                    if (bitmap.totalCost() < best.getTotalCost()) {
+                        best = new BitmapScanPath(table.getName(), List.of(column), List.of(),
+                                filterRows, bitmap.ioCost(), bitmap.cpuCost());
+                    }
+                    continue;
+                }
+            }
+
             if (stats == null || !stats.containsKey(column)) {
+                // Legacy rule-based fallback: without statistics the index path
+                // is forced for an indexed predicate (prompt4 #67 behaviour).
                 return new IndexScanPath(table.getName(), column, indexOnly, matchingRows,
                         indexPages, randomPageCost, seqPageCost, cpuTupleCost);
             }
-            IndexScanPath indexScan = new IndexScanPath(table.getName(), column, indexOnly, matchingRows,
+            IndexScanPath indexScan = new IndexScanPath(table.getName(), column, indexOnly, filterRows,
                     indexPages, randomPageCost, seqPageCost, cpuTupleCost);
+            btreeCandidates.add(new Candidate(column, filterRows, indexScan.getIoCost(), indexScan.getCpuCost()));
             if (indexScan.getTotalCost() < best.getTotalCost()) {
                 best = indexScan;
             }
-            BitmapScanPath bitmapScan = new BitmapScanPath(table.getName(), List.of(column), matchingRows,
-                    totalRows, pages, indexPages, seqPageCost, randomPageCost, cpuTupleCost);
-            if (bitmapScan.getTotalCost() < best.getTotalCost()) {
-                best = bitmapScan;
+        }
+
+        if (!bitmapCandidates.isEmpty() && !btreeCandidates.isEmpty()) {
+            List<String> bitmapColumns = bitmapCandidates.stream().map(Candidate::column).toList();
+            List<String> lookupColumns = btreeCandidates.stream().map(Candidate::column).toList();
+            double io = 0;
+            for (Candidate bitmap : bitmapCandidates) {
+                io += bitmap.ioCost();
+            }
+            // The B-tree lookup runs on the row ids already narrowed by the
+            // bitmap, so only the intersection rows pay per-tuple CPU.
+            double lookupCpu = matchingRows * cpuTupleCost * (1 + lookupColumns.size());
+            BitmapScanPath combined = new BitmapScanPath(table.getName(), bitmapColumns, lookupColumns,
+                    matchingRows, io, lookupCpu);
+            if (combined.getTotalCost() < best.getTotalCost()) {
+                best = combined;
             }
         }
         return best;

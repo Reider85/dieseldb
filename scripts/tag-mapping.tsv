@@ -52,6 +52,9 @@ AnalyzeTableTest	query-full
 MaxResultRowsTest	query-full
 HashJoinMemoryTest	query-full
 ParallelIndexScanTest	query-full
+CboBitmapChoiceTest	query-full
+CboBtreeChoiceTest	query-full
+CombinedIndexTest	query-full
 AtomicFileWriteTest	storage
 CompressionTest	storage
 PersistenceTest	storage

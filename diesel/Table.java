@@ -1436,6 +1436,39 @@ public class Table implements Serializable {
         return findIndex(columnName) != null;
     }
 
+    /**
+     * Prompt4 #137: whether the column is served by a bitmap index. Exposed
+     * publicly so the optimizer package can identify bitmap candidates without
+     * depending on the package-private {@link Index} implementations.
+     */
+    public boolean isBitmapIndexOn(String columnName) {
+        return findIndex(columnName) instanceof BitmapIndexAdapter;
+    }
+
+    /**
+     * Prompt4 #137: distinct-value count of the bitmap index on the column,
+     * or -1 when the column has no bitmap index.
+     */
+    public int bitmapDistinctValueCount(String columnName) {
+        Index index = findIndex(columnName);
+        return index instanceof BitmapIndexAdapter adapter ? adapter.bitmap().distinctValueCount() : -1;
+    }
+
+    /**
+     * Prompt4 #137: number of compressed WAH words that must be decoded to
+     * resolve the value against the bitmap index, or -1 when the column has no
+     * bitmap index. A null value resolves against the dedicated NULL bitmap.
+     */
+    public int bitmapWordCount(String columnName, Object value) {
+        Index index = findIndex(columnName);
+        if (!(index instanceof BitmapIndexAdapter adapter)) {
+            return -1;
+        }
+        Object converted = value == null ? null
+                : new ConditionEvaluator().convertConditionValue(value, columnName, columnTypes.get(columnName));
+        return adapter.bitmap().compressed(converted).wordCount();
+    }
+
     public boolean isUniqueIndexOn(String columnName) {
         Index index = findIndex(columnName);
         return index instanceof UniqueIndex

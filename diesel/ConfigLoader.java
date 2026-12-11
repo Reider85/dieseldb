@@ -505,6 +505,40 @@ public class ConfigLoader {
         return cached;
     }
 
+    // ─── Bitmap scan CBO integration (prompt4 #137, R3-041) ───
+    public static final String BITMAP_CARDINALITY_THRESHOLD = "bitmap.cardinality.threshold";
+    public static final int DEFAULT_BITMAP_CARDINALITY_THRESHOLD = 100;
+    public static final String BITMAP_DECODE_COST = "bitmap.decode.cost";
+    public static final double DEFAULT_BITMAP_DECODE_COST = 0.01;
+
+    public static int getBitmapCardinalityThreshold() {
+        String property = System.getProperty(BITMAP_CARDINALITY_THRESHOLD);
+        if (property != null && !property.isBlank()) {
+            try {
+                int value = Integer.parseInt(property.trim());
+                return value > 0 ? value : DEFAULT_BITMAP_CARDINALITY_THRESHOLD;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_BITMAP_CARDINALITY_THRESHOLD;
+            }
+        }
+        int value = getInt(BITMAP_CARDINALITY_THRESHOLD, DEFAULT_BITMAP_CARDINALITY_THRESHOLD);
+        return value > 0 ? value : DEFAULT_BITMAP_CARDINALITY_THRESHOLD;
+    }
+
+    public static double getBitmapDecodeCost() {
+        String property = System.getProperty(BITMAP_DECODE_COST);
+        if (property != null && !property.isBlank()) {
+            try {
+                double value = Double.parseDouble(property.trim());
+                return value >= 0 ? value : DEFAULT_BITMAP_DECODE_COST;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_BITMAP_DECODE_COST;
+            }
+        }
+        double value = getDouble(BITMAP_DECODE_COST, DEFAULT_BITMAP_DECODE_COST);
+        return value >= 0 ? value : DEFAULT_BITMAP_DECODE_COST;
+    }
+
     // ─── Adaptive parallelism (prompt4 #134, R3-040) ───
     public static final String PARALLEL_ADAPTIVE_CARDINALITY_THRESHOLD =
             "parallel.adaptive.cardinality.threshold";
