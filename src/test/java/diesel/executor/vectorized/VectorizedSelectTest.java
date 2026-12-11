@@ -21,6 +21,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 
 @Tag("query")
 @ResourceLock(ConfigLoader.EXECUTOR_VECTORIZED_ENABLED)
+@ResourceLock(ConfigLoader.EXECUTOR_MODE)
 class VectorizedSelectTest {
 
     @TempDir
