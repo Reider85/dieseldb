@@ -1347,3 +1347,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.16 Prompt4 #137: bitmap scan cost model, cardinality gate and combined bitmap+B-tree plans
 
 3.6.17 Prompt4 #138: INCLUDE covering indexes, IndexOnlyScanExecutor and MVCC VisibilityMap fast-path
+
+3.6.18 De-flake nightly stability-concurrency: replace SnapshotReadBenchmarkTest wall-clock linearity ratio with deterministic readPhysicalRow count (CI run 48853363339)
