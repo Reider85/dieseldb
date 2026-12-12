@@ -296,4 +296,7 @@ diesel/executor/parallel/*.java	query,query-full,perf
 diesel/executor/*.java	query,query-full,perf
 diesel/SyncAck.java	query,storage
 diesel/SyncReplicationCoordinator.java	query,storage
-diesel/logging/*.java	smoke,query
+diesel/logging/*.java		smoke,query
+diesel/benchmarks/*.java		perf
+diesel/benchmarks/tpcc/*.java		perf
+
