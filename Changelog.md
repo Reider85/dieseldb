@@ -1345,3 +1345,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.15 Prompt4 #136: Bitwise AND/OR/NOT + BitmapScanExecutor for combined WHERE
 
 3.6.16 Prompt4 #137: bitmap scan cost model, cardinality gate and combined bitmap+B-tree plans
+
+3.6.17 Prompt4 #138: INCLUDE covering indexes, IndexOnlyScanExecutor and MVCC VisibilityMap fast-path

@@ -11,6 +11,9 @@ BTreeIndexBulkLoadTest	index
 BTreeClusteredIndexBulkLoadTest	index
 CompositeIndexTest	index
 CoveringIndexTest	index
+IncludeColumnsTest	index
+VisibilityMapTest	index
+VisibilityMapUpdateTest	index
 WhereIndexTest	index
 BitmapCreateTest	index
 NullBitmapTest	index

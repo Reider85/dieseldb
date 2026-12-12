@@ -2877,19 +2877,28 @@ class QueryParser {
             }
         }
 
-        // Check for COVERING clause: CREATE INDEX ON T(A) COVERING (B, C)
-        if (tableAndColumn.toUpperCase().contains(SqlKeywords.COVERING)) {
-            int coveringIdx = tableAndColumn.toUpperCase().indexOf(SqlKeywords.COVERING);
-            String beforeCovering = tableAndColumn.substring(0, coveringIdx).trim();
-            String afterCovering = tableAndColumn.substring(coveringIdx + SqlKeywords.COVERING.length()).trim();
+        // Prompt4 #138: INCLUDE is the SQL-standard spelling of the legacy COVERING
+        // clause. Both forms create the same CoveringBTreeIndex (INCLUDE columns are
+        // kept off the B-tree navigation path).
+        String upperClauseText = tableAndColumn.toUpperCase(Locale.ROOT);
+        String includeKeyword = null;
+        int includeIdx = -1;
+        for (String keyword : new String[]{SqlKeywords.INCLUDE, SqlKeywords.COVERING}) {
+            int idx = upperClauseText.indexOf(keyword);
+            if (idx >= 0 && (includeIdx < 0 || idx < includeIdx)) {
+                includeIdx = idx;
+                includeKeyword = keyword;
+            }
+        }
+        if (includeKeyword != null) {
+            String beforeInclude = tableAndColumn.substring(0, includeIdx).trim();
+            String afterInclude = tableAndColumn.substring(includeIdx + includeKeyword.length()).trim();
 
-            // Extract index column from before COVERING
-            String indexColumn = beforeCovering.substring(
-                    beforeCovering.indexOf("(") + 1, beforeCovering.indexOf(")")).trim();
+            String indexColumn = beforeInclude.substring(
+                    beforeInclude.indexOf("(") + 1, beforeInclude.indexOf(")")).trim();
 
-            // Extract cover columns from after COVERING(...)
-            String coverPart = afterCovering.substring(
-                    afterCovering.indexOf("(") + 1, afterCovering.indexOf(")")).trim();
+            String coverPart = afterInclude.substring(
+                    afterInclude.indexOf("(") + 1, afterInclude.indexOf(")")).trim();
             String[] coverColNames = coverPart.split(",");
             List<String> coverColumns = new ArrayList<>();
             for (String c : coverColNames) {

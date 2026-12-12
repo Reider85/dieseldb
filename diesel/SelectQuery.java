@@ -29,6 +29,8 @@ import java.nio.file.Files;
 import java.util.Objects;
 import java.util.stream.IntStream;
 
+import diesel.index.CoveringIndex;
+import diesel.index.IndexOnlyScanExecutor;
 import diesel.index.bitmap.BitmapOperations;
 import diesel.index.bitmap.BitmapScanExecutor;
 import diesel.fts.FtsPredicate;
@@ -251,6 +253,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
      */
     private long lastIndexLookupCount;
     private long lastIndexOnlyScanCount;
+    /** Prompt4 #138: heap row reads made by the index row-materialisation path. */
+    private long lastHeapRowReads;
 
     /**
      * Phase timings of the most recently executed query (Prompt 18): the plan
@@ -310,6 +314,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     /** @return the number of index-only scans in the last execution (Prompt 83) */
     long getLastIndexOnlyScanCount() {
         return lastIndexOnlyScanCount;
+    }
+
+    /** @return the number of table-row reads in the last execution (Prompt4 #138) */
+    long getLastHeapRowReads() {
+        return lastHeapRowReads;
     }
 
     void setPlanCacheKey(PlanCacheKey key) {
@@ -1237,6 +1246,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         lastParallelDecision = null;
         lastIndexLookupCount = 0;
         lastIndexOnlyScanCount = 0;
+        lastHeapRowReads = 0;
         resultLimitWarningLogged = false;
         QUERY_MEMORY.get().reset();
         QUERY_MEMORY.get().sample(0);
@@ -1368,6 +1378,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         lastParallelDecision = null;
         lastIndexLookupCount = 0;
         lastIndexOnlyScanCount = 0;
+        lastHeapRowReads = 0;
         resultLimitWarningLogged = false;
         QUERY_MEMORY.get().reset();
         QUERY_MEMORY.get().sample(0);
@@ -4757,6 +4768,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         for (int idx : sortedResult) {
             if (idx >= 0 && idx < tableSize && table.isRowVisibleToReader(idx)) {
                 Map<String, Object> physicalRow = table.readPhysicalRow(idx);
+                lastHeapRowReads++;
                 if (physicalRow != null) {
                     indexedRows.add(table.getVisibleRowForReader(idx, physicalRow));
                 }
@@ -4827,21 +4839,6 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return requiredColumns;
     }
 
-    private List<Map<String, Object>> buildCoveredRows(Table table, CoveringBTreeIndex coverIndex, Set<Integer> rowIndices) {
-        List<Map<String, Object>> coveredRows = new ArrayList<>(rowIndices.size());
-        int tableSize = table.getRawRowCount();
-        for (int idx : rowIndices) {
-            if (idx >= 0 && idx < tableSize && table.isRowVisibleToReader(idx)) {
-                Map<String, Object> covered = coverIndex.getCoveredValues(idx);
-                if (covered != null) {
-                    coveredRows.add(table.getVisibleRowForReader(idx, covered));
-                }
-            }
-        }
-        lastIndexOnlyScanCount++;
-        return coveredRows;
-    }
-
 private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> rowIndices,
                                                           List<QueryParser.Condition> conditions, String tableName) {
         Set<String> requiredColumns = collectRequiredSelectColumns();
@@ -4863,9 +4860,13 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                             && unqualified.equalsIgnoreCase(table.getClusteredIndexColumn())) {
                         index = table.getClusteredIndex();
                     }
-                    if (index instanceof CoveringBTreeIndex coverIndex
-                            && (coverIndex.coversColumns(requiredColumns) || coverIndex.coversColumns(upperColumns))) {
-                        return buildCoveredRows(table, coverIndex, rowIndices);
+                    if (index instanceof CoveringIndex coveringIndex
+                            && (coveringIndex.coversColumns(requiredColumns)
+                                || coveringIndex.coversColumns(upperColumns))) {
+                        List<Map<String, Object>> coveredRows =
+                                IndexOnlyScanExecutor.scan(table, coveringIndex, rowIndices);
+                        lastIndexOnlyScanCount++;
+                        return coveredRows;
                     }
                     boolean uniqueKey = index instanceof UniqueIndex || index == table.getClusteredIndex();
                     boolean singleProjectedKey = upperColumns.size() == 1

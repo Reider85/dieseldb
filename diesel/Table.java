@@ -12,6 +12,7 @@ import diesel.expression.ExpressionParser;
 import diesel.function.FunctionInliningRewriter;
 import diesel.function.FunctionTypes;
 import diesel.function.SqlFunction;
+import diesel.mvcc.VisibilityMap;
 import diesel.optimizer.ColumnStatistics;
 import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
@@ -477,6 +478,12 @@ public class Table implements Serializable {
      */
     private transient java.util.Set<Integer> uncommittedMvccRows = ConcurrentHashMap.newKeySet();
 
+    /**
+     * Prompt4 #138: logical visibility map (rows-per-page blocks). Derived MVCC
+     * state — never serialized; rebuilt as "all committed" on load.
+     */
+    private transient volatile VisibilityMap visibilityMap;
+
     /** Fraction of rows that must be tombstoned before automatic compaction triggers. */
     private static final double COMPACT_THRESHOLD = 0.3;
 
@@ -562,6 +569,8 @@ public class Table implements Serializable {
         this.clusteredIndexColumn = null;
         this.clusteredIndex = null;
         this.deletedRows = new BitSet();
+        this.visibilityMap = new VisibilityMap(name,
+                VisibilityMap.DEFAULT_ROWS_PER_PAGE, ConfigLoader.getVisibilityMapEnabled());
         this.tableLock = new ReentrantReadWriteLock();
         this.rowCount = 0;
         this.avgRowSizeBytes = estimateAverageRowSizeBytes();
@@ -634,6 +643,8 @@ public class Table implements Serializable {
         this.sequences = new ConcurrentHashMap<>();
         this.deletedRows = new BitSet();
         this.rowVersions = new ConcurrentHashMap<>();
+        this.visibilityMap = new VisibilityMap(name,
+                VisibilityMap.DEFAULT_ROWS_PER_PAGE, ConfigLoader.getVisibilityMapEnabled());
         this.tableLock = new ReentrantReadWriteLock();
         this.statsLock = new Object();
         this.statsDirty = false;
@@ -694,6 +705,10 @@ public class Table implements Serializable {
 
         // Deep-copy deletedRows BitSet.
         copy.deletedRows = this.deletedRows != null ? (BitSet) this.deletedRows.clone() : new BitSet();
+        copy.visibilityMap = this.visibilityMap == null
+                ? new VisibilityMap(name, VisibilityMap.DEFAULT_ROWS_PER_PAGE,
+                    ConfigLoader.getVisibilityMapEnabled())
+                : this.visibilityMap.copy();
 
         // Share sequences — Sequence.nextValue() is synchronized.
         copy.sequences = new ConcurrentHashMap<>(this.sequences);
@@ -2271,6 +2286,7 @@ public class Table implements Serializable {
         this.deletedRows = source.deletedRows == null
                 ? new BitSet() : (BitSet) source.deletedRows.clone();
         this.uncommittedMvccRows = new HashSet<>(source.uncommittedMvccRows);
+        this.visibilityMap = source.visibilityMap == null ? null : source.visibilityMap.copy();
         this.rowCount = source.rowCount;
     }
 
@@ -2359,6 +2375,10 @@ public class Table implements Serializable {
                     ? new ConcurrentHashMap<>() : new ConcurrentHashMap<>(shadow.rowVersions);
             this.uncommittedMvccRows = shadow.uncommittedMvccRows == null
                     ? ConcurrentHashMap.newKeySet() : new HashSet<>(shadow.uncommittedMvccRows);
+            this.visibilityMap = shadow.visibilityMap == null
+                    ? new VisibilityMap(name, VisibilityMap.DEFAULT_ROWS_PER_PAGE,
+                        ConfigLoader.getVisibilityMapEnabled())
+                    : shadow.visibilityMap.copy();
             this.rowCount = shadow.rowCount;
             this.indexes = shadow.indexes;
             this.clusteredIndex = shadow.clusteredIndex;
@@ -2383,6 +2403,7 @@ public class Table implements Serializable {
         this.deletedRows = shadow.deletedRows != null ? shadow.deletedRows : new BitSet();
         this.uncommittedMvccRows = shadow.uncommittedMvccRows != null
                 ? shadow.uncommittedMvccRows : ConcurrentHashMap.newKeySet();
+        this.visibilityMap = shadow.visibilityMap != null ? shadow.visibilityMap.copy() : this.visibilityMap;
         this.rowCount = shadow.rowCount;
         this.persistDirty = true;
         version.incrementAndGet();
@@ -2947,6 +2968,15 @@ public class Table implements Serializable {
         if (meta == null) {
             return true;
         }
+        // Prompt4 #138: the visibility map is conservative — it only answers
+        // true for a page without pending changes whose newest commit is not
+        // newer than this reader's snapshot. The row itself must also carry a
+        // real commit CSN: recovery re-stamps ABORTED creators with CSN 0, and
+        // those rows must still go through the full TxStatusTracker check.
+        if (context != null && visibilityMap != null && meta.getLastCommittedCsn() > 0
+                && visibilityMap.isVisibleToReader(rowIndex, context.snapshotCsn)) {
+            return true;
+        }
         return MvccReadContext.isRowVisible(database, meta, MvccReadContext.get());
     }
 
@@ -2994,6 +3024,13 @@ public class Table implements Serializable {
             // No reader context (query outside Database.dispatch): legacy rule —
             // return the retained pre-image whenever one exists.
             return new HashMap<>(meta.getCommittedValues());
+        }
+        // Prompt4 #138: all-committed, snapshot-old pages need no pre-image.
+        // A row with CSN 0 is a bootstrap/aborted-creator row and keeps the
+        // original pre-image logic (notably across MVCC recovery).
+        if (visibilityMap != null && meta.getLastCommittedCsn() > 0
+                && visibilityMap.isVisibleToReader(rowIndex, ctx.snapshotCsn)) {
+            return currentRow;
         }
         if (meta.getOwnerTxid() != 0 && meta.getOwnerTxid() == ctx.readTxid) {
             return currentRow; // own write: the physical row is authoritative
@@ -3391,6 +3428,9 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         RowVersionMeta meta = new RowVersionMeta(txid, committedValues);
         setRowVersionMeta(rowIndex, meta);
         uncommittedMvccRows.add(rowIndex);
+        if (visibilityMap != null) {
+            visibilityMap.markPending(rowIndex);
+        }
         // Mark MVCC-dirty so pushdown will bypass until clean persist
         mvccDirtySincePersist = true;
     }
@@ -3449,6 +3489,9 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             meta.setUncommittedDelete(true);
             meta.setOwnerTxid(txid);
             uncommittedMvccRows.add(rowIndex);
+            if (visibilityMap != null) {
+                visibilityMap.markPending(rowIndex);
+            }
             // Mark MVCC-dirty so pushdown will bypass until clean persist
             mvccDirtySincePersist = true;
             if (token != null && token.tracking) {
@@ -3486,6 +3529,9 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             meta.setUncommittedUpdate(true);
             meta.setOwnerTxid(txid);
             uncommittedMvccRows.add(rowIndex);
+            if (visibilityMap != null) {
+                visibilityMap.markPending(rowIndex);
+            }
             // Mark MVCC-dirty so pushdown will bypass until clean persist
             mvccDirtySincePersist = true;
             if (token != null && token.tracking) {
@@ -3572,6 +3618,34 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             meta.markCommitted(commitCsn);
         }
         uncommittedMvccRows.remove(rowIndex);
+        if (visibilityMap != null) {
+            visibilityMap.markCommitted(rowIndex, commitCsn);
+        }
+    }
+
+    /** @return the logical visibility map maintained for this table */
+    public VisibilityMap getVisibilityMap() {
+        return visibilityMap;
+    }
+
+    /** Bulk COMMIT update of the visibility map (Prompt4 #138). */
+    public void markRowsCommitted(Set<Integer> rowIndices, long commitCsn) {
+        if (visibilityMap == null || rowIndices == null) {
+            return;
+        }
+        for (Integer rowIndex : rowIndices) {
+            visibilityMap.markCommitted(rowIndex, commitCsn);
+        }
+    }
+
+    /** Bulk ABORT update of the visibility map (Prompt4 #138). */
+    public void markRowsAborted(Set<Integer> rowIndices) {
+        if (visibilityMap == null || rowIndices == null) {
+            return;
+        }
+        for (Integer rowIndex : rowIndices) {
+            visibilityMap.markAborted(rowIndex);
+        }
     }
 
     /**
@@ -3593,6 +3667,9 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                 meta.markAborted();
             }
             uncommittedMvccRows.remove(rowIndex);
+            if (visibilityMap != null) {
+                visibilityMap.markAborted(rowIndex);
+            }
             // Mark MVCC-dirty so pushdown will bypass until clean persist
             mvccDirtySincePersist = true;
             if (token != null && token.tracking) {
@@ -3739,6 +3816,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             uncommittedMvccRows = remapped;
         }
         if (rowVersions == null || rowVersions.isEmpty()) {
+            rebuildVisibilityMapAfterCompact();
             return;
         }
 
@@ -3751,6 +3829,29 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             }
         });
         rowVersions = newRowVersions;
+        rebuildVisibilityMapAfterCompact();
+    }
+
+    /** Rebuilds the logical page map after compaction renumbered raw row indexes. */
+    private void rebuildVisibilityMapAfterCompact() {
+        if (visibilityMap == null) {
+            return;
+        }
+        visibilityMap.reset();
+        if (rowVersions == null) {
+            return;
+        }
+        for (Map.Entry<Integer, RowVersionMeta> entry : rowVersions.entrySet()) {
+            RowVersionMeta meta = entry.getValue();
+            if (meta == null) {
+                continue;
+            }
+            if (meta.hasUncommittedChanges()) {
+                visibilityMap.markPending(entry.getKey());
+            } else if (meta.getLastCommittedCsn() > 0) {
+                visibilityMap.markCommitted(entry.getKey(), meta.getLastCommittedCsn());
+            }
+        }
     }
 
     /**
@@ -3916,6 +4017,8 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         this.columnTypes = tempColumnTypes;
         this.rowLocks = new ConcurrentHashMap<>();
         this.uncommittedMvccRows = ConcurrentHashMap.newKeySet();
+        this.visibilityMap = new VisibilityMap(name,
+                VisibilityMap.DEFAULT_ROWS_PER_PAGE, ConfigLoader.getVisibilityMapEnabled());
         this.indexes = new ConcurrentHashMap<>();
         this.namedUniqueConstraints = new ConcurrentHashMap<>();
         this.tableLock = new ReentrantReadWriteLock();

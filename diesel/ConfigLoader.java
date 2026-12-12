@@ -505,6 +505,24 @@ public class ConfigLoader {
         return cached;
     }
 
+    // ─── Visibility map fast path (prompt4 #138, R3-042) ───
+    public static final String VISIBILITY_MAP_ENABLED = "visibility.map.enabled";
+    public static final boolean DEFAULT_VISIBILITY_MAP_ENABLED = true;
+    private static volatile Boolean visibilityMapEnabledFileValue;
+
+    public static boolean getVisibilityMapEnabled() {
+        String property = System.getProperty(VISIBILITY_MAP_ENABLED);
+        if (property != null && !property.isBlank()) {
+            return Boolean.parseBoolean(property.trim());
+        }
+        Boolean cached = visibilityMapEnabledFileValue;
+        if (cached == null) {
+            cached = getBoolean(VISIBILITY_MAP_ENABLED, DEFAULT_VISIBILITY_MAP_ENABLED);
+            visibilityMapEnabledFileValue = cached;
+        }
+        return cached;
+    }
+
     // ─── Bitmap scan CBO integration (prompt4 #137, R3-041) ───
     public static final String BITMAP_CARDINALITY_THRESHOLD = "bitmap.cardinality.threshold";
     public static final int DEFAULT_BITMAP_CARDINALITY_THRESHOLD = 100;

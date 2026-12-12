@@ -162,6 +162,7 @@ class ExplainQuery implements Query<String> {
             }
             sb.append("  index lookups: ").append(select.getLastIndexLookupCount()).append('\n');
             sb.append("  index-only scans: ").append(select.getLastIndexOnlyScanCount()).append('\n');
+            sb.append("  heap row reads: ").append(select.getLastHeapRowReads()).append('\n');
         }
         return sb.toString();
         } finally {

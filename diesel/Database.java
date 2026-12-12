@@ -3038,6 +3038,9 @@ catalog.createTableSchema(
                 table.markRowCommitted(rowIndex, commitCsn);
             }
         }
+        // Prompt4 #138: bulk (idempotent) visibility-map refresh for the rows
+        // this transaction touched — COMMIT makes their pages all-committed.
+        refreshVisibilityMapOnCommit(currentTransaction, commitCsn);
         // The undo log is only needed until COMMIT or ROLLBACK resolves it.
         try {
             currentTransaction.getUndoLog().clear();
@@ -3112,6 +3115,38 @@ catalog.createTableSchema(
         return getTable(tableName);
     }
 
+    /** Prompt4 #138: refresh visibility maps for every row committed by a transaction. */
+    private void refreshVisibilityMapOnCommit(Transaction transaction, long commitCsn) {
+        for (Map.Entry<String, Set<Integer>> entry : transaction.getDeletedRows().entrySet()) {
+            Table table = getTableForCommit(entry.getKey(), transaction);
+            if (table != null) {
+                table.markRowsCommitted(entry.getValue(), commitCsn);
+            }
+        }
+        for (Map.Entry<String, Set<Integer>> entry : transaction.getModifiedRows().entrySet()) {
+            Table table = getTableForCommit(entry.getKey(), transaction);
+            if (table != null) {
+                table.markRowsCommitted(entry.getValue(), commitCsn);
+            }
+        }
+    }
+
+    /** Prompt4 #138: clear pending page flags for every row an abort rolls back. */
+    private void refreshVisibilityMapOnAbort(Transaction transaction) {
+        for (Map.Entry<String, Set<Integer>> entry : transaction.getDeletedRows().entrySet()) {
+            Table table = getTableForCommit(entry.getKey(), transaction);
+            if (table != null) {
+                table.markRowsAborted(entry.getValue());
+            }
+        }
+        for (Map.Entry<String, Set<Integer>> entry : transaction.getModifiedRows().entrySet()) {
+            Table table = getTableForCommit(entry.getKey(), transaction);
+            if (table != null) {
+                table.markRowsAborted(entry.getValue());
+            }
+        }
+    }
+
     private void checkCommitConflicts(Transaction currentTransaction) {
         for (Map.Entry<String, Table> entry : currentTransaction.getModifiedTables().entrySet()) {
             String tableName = entry.getKey();
@@ -3144,6 +3179,9 @@ catalog.createTableSchema(
         // pre-BEGIN state (inserts removed, updates restored).
         if (currentTransaction.getTxid() > 0) {
             txStatusTracker.markAborted(currentTransaction.getTxid());
+            // Prompt4 #138: cleared pending flags — the aborted rows stay
+            // invisible through TxStatusTracker, so their pages are committed.
+            refreshVisibilityMapOnAbort(currentTransaction);
             // WAL: ABORT removes the txid from the recovery active set so a
             // later crash does not undo an already-rolled-back transaction.
             if (isWALEnabled() && asyncWALWriter != null) {

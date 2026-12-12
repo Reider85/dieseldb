@@ -144,6 +144,7 @@ public final class SqlKeywords {
     public static final String VALIDATE_CONSTRAINT = "VALIDATE CONSTRAINT";
     public static final String PASSWORD = "PASSWORD";
     public static final String COVERING = "COVERING";
+    public static final String INCLUDE = "INCLUDE";
     public static final String LANGUAGE = "LANGUAGE";
     public static final String MATCH = "MATCH";
     public static final String AGAINST = "AGAINST";

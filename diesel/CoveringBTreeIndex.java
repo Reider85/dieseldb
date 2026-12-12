@@ -1,5 +1,7 @@
 package diesel;
 
+import diesel.index.CoveringIndex;
+
 import java.io.*;
 import java.io.Serializable;
 import java.util.*;
@@ -13,7 +15,7 @@ import java.util.*;
  * @see BTreeIndex
  * @see Index
  */
-class CoveringBTreeIndex extends BTreeIndex implements Serializable {
+class CoveringBTreeIndex extends BTreeIndex implements CoveringIndex, Serializable {
     private static final long serialVersionUID = 1L;
 
     private final String indexColumn;
@@ -91,6 +93,7 @@ class CoveringBTreeIndex extends BTreeIndex implements Serializable {
     /**
      * Returns the extra cover column names (excluding the indexed column).
      */
+    @Override
     public List<String> getCoverColumns() {
         return coverColumns;
     }
@@ -98,6 +101,7 @@ class CoveringBTreeIndex extends BTreeIndex implements Serializable {
     /**
      * Returns the indexed column name.
      */
+    @Override
     public String getIndexColumn() {
         return indexColumn;
     }

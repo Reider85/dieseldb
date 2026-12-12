@@ -140,6 +140,20 @@ public class CoveringIndexTest {
     }
 
     @Test
+    void coverSyntaxIndexOnlyScanDoesNotReadTheHeap() {
+        createTable();
+        database.executeQuery("CREATE INDEX ON T1(AGE) COVERING (NAME, SALARY)", null);
+        List<Map<String, Object>> rows = query("SELECT AGE, NAME, SALARY FROM T1 WHERE AGE = 5");
+        assertFalse(rows.isEmpty());
+
+        String plan = explain("EXPLAIN ANALYZE SELECT AGE, NAME, SALARY FROM T1 WHERE AGE = 5");
+        assertTrue(plan.contains("Access path: INDEX_ONLY_SCAN (AGE)"), "plan was: " + plan);
+        assertTrue(plan.contains("index-only scans: 1") || plan.contains("index-only scans: 2"),
+                "plan was: " + plan);
+        assertTrue(plan.contains("heap row reads: 0"), "plan was: " + plan);
+    }
+
+    @Test
     void nonCoveringIndexDoesNotIncrementIndexOnlyScans() {
         createTable();
         // Create a plain (non-covering) index on AGE only

@@ -95,10 +95,17 @@ class ShowCreateIndexesQuery implements Query<List<Map<String, Object>>> {
             ddl.append(" (").append(columnName).append(")");
             
             if (indexType.contains("COVERING")) {
-                // For covering indexes, add the covering columns
-                // This is a simplified version - actual covering index implementation
-                // would need to extract the covering columns from the index definition
-                ddl.append(" COVERING (...)");
+                List<String> covered = null;
+                for (Map.Entry<String, List<String>> coverEntry
+                        : table.getCoverColumnDefinitions().entrySet()) {
+                    if (coverEntry.getKey().equalsIgnoreCase(columnName)) {
+                        covered = coverEntry.getValue();
+                        break;
+                    }
+                }
+                ddl.append(" INCLUDE (")
+                        .append(covered == null ? "" : String.join(", ", covered))
+                        .append(")");
             }
             
             statements.add(ddl.toString());

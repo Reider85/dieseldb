@@ -278,7 +278,7 @@
 ### 4.3. Phase 3 — практически не начиналась (3 DONE из 59)
 
 Готово:
-- **#138 Covering indexes (INCLUDE)** через `COVERING(...)` синтаксис
+- **#138 Covering indexes (INCLUDE)** — `INCLUDE(...)` добавлен как алиас `COVERING(...)`; `CoveringIndex`, `IndexOnlyScanExecutor`, `VisibilityMap` с fast-path в `Table`
 - **#148, #149 ALTER ADD/DROP COLUMN** (реализованы как часть R3-010)
 
 PARTIAL (близко к готовности, можно добить):
