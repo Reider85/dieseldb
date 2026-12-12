@@ -29,6 +29,9 @@ import java.nio.file.Files;
 import java.util.Objects;
 import java.util.stream.IntStream;
 
+import diesel.expression.sql.SqlEvalContext;
+import diesel.expression.sql.SqlExpression;
+import diesel.expression.sql.SqlMarker;
 import diesel.index.CoveringIndex;
 import diesel.index.IndexOnlyScanExecutor;
 import diesel.index.bitmap.BitmapOperations;
@@ -216,6 +219,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
      * performs O(n log n) comparisons).
      */
     private final List<String> orderByKeys = new ArrayList<>();
+
+    private List<SqlMarker> sqlMarkers = List.of();
+    private Database currentDatabase;
 
     /**
      * Aggregate result keys produced by the GROUP BY path (aggregate alias or
@@ -640,6 +646,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         this.jsonbPredicates = metadata.getJsonbPredicates();
         this.jsonbProjections = metadata.getJsonbProjections();
         this.functionCalls = metadata.getFunctionCalls();
+        this.sqlMarkers = metadata.getSqlMarkers();
         this.snippetFunctions = metadata.getSnippetFunctions();
         this.joins = joins.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
@@ -809,6 +816,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private final List<JsonbProjection> jsonbProjections;
         private final List<FunctionCall> functionCalls;
         private final List<QueryParser.SnippetFunction> snippetFunctions;
+        private final List<SqlMarker> sqlMarkers;
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
                                    Map<String, String> extraTableAliases,
@@ -851,6 +859,19 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                                    List<JsonbPredicate> jsonbPredicates,
                                    List<JsonbProjection> jsonbProjections,
                                    List<FunctionCall> functionCalls) {
+            this(tableAliases, extraTableAliases, columnTypes, ftsPredicates, snippetFunctions,
+                    jsonbPredicates, jsonbProjections, functionCalls, List.of());
+        }
+
+        public SelectQueryMetadata(Map<String, String> tableAliases,
+                                   Map<String, String> extraTableAliases,
+                                   Map<String, Class<?>> columnTypes,
+                                   List<FtsPredicate> ftsPredicates,
+                                   List<QueryParser.SnippetFunction> snippetFunctions,
+                                   List<JsonbPredicate> jsonbPredicates,
+                                   List<JsonbProjection> jsonbProjections,
+                                   List<FunctionCall> functionCalls,
+                                   List<SqlMarker> sqlMarkers) {
             this.tableAliases = tableAliases != null ? new HashMap<>(tableAliases) : new HashMap<>();
             this.extraTableAliases = extraTableAliases != null ? new HashMap<>(extraTableAliases) : new HashMap<>();
             this.columnTypes = columnTypes != null ? new HashMap<>(columnTypes) : new HashMap<>();
@@ -859,6 +880,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             this.jsonbPredicates = jsonbPredicates != null ? List.copyOf(jsonbPredicates) : List.of();
             this.jsonbProjections = jsonbProjections != null ? List.copyOf(jsonbProjections) : List.of();
             this.functionCalls = functionCalls != null ? List.copyOf(functionCalls) : List.of();
+            this.sqlMarkers = sqlMarkers != null ? List.copyOf(sqlMarkers) : List.of();
+        }
+
+        public List<SqlMarker> getSqlMarkers() {
+            return sqlMarkers;
         }
 
         public Map<String, String> getTableAliases() {
@@ -915,6 +941,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private List<JsonbPredicate> jsonbPredicates = List.of();
         private List<JsonbProjection> jsonbProjections = List.of();
         private List<FunctionCall> functionCalls = List.of();
+        private List<SqlMarker> sqlMarkers = List.of();
         private List<String> groupBy;
         private List<QueryParser.HavingCondition> havingConditions;
         private List<QueryParser.OrderByInfo> orderBy;
@@ -986,6 +1013,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             return this;
         }
 
+        public Builder sqlMarkers(List<SqlMarker> sqlMarkers) {
+            this.sqlMarkers = sqlMarkers == null ? List.of() : sqlMarkers;
+            return this;
+        }
+
         public Builder groupBy(List<String> groupBy) {
             this.groupBy = groupBy;
             return this;
@@ -1044,7 +1076,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             SelectQueryOrderBy orderByObj = new SelectQueryOrderBy(orderBy);
             SelectQueryLimitOffset limitOffset = new SelectQueryLimitOffset(limit, offset);
             SelectQueryMetadata metadata = new SelectQueryMetadata(tableAliases, extraTableAliases, columnTypes,
-                    ftsPredicates, snippetFunctions, jsonbPredicates, jsonbProjections, functionCalls);
+                    ftsPredicates, snippetFunctions, jsonbPredicates, jsonbProjections, functionCalls, sqlMarkers);
             
             return new SelectQuery(core, joinsObj, where, groupByObj, orderByObj, limitOffset, metadata, jsonConfig,
                     windowFunctions);
@@ -1320,6 +1352,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     // (setup + orchestration), applyJoins, applyWhereFilter, applyGroupBy,
     // applyOrderBy and applyLimitOffset. All phases are behavior-preserving.
     private List<Map<String, Object>> executeSelect(Table table, Database database) {
+        currentDatabase = database;
         String feedbackHash = PlanFeedbackStore.currentHash();
         boolean feedbackStarted = false;
         if (feedbackHash != null && !RuntimeStatisticsCollector.isActive()) {
@@ -1530,6 +1563,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                     ? parallelGroups
                     : vectorizedGroups != null ? vectorizedGroups
                     : applyGroupBy(filteredRows, database, combinedColumnTypes);
+            for (Map<String, Object> finalRow : finalRows) {
+                attachSqlMarkers(finalRow, true, database);
+            }
 
             beforeSort = System.nanoTime();
             lastExecuteNanos += beforeSort - execStart;
@@ -2213,6 +2249,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             // max.inmemory.rows drains an empty spill and returns nothing.
             for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
                 Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
+                attachSqlMarkers(flattenedRow, false, currentDatabase);
                 attachFunctionComputedValues(flattenedRow);
                 if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
                         && matchesActiveFts(flattenedRow) && matchesActiveJsonb(flattenedRow)) {
@@ -2226,6 +2263,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             filteredRows = new ArrayList<>();
             for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
                 Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
+                attachSqlMarkers(flattenedRow, false, currentDatabase);
                 attachFunctionComputedValues(flattenedRow);
                 if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
                         && matchesActiveFts(flattenedRow) && matchesActiveJsonb(flattenedRow)) {
@@ -2434,7 +2472,8 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
 
     private boolean shouldUseStreaming(Table table) {
         if (!windowFunctions.isEmpty() || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
-                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty() || !functionCalls.isEmpty()) {
+                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty() || !functionCalls.isEmpty()
+                || !sqlMarkers.isEmpty()) {
             return false;
         }
         if (joins.stream().anyMatch(join -> isOuterJoin(join.joinType)
@@ -3273,6 +3312,9 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         }
         String columnKey = normalizeColumnName(agg.column, mainTableName);
         List<Object> values = rows.stream().map(row -> row.get(columnKey)).collect(Collectors.toList());
+        if (agg.distinct) {
+            return values.stream().filter(Objects::nonNull).collect(Collectors.toSet()).size();
+        }
         return AggregateFunctions.count(values);
     }
 
@@ -4441,6 +4483,25 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return value;
     }
 
+    private void attachSqlMarkers(Map<String, Object> row, boolean afterAggregation, Database database) {
+        if (sqlMarkers.isEmpty() || row == null) {
+            return;
+        }
+        SqlEvalContext ctx = new SqlEvalContext(database, transactionId, tableAliases);
+        for (SqlMarker sqlMarker : sqlMarkers) {
+            if (sqlMarker.afterAggregation() != afterAggregation || row.containsKey(sqlMarker.key())) {
+                continue;
+            }
+            try {
+                Object value = SqlExpression.parse(sqlMarker.expressionText()).evaluate(row, ctx);
+                row.put(sqlMarker.key(), value);
+                row.put(mainTableName + "." + sqlMarker.key(), value);
+            } catch (RuntimeException e) {
+                LOGGER.debug("Could not evaluate SQL marker {}: {}", sqlMarker.key(), e.getMessage());
+            }
+        }
+    }
+
     private void attachFunctionComputedValues(Map<String, Object> row) {
         if (functionCalls.isEmpty()) {
             return;
@@ -5058,7 +5119,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      */
     private boolean parallelAggregateEligible(Table table) {
         Database database = table.getDatabase();
-        if (!ConfigLoader.getParallelAggregationEnabled() || database == null
+        if (!sqlMarkers.isEmpty() || !ConfigLoader.getParallelAggregationEnabled() || database == null
                 || database.getMaxParallelWorkers() <= 1
                 || aggregates.isEmpty() || !conditions.isEmpty()
                 || !joins.isEmpty() || derivedMainTable != null
@@ -5404,7 +5465,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * row-at-a-time GROUP BY and aggregate pipeline.
      */
     private boolean vectorizedAggregateEligible(Table table) {
-        if (!vectorizedExecutionEnabled() || aggregates.isEmpty()
+        if (!sqlMarkers.isEmpty() || !vectorizedExecutionEnabled() || aggregates.isEmpty()
                 || !joins.isEmpty() || derivedMainTable != null
                 || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
                 || !groupBySubQueries.isEmpty()

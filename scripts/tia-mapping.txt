@@ -17,6 +17,7 @@ diesel/SelectQuery.java			query,query-full,storage-avro
 diesel/InsertQuery.java			query,query-full
 diesel/ReturningProjection.java		query,query-full
 diesel/expression/*.java		query,query-full,concurrency
+diesel/expression/sql/*.java		query,query-full,perf
 diesel/cte/*.java		query,query-full
 diesel/window/*.java		query,query-full
 diesel/join/*.java		query,query-full
@@ -299,4 +300,6 @@ diesel/SyncReplicationCoordinator.java	query,storage
 diesel/logging/*.java		smoke,query
 diesel/benchmarks/*.java		perf
 diesel/benchmarks/tpcc/*.java		perf
+diesel/benchmarks/tpch/*.java		perf
+diesel/BenchmarkSupport.java		perf
 

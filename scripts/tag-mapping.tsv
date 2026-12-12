@@ -193,4 +193,11 @@ WaitForGraphTest		concurrency
 DeadlockOverheadTest		concurrency
 LockTimeoutTest		concurrency
 CancelTimerTest		concurrency
-LockTimeoutConfigTest	concurrency
+LockTimeoutConfigTest		concurrency
+TpcCTest		perf
+AcidIsolationTest		perf
+DurabilityTest		perf
+TpcHCorrectnessTest		perf
+TpcHLatencyTest		perf
+DataGenTest		perf
+RewriterDebugTest		query

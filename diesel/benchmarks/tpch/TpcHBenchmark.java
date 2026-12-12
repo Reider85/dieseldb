@@ -1,0 +1,72 @@
+package diesel.benchmarks.tpch;
+
+import diesel.Database;
+import diesel.benchmarks.tpch.TpcHLatencyRunner.Latency;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Stream;
+
+/** Command-line entry point: generates a temporary TPC-H database and times all 22 queries. */
+public final class TpcHBenchmark {
+
+    private TpcHBenchmark() {
+    }
+
+    public static void main(String[] args) {
+        TpcHConfig config = args.length > 0 && "full".equalsIgnoreCase(args[0])
+                ? TpcHConfig.full() : TpcHConfig.ci();
+        Path dataDir = null;
+        Database db = null;
+        try {
+            dataDir = Files.createTempDirectory("diesel-tpch-");
+            db = new Database(dataDir.toString());
+            TpcHDataset dataset = TpcHDataGenerator.generate(config);
+            TpcHDataGenerator.createSchema(db);
+            TpcHDataGenerator.load(db, dataset);
+
+            List<Latency> results = new ArrayList<>();
+            for (int query = 1; query <= 22; query++) {
+                try {
+                    Latency latency = TpcHLatencyRunner.measure(db, query, 1, 3);
+                    results.add(latency);
+                    System.out.println("TPC-H Q" + query + ": OK " + latency.micros()
+                            + " us, " + latency.rows() + " rows");
+                } catch (RuntimeException e) {
+                    System.out.println("TPC-H Q" + query + ": FAILED " + e.getMessage());
+                }
+            }
+            Path report = Paths.get("analytics", "tpch-latency.md");
+            TpcHLatencyRunner.writeReport(report, results);
+            System.out.println("Report: " + report.toAbsolutePath());
+        } catch (Exception e) {
+            e.printStackTrace();
+        } finally {
+            if (db != null) {
+                db.close();
+            }
+            if (dataDir != null) {
+                deleteTree(dataDir);
+            }
+        }
+    }
+
+    private static void deleteTree(Path root) {
+        try (Stream<Path> paths = Files.walk(root)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                    // best-effort cleanup of the temporary database directory
+                }
+            });
+        } catch (IOException ignored) {
+            // best-effort cleanup of the temporary database directory
+        }
+    }
+}

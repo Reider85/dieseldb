@@ -1351,3 +1351,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.18 De-flake nightly stability-concurrency: replace SnapshotReadBenchmarkTest wall-clock linearity ratio with deterministic readPhysicalRow count (CI run 48853363339)
 
 3.6.19 Prompt4 #139: TPC-C workload (10 warehouses, 5 transactions, ACID + kill-9 durability, tpmC)
+
+3.6.20 3.6.20 Prompt4 #140: TPC-H 22 queries, SF=1 streaming generator, reference verification, latency + opt-in SQL rewrite

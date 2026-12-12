@@ -86,6 +86,13 @@ class SqlParsingUtils {
         if (unquoted == null) {
             throw new QueryParseException("Column name must not be null");
         }
+        int clauseBreak = unquoted.indexOf(' ');
+        if (clauseBreak < 0) {
+            clauseBreak = unquoted.indexOf('\n');
+        }
+        if (clauseBreak >= 0) {
+            unquoted = unquoted.substring(0, clauseBreak).trim();
+        }
         if (unquoted.contains(".")) {
             String[] parts = unquoted.split("\\.");
             String tableOrAlias = parts[0].trim();

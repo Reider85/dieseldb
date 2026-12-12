@@ -69,7 +69,7 @@ public class SubqueryResolver {
         }
 
         return new QueryParser.SelectItems(columns, aggregates, subQueries, windowFunctions,
-                List.of(), List.of(), List.of(), columnAliases);
+                List.of(), List.of(), List.of(), columnAliases, diesel.expression.sql.SqlMarkerContext.current());
     }
 
     /**
@@ -159,7 +159,7 @@ public class SubqueryResolver {
     }
 
     private boolean isAggregatePattern(String item) {
-        Pattern aggPattern = Pattern.compile("(?i)^(COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+(" + QUALIFIED_IDENTIFIER_PATTERN + "|\\*|\\(\\s*+SELECT\\s++(?:[^()']++|'(?:\\\\.|[^'\\\\])*+'|\\([^()]*+\\))*+\\))\\s*+\\)(?:\\s++(?:AS\\s++)?(" + IDENTIFIER_PATTERN + "))?$", Pattern.DOTALL);
+        Pattern aggPattern = Pattern.compile("(?i)^(COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+(?:(DISTINCT)\\s++)?(" + QUALIFIED_IDENTIFIER_PATTERN + "|\\*|\\(\\s*+SELECT\\s++(?:[^()']++|'(?:\\\\.|[^'\\\\])*+'|\\([^()]*+\\))*+\\))\\s*+\\)(?:\\s++(?:AS\\s++)?(" + IDENTIFIER_PATTERN + "))?$", Pattern.DOTALL);
         return aggPattern.matcher(item).matches();
     }
 
@@ -261,12 +261,13 @@ public class SubqueryResolver {
         @Override
         public void handle(String item, List<String> columns, List<QueryParser.AggregateFunction> aggregates,
                           List<QueryParser.SubQuery> subQueries, Map<String, String> columnAliases) {
-            Pattern aggPattern = Pattern.compile("(?i)^(COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+([^)]+)\\s*+\\)(?:\\s++(?:AS\\s++)?(" + IDENTIFIER_PATTERN + "))?$", Pattern.DOTALL);
+            Pattern aggPattern = Pattern.compile("(?i)^(COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+(?:(DISTINCT)\\s++)?([^)]+)\\s*+\\)(?:\\s++(?:AS\\s++)?(" + IDENTIFIER_PATTERN + "))?$", Pattern.DOTALL);
             Matcher matcher = aggPattern.matcher(item);
             if (matcher.matches()) {
                 String funcName = matcher.group(1);
-                String arg = matcher.group(2);
-                String alias = extractAlias(matcher.group(3));
+                boolean distinct = matcher.group(2) != null;
+                String arg = matcher.group(3);
+                String alias = extractAlias(matcher.group(4));
 
                 if (arg.toUpperCase().startsWith("(") && arg.toUpperCase().contains(SqlKeywords.SELECT)) {
                     String subQueryStr = arg.substring(1, arg.length() - 1).trim();
@@ -275,7 +276,10 @@ public class SubqueryResolver {
                     aggregates.add(new QueryParser.AggregateFunction(funcName, new QueryParser.SubQuery(subQuery, null), alias));
                 } else {
                     String column = arg.equals("*") ? null : unquoteQualifiedIdentifier(arg);
-                    aggregates.add(new QueryParser.AggregateFunction(funcName, column, alias));
+                    aggregates.add(new QueryParser.AggregateFunction(funcName, column, alias, distinct));
+                    if (alias != null) {
+                        columnAliases.putIfAbsent(funcName.toUpperCase() + "(DISTINCT " + column + ")", alias);
+                    }
                 }
             }
         }

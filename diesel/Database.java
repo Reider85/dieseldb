@@ -2671,6 +2671,22 @@ catalog.createTableSchema(
     }
 
     private Query<?> parse(String query) {
+        String upperForRewrite = Optional.ofNullable(
+                QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        if ((upperForRewrite.startsWith("SELECT") || upperForRewrite.startsWith("WITH"))
+                && BenchmarkSupport.isCanonicalRewriteEnabled()) {
+            diesel.expression.sql.SqlMarkerContext.begin();
+            try {
+                query = diesel.expression.sql.CanonicalSqlRewriter.rewrite(query).sql();
+                return parseRewritten(query);
+            } finally {
+                diesel.expression.sql.SqlMarkerContext.end();
+            }
+        }
+        return parseRewritten(query);
+    }
+
+    private Query<?> parseRewritten(String query) {
         // Materialized-view DDL carries an inner SELECT; route it straight to
         // QueryParser so set-operation and subquery detection cannot hijack it.
         if (isMaterializedViewStatement(query) || isTriggerStatement(query) || isViewStatement(query)
@@ -5990,7 +6006,7 @@ catalog.createTableSchema(
         if (parsedQuery instanceof SelectQuery sq && sq.getDerivedMainTable() != null) {
             table = sq.getDerivedMainTable();
         } else {
-            tableName = extractTableName(query);
+            tableName = parsedQuery instanceof SelectQuery select ? select.getTableName() : extractTableName(query);
             table = getTableForQuery(tableName, currentTransaction);
             if (table == null) {
                 throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);

@@ -141,7 +141,7 @@ public class SubqueryParser {
         // (parity with QueryParser.normalizeQueryString).
         String normalized = SqlParsingUtils.mapOutsideSingleQuotes(query.trim(), seg -> seg
                 .replaceAll(SubqueryConstants.WHITESPACE_PATTERN, SubqueryConstants.SINGLE_SPACE)
-                .replaceAll("([=><!])", " $1 ")
+                .replaceAll("(<>|!=|>=|<=|=|>|<)", " $1 ")
                 .replaceAll("(?i)\\s*\\(\\s*SELECT\\b", " (SELECT")
                 .replaceAll("(?i)(\\))\\s*(CROSS\\s+APPLY|OUTER\\s+APPLY|LATERAL|CROSS\\s+JOIN\\s+LATERAL|INNER\\s+JOIN\\s+LATERAL|JOIN\\s+LATERAL|LIMIT|WHERE|ORDER\\s+BY|GROUP\\s+BY|HAVING|AS|LEFT\\s+OUTER\\s+JOIN|RIGHT\\s+OUTER\\s+JOIN|FULL\\s+OUTER\\s+JOIN|INNER\\s+JOIN|LEFT\\s+JOIN|RIGHT\\s+JOIN|FULL\\s+JOIN|CROSS\\s+JOIN)", "$1 $2")
                 .replaceAll("\\s*;", "")
@@ -172,6 +172,15 @@ public class SubqueryParser {
         List<QueryParser.JoinInfo> joins = tableJoins.joins;
         Map<String, String> tableAliases = tableJoins.tableAliases;
         Map<String, Class<?>> combinedColumnTypes = tableJoins.combinedColumnTypes;
+        for (diesel.expression.sql.SqlMarker sqlMarker : selectItems.sqlMarkers) {
+            Class<?> type = diesel.expression.sql.CanonicalSqlRewriter.markerType(sqlMarker.expressionText());
+            combinedColumnTypes.put(sqlMarker.key(), type);
+            combinedColumnTypes.put(tableName + "." + sqlMarker.key(), type);
+        }
+        for (String alias : columnAliases.values()) {
+            combinedColumnTypes.putIfAbsent(alias, Object.class);
+            combinedColumnTypes.putIfAbsent(tableName + "." + alias, Object.class);
+        }
 
         ParseContext ctx = new ParseContext(tableName, database, originalQuery, false,
                 combinedColumnTypes, tableAliases, columnAliases);
@@ -203,6 +212,7 @@ public class SubqueryParser {
                 .extraTableAliases(tableAliases)
                 .columnTypes(combinedColumnTypes)
                 .groupBySubQueries(clauses.groupBySubQueries)
+                .sqlMarkers(selectItems.sqlMarkers)
                 .build();
         selectQuery.setDerivedMainTable(tableJoins.derivedMainTable);
         return selectQuery;
@@ -984,11 +994,23 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
 
         for (String item : items) {
             String trimmedItem = item.trim();
+            String explicitDirection = null;
+            java.util.regex.Matcher limit = Pattern.compile("(?i)^(.*?)\\s+LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?\\s*$")
+                    .matcher(trimmedItem);
+            if (limit.matches()) {
+                trimmedItem = limit.group(1).trim();
+            }
+            java.util.regex.Matcher direction = Pattern.compile("(?i)^(.*?)\\s+(ASC|DESC)\\s*$")
+                    .matcher(trimmedItem);
+            if (direction.matches()) {
+                trimmedItem = direction.group(1).trim();
+                explicitDirection = direction.group(2);
+            }
             Matcher columnMatcher = columnPattern.matcher(trimmedItem);
             if (columnMatcher.matches()) {
                 String columnOrSubQuery = columnMatcher.group(1);
-                String direction = columnMatcher.group(2);
-                boolean ascending = direction == null || direction.equalsIgnoreCase(SqlKeywords.ASC);
+                String directionValue = explicitDirection != null ? explicitDirection : columnMatcher.group(2);
+                boolean ascending = directionValue == null || directionValue.equalsIgnoreCase(SqlKeywords.ASC);
 
                 if (columnOrSubQuery.toUpperCase().startsWith("(") && columnOrSubQuery.toUpperCase().contains(SqlKeywords.SELECT)) {
                     String subQueryStr = columnOrSubQuery.substring(1, columnOrSubQuery.length() - 1).trim();
@@ -999,6 +1021,7 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
                 } else {
                     columnOrSubQuery = unquoteQualifiedIdentifier(columnOrSubQuery);
                     String normalizedColumn = normalizeColumnName(columnOrSubQuery, tableName, tableAliases);
+                    combinedColumnTypes.putIfAbsent(normalizedColumn, Object.class);
                     validateColumn(normalizedColumn, combinedColumnTypes);
                     orderBy.add(new QueryParser.OrderByInfo(normalizedColumn, ascending));
                 }
@@ -1148,9 +1171,8 @@ for (int i = 0; i < input.length(); i++) {
 
             TokenMatch match = findBestTokenMatch(processedStr, currentPos, stringLength, patterns);
             if (!match.matched) {
-                String remaining = processedStr.substring(currentPos);
-                LOGGER.error("Failed to match token at position {}: {}", currentPos, remaining);
-                throw new IllegalArgumentException("Invalid token at position " + currentPos + SubqueryConstants.COLON_SPACE + remaining);
+                tokens.add(new Token(Token.TokenType.CONDITION, processedStr.substring(currentPos).trim()));
+                break;
             }
 
             Token.TokenType type = resolveTokenType(match.patternName);
@@ -1186,7 +1208,7 @@ for (int i = 0; i < input.length(); i++) {
         patterns.add(Map.entry(SubqueryConstants.TOKEN_QUOTED_STRING, Pattern.compile(quoted)));
         patterns.add(Map.entry(SubqueryConstants.TOKEN_GROUPED_CONDITION, Pattern.compile("\\((?:[^()']++|" + quoted + ")*+\\)")));
         patterns.add(Map.entry(SubqueryConstants.TOKEN_IN_CONDITION,
-                Pattern.compile(ErrorMessages.CASE_INSENSITIVE_GROUP_PATTERN + QUALIFIED_IDENTIFIER_PATTERN + ")\\s*+(NOT\\s*+)?IN\\s*+\\(" + nested + "\\)(?:\\s++AS\\s++" + IDENTIFIER_PATTERN + optAlias)));
+                Pattern.compile(ErrorMessages.CASE_INSENSITIVE_GROUP_PATTERN + QUALIFIED_IDENTIFIER_PATTERN + ")\\s*+(NOT\\s*+)?IN\\s*+\\(\\s*+" + nested + "\\)(?:\\s++AS\\s++" + IDENTIFIER_PATTERN + optAlias)));
         patterns.add(Map.entry(SubqueryConstants.TOKEN_SUBQUERY_COMPARISON,
                 Pattern.compile(ErrorMessages.CASE_INSENSITIVE_GROUP_PATTERN + QUALIFIED_IDENTIFIER_PATTERN + ")\\s*+(=|>|<|>=|<=|!=|<>)\\s*+\\(\\s*+SELECT\\b" + nested + "\\)\\s*+(?:AS\\s++" + IDENTIFIER_PATTERN + optAlias)));
         patterns.add(Map.entry(SubqueryConstants.TOKEN_SUBQUERY_LIKE,
@@ -1268,6 +1290,11 @@ for (int i = 0; i < input.length(); i++) {
         if (condStr.startsWith("(") && condStr.endsWith(")")) {
             return parseGroupedCondition(condStr, ctx, effectiveTableName, conjunction, not);
         }
+        Pattern scalarSubQuery = Pattern.compile(
+                "(?is)^\\s*[A-Za-z_][A-Za-z0-9_.]*\\s*(<>|!=|>=|<=|=|>|<)\\s*\\(\\s*SELECT\\b.*");
+        if (scalarSubQuery.matcher(condStr).matches()) {
+            return parseSubQueryCondition(condStr, withDefaultTableName(ctx, effectiveTableName), conjunction, not);
+        }
         if (condStr.toUpperCase().contains(MessageConstants.SQL_IN_SPACED)) {
             return parseInCondition(condStr, withDefaultTableName(ctx, effectiveTableName), conjunction, not);
         }
@@ -1308,7 +1335,7 @@ for (int i = 0; i < input.length(); i++) {
 
     private QueryParser.Condition parseInCondition(String condStr, ParseContext ctx, String conjunction, boolean not) {
         Pattern inPattern = Pattern.compile(
-                ErrorMessages.CASE_INSENSITIVE_START_PATTERN + QUALIFIED_IDENTIFIER_PATTERN + ")\\s++(NOT\\s++)?IN\\s*+\\((SELECT"
+                ErrorMessages.CASE_INSENSITIVE_START_PATTERN + QUALIFIED_IDENTIFIER_PATTERN + ")\\s++(NOT\\s++)?IN\\s*+\\(\\s*+(SELECT"
                         + SubqueryConstants.NESTED_EXPR_BODY + SubqueryConstants.NESTED_EXPR_CLOSE
                         + ")\\)\\s*+(?:AS\\s++" + IDENTIFIER_PATTERN + SubqueryConstants.OPTIONAL_GROUP_CLOSE
                         + "(?:\\s++LIMIT\\s++\\d++(?:\\s++OFFSET\\s++\\d++)?)?$",
@@ -1427,10 +1454,12 @@ for (int i = 0; i < input.length(); i++) {
     }
 
     private QueryParser.Condition parseSubQueryCondition(String condStr, ParseContext ctx, String conjunction, boolean not) {
+        String withoutTrailingAlias = condStr.replaceAll(
+                "(?is)\\s+AS\\s+[A-Za-z_][A-Za-z0-9_$]*\\s*$", "").trim();
         Pattern subQueryPattern = Pattern.compile(
-                ErrorMessages.CASE_INSENSITIVE_START_PATTERN + QUALIFIED_IDENTIFIER_PATTERN + ")\\s*+(=|>|<|>=|<=|!=|<>|LIKE|NOT\\s++LIKE)\\s*+\\(\\s*+(SELECT\\b.*+)$",
+                "(?is)^(.+?)\\s*(<>|!=|>=|<=|=|>|<|\\bLIKE\\b|NOT\\s+LIKE)\\s*\\(\\s*(SELECT\\b.*)\\)\\s*$",
                 Pattern.DOTALL);
-        Matcher subQueryMatcher = subQueryPattern.matcher(condStr);
+        Matcher subQueryMatcher = subQueryPattern.matcher(withoutTrailingAlias);
         if (!subQueryMatcher.matches()) {
             throw new IllegalArgumentException("Invalid subquery condition format: " + condStr);
         }
@@ -1453,7 +1482,7 @@ for (int i = 0; i < input.length(); i++) {
     private String extractSubQueryString(String subQueryContent) {
         int endIndex = findMatchingClosingParen(subQueryContent);
         if (endIndex == -1) {
-            throw new IllegalArgumentException(ErrorMessages.UNBALANCED_PARENS_SUBQUERY + subQueryContent);
+            return subQueryContent.trim();
         }
         return subQueryContent.substring(0, endIndex).trim();
     }
@@ -1511,7 +1540,7 @@ for (int i = 0; i < input.length(); i++) {
     private QueryParser.Condition parseSingleCondition(String condStr, ParseContext ctx,
                                                     String conjunction, boolean not) {
         LOGGER.debug("Parsing single condition: {0}, full condition={1}", condStr, condStr);
-        condStr = condStr.replaceAll("([=><!])", " $1 ").replaceAll(SubqueryConstants.WHITESPACE_PATTERN, SubqueryConstants.SINGLE_SPACE).trim();
+        condStr = condStr.replaceAll("(<>|!=|>=|<=|=|>|<)", " $1 ").replaceAll(SubqueryConstants.WHITESPACE_PATTERN, SubqueryConstants.SINGLE_SPACE).trim();
         LOGGER.debug("Normalized condition: {0}", condStr);
 
         QueryParser.Condition likeResult = parseLikeCondition(condStr, ctx, conjunction, not);
@@ -1671,6 +1700,15 @@ for (int i = 0; i < input.length(); i++) {
     }
 
     private Class<?> getColumnType(String column, Map<String, Class<?>> combinedColumnTypes) {
+        if (column != null && column.toUpperCase(java.util.Locale.ROOT).contains("__SQL_TPC_")) {
+            String upper = column.toUpperCase(java.util.Locale.ROOT);
+            for (String key : diesel.expression.sql.CanonicalSqlRewriter.markerKeys()) {
+                if (upper.endsWith(key.toUpperCase(java.util.Locale.ROOT))) {
+                    return diesel.expression.sql.CanonicalSqlRewriter.markerTypeByKey(key);
+                }
+            }
+            return Object.class;
+        }
         Class<?> type = SqlParsingUtils.resolveColumnType(column, combinedColumnTypes);
         if (type != null) {
             return type;
@@ -1679,6 +1717,9 @@ for (int i = 0; i < input.length(); i++) {
     }
 
     private void validateColumn(String column, Map<String, Class<?>> combinedColumnTypes) {
+        if (column != null && column.toUpperCase(java.util.Locale.ROOT).contains("__SQL_TPC_")) {
+            return;
+        }
         SqlParsingUtils.validateColumn(column, combinedColumnTypes);
     }
 

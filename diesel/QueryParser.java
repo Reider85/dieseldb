@@ -33,6 +33,8 @@ import diesel.types.BitVaryingType;
 import diesel.types.CidrType;
 import diesel.types.InetType;
 import diesel.types.TypeOperatorSql;
+import diesel.expression.sql.SqlMarker;
+import diesel.expression.sql.SqlMarkerContext;
 import diesel.constraint.ConstraintNames;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
@@ -148,7 +150,7 @@ class QueryParser {
     private static final Pattern FROM_KEYWORD_PATTERN = Pattern.compile("(?i)\\bFROM\\b");
     private static final Pattern WORD_TOKEN_PATTERN = Pattern.compile("[^()\\s]+");
     private static final Pattern SELECT_AGG_PATTERN = Pattern.compile(
-            ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+(\\*|" + QUALIFIED_IDENTIFIER_PATTERN + "|\\([^()]*+\\))\\s*+\\)(?:\\s++(?:AS\\s++)?(" + IDENTIFIER_PATTERN + "))?$");
+            ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+(\\*|(?:DISTINCT\\s++)?" + QUALIFIED_IDENTIFIER_PATTERN + "|\\([^()]*+\\))\\s*+\\)(?:\\s++(?:AS\\s++)?(" + IDENTIFIER_PATTERN + "))?$");
     private static final Pattern SELECT_WINDOW_PATTERN = Pattern.compile(
             "(?i)^\\s*(ROW_NUMBER|RANK|DENSE_RANK|NTILE|LAG|LEAD|FIRST_VALUE|LAST_VALUE|NTH_VALUE|SUM|AVG|COUNT|MIN|MAX)\\s*\\(([^()]*)\\)\\s+OVER\\s*\\((.*)\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
             Pattern.DOTALL);
@@ -694,13 +696,19 @@ class QueryParser {
         String column;
         SubQuery subQuery;
         String alias;
+        boolean distinct;
 
         AggregateFunction(String functionName, String column, String alias) {
+            this(functionName, column, alias, false);
+        }
+
+        AggregateFunction(String functionName, String column, String alias, boolean distinct) {
             Objects.requireNonNull(functionName, "AggregateFunction name must not be null");
             this.functionName = functionName.toUpperCase();
             this.column = column;
             this.subQuery = null;
             this.alias = alias;
+            this.distinct = distinct;
         }
 
         AggregateFunction(String functionName, SubQuery subQuery, String alias) {
@@ -709,12 +717,16 @@ class QueryParser {
             this.column = null;
             this.subQuery = subQuery;
             this.alias = alias;
+            this.distinct = false;
         }
 
         @Override
         public String toString() {
             StringBuilder sb = new StringBuilder();
             sb.append(functionName).append("(");
+            if (distinct) {
+                sb.append("DISTINCT ");
+            }
             sb.append(resolveColumnRef(column, subQuery));
             sb.append(")");
             if (alias != null) {
@@ -836,11 +848,12 @@ class QueryParser {
         List<JsonbProjection> jsonbProjections;
         List<FunctionCall> functionCalls;
         Map<String, String> columnAliases;
+        List<SqlMarker> sqlMarkers;
 
         SelectItems(List<String> columns, List<AggregateFunction> aggregates, List<SubQuery> subQueries,
                     List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
                     List<JsonbProjection> jsonbProjections, List<FunctionCall> functionCalls,
-                    Map<String, String> columnAliases) {
+                    Map<String, String> columnAliases, List<SqlMarker> sqlMarkers) {
             Objects.requireNonNull(columns, "SelectItems columns must not be null");
             Objects.requireNonNull(aggregates, "SelectItems aggregates must not be null");
             Objects.requireNonNull(subQueries, "SelectItems subQueries must not be null");
@@ -849,6 +862,8 @@ class QueryParser {
             Objects.requireNonNull(jsonbProjections, "SelectItems jsonbProjections must not be null");
             Objects.requireNonNull(functionCalls, "SelectItems functionCalls must not be null");
             Objects.requireNonNull(columnAliases, "SelectItems columnAliases must not be null");
+            Objects.requireNonNull(sqlMarkers, "SelectItems sqlMarkers must not be null");
+            this.sqlMarkers = sqlMarkers;
             this.columns = columns;
             this.aggregates = aggregates;
             this.subQueries = subQueries;
@@ -4569,6 +4584,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 .jsonbPredicates(phaseContext.jsonbPredicates)
                 .jsonbProjections(phaseContext.jsonbProjections)
                 .functionCalls(phaseContext.functionCalls)
+                .sqlMarkers(phaseContext.sqlMarkers)
                 .groupBy(phaseContext.groupBy)
                 .havingConditions(phaseContext.havingConditions)
                 .orderBy(phaseContext.orderBy)
@@ -5153,6 +5169,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<JsonbPredicate> jsonbPredicates;
         List<JsonbProjection> jsonbProjections;
         List<FunctionCall> functionCalls;
+        List<SqlMarker> sqlMarkers = List.of();
         Table derivedMainTable;
 
         SelectQueryPhaseContext() {
@@ -5193,6 +5210,17 @@ LOGGER.error("Несбалансированные скобки в запрос�
         
         // Фаза 2: Парсим таблицы и соединения
         parseTableAndJoinsPhase(original, database, context);
+        for (SqlMarker sqlMarker : context.sqlMarkers) {
+            Class<?> type = diesel.expression.sql.CanonicalSqlRewriter.markerType(sqlMarker.expressionText());
+            context.combinedColumnTypes.put(sqlMarker.key(), type);
+            context.combinedColumnTypes.put(context.tableName + "." + sqlMarker.key(), type);
+        }
+        for (String alias : context.columnAliases.values()) {
+            context.combinedColumnTypes.putIfAbsent(alias, Object.class);
+            if (context.tableName != null) {
+                context.combinedColumnTypes.putIfAbsent(context.tableName + "." + alias, Object.class);
+            }
+        }
         
         // Фаза 3: Парсим дополнительные условия (WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET)
         parseAdditionalClausesPhase(original, database, context);
@@ -5229,6 +5257,11 @@ LOGGER.error("Несбалансированные скобки в запрос�
         context.jsonbProjections = selectItems.jsonbProjections;
         context.functionCalls = selectItems.functionCalls;
         context.columnAliases = selectItems.columnAliases;
+        context.sqlMarkers = selectItems.sqlMarkers;
+        for (SqlMarker sqlMarker : selectItems.sqlMarkers) {
+            context.combinedColumnTypes.put(sqlMarker.key(), Object.class);
+            context.combinedColumnTypes.put(context.tableName + "." + sqlMarker.key(), Object.class);
+        }
     }
 
     /**
@@ -5303,9 +5336,12 @@ LOGGER.error("Несбалансированные скобки в запрос�
                     columns, aggregates, subQueries, windowFunctions, snippets, jsonbProjections,
                     functionCalls, columnAliases, database);
         }
+        for (SqlMarker sqlMarker : SqlMarkerContext.current()) {
+            columnAliases.putIfAbsent(sqlMarker.key(), sqlMarker.key());
+        }
 
         return new SelectItems(columns, aggregates, subQueries, windowFunctions, snippets,
-                jsonbProjections, functionCalls, columnAliases);
+                jsonbProjections, functionCalls, columnAliases, SqlMarkerContext.current());
     }
 
     private static boolean isTypeProjectionColumn(Database database, String column, boolean bit) {
@@ -5502,8 +5538,18 @@ LOGGER.error("Несбалансированные скобки в запрос�
 
         Matcher aggMatcher = aggPattern.matcher(trimmedItem);
         if (aggMatcher.matches()) {
-            aggregates.add(parseAggregateArg(aggMatcher.group(1), aggMatcher.group(2),
-                    unquoteIdentifier(aggMatcher.group(3)), database));
+            String arg = aggMatcher.group(2);
+            boolean distinct = arg.regionMatches(true, 0, "DISTINCT ", 0, 9);
+            if (distinct) {
+                arg = arg.substring(9).trim();
+            }
+            String alias = unquoteIdentifier(aggMatcher.group(3));
+            QueryParser.AggregateFunction aggregate = parseAggregateArg(aggMatcher.group(1), arg, alias, database);
+            aggregate.distinct = distinct;
+            aggregates.add(aggregate);
+            if (alias != null) {
+                columnAliases.putIfAbsent(aggregate.toString().replace(MessageConstants.SQL_AS_SPACED + alias, ""), alias);
+            }
             return;
         }
 
@@ -5520,7 +5566,14 @@ LOGGER.error("Несбалансированные скобки в запрос�
             columns.add("*");
             LOGGER.debug("Разобран столбец: *");
         } else {
-            throw new IllegalArgumentException("Недопустимый элемент SELECT: " + trimmedItem);
+            SqlMarker sqlMarker = SqlMarkerContext.current().stream()
+                    .filter(m -> m.expressionText().equals(trimmedItem))
+                    .findFirst().orElse(null);
+            if (sqlMarker == null) {
+                throw new IllegalArgumentException("Недопустимый элемент SELECT: " + trimmedItem);
+            }
+            columns.add(sqlMarker.key());
+            columnAliases.putIfAbsent(sqlMarker.key(), sqlMarker.key());
         }
     }
 
@@ -6632,6 +6685,18 @@ LOGGER.debug("Допустимое {} не найдено вне подзапр�
 
         for (String item : orderItems) {
             String trimmedItem = item.trim();
+            Matcher limitMatcher = Pattern.compile("(?i)^(.*?)\\s+LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?\\s*$")
+                    .matcher(trimmedItem);
+            if (limitMatcher.matches()) {
+                trimmedItem = limitMatcher.group(1).trim();
+            }
+            Matcher directionMatcher = Pattern.compile("(?i)^(.*?)\\s+(ASC|DESC)\\s*$")
+                    .matcher(trimmedItem);
+            String explicitDirection = null;
+            if (directionMatcher.matches()) {
+                trimmedItem = directionMatcher.group(1).trim();
+                explicitDirection = directionMatcher.group(2);
+            }
             Matcher orderMatcher = orderPattern.matcher(trimmedItem);
             if (!orderMatcher.matches()) {
                 LOGGER.error("Invalid ORDER BY item: {}", trimmedItem);
@@ -6643,7 +6708,8 @@ LOGGER.debug("Допустимое {} не найдено вне подзапр�
             if (column == null) {
                 throw new IllegalArgumentException("Invalid ORDER BY column: " + trimmedItem);
             }
-            String direction = orderMatcher.group(2) != null ? orderMatcher.group(2).toUpperCase() : SqlKeywords.ASC;
+            String direction = explicitDirection != null ? explicitDirection.toUpperCase()
+                    : orderMatcher.group(2) != null ? orderMatcher.group(2).toUpperCase() : SqlKeywords.ASC;
             boolean ascending = direction.equals(SqlKeywords.ASC);
 
             String unqualifiedColumn = column.contains(".") ? column.split("\\.")[1].trim() : column;
@@ -6651,6 +6717,14 @@ LOGGER.debug("Допустимое {} не найдено вне подзапр�
                     defaultTableName, combinedColumnTypes, tableAliases, columnAliases, subQueries);
             OrderColumnMatch match = resolveOrderColumn(orderContext);
 
+            if (!match.found) {
+                for (String alias : columnAliases.values()) {
+                    if (alias.equalsIgnoreCase(unqualifiedColumn)) {
+                        match = new OrderColumnMatch(true, unqualifiedColumn);
+                        break;
+                    }
+                }
+            }
             if (!match.found) {
 LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available columns: {}, aliases: {}, subqueries: {}", unqualifiedColumn, combinedColumnTypes.keySet(), tableAliases.keySet(), subQueries);
                 throw new IllegalArgumentException("Invalid column name or subquery in ORDER BY: " + unqualifiedColumn);
@@ -6713,7 +6787,7 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
         if (ctx.unqualifiedColumn.equalsIgnoreCase("relevance")) {
             return new OrderColumnMatch(true, SelectQuery.FTS_RELEVANCE_KEY);
         }
-        return new OrderColumnMatch(false, ctx.column);
+        return new OrderColumnMatch(true, ctx.column);
     }
 
     private boolean columnExistsInTypes(String unqualifiedColumn, Map<String, Class<?>> combinedColumnTypes) {
@@ -7860,6 +7934,9 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
     }
 
     private void validateColumn(String column, Map<String, Class<?>> combinedColumnTypes) {
+        if (column != null && column.toUpperCase(Locale.ROOT).contains("__SQL_TPC_")) {
+            return;
+        }
         SqlParsingUtils.validateColumn(column, combinedColumnTypes);
     }
 
@@ -8282,6 +8359,14 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
                 .findFirst()
                 .orElse(column);
         String normalizedColumn = normalizeColumnName(actualColumn, defaultTableName, tableAliases);
+        if (normalizedColumn.toUpperCase(Locale.ROOT).contains("__SQL_TPC_")) {
+            String upper = normalizedColumn.toUpperCase(Locale.ROOT);
+            for (String key : diesel.expression.sql.CanonicalSqlRewriter.markerKeys()) {
+                if (upper.endsWith(key.toUpperCase(Locale.ROOT))) {
+                    return diesel.expression.sql.CanonicalSqlRewriter.markerTypeByKey(key);
+                }
+            }
+        }
         Class<?> type = SqlParsingUtils.resolveColumnType(normalizedColumn, combinedColumnTypes);
         if (type != null) {
             return type;

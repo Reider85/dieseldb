@@ -495,7 +495,7 @@ public class AggregateFunctions {
 
             // SIMD loop using Vector API
             int upperBound = LONG_SPECIES.loopBound(n);
-            for (; i < upperBound; i += VECTOR_WIDTH) {
+            for (; i < upperBound; i += LONG_SPECIES.length()) {
                 LongVector v = LongVector.fromArray(LONG_SPECIES, array, i);
                 sum += v.reduceLanes(jdk.incubator.vector.VectorOperators.ADD);
             }
@@ -542,7 +542,7 @@ public class AggregateFunctions {
 
             // SIMD loop using Vector API
             int upperBound = DOUBLE_SPECIES.loopBound(n);
-            for (; i < upperBound; i += VECTOR_WIDTH) {
+            for (; i < upperBound; i += DOUBLE_SPECIES.length()) {
                 DoubleVector v = DoubleVector.fromArray(DOUBLE_SPECIES, array, i);
                 sum += v.reduceLanes(jdk.incubator.vector.VectorOperators.ADD);
             }
