@@ -301,5 +301,7 @@ diesel/logging/*.java		smoke,query
 diesel/benchmarks/*.java		perf
 diesel/benchmarks/tpcc/*.java		perf
 diesel/benchmarks/tpch/*.java		perf
+diesel/benchmarks/metrics/*.java		perf
+diesel/benchmarks/reports/*.java		perf
 diesel/BenchmarkSupport.java		perf
 

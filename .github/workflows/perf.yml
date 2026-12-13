@@ -1,0 +1,171 @@
+name: TPC certification (weekly)
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: tpc-certification
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  tpcc-tpch-weekly:
+    name: TPC-C + TPC-H vs PostgreSQL 16 / MySQL 8 / ClickHouse
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      MAVEN_OPTS: -Xmx4g -XX:+UseG1GC
+      DIESEL_TPCH_SF: '0.01'
+      DIESEL_PG_URL: jdbc:postgresql://localhost:5432/tpch
+      DIESEL_PG_USER: tpch
+      DIESEL_PG_PASSWORD: tpch
+      DIESEL_MYSQL_URL: jdbc:mysql://localhost:3306/tpch?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&rewriteBatchedStatements=true
+      DIESEL_MYSQL_USER: tpch
+      DIESEL_MYSQL_PASSWORD: tpch
+      DIESEL_CLICKHOUSE_URL: jdbc:clickhouse://localhost:8123/tpch
+      DIESEL_CLICKHOUSE_USER: default
+      DIESEL_CLICKHOUSE_PASSWORD: ''
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: tpch
+          POSTGRES_USER: tpch
+          POSTGRES_PASSWORD: tpch
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tpch -d tpch"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: tpch
+          MYSQL_USER: tpch
+          MYSQL_PASSWORD: tpch
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 15
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.3
+        env:
+          CLICKHOUSE_DB: tpch
+          CLICKHOUSE_USER: default
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+        ports:
+          - 8123:8123
+          - 9000:9000
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 21 and Maven cache
+        uses: ./.github/actions/setup-maven
+        with:
+          java-version: '21'
+
+      - name: Cache Maven build-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.m2/build-cache/v1/com.dieseldb/dieseldb
+          key: buildcache-tpc-${{ hashFiles('pom.xml', 'diesel/**/*.java', 'src/test/java/**/*.java') }}
+          restore-keys: |
+            buildcache-tpc-
+
+      - name: Snapshot previous metrics as baseline
+        run: |
+          if [ -f analytics/perf_history.csv ]; then
+            cp analytics/perf_history.csv analytics/perf_baseline_prev.csv
+          else
+            printf 'timestamp,workload,scenario,metric,value,unit,source,commit,detail\n' > analytics/perf_baseline_prev.csv
+          fi
+
+      - name: Run TPC-C / TPC-H on DieselDB, PostgreSQL 16, MySQL 8 and ClickHouse
+        run: |
+          bash ./scripts/mvn-retry.sh -B --no-transfer-progress -Dstyle.color=never \
+            test -P perf -Dtest=TpcExternalComparisonTest \
+            -Ddiesel.runExternalBenchmarks=true
+
+      - name: Check >10% regressions against previous run
+        run: bash ./scripts/check-perf-regression.sh analytics/perf_baseline_prev.csv analytics/perf_history.csv 0.10
+
+      - name: Write run summary
+        if: always()
+        run: |
+          echo "## TPC certification" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Scenario: SF=${DIESEL_TPCH_SF}" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f analytics/tpch-comparison.json ]; then
+            echo "- Comparison rows: $(grep -c '"engine"' analytics/tpch-comparison.json)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          tail -n 12 docs/benchmarks/comparison.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tpc-certification-${{ github.run_id }}
+          path: |
+            analytics/perf_history.csv
+            analytics/tpch-comparison.json
+            docs/benchmarks/*.md
+            target/surefire-reports/
+          retention-days: 90
+
+  regression-alert:
+    name: Open issue on TPC regression
+    needs: tpcc-tpch-weekly
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Download run artifacts
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: tpc-certification-${{ github.run_id }}
+          path: artifacts
+
+      - name: Create or update regression issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="TPC certification regression on ${GITHUB_SHA}"
+          body_file=tpc-regression-body.md
+          {
+            echo "Weekly TPC-C / TPC-H run failed or regressed by more than 10%."
+            echo
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "Commit: ${GITHUB_SHA}"
+            echo
+            echo "Regressions:"
+            grep '^REGRESSION' artifacts/analytics/perf_history.csv 2>/dev/null || true
+            grep -R '^REGRESSION' artifacts 2>/dev/null || true
+            echo
+            echo "See the attached \`tpc-certification-${{ github.run_id }}\` artifact for the full history and reports."
+          } > "$body_file"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all \
+            --search "TPC certification regression" --json number --jq '.[0].number // empty' || true)
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$body_file"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+              --body-file "$body_file" --label "performance"
+          fi

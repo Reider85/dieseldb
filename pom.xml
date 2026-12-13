@@ -6,7 +6,7 @@
 
     <groupId>com.dieseldb</groupId>
     <artifactId>dieseldb</artifactId>
-<version>3.6.20</version>
+<version>3.6.21</version>
     <packaging>jar</packaging>
 
     <licenses>
@@ -88,6 +88,27 @@
             <version>3.0.2</version>
         </dependency>
         
+        <!-- JDBC drivers for the weekly TPC benchmark comparison (test scope only) -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>42.7.4</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <version>8.4.0</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.clickhouse</groupId>
+            <artifactId>clickhouse-jdbc</artifactId>
+            <version>0.6.3</version>
+            <classifier>all</classifier>
+            <scope>test</scope>
+        </dependency>
+
         <!-- Security scanning dependencies -->
         <dependency>
             <groupId>org.owasp</groupId>

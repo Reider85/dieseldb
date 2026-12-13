@@ -27,7 +27,26 @@ public final class TpcCWorkload {
     /** Result of a measured run: tpmC is the standard New-Order throughput metric. */
     public record TpcCResult(int warehouses, long transactions, long newOrders, double tpmC,
                              double elapsedSeconds, long failures,
-                             Map<TpcCTransaction, Integer> perType) {
+                             Map<TpcCTransaction, Integer> perType, List<Long> latencyNanos) {
+
+        public TpcCResult {
+            latencyNanos = List.copyOf(latencyNanos);
+        }
+
+        /** 99th percentile of end-to-end transaction latency, in microseconds. */
+        public double p99Micros() {
+            if (latencyNanos.isEmpty()) {
+                return 0;
+            }
+            List<Long> sorted = new ArrayList<>(latencyNanos);
+            sorted.sort(Long::compareTo);
+            int index = (int) Math.ceil(sorted.size() * 0.99) - 1;
+            return sorted.get(Math.max(0, index)) / 1_000.0;
+        }
+
+        public double throughputPerSecond() {
+            return elapsedSeconds > 0 ? transactions / elapsedSeconds : 0;
+        }
     }
 
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
@@ -184,10 +203,12 @@ public final class TpcCWorkload {
         }
         long newOrders = 0;
         long failures = 0;
+        List<Long> latencyNanos = new ArrayList<>();
         long start = System.nanoTime();
 
         for (int i = 0; i < transactionCount; i++) {
             TpcCTransaction type = TpcCTransaction.fromRoll(rnd.nextInt(100));
+            long txStart = System.nanoTime();
             UUID tx = db.beginTransaction(isolation);
             try {
                 switch (type) {
@@ -198,6 +219,7 @@ public final class TpcCWorkload {
                     case STOCK_LEVEL -> stockLevel(tx, rnd);
                 }
                 db.executeQuery("COMMIT", tx);
+                latencyNanos.add(System.nanoTime() - txStart);
                 perType.merge(type, 1, Integer::sum);
                 if (type == TpcCTransaction.NEW_ORDER) {
                     newOrders++;
@@ -209,13 +231,14 @@ public final class TpcCWorkload {
                 } catch (RuntimeException ignored) {
                     // The transaction may already have been aborted by SSI.
                 }
+                latencyNanos.add(System.nanoTime() - txStart);
             }
         }
 
         double elapsedSeconds = (System.nanoTime() - start) / 1_000_000_000.0;
         double tpmC = elapsedSeconds > 0 ? newOrders * 60.0 / elapsedSeconds : 0;
         return new TpcCResult(config.warehouses(), transactionCount, newOrders, tpmC,
-                elapsedSeconds, failures, Map.copyOf(perType));
+                elapsedSeconds, failures, Map.copyOf(perType), latencyNanos);
     }
 
     public TpcCResult run(int transactionCount) {

@@ -1353,3 +1353,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.19 Prompt4 #139: TPC-C workload (10 warehouses, 5 transactions, ACID + kill-9 durability, tpmC)
 
 3.6.20 3.6.20 Prompt4 #140: TPC-H 22 queries, SF=1 streaming generator, reference verification, latency + opt-in SQL rewrite
+
+3.6.21 Prompt4 #141: weekly TPC CI, perf_history metrics, cross-engine comparison and public benchmark reports

@@ -7,13 +7,32 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 /** Wall-clock measurement of the 22 canonical TPC-H queries through DieselDB. */
 public final class TpcHLatencyRunner {
 
-    public record Latency(int query, long micros, int rows) {
+    public record Latency(int query, long micros, int rows, List<Long> samplesMicros) {
+
+        public Latency {
+            samplesMicros = List.copyOf(samplesMicros);
+        }
+
+        public double p99Micros() {
+            if (samplesMicros.isEmpty()) {
+                return micros;
+            }
+            List<Long> sorted = new ArrayList<>(samplesMicros);
+            sorted.sort(Long::compareTo);
+            int index = (int) Math.ceil(sorted.size() * 0.99) - 1;
+            return sorted.get(Math.max(0, index));
+        }
+
+        public double queriesPerSecond() {
+            return micros > 0 ? 1_000_000.0 / micros : 0;
+        }
     }
 
     private TpcHLatencyRunner() {
@@ -25,16 +44,18 @@ public final class TpcHLatencyRunner {
         }
         long bestMicros = Long.MAX_VALUE;
         int rows = 0;
+        List<Long> samples = new ArrayList<>();
         for (int i = 0; i < Math.max(1, measuredRuns); i++) {
             long start = System.nanoTime();
             Object result = TpcHEngineExecutor.run(db, queryNumber);
             long micros = (System.nanoTime() - start) / 1_000L;
+            samples.add(micros);
             if (micros < bestMicros) {
                 bestMicros = micros;
             }
             rows = rowCount(result);
         }
-        return new Latency(queryNumber, bestMicros, rows);
+        return new Latency(queryNumber, bestMicros, rows, samples);
     }
 
     public static void writeReport(Path path, List<Latency> results) {

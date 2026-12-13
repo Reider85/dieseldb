@@ -200,4 +200,8 @@ DurabilityTest		perf
 TpcHCorrectnessTest		perf
 TpcHLatencyTest		perf
 DataGenTest		perf
+TpcExternalComparisonTest		perf
+PublicReportTest		perf
+RegressionTest		perf
+ComparisonTest		perf
 RewriterDebugTest		query
