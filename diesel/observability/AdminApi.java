@@ -40,4 +40,57 @@ public interface AdminApi {
 
     default void logout(String token) {
     }
+
+    default JsonObject users() {
+        JsonObject body = new JsonObject();
+        body.add("users", new JsonArray());
+        body.add("roles", new JsonArray());
+        return body;
+    }
+
+    default JsonObject createUser(String token, String userName, String password, String roles) {
+        return unavailable("User management API not available");
+    }
+
+    default JsonObject deleteUser(String token, String userName) {
+        return unavailable("User management API not available");
+    }
+
+    default JsonObject createRole(String token, String roleName) {
+        return unavailable("User management API not available");
+    }
+
+    default JsonObject deleteRole(String token, String roleName) {
+        return unavailable("User management API not available");
+    }
+
+    default JsonObject backupStart(String token, String backupDir) {
+        return unavailable("Backup API not available");
+    }
+
+    default JsonObject backupStatus(String token) {
+        JsonObject body = new JsonObject();
+        body.addProperty("status", "IDLE");
+        body.add("steps", new JsonArray());
+        return body;
+    }
+
+    default JsonObject replication(String token) {
+        JsonObject body = new JsonObject();
+        body.addProperty("role", "off");
+        return body;
+    }
+
+    default JsonObject traces(String token) {
+        JsonObject body = new JsonObject();
+        body.add("traces", new JsonArray());
+        body.addProperty("count", 0);
+        return body;
+    }
+
+    private static JsonObject unavailable(String message) {
+        JsonObject body = new JsonObject();
+        body.addProperty("error", message);
+        return body;
+    }
 }

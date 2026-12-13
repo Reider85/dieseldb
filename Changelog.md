@@ -1359,3 +1359,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.22 Prompt4 #142: Next.js admin UI scaffold (dashboard, schema viewer, login) with JSON metrics/schema/auth API on the metrics port
 
 3.6.23 Prompt4 #143: SQL editor + EXPLAIN visualizer + query history on admin UI
+
+3.6.24 Prompt4 #144: user/backup/replication admin UI + lightweight trace viewer

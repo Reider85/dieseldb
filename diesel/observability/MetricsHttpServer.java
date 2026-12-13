@@ -40,6 +40,7 @@ public final class MetricsHttpServer {
     private final HealthCheck healthCheck;
     private final AdminApi adminApi;
     private final MetricsRegistry registry;
+    private final TraceStore traceStore;
     private final AtomicInteger handledRequests = new AtomicInteger();
 
     private volatile HttpServer server;
@@ -91,11 +92,26 @@ public final class MetricsHttpServer {
      */
     public MetricsHttpServer(String host, int port, HealthCheck healthCheck, AdminApi adminApi,
                              MetricsRegistry registry) {
+        this(host, port, healthCheck, adminApi, registry, new TraceStore());
+    }
+
+    /**
+     * Creates a server with an explicit trace store (prompt4 #144), so tests
+     * can inspect the request traces recorded by the admin API.
+     */
+    public MetricsHttpServer(String host, int port, HealthCheck healthCheck, AdminApi adminApi,
+                             MetricsRegistry registry, TraceStore traceStore) {
         this.host = host == null || host.isEmpty() ? "0.0.0.0" : host;
         this.port = port;
         this.healthCheck = healthCheck;
         this.adminApi = adminApi;
         this.registry = registry;
+        this.traceStore = traceStore == null ? new TraceStore() : traceStore;
+    }
+
+    /** Returns the request trace store used by the admin API (never null). */
+    public TraceStore getTraceStore() {
+        return traceStore;
     }
 
     /**
@@ -113,7 +129,7 @@ public final class MetricsHttpServer {
             http.createContext(METRICS_PATH, this::handle);
             if (adminApi != null) {
                 http.createContext(AdminApiHandler.API_PATH,
-                        new AdminApiHandler(adminApi, registry, System.nanoTime()));
+                        new AdminApiHandler(adminApi, registry, System.nanoTime(), traceStore));
             }
             if (healthCheck != null) {
                 // Prefix context: /health also captures /health/live and

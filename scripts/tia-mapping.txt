@@ -208,6 +208,8 @@ diesel/GrantRoleQuery.java	smoke,query
 diesel/GrantPrivilegeQuery.java	smoke,query
 diesel/RevokePrivilegeQuery.java	smoke,query
 diesel/AlterUserQuery.java	smoke,query
+diesel/DropUserQuery.java	smoke,query,network
+diesel/DropRoleQuery.java	smoke,query,network
 diesel/AlterTableAddColumnQuery.java	query,query-full
 diesel/RowVersionMeta.java		concurrency
 diesel/MvccReadContext.java		concurrency
@@ -305,4 +307,8 @@ diesel/benchmarks/tpch/*.java		perf
 diesel/benchmarks/metrics/*.java		perf
 diesel/benchmarks/reports/*.java		perf
 diesel/BenchmarkSupport.java		perf
+src/test/java/diesel/UsersCrudTest.java		network
+src/test/java/diesel/BackupUiTest.java		network
+src/test/java/diesel/ReplicationMonitorTest.java		network
+src/test/java/diesel/TraceViewerTest.java		network
 

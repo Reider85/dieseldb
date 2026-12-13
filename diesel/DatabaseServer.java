@@ -367,7 +367,7 @@ if (tlsHandler != null) {
         // serving clients.
         if (ConfigLoader.getMetricsEnabled()) {
             AdminUiSupport adminApi = ConfigLoader.getAdminUiEnabled()
-                    ? AdminUiSupport.forDatabase(database, getAuthenticator())
+                    ? AdminUiSupport.forDatabase(database, getAuthenticator(), replicationCoordinator)
                     : null;
             MetricsHttpServer metrics = new MetricsHttpServer(
                     ConfigLoader.getMetricsHost(), ConfigLoader.getMetricsPort(),

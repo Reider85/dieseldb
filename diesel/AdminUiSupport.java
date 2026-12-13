@@ -4,8 +4,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 
+import diesel.backup.BackupJob;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.observability.AdminApi;
+import diesel.observability.MetricsRegistry;
 import diesel.observability.PlanNode;
 import diesel.security.AccessDeniedException;
 import diesel.security.AuthException;
@@ -14,6 +16,7 @@ import diesel.security.Authorizer;
 import diesel.security.Privilege;
 import diesel.security.Role;
 import diesel.security.Session;
+import diesel.security.User;
 
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -26,24 +29,44 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 public final class AdminUiSupport implements AdminApi {
 
     private static final int HISTORY_LIMIT = 100;
+    private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
     private final Database database;
     private final Authenticator authenticator;
     private final Authorizer authorizer;
+    private final BackupJob backupJob;
+    private final ReplicationCoordinator replicationCoordinator;
     private final Deque<JsonObject> queryHistory = new ArrayDeque<>();
+    private volatile Supplier<JsonObject> replicationStatusOverride;
 
-    private AdminUiSupport(Database database, Authenticator authenticator) {
+    private AdminUiSupport(Database database, Authenticator authenticator,
+                           ReplicationCoordinator replicationCoordinator) {
         this.database = database;
         this.authenticator = authenticator;
         this.authorizer = new Authorizer(database.getUserStore());
+        this.backupJob = new BackupJob(database.getDataDir());
+        this.replicationCoordinator = replicationCoordinator;
     }
 
     public static AdminUiSupport forDatabase(Database database, Authenticator authenticator) {
-        return new AdminUiSupport(database, authenticator);
+        return forDatabase(database, authenticator, null);
+    }
+
+    public static AdminUiSupport forDatabase(Database database, Authenticator authenticator,
+                                             ReplicationCoordinator replicationCoordinator) {
+        return new AdminUiSupport(database, authenticator, replicationCoordinator);
+    }
+
+    /** Overrides the replication status payload (used by admin UI tests). */
+    public AdminUiSupport withReplicationStatus(Supplier<JsonObject> status) {
+        this.replicationStatusOverride = status;
+        return this;
     }
 
     @Override
@@ -248,6 +271,210 @@ public final class AdminUiSupport implements AdminApi {
         JsonObject body = new JsonObject();
         body.add("entries", entries);
         body.addProperty("count", entries.size());
+        return body;
+    }
+
+    @Override
+    public JsonObject users() {
+        JsonObject body = new JsonObject();
+        JsonArray users = new JsonArray();
+        for (User user : database.getUserStore().allUsers()) {
+            JsonObject entry = new JsonObject();
+            entry.addProperty("name", user.getName());
+            entry.addProperty("createdAt", String.valueOf(user.getCreatedAt()));
+            JsonArray roles = new JsonArray();
+            for (Role role : database.getUserStore().rolesOfUser(user.getName())) {
+                roles.add(role.getName());
+            }
+            entry.add("roles", roles);
+            users.add(entry);
+        }
+        body.add("users", users);
+        JsonArray roles = new JsonArray();
+        for (Role role : database.getUserStore().allRoles()) {
+            JsonObject entry = new JsonObject();
+            entry.addProperty("name", role.getName());
+            entry.addProperty("bypassRls", role.isBypassRls());
+            roles.add(entry);
+        }
+        body.add("roles", roles);
+        return body;
+    }
+
+    @Override
+    public JsonObject createUser(String token, String userName, String password, String roles) {
+        Session session = adminSession(token);
+        if (session == null) {
+            return error("Authentication required");
+        }
+        if (!safeName(userName) || password == null || password.isBlank() || password.contains("'")) {
+            return error("Invalid user name or password");
+        }
+        try {
+            executeAdmin("CREATE USER " + userName + " PASSWORD '" + password + "'", session);
+            if (roles != null && !roles.isBlank()) {
+                for (String role : roles.split(",")) {
+                    String name = role.trim();
+                    if (!safeName(name)) {
+                        return error("Invalid role name: " + name);
+                    }
+                    executeAdmin("GRANT " + name + " TO " + userName, session);
+                }
+            }
+        } catch (RuntimeException e) {
+            return error(e.getMessage() == null ? "User creation failed" : e.getMessage());
+        }
+        return ok("name", userName);
+    }
+
+    @Override
+    public JsonObject deleteUser(String token, String userName) {
+        Session session = adminSession(token);
+        if (session == null) {
+            return error("Authentication required");
+        }
+        if (!safeName(userName)) {
+            return error("Invalid user name");
+        }
+        try {
+            executeAdmin("DROP USER " + userName, session);
+        } catch (RuntimeException e) {
+            return error(e.getMessage() == null ? "User deletion failed" : e.getMessage());
+        }
+        return ok("name", userName);
+    }
+
+    @Override
+    public JsonObject createRole(String token, String roleName) {
+        Session session = adminSession(token);
+        if (session == null) {
+            return error("Authentication required");
+        }
+        if (!safeName(roleName)) {
+            return error("Invalid role name");
+        }
+        try {
+            executeAdmin("CREATE ROLE " + roleName, session);
+        } catch (RuntimeException e) {
+            return error(e.getMessage() == null ? "Role creation failed" : e.getMessage());
+        }
+        return ok("name", roleName);
+    }
+
+    @Override
+    public JsonObject deleteRole(String token, String roleName) {
+        Session session = adminSession(token);
+        if (session == null) {
+            return error("Authentication required");
+        }
+        if (!safeName(roleName)) {
+            return error("Invalid role name");
+        }
+        try {
+            executeAdmin("DROP ROLE " + roleName, session);
+        } catch (RuntimeException e) {
+            return error(e.getMessage() == null ? "Role deletion failed" : e.getMessage());
+        }
+        return ok("name", roleName);
+    }
+
+    @Override
+    public JsonObject backupStart(String token, String backupDir) {
+        if (adminSession(token) == null) {
+            return error("Authentication required");
+        }
+        String target = backupDir == null || backupDir.isBlank()
+                ? ConfigLoader.getString("backup.dir", "data/backups") : backupDir;
+        if (!backupJob.start(target)) {
+            return error("Backup already running");
+        }
+        return backupStatus(token);
+    }
+
+    @Override
+    public JsonObject backupStatus(String token) {
+        JsonObject body = new JsonObject();
+        body.addProperty("status", backupJob.status().name());
+        body.addProperty("progress", backupJob.progress());
+        body.addProperty("backupDir", backupJob.backupDir());
+        body.addProperty("startedAt", String.valueOf(backupJob.startedAt()));
+        body.addProperty("finishedAt", String.valueOf(backupJob.finishedAt()));
+        if (backupJob.error() != null) {
+            body.addProperty("error", backupJob.error());
+        }
+        JsonArray steps = new JsonArray();
+        for (String step : backupJob.steps()) {
+            steps.add(step);
+        }
+        body.add("steps", steps);
+        return body;
+    }
+
+    @Override
+    public JsonObject replication(String token) {
+        if (replicationStatusOverride != null) {
+            return replicationStatusOverride.get();
+        }
+        JsonObject body = new JsonObject();
+        String role = ConfigLoader.getReplicationRole();
+        body.addProperty("role", role);
+        String configuredMode = ConfigLoader.getSynchronousCommit().toUpperCase(Locale.ROOT);
+        SyncReplicationCoordinator sync = database.getSyncReplicationCoordinator();
+        body.addProperty("syncMode", sync == null ? configuredMode : sync.getSyncMode().name());
+        boolean connected = replicationCoordinator != null && replicationCoordinator.isConnected();
+        body.addProperty("connected", connected);
+        long appliedLsn = 0;
+        long receivedEntries = 0;
+        if (replicationCoordinator != null && "standby".equals(role)) {
+            try {
+                receivedEntries = replicationCoordinator.getReceiver().getReceivedEntries();
+                appliedLsn = replicationCoordinator.getApplier().getAppliedLsn();
+            } catch (IllegalStateException ignored) {
+                // Role changed after startup; the status stays at its defaults.
+            }
+        }
+        body.addProperty("appliedLsn", appliedLsn);
+        body.addProperty("receivedEntries", receivedEntries);
+        long currentLsn = 0;
+        try {
+            currentLsn = database.getCurrentWALLSN();
+        } catch (RuntimeException ignored) {
+            // WAL disabled: no byte lag can be derived.
+        }
+        body.addProperty("lagBytes", Math.max(0L, currentLsn - appliedLsn));
+        var walLag = MetricsRegistry.getInstance().getGauge(MetricsRegistry.WAL_LAG_MS);
+        body.addProperty("lagMs", walLag == null ? 0.0 : walLag.getValue());
+        return body;
+    }
+
+    private Session adminSession(String token) {
+        Session session = authenticated(token);
+        if (session == null || session.isMustChangePassword()) {
+            return null;
+        }
+        try {
+            authorizer.check(session, Privilege.Action.ADMIN, "");
+        } catch (AccessDeniedException e) {
+            return null;
+        }
+        return session;
+    }
+
+    private void executeAdmin(String sql, Session session) {
+        Object result = database.executeQuery(sql, null, session);
+        if (result instanceof String text && text.startsWith(ErrorMessages.ERROR_PREFIX)) {
+            throw new IllegalStateException(text);
+        }
+    }
+
+    private static boolean safeName(String name) {
+        return name != null && SAFE_NAME.matcher(name).matches();
+    }
+
+    private static JsonObject ok(String field, String value) {
+        JsonObject body = new JsonObject();
+        body.addProperty("ok", true);
+        body.addProperty(field, value);
         return body;
     }
 

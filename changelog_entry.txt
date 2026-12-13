@@ -1,1 +1,1 @@
-3.6.23 Prompt4 #143: SQL editor + EXPLAIN visualizer + query history on admin UI
+3.6.24 Prompt4 #144: user/backup/replication admin UI + lightweight trace viewer

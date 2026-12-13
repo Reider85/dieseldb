@@ -73,6 +73,11 @@ public final class SyncReplicationCoordinator {
                 syncMode, requiredStandbyNames, timeoutMs);
     }
     
+    /** Returns the configured synchronous commit mode (prompt4 #144 monitor). */
+    public SyncMode getSyncMode() {
+        return syncMode;
+    }
+
     /**
      * Submits a commit for synchronous replication processing.
      * 

@@ -7,6 +7,7 @@ import com.google.gson.JsonParser;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
+import diesel.logging.DieselTraceContext;
 
 import java.io.IOException;
 import java.net.URLDecoder;
@@ -24,24 +25,39 @@ public final class AdminApiHandler implements HttpHandler {
     public static final String QUERY_PATH = API_PATH + "/query";
     public static final String EXPLAIN_PATH = API_PATH + "/explain";
     public static final String HISTORY_PATH = API_PATH + "/history";
+    public static final String USERS_PATH = API_PATH + "/users";
+    public static final String ROLES_PATH = API_PATH + "/roles";
+    public static final String BACKUP_PATH = API_PATH + "/backup";
+    public static final String REPLICATION_PATH = API_PATH + "/replication";
+    public static final String TRACES_PATH = API_PATH + "/traces";
 
     private static final Gson GSON = new Gson();
+    private static final ThreadLocal<Integer> LAST_STATUS = new ThreadLocal<>();
 
     private final AdminApi api;
     private final MetricsRegistry registry;
     private final long startNanos;
+    private final TraceStore traceStore;
 
     public AdminApiHandler(AdminApi api, MetricsRegistry registry, long startNanos) {
+        this(api, registry, startNanos, new TraceStore());
+    }
+
+    public AdminApiHandler(AdminApi api, MetricsRegistry registry, long startNanos,
+                           TraceStore traceStore) {
         this.api = api;
         this.registry = registry;
         this.startNanos = startNanos;
+        this.traceStore = traceStore == null ? new TraceStore() : traceStore;
     }
 
     @Override
     public void handle(HttpExchange exchange) throws IOException {
+        String method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
+        String path = exchange.getRequestURI().getPath();
+        String traceId = DieselTraceContext.ensureTraceId();
+        long startNanos = System.nanoTime();
         try {
-            String method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
-            String path = exchange.getRequestURI().getPath();
             switch (path) {
                 case METRICS_PATH -> {
                     if (!requireMethod(exchange, method, "GET")) {
@@ -127,11 +143,78 @@ public final class AdminApiHandler implements HttpHandler {
                     JsonObject body = api.history(token);
                     send(exchange, body.has("error") ? 401 : 200, body);
                 }
+                case USERS_PATH -> {
+                    if (requireAdmin(exchange, method, "GET", "POST", "DELETE") == null) {
+                        return;
+                    }
+                    String token = token(exchange);
+                    if (method.equals("GET")) {
+                        send(exchange, 200, api.users());
+                    } else {
+                        String body = readBody(exchange);
+                        JsonObject result = method.equals("POST")
+                                ? api.createUser(token, field(body, "name"), field(body, "password"),
+                                        field(body, "roles"))
+                                : api.deleteUser(token, queryParam(exchange, "name"));
+                        send(exchange, result.has("error") ? 400 : 200, result);
+                    }
+                }
+                case ROLES_PATH -> {
+                    String allowed = requireAdmin(exchange, method, "GET", "POST", "DELETE");
+                    if (allowed == null) {
+                        return;
+                    }
+                    String token = token(exchange);
+                    if (allowed.equals("GET")) {
+                        send(exchange, 200, api.users());
+                    } else {
+                        JsonObject result = allowed.equals("POST")
+                                ? api.createRole(token, field(readBody(exchange), "name"))
+                                : api.deleteRole(token, queryParam(exchange, "name"));
+                        send(exchange, result.has("error") ? 400 : 200, result);
+                    }
+                }
+                case BACKUP_PATH -> {
+                    String allowed = requireAdmin(exchange, method, "GET", "POST");
+                    if (allowed == null) {
+                        return;
+                    }
+                    String token = token(exchange);
+                    JsonObject result = allowed.equals("GET")
+                            ? api.backupStatus(token)
+                            : api.backupStart(token, field(readBody(exchange), "dir"));
+                    send(exchange, result.has("error") ? 400 : 200, result);
+                }
+                case REPLICATION_PATH -> {
+                    if (!requireMethod(exchange, method, "GET")) {
+                        return;
+                    }
+                    String token = token(exchange);
+                    if (!authorize(exchange, api.check(token, null))) {
+                        return;
+                    }
+                    send(exchange, 200, api.replication(token));
+                }
+                case TRACES_PATH -> {
+                    if (!requireMethod(exchange, method, "GET")) {
+                        return;
+                    }
+                    String token = token(exchange);
+                    if (!authorize(exchange, api.check(token, null))) {
+                        return;
+                    }
+                    send(exchange, 200, traceStore.snapshot());
+                }
                 default -> send(exchange, 404, error("Unknown API path: " + path, null));
             }
         } catch (RuntimeException e) {
             send(exchange, 500, error("Internal Server Error", null));
         } finally {
+            Integer status = LAST_STATUS.get();
+            double durationMs = (System.nanoTime() - startNanos) / 1_000_000.0;
+            traceStore.record(traceId, method, path, status == null ? 0 : status, durationMs);
+            LAST_STATUS.remove();
+            DieselTraceContext.clear();
             exchange.close();
         }
     }
@@ -144,6 +227,22 @@ public final class AdminApiHandler implements HttpHandler {
             return;
         }
         send(exchange, 200, session);
+    }
+
+    private String requireAdmin(HttpExchange exchange, String method, String... allowed)
+            throws IOException {
+        for (String candidate : allowed) {
+            if (!method.equals(candidate)) {
+                continue;
+            }
+            if (!authorize(exchange, api.check(token(exchange), "DIESEL_USERS"))) {
+                return null;
+            }
+            return method;
+        }
+        exchange.getResponseHeaders().set("Allow", String.join(", ", allowed));
+        send(exchange, 405, error("Method Not Allowed", null));
+        return null;
     }
 
     private boolean authorize(HttpExchange exchange, AdminApi.Access access) throws IOException {
@@ -291,5 +390,6 @@ public final class AdminApiHandler implements HttpHandler {
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
         exchange.sendResponseHeaders(status, bytes.length);
         exchange.getResponseBody().write(bytes);
+        LAST_STATUS.set(status);
     }
 }

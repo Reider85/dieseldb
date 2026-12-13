@@ -93,6 +93,56 @@ export interface SqlSuggestions {
   columnsByTable: Record<string, string[]>;
 }
 
+export interface AdminUser {
+  name: string;
+  createdAt: string;
+  roles: string[];
+}
+
+export interface AdminRole {
+  name: string;
+  bypassRls: boolean;
+}
+
+export interface UsersResponse {
+  users: AdminUser[];
+  roles: AdminRole[];
+}
+
+export interface BackupStatus {
+  status: 'IDLE' | 'RUNNING' | 'SUCCESS' | 'FAILED';
+  progress: string | null;
+  backupDir: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  steps: string[];
+  error?: string;
+}
+
+export interface ReplicationStatus {
+  role: string;
+  syncMode: string;
+  connected: boolean;
+  lagMs: number;
+  lagBytes: number;
+  appliedLsn: number;
+  receivedEntries: number;
+}
+
+export interface TraceEntry {
+  traceId: string;
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+  timestamp: string;
+}
+
+export interface TracesResponse {
+  traces: TraceEntry[];
+  count: number;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly redirectTo?: string;
@@ -190,4 +240,53 @@ export async function getSuggestions(): Promise<SqlSuggestions> {
     columnsByTable[table] = schema.columns.map((column) => column.name);
   }
   return { tables, columnsByTable };
+}
+
+export function getUsers(): Promise<UsersResponse> {
+  return request<UsersResponse>('/users');
+}
+
+export function createUser(name: string, password: string, roles: string): Promise<AdminUser> {
+  return request<AdminUser>('/users', {
+    method: 'POST',
+    body: JSON.stringify({ name, password, roles }),
+  });
+}
+
+export function deleteUser(name: string): Promise<{ ok: boolean; name: string }> {
+  return request<{ ok: boolean; name: string }>(`/users?name=${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function createRole(name: string): Promise<{ ok: boolean; name: string }> {
+  return request<{ ok: boolean; name: string }>('/roles', {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function deleteRole(name: string): Promise<{ ok: boolean; name: string }> {
+  return request<{ ok: boolean; name: string }>(`/roles?name=${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function startBackup(dir?: string): Promise<BackupStatus> {
+  return request<BackupStatus>('/backup', {
+    method: 'POST',
+    body: JSON.stringify({ dir: dir ?? '' }),
+  });
+}
+
+export function getBackupStatus(): Promise<BackupStatus> {
+  return request<BackupStatus>('/backup');
+}
+
+export function getReplication(): Promise<ReplicationStatus> {
+  return request<ReplicationStatus>('/replication');
+}
+
+export function getTraces(): Promise<TracesResponse> {
+  return request<TracesResponse>('/traces');
 }

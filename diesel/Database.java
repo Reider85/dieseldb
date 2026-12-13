@@ -2015,6 +2015,7 @@ catalog.createTableSchema(
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof CreateUserQuery || parsedQuery instanceof CreateRoleQuery
+            || parsedQuery instanceof DropUserQuery || parsedQuery instanceof DropRoleQuery
             || parsedQuery instanceof AlterRoleQuery ||
             parsedQuery instanceof CreateTenantQuery || parsedQuery instanceof DropTenantQuery ||
             parsedQuery instanceof GrantRoleQuery || parsedQuery instanceof GrantPrivilegeQuery ||
@@ -2488,6 +2489,12 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof CreateRoleQuery q) {
             return executeCreateRole(q);
+        }
+        if (parsedQuery instanceof DropUserQuery q) {
+            return executeDropUser(q);
+        }
+        if (parsedQuery instanceof DropRoleQuery q) {
+            return executeDropRole(q);
         }
         if (parsedQuery instanceof AlterRoleQuery q) {
             return executeAlterRole(q);
@@ -5487,6 +5494,18 @@ catalog.createTableSchema(
     String executeCreateRole(CreateRoleQuery query) {
         getUserStore().createRole(query.getRoleName(), query.isBypassRls());
         return "Role created: " + query.getRoleName();
+    }
+
+    /** DROP USER — removes the account and its memberships (prompt4 #144). */
+    String executeDropUser(DropUserQuery query) {
+        getUserStore().deleteUser(query.getUserName());
+        return "User dropped: " + query.getUserName();
+    }
+
+    /** DROP ROLE — removes the role, memberships and privileges (prompt4 #144). */
+    String executeDropRole(DropRoleQuery query) {
+        getUserStore().deleteRole(query.getRoleName());
+        return "Role dropped: " + query.getRoleName();
     }
 
     /** ALTER ROLE — toggles the BYPASSRLS attribute (prompt4 #121). */

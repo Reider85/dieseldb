@@ -208,3 +208,7 @@ RewriterDebugTest	query
 DashboardTest	network
 SchemaViewerTest	network
 AuthTest	network
+UsersCrudTest	network
+BackupUiTest	network
+ReplicationMonitorTest	network
+TraceViewerTest	network

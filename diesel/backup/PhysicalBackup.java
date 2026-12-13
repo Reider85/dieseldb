@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 /**
@@ -34,30 +35,46 @@ public class PhysicalBackup {
      * @throws IOException if backup fails
      */
     public void backup() throws IOException {
-        System.out.println("Starting physical backup...");
-        
+        backup(null);
+    }
+
+    /**
+     * Performs a physical backup, reporting each stage to {@code progress}
+     * (prompt4 #144). The callback is invoked on the calling thread and is
+     * optional; stdout reporting is retained for the CLI tools.
+     */
+    public void backup(Consumer<String> progress) throws IOException {
+        report(progress, "Starting physical backup...");
+
         // Create backup directory
         Files.createDirectories(backupDir);
-        
+
         // Step 1: Trigger checkpoint to create consistent snapshot
-        System.out.println("Step 1: Triggering checkpoint...");
+        report(progress, "Step 1: Triggering checkpoint...");
         long checkpointLsn = triggerCheckpoint();
-        
+
         // Step 2: Copy data pages (frozen snapshot)
-        System.out.println("Step 2: Copying data pages...");
+        report(progress, "Step 2: Copying data pages...");
         copyDataPages();
-        
+
         // Step 3: Copy WAL segments from checkpoint LSN to current
-        System.out.println("Step 3: Copying WAL segments...");
+        report(progress, "Step 3: Copying WAL segments...");
         copyWALSegments(checkpointLsn);
-        
+
         // Step 4: Create backup manifest
-        System.out.println("Step 4: Creating backup manifest...");
+        report(progress, "Step 4: Creating backup manifest...");
         createManifest();
-        
-        System.out.println("Backup completed successfully!");
+
+        report(progress, "Backup completed successfully!");
         System.out.println("Backup location: " + backupDir);
         System.out.println("Manifest: " + backupDir.resolve("backup_manifest.json"));
+    }
+
+    private static void report(Consumer<String> progress, String message) {
+        System.out.println(message);
+        if (progress != null) {
+            progress.accept(message);
+        }
     }
     
     /**

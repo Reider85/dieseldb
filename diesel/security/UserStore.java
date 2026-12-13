@@ -210,6 +210,73 @@ public final class UserStore {
     }
 
     /**
+     * Deletes a user together with its role memberships (prompt4 #144).
+     * The bootstrap admin account is protected from deletion.
+     *
+     * @throws UserNotFoundException when the user does not exist
+     */
+    public void deleteUser(String name) {
+        if (ADMIN_NAME.equals(name)) {
+            throw new IllegalStateException("The admin account cannot be dropped");
+        }
+        User user = findUser(name)
+                .orElseThrow(() -> new UserNotFoundException("User '" + name + "' does not exist"));
+        String userId = user.getId().toString();
+        for (Map<String, Object> row : new ArrayList<>(backend.readAll(UserStoreBackend.USER_ROLES))) {
+            if (userId.equals(String.valueOf(row.get("USER_ID")))) {
+                backend.deleteRow(UserStoreBackend.USER_ROLES, String.valueOf(row.get("ID")));
+            }
+        }
+        backend.deleteRow(UserStoreBackend.USERS, userId);
+        bumpChangeCounter();
+    }
+
+    /**
+     * Deletes a role together with its memberships and privileges (prompt4 #144).
+     * The built-in admin role is protected from deletion.
+     *
+     * @throws RoleNotFoundException when the role does not exist
+     */
+    public void deleteRole(String name) {
+        if (ADMIN_NAME.equals(name)) {
+            throw new IllegalStateException("The admin role cannot be dropped");
+        }
+        Role role = findRole(name)
+                .orElseThrow(() -> new RoleNotFoundException("Role '" + name + "' does not exist"));
+        String roleId = role.getId().toString();
+        for (Map<String, Object> row : new ArrayList<>(backend.readAll(UserStoreBackend.USER_ROLES))) {
+            if (roleId.equals(String.valueOf(row.get("ROLE_ID")))) {
+                backend.deleteRow(UserStoreBackend.USER_ROLES, String.valueOf(row.get("ID")));
+            }
+        }
+        for (Map<String, Object> row : new ArrayList<>(backend.readAll(UserStoreBackend.PRIVILEGES))) {
+            if (roleId.equals(String.valueOf(row.get("ROLE_ID")))) {
+                backend.deleteRow(UserStoreBackend.PRIVILEGES, String.valueOf(row.get("ID")));
+            }
+        }
+        backend.deleteRow(UserStoreBackend.ROLES, roleId);
+        bumpChangeCounter();
+    }
+
+    /** Returns all accounts, newest-first order left to the caller (prompt4 #144). */
+    public List<User> allUsers() {
+        List<User> users = new ArrayList<>();
+        for (Map<String, Object> row : backend.readAll(UserStoreBackend.USERS)) {
+            users.add(userFromRow(row));
+        }
+        return users;
+    }
+
+    /** Returns all roles (prompt4 #144). */
+    public List<Role> allRoles() {
+        List<Role> roles = new ArrayList<>();
+        for (Map<String, Object> row : backend.readAll(UserStoreBackend.ROLES)) {
+            roles.add(roleFromRow(row));
+        }
+        return roles;
+    }
+
+    /**
      * Bootstraps the {@link #ADMIN_NAME}/{@link #DEFAULT_ADMIN_PASSWORD}
      * account on the very first run (prompt4 #31, no users exist yet).
      * The account is flagged so the first login must change the password.

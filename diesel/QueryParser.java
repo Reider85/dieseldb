@@ -181,6 +181,10 @@ class QueryParser {
     private static final Pattern CREATE_ROLE_PATTERN = Pattern.compile(
             "(?i)^CREATE\\s+ROLE\\s+(" + IDENTIFIER_PATTERN + ")"
             + "(?:\\s+(?:WITH\\s+)?(BYPASSRLS))?\\s*;?\\s*$");
+    private static final Pattern DROP_USER_PATTERN = Pattern.compile(
+            "(?i)^DROP\\s+USER\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+    private static final Pattern DROP_ROLE_PATTERN = Pattern.compile(
+            "(?i)^DROP\\s+ROLE\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
     private static final Pattern ALTER_ROLE_PATTERN = Pattern.compile(
             "(?i)^ALTER\\s+ROLE\\s+(" + IDENTIFIER_PATTERN + ")"
             + "\\s+(?:WITH\\s+)?(BYPASSRLS|NOBYPASSRLS)\\s*;?\\s*$");
@@ -1084,6 +1088,28 @@ class QueryParser {
             @SuppressWarnings("unused")
             public Query<?> parse(String n, String o, Database d) {
                 return parseCreateRoleQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.DROP_USER);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseDropUserQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.DROP_ROLE);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseDropRoleQuery(o);
             }
         });
         strategies.add(new QueryParseStrategy() {
@@ -2324,6 +2350,24 @@ class QueryParser {
                     "Invalid CREATE ROLE syntax: expected CREATE ROLE <name> [WITH] [BYPASSRLS]");
         }
         return new CreateRoleQuery(unquoteIdentifier(m.group(1)), m.group(2) != null);
+    }
+
+    /** Parses {@code DROP USER <name>} (prompt4 #144). */
+    private Query<?> parseDropUserQuery(String original) {
+        Matcher m = DROP_USER_PATTERN.matcher(original.trim());
+        if (!m.matches()) {
+            throw new SyntaxErrorException("Invalid DROP USER syntax: expected DROP USER <name>");
+        }
+        return new DropUserQuery(unquoteIdentifier(m.group(1)));
+    }
+
+    /** Parses {@code DROP ROLE <name>} (prompt4 #144). */
+    private Query<?> parseDropRoleQuery(String original) {
+        Matcher m = DROP_ROLE_PATTERN.matcher(original.trim());
+        if (!m.matches()) {
+            throw new SyntaxErrorException("Invalid DROP ROLE syntax: expected DROP ROLE <name>");
+        }
+        return new DropRoleQuery(unquoteIdentifier(m.group(1)));
     }
 
     /** Parses {@code ALTER ROLE <name> [WITH] BYPASSRLS|NOBYPASSRLS} (prompt4 #121). */

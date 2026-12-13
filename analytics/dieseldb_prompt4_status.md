@@ -71,7 +71,7 @@
 | R3-041 Bitmap indexes | 135–137 | 2 | 0 | 1 | Частично готово (#135: BitmapIndex + WAH; #136: bitwise ops + BitmapScanExecutor) |
 | R3-042 Covering indexes (INCLUDE) | 138 | 1 | 0 | 0 | Готово (через `COVERING(...)`) |
 | R3-044 TPC-C / TPC-H | 139–141 | 0 | 0 | 3 | Не начато |
-| R3-045 Web admin UI | 142–144 | 1 | 0 | 2 | Частично готово (#142: JSON API + Next.js scaffold; #143–144 не начаты) |
+| R3-045 Web admin UI | 142–144 | 3 | 0 | 0 | Готово (#142: JSON API + scaffold; #143: SQL editor/EXPLAIN/history; #144: users/backup/replication/traces) |
 | Доборочный Промпт 111 (deadlock prevention) | 145–147 | 0 | 0 | 3 | Не начато (только detection-based) |
 | Доборочный Промпт 113 ALTER ADD COLUMN | 148 | 1 | 0 | 0 | Готово |
 | Доборочный Промпт 114 ALTER DROP COLUMN | 149 | 1 | 0 | 0 | Готово |
@@ -233,7 +233,7 @@
 | 141 | R3-044 | Regression tracking + benchmark report | MISSING | `analytics/performance_history.csv` (data file) | — | perf_history.csv есть, нет TPC regression workflow |
 | 142 | R3-045 | Web UI dashboard + schema viewer | DONE | `admin-ui/` (Next.js), `diesel/observability/AdminApi*.java`, `diesel/AdminUiSupport.java` | `DashboardTest.java`, `SchemaViewerTest.java`, `AuthTest.java` | JSON API на порту метрик (`admin-ui.enabled`, default false); UI не собирался локально (нет node/npm) |
 | 143 | R3-045 | SQL editor + EXPLAIN visualizer | DONE | `admin-ui/src/pages/QueryEditor.tsx`, `admin-ui/src/components/{ResultsTable,ExplainVisualizer,QueryHistory}.tsx`, `diesel/observability/PlanNode.java`, `AdminApi*.java`, `diesel/AdminUiSupport.java` | `SqlEditorTest.java`, `ExplainVisualizerTest.java`, `HistoryTest.java` | /api/query (любые авторизованные SQL), /api/explain (дерево плана), /api/history (последние 100); UI не собирался локально (нет node/npm) |
-| 144 | R3-045 | User mgmt + Backup UI + Repl monitor | MISSING | — | — | Зависит от #142 |
+| 144 | R3-045 | User mgmt + Backup UI + Repl monitor | DONE | `diesel/AdminUiSupport.java`, `diesel/observability/{AdminApi,AdminApiHandler,MetricsHttpServer,TraceStore}.java`, `diesel/backup/{PhysicalBackup,BackupJob}.java`, `diesel/{DropUserQuery,DropRoleQuery,SqlKeywords,QueryParser,Database,DatabaseServer,SyncReplicationCoordinator}.java`, `diesel/security/UserStore.java`, `admin-ui/src/{lib/api.ts,pages/{Users,Backups,Replication,Traces,_app}.tsx,styles/globals.css}` | `UsersCrudTest.java`, `BackupUiTest.java`, `ReplicationMonitorTest.java`, `TraceViewerTest.java` | /api/users + /api/roles (CRUD, ADMIN-only; SQL DROP USER/ROLE), /api/backup (реальный backup + steps), /api/replication (role/lag/syncMode), /api/traces (лёгкий viewer поверх MDC traceId, без OTel-зависимости); UI не собирался локально (нет node/npm) |
 | 145 | Промпт 111 | Wait-die + Wound-wait | MISSING | — | — | Только detection-based (WaitForGraph/DeadlockDetector), нет prevention стратегий |
 | 146 | Промпт 111 | No-wait | MISSING | — | — | Нет NoWaitPolicy |
 | 147 | Промпт 111 | Config switch + benchmark | MISSING | — | — | Зависит от #145/#146 |
@@ -301,7 +301,7 @@ PARTIAL (близко к готовности, можно добить):
 - **Vectorized execution + Adaptive joins + Parallel query (#126–134)** — нет executor packages
 - **Bitmap indexes (#135–137)** — #135 готов (`diesel/index/bitmap/` + WAH), #136 готов (bitwise ops + BitmapScanExecutor), #137 остаётся
 - **TPC-C/TPC-H (#139–141)** — нет benchmark suite
-- **Web admin UI (#142–144)** — нет frontend, только Grafana dashboard
+- **Web admin UI (#142–144)** — готово: Next.js UI (Dashboard/Tables/Schema/QueryEditor/Users/Backups/Replication/Traces) + JSON API на порту метрик; UI не собирался локально (нет node/npm)
 - **Deadlock prevention strategies (#145–147)** — только detection, нет wait-die/wound-wait
 - **DROP INDEX, TRUNCATE, DROP SEQUENCE (#150, 151, 153)** — нет SQL-токенов
 - **COPY FROM/TO (#156)** — нет
