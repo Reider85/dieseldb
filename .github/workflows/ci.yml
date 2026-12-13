@@ -421,90 +421,6 @@ jobs:
             target/surefire-reports/
           retention-days: 30
 
-  nightly-flaky:
-    name: nightly-flaky-${{ matrix.os }}-${{ matrix.jdk }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    if: github.event_name == 'schedule'
-    continue-on-error: ${{ matrix.os == 'macos-15' }}
-    env:
-      MAVEN_OPTS: -Xmx2g -XX:+UseG1GC
-    defaults:
-      run:
-        shell: bash
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
-        jdk: [21, 22, 23-ea]
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Set up JDK ${{ matrix.jdk }} and Maven cache
-        uses: ./.github/actions/setup-maven
-        with:
-          java-version: ${{ matrix.jdk }}
-
-      - name: Cache Maven build-cache
-        id: cache-buildcache-flaky
-        if: always()
-        uses: actions/cache@v5
-        with:
-          path: ~/.m2/build-cache/v1/com.dieseldb/dieseldb
-          key: buildcache-${{ matrix.os }}-${{ matrix.jdk }}-flaky-${{ hashFiles('pom.xml', 'src/main/java/**/*.java', 'src/test/java/**/*.java', 'src/main/avro/**/*.avsc') }}
-          restore-keys: |
-            buildcache-${{ matrix.os }}-${{ matrix.jdk }}-flaky-
-            buildcache-${{ matrix.os }}-${{ matrix.jdk }}-
-            buildcache-${{ matrix.os }}-
-      - name: Verify flaky-jsonl exclusions are up to date
-        run: bash ./scripts/check-flaky-jsonl-compat.sh
-
-       # TESTS-5: four invocations, together all 5 quarantined @Tag("flaky") tests,
-       # ordered so the load-sensitive assertions run first on a settled runner
-       # (NO clean: a full recompile right before the p99 test measured 42ms).
-       # Step 1 gets ONE isolated retry (AGENTS.md Known-Flakes protocol); steps
-       # 2-4 use if:always() so a red flake never hides the other results.
-       # Red = the signal that a quarantined flake got worse; gates stay green.
-      - name: Run quarantined WAL group-commit acceptance (idle runner)
-        run: |
-          if ! bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=GroupCommitThroughputTest; then
-            echo "1/4 red - one isolated retry after 10s cooldown (Known-Flakes protocol)"
-            sleep 10
-            bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=GroupCommitThroughputTest
-          fi
-
-      - name: Run quarantined JSONL 1M benchmark
-        if: always()
-        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky-jsonl
-
-      - name: Run quarantined FlusherTest (slow)
-        if: always()
-        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=FlusherTest
-
-      - name: Run quarantined WALReadAll readAll-vs-sort microbenchmark
-        if: always()
-        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=WALReadAllIsAlreadySortedTest
-
-      - name: Cache hit summary
-        if: always()
-        run: |
-          HIT="${{ steps.cache-buildcache-flaky.outputs.cache-hit }}"
-          if [ "$HIT" = "true" ]; then
-            echo "Build-cache HIT (exact key)"
-          elif [ -n "$HIT" ]; then
-            echo "Build-cache PARTIAL HIT (restore-keys fallback)"
-          else
-            echo "Build-cache MISS - first run for this key"
-          fi
-
-      - name: Upload flaky test reports
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nightly-flaky-${{ matrix.os }}-${{ matrix.jdk }}-reports
-          path: target/surefire-reports/
-          retention-days: 30
-
   # Storage matrix: test all storage backends nightly
   nightly-storage:
     name: nightly-storage-${{ matrix.storage }}-${{ matrix.os }}
@@ -749,7 +665,7 @@ jobs:
     name: Workflow Summary
     runs-on: ubuntu-24.04
     if: always()
-    needs: [compile-gate, fast, pr-gate-tia, pr-gate, nightly, nightly-flaky, profile-stability, manual, ci-failure-issue, lint-tia-mapping]
+    needs: [compile-gate, fast, pr-gate-tia, pr-gate, nightly, profile-stability, manual, ci-failure-issue, lint-tia-mapping]
     steps:
       - name: Generate summary
         run: |
@@ -762,7 +678,6 @@ jobs:
           echo "| pr-gate-tia | ${{ needs.pr-gate-tia.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| pr-gate | ${{ needs.pr-gate.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| nightly | ${{ needs.nightly.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| nightly-flaky | ${{ needs.nightly-flaky.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| profile-stability | ${{ needs.profile-stability.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| manual | ${{ needs.manual.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| lint-tia-mapping | ${{ needs.lint-tia-mapping.result }} |" >> $GITHUB_STEP_SUMMARY

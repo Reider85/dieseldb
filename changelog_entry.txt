@@ -1,1 +1,1 @@
-3.6.24 Prompt4 #144: user/backup/replication admin UI + lightweight trace viewer
+3.6.25 Split quarantined flaky nightly job into standalone workflow so macOS runner cancellations cannot fail main CI

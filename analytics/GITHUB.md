@@ -40,7 +40,7 @@
 | `lint-tia-mapping` | `push` + `pull_request` | Проверяет `./scripts/check-tia-mapping.sh` — все `diesel/*.java` должны быть в `tia-mapping.txt` |
 | `pr-gate` (matrix) | `push` + `pull_request`, НЕ schedule | `mvn -B test -P {fast, core, concurrency, network}` параллельно |
 | `nightly` (matrix) | только schedule (03:00 UTC) | `mvn -B test -P {perf, large}` |
-| `nightly-flaky` | только schedule | 4 шага для карантина `@Tag("flaky")` тестов |
+| `nightly-flaky` | отдельный workflow `Nightly Flaky` (schedule 03:30 UTC) | 4 шага для карантина `@Tag("flaky")` тестов; вынесен из `ci.yml`, чтобы потеря/недоступность hosted-runner (macOS arm64) не валила основной прогон `CI` |
 | `profile-stability` (matrix) | только schedule | Каждый профиль 3 раза (network, concurrency) |
 | `manual` | `workflow_dispatch` | Один выбранный профиль вручную |
 | `release-gate` | только по тегу `v*` | `mvn -B clean verify -P all` + upload JAR |

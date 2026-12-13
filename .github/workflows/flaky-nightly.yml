@@ -1,0 +1,100 @@
+name: Nightly Flaky
+
+on:
+  schedule:
+    # Offset 30 min from the main CI schedule (0 3 * * *) to reduce concurrent
+    # hosted-runner contention. GitHub macOS arm64 capacity is the bottleneck:
+    # when a job cannot acquire a runner it is cancelled/abandoned, and a
+    # cancelled job is NOT suppressed by `continue-on-error`. Keeping these
+    # schedule-only quarantined-flake runs in their own workflow means such a
+    # capacity cancellation can no longer mark the main CI run red.
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  nightly-flaky:
+    name: nightly-flaky-${{ matrix.os }}-${{ matrix.jdk }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: ${{ matrix.os == 'macos-15' }}
+    env:
+      MAVEN_OPTS: -Xmx2g -XX:+UseG1GC
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+        jdk: [21, 22, 23-ea]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK ${{ matrix.jdk }} and Maven cache
+        uses: ./.github/actions/setup-maven
+        with:
+          java-version: ${{ matrix.jdk }}
+
+      - name: Cache Maven build-cache
+        id: cache-buildcache-flaky
+        if: always()
+        uses: actions/cache@v5
+        with:
+          path: ~/.m2/build-cache/v1/com.dieseldb/dieseldb
+          key: buildcache-${{ matrix.os }}-${{ matrix.jdk }}-flaky-${{ hashFiles('pom.xml', 'src/main/java/**/*.java', 'src/test/java/**/*.java', 'src/main/avro/**/*.avsc') }}
+          restore-keys: |
+            buildcache-${{ matrix.os }}-${{ matrix.jdk }}-flaky-
+            buildcache-${{ matrix.os }}-${{ matrix.jdk }}-
+            buildcache-${{ matrix.os }}-
+      - name: Verify flaky-jsonl exclusions are up to date
+        run: bash ./scripts/check-flaky-jsonl-compat.sh
+
+       # TESTS-5: four invocations, together all 5 quarantined @Tag("flaky") tests,
+       # ordered so the load-sensitive assertions run first on a settled runner
+       # (NO clean: a full recompile right before the p99 test measured 42ms).
+       # Step 1 gets ONE isolated retry (AGENTS.md Known-Flakes protocol); steps
+       # 2-4 use if:always() so a red flake never hides the other results.
+       # Red = the signal that a quarantined flake got worse; gates stay green.
+      - name: Run quarantined WAL group-commit acceptance (idle runner)
+        run: |
+          if ! bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=GroupCommitThroughputTest; then
+            echo "1/4 red - one isolated retry after 10s cooldown (Known-Flakes protocol)"
+            sleep 10
+            bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=GroupCommitThroughputTest
+          fi
+
+      - name: Run quarantined JSONL 1M benchmark
+        if: always()
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky-jsonl
+
+      - name: Run quarantined FlusherTest (slow)
+        if: always()
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=FlusherTest
+
+      - name: Run quarantined WALReadAll readAll-vs-sort microbenchmark
+        if: always()
+        run: bash ./scripts/mvn-retry.sh -B -T 4 --no-transfer-progress -Dstyle.color=never -Dmaven.test.failure.ignore=false test -P flaky -Dtest=WALReadAllIsAlreadySortedTest
+
+      - name: Cache hit summary
+        if: always()
+        run: |
+          HIT="${{ steps.cache-buildcache-flaky.outputs.cache-hit }}"
+          if [ "$HIT" = "true" ]; then
+            echo "Build-cache HIT (exact key)"
+          elif [ -n "$HIT" ]; then
+            echo "Build-cache PARTIAL HIT (restore-keys fallback)"
+          else
+            echo "Build-cache MISS - first run for this key"
+          fi
+
+      - name: Upload flaky test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-flaky-${{ matrix.os }}-${{ matrix.jdk }}-reports
+          path: target/surefire-reports/
+          retention-days: 30
