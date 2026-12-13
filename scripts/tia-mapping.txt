@@ -231,6 +231,10 @@ diesel/concurrency/DeadlockDetector.java		concurrency
 diesel/concurrency/DeadlockVictimException.java	concurrency
 diesel/concurrency/LockTimeoutManager.java	concurrency
 diesel/concurrency/LockTimeoutException.java	concurrency
+diesel/concurrency/DeadlockPreventionPolicy.java	concurrency
+diesel/concurrency/WaitDiePolicy.java	concurrency
+diesel/concurrency/WoundWaitPolicy.java	concurrency
+diesel/concurrency/TransactionAbortedException.java	concurrency
 diesel/concurrency/Savepoint.java		concurrency
 diesel/concurrency/NestedSavepointStack.java	concurrency
 diesel/concurrency/SavepointManager.java	concurrency

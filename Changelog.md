@@ -1363,3 +1363,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.24 Prompt4 #144: user/backup/replication admin UI + lightweight trace viewer
 
 3.6.25 Split quarantined flaky nightly job into standalone workflow so macOS runner cancellations cannot fail main CI
+
+3.6.26 Prompt4 #145: Wait-die and Wound-wait deadlock prevention policies

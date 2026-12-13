@@ -45,6 +45,12 @@ public final class LockManager {
     // Lock timeout manager
     private final LockTimeoutManager timeoutManager;
 
+    // Optional deadlock prevention policy; null keeps detection-based behaviour
+    private volatile DeadlockPreventionPolicy preventionPolicy;
+
+    // Transactions wounded by Wound-wait: txid -> policy name
+    private final ConcurrentMap<Long, String> woundedTx = new ConcurrentHashMap<>();
+
         /**
      * Creates a LockManager with default timeout (30 seconds).
      */
@@ -59,6 +65,43 @@ public final class LockManager {
      */
     public LockManager(long lockTimeoutMs) {
         this.timeoutManager = new LockTimeoutManager(this, lockTimeoutMs);
+    }
+
+    /**
+     * Creates a LockManager with a deadlock prevention policy.
+     */
+    public LockManager(DeadlockPreventionPolicy preventionPolicy) {
+        this();
+        this.preventionPolicy = Objects.requireNonNull(preventionPolicy, "Prevention policy cannot be null");
+    }
+
+    /**
+     * Creates a LockManager with a custom timeout and a deadlock prevention policy.
+     */
+    public LockManager(long lockTimeoutMs, DeadlockPreventionPolicy preventionPolicy) {
+        this(lockTimeoutMs);
+        this.preventionPolicy = Objects.requireNonNull(preventionPolicy, "Prevention policy cannot be null");
+    }
+
+    /**
+     * Enables or replaces the deadlock prevention policy. Passing null disables it.
+     */
+    public void setPreventionPolicy(DeadlockPreventionPolicy preventionPolicy) {
+        this.preventionPolicy = preventionPolicy;
+    }
+
+    /**
+     * Returns the active deadlock prevention policy, or null when disabled.
+     */
+    public DeadlockPreventionPolicy getPreventionPolicy() {
+        return preventionPolicy;
+    }
+
+    /**
+     * Returns true when the transaction was wounded and must abort.
+     */
+    public boolean isWounded(long txid) {
+        return woundedTx.containsKey(txid);
     }
 
     /**
@@ -85,6 +128,8 @@ public final class LockManager {
         while (true) {
             ResourceState state = resourceStates.computeIfAbsent(resource, k -> new ResourceState());
             boolean waited = false;
+            List<Long> woundHolders = null;
+            String woundPolicy = null;
 
             synchronized (state) {
                 // Check if this state is still mapped (not orphaned)
@@ -100,6 +145,14 @@ public final class LockManager {
                     MetricsRegistry.getInstance()
                             .counter(MetricsRegistry.DEADLOCKS_TOTAL).increment();
                     throw new DeadlockVictimException(txid, cycle);
+                }
+
+                // Check if this tx was wounded by Wound-wait
+                String woundedBy = woundedTx.get(txid);
+                if (woundedBy != null) {
+                    removeWaiterForTx(txid, state);
+                    timeoutManager.onWaitEnd(txid);
+                    throw new TransactionAbortedException(txid, woundedBy);
                 }
 
                 // Check if we already hold a compatible lock (or can upgrade)
@@ -125,6 +178,27 @@ public final class LockManager {
                         timeoutManager.onWaitEnd(txid);
                     }
                     return;
+                }
+
+                DeadlockPreventionPolicy policy = preventionPolicy;
+                List<Long> conflicts = policy == null ? List.of() : conflictingHolders(state, mode, txid);
+                if (policy != null && !conflicts.isEmpty()) {
+                    List<Long> victims = new ArrayList<>();
+                    for (long holderTxid : conflicts) {
+                        DeadlockPreventionPolicy.Decision decision = policy.onConflict(txid, holderTxid);
+                        if (decision == DeadlockPreventionPolicy.Decision.ABORT_REQUESTER) {
+                            timeoutManager.onWaitEnd(txid);
+                            throw new TransactionAbortedException(txid, policy.name());
+                        }
+                        if (decision == DeadlockPreventionPolicy.Decision.ABORT_HOLDER) {
+                            victims.add(holderTxid);
+                        }
+                    }
+                    if (!victims.isEmpty()) {
+                        woundHolders = victims;
+                        woundPolicy = policy.name();
+                        break;
+                    }
                 }
 
                 // Check if this tx timed out
@@ -159,6 +233,22 @@ public final class LockManager {
                 waitingTx.remove(txid);
                 }
             }
+
+            if (woundHolders != null) {
+                for (long holderTxid : woundHolders) {
+                    ResourceState holderWait = waitingTx.get(holderTxid);
+                    release(holderTxid);
+                    woundedTx.putIfAbsent(holderTxid, woundPolicy);
+                    if (holderWait != null) {
+                        synchronized (holderWait) {
+                            holderWait.notifyAll();
+                        }
+                    }
+                }
+                timeoutManager.onWaitEnd(txid);
+                waited = false;
+                continue;
+            }
         }
     }
 
@@ -173,6 +263,11 @@ public final class LockManager {
     public boolean tryAcquire(String resource, LockMode mode, long txid) {
         Objects.requireNonNull(resource, "Resource cannot be null");
         Objects.requireNonNull(mode, "Lock mode cannot be null");
+
+        String woundedBy = woundedTx.get(txid);
+        if (woundedBy != null) {
+            throw new TransactionAbortedException(txid, woundedBy);
+        }
 
         while (true) {
             ResourceState state = resourceStates.computeIfAbsent(resource, k -> new ResourceState());
@@ -217,6 +312,7 @@ public final class LockManager {
         waitingTx.remove(txid);
         killedWaiters.remove(txid);
         timedOutWaiters.remove(txid);
+        woundedTx.remove(txid);
         timeoutManager.onWaitEnd(txid);
         
         Set<String> resources = txResources.get(txid);
@@ -253,6 +349,17 @@ public final class LockManager {
             }
         }
         return true;
+    }
+
+    private List<Long> conflictingHolders(ResourceState state, LockMode mode, long requesterTxid) {
+        List<Long> holders = new ArrayList<>();
+        for (Lock lock : state.holders) {
+            if (lock.getTxid() != requesterTxid
+                    && !LockCompatibility.isCompatible(lock.getMode(), mode)) {
+                holders.add(lock.getTxid());
+            }
+        }
+        return holders;
     }
 
     // Package-private test hooks

@@ -115,11 +115,14 @@ Integer nodeColor = colors.getOrDefault(node, 0);
                     // Check for cycle: if we see a GRAY node, we found a cycle
                     Integer neighborColor = colors.getOrDefault(neighbor, 0);
                     if (neighborColor == 1) { // GRAY
-                        // Cycle found: extract path from neighbor to current and close it
+                        // A GRAY node left by an earlier DFS root is not in the current path
                         int cycleStart = path.indexOf(neighbor);
-                        List<Long> cycle = new ArrayList<>(path.subList(cycleStart, path.size()));
-                        cycle.add(neighbor); // close: ... -> neighbor
-                        return cycle;
+                        if (cycleStart >= 0) {
+                            List<Long> cycle = new ArrayList<>(path.subList(cycleStart, path.size()));
+                            cycle.add(neighbor); // close: ... -> neighbor
+                            return cycle;
+                        }
+                        colors.put(neighbor, 2);
                     }
                 } else {
                     // All neighbors visited, finish this node
