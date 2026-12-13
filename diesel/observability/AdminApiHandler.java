@@ -21,6 +21,9 @@ public final class AdminApiHandler implements HttpHandler {
     public static final String LOGOUT_PATH = API_PATH + "/logout";
     public static final String TABLES_PATH = API_PATH + "/tables";
     public static final String SCHEMA_PATH = API_PATH + "/schema";
+    public static final String QUERY_PATH = API_PATH + "/query";
+    public static final String EXPLAIN_PATH = API_PATH + "/explain";
+    public static final String HISTORY_PATH = API_PATH + "/history";
 
     private static final Gson GSON = new Gson();
 
@@ -91,6 +94,39 @@ public final class AdminApiHandler implements HttpHandler {
                     }
                     send(exchange, 200, schema);
                 }
+                case QUERY_PATH -> {
+                    if (!requireMethod(exchange, method, "POST")) {
+                        return;
+                    }
+                    String token = token(exchange);
+                    if (!authorize(exchange, api.check(token, null))) {
+                        return;
+                    }
+                    JsonObject body = api.query(token, field(readBody(exchange), "sql"));
+                    send(exchange, body.has("error") ? 400 : 200, body);
+                }
+                case EXPLAIN_PATH -> {
+                    if (!requireMethod(exchange, method, "POST")) {
+                        return;
+                    }
+                    String token = token(exchange);
+                    if (!authorize(exchange, api.check(token, null))) {
+                        return;
+                    }
+                    JsonObject body = api.explain(token, field(readBody(exchange), "sql"));
+                    send(exchange, body.has("error") ? 400 : 200, body);
+                }
+                case HISTORY_PATH -> {
+                    if (!requireMethod(exchange, method, "GET")) {
+                        return;
+                    }
+                    String token = token(exchange);
+                    if (!authorize(exchange, api.check(token, null))) {
+                        return;
+                    }
+                    JsonObject body = api.history(token);
+                    send(exchange, body.has("error") ? 401 : 200, body);
+                }
                 default -> send(exchange, 404, error("Unknown API path: " + path, null));
             }
         } catch (RuntimeException e) {
@@ -101,7 +137,7 @@ public final class AdminApiHandler implements HttpHandler {
     }
 
     private void login(HttpExchange exchange) throws IOException {
-        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        String body = readBody(exchange);
         JsonObject session = api.login(field(body, "username"), field(body, "password"));
         if (session == null) {
             send(exchange, 401, error("Invalid credentials", "/login"));
@@ -177,6 +213,10 @@ public final class AdminApiHandler implements HttpHandler {
             }
         }
         return 0.0;
+    }
+
+    private static String readBody(HttpExchange exchange) throws IOException {
+        return new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
     }
 
     private static JsonObject result(boolean ok) {

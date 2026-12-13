@@ -19,6 +19,25 @@ public interface AdminApi {
 
     JsonObject schema(String tableName);
 
+    default JsonObject query(String token, String sql) {
+        JsonObject body = new JsonObject();
+        body.addProperty("error", "Query API not available");
+        return body;
+    }
+
+    default JsonObject explain(String token, String sql) {
+        JsonObject body = new JsonObject();
+        body.addProperty("error", "Explain API not available");
+        return body;
+    }
+
+    default JsonObject history(String token) {
+        JsonObject body = new JsonObject();
+        body.add("entries", new JsonArray());
+        body.addProperty("count", 0);
+        return body;
+    }
+
     default void logout(String token) {
     }
 }

@@ -20,6 +20,7 @@ export default function App({ Component, pageProps }: AppProps) {
         <nav>
           <Link href="/">Dashboard</Link>
           <Link href="/tables">Tables</Link>
+          <Link href="/query">SQL Editor</Link>
           {!signedIn && <Link href="/login">Login</Link>}
           {signedIn && <button type="button" onClick={() => logout().catch(() => router.push('/login'))}>Logout</button>}
         </nav>

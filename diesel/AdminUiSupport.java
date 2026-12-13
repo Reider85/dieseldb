@@ -1,10 +1,12 @@
 package diesel;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.observability.AdminApi;
+import diesel.observability.PlanNode;
 import diesel.security.AccessDeniedException;
 import diesel.security.AuthException;
 import diesel.security.Authenticator;
@@ -13,8 +15,11 @@ import diesel.security.Privilege;
 import diesel.security.Role;
 import diesel.security.Session;
 
+import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
@@ -24,9 +29,12 @@ import java.util.UUID;
 
 public final class AdminUiSupport implements AdminApi {
 
+    private static final int HISTORY_LIMIT = 100;
+
     private final Database database;
     private final Authenticator authenticator;
     private final Authorizer authorizer;
+    private final Deque<JsonObject> queryHistory = new ArrayDeque<>();
 
     private AdminUiSupport(Database database, Authenticator authenticator) {
         this.database = database;
@@ -161,6 +169,181 @@ public final class AdminUiSupport implements AdminApi {
         }
         body.add("foreignKeys", foreignKeys);
         return body;
+    }
+
+    @Override
+    public JsonObject query(String token, String sql) {
+        Session session = authenticated(token);
+        if (session == null || session.isMustChangePassword()) {
+            return error("Authentication required");
+        }
+        if (sql == null || sql.isBlank()) {
+            return error("Missing sql parameter");
+        }
+        long start = System.nanoTime();
+        JsonObject body;
+        try {
+            Object result = database.executeQuery(sql, null, session);
+            if (result instanceof String text && text.startsWith(ErrorMessages.ERROR_PREFIX)) {
+                body = error(text);
+            } else {
+                body = shape(result);
+            }
+        } catch (RuntimeException e) {
+            body = error(e.getMessage() == null ? "Query failed" : e.getMessage());
+        }
+        double durationMs = (System.nanoTime() - start) / 1_000_000.0;
+        body.addProperty("durationMs", durationMs);
+        record("query", sql, body.has("error") ? "error" : body.get("status").getAsString(),
+                body.has("rowCount") ? body.get("rowCount").getAsInt() : 0, durationMs);
+        return body;
+    }
+
+    @Override
+    public JsonObject explain(String token, String sql) {
+        Session session = authenticated(token);
+        if (session == null || session.isMustChangePassword()) {
+            return error("Authentication required");
+        }
+        if (sql == null || sql.isBlank()) {
+            return error("Missing sql parameter");
+        }
+        String statement = sql.strip();
+        if (!statement.regionMatches(true, 0, "EXPLAIN", 0, 7)) {
+            statement = "EXPLAIN " + statement;
+        }
+        long start = System.nanoTime();
+        Object result;
+        try {
+            result = database.executeQuery(statement, null, session);
+        } catch (RuntimeException e) {
+            return error(e.getMessage() == null ? "Explain failed" : e.getMessage());
+        }
+        if (!(result instanceof String text) || text.startsWith(ErrorMessages.ERROR_PREFIX)) {
+            return error("Explain returned no plan");
+        }
+        PlanNode tree = PlanNode.parse(text);
+        double durationMs = (System.nanoTime() - start) / 1_000_000.0;
+        JsonObject body = new JsonObject();
+        body.add("tree", tree.toJson());
+        body.addProperty("text", text);
+        body.addProperty("nodeCount", tree.nodeCount());
+        body.addProperty("durationMs", durationMs);
+        record("explain", sql, "ok", tree.nodeCount(), durationMs);
+        return body;
+    }
+
+    @Override
+    public JsonObject history(String token) {
+        Session session = authenticated(token);
+        if (session == null || session.isMustChangePassword()) {
+            return error("Authentication required");
+        }
+        JsonArray entries = new JsonArray();
+        synchronized (queryHistory) {
+            for (JsonObject entry : queryHistory) {
+                entries.add(entry.deepCopy());
+            }
+        }
+        JsonObject body = new JsonObject();
+        body.add("entries", entries);
+        body.addProperty("count", entries.size());
+        return body;
+    }
+
+    private Session authenticated(String token) {
+        UUID tokenId;
+        try {
+            tokenId = UUID.fromString(token == null ? "" : token);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+        return authenticator.findSession(tokenId).orElse(null);
+    }
+
+    private void record(String type, String sql, String status, int rows, double durationMs) {
+        JsonObject entry = new JsonObject();
+        entry.addProperty("type", type);
+        entry.addProperty("sql", sql);
+        entry.addProperty("status", status);
+        entry.addProperty("rowCount", rows);
+        entry.addProperty("durationMs", durationMs);
+        entry.addProperty("timestamp", Instant.now().toString());
+        synchronized (queryHistory) {
+            if (queryHistory.size() >= HISTORY_LIMIT) {
+                queryHistory.removeLast();
+            }
+            queryHistory.addFirst(entry);
+        }
+    }
+
+    private static JsonObject error(String message) {
+        JsonObject body = new JsonObject();
+        body.addProperty("error", message);
+        return body;
+    }
+
+    private static JsonObject shape(Object result) {
+        JsonObject body = new JsonObject();
+        JsonArray columns = new JsonArray();
+        JsonArray rows = new JsonArray();
+        if (result == null) {
+            body.addProperty("status", "ok");
+            body.add("columns", columns);
+            body.add("rows", rows);
+            body.addProperty("rowCount", 0);
+            return body;
+        }
+        if (result instanceof List<?> list) {
+            body.addProperty("status", "rows");
+            if (!list.isEmpty() && list.get(0) instanceof Map<?, ?> first) {
+                List<String> names = new ArrayList<>();
+                for (Object name : first.keySet()) {
+                    names.add(String.valueOf(name));
+                    columns.add(String.valueOf(name));
+                }
+                for (Object item : list) {
+                    if (!(item instanceof Map<?, ?> row)) {
+                        continue;
+                    }
+                    JsonArray values = new JsonArray();
+                    for (String name : names) {
+                        addValue(values, row.get(name));
+                    }
+                    rows.add(values);
+                }
+            }
+        } else if (result instanceof Map<?, ?> map) {
+            body.addProperty("status", "rows");
+            JsonArray values = new JsonArray();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                columns.add(String.valueOf(entry.getKey()));
+                addValue(values, entry.getValue());
+            }
+            rows.add(values);
+        } else {
+            body.addProperty("status", "scalar");
+            columns.add("result");
+            JsonArray values = new JsonArray();
+            addValue(values, result);
+            rows.add(values);
+        }
+        body.add("columns", columns);
+        body.add("rows", rows);
+        body.addProperty("rowCount", rows.size());
+        return body;
+    }
+
+    private static void addValue(JsonArray values, Object value) {
+        if (value == null) {
+            values.add(JsonNull.INSTANCE);
+        } else if (value instanceof Number number) {
+            values.add(number);
+        } else if (value instanceof Boolean bool) {
+            values.add(bool);
+        } else {
+            values.add(String.valueOf(value));
+        }
     }
 
     @Override

@@ -232,7 +232,7 @@
 | 140 | R3-044 | TPC-H (22 queries, SF=1) | MISSING | — | — | Нет `benchmarks/tpch/` |
 | 141 | R3-044 | Regression tracking + benchmark report | MISSING | `analytics/performance_history.csv` (data file) | — | perf_history.csv есть, нет TPC regression workflow |
 | 142 | R3-045 | Web UI dashboard + schema viewer | DONE | `admin-ui/` (Next.js), `diesel/observability/AdminApi*.java`, `diesel/AdminUiSupport.java` | `DashboardTest.java`, `SchemaViewerTest.java`, `AuthTest.java` | JSON API на порту метрик (`admin-ui.enabled`, default false); UI не собирался локально (нет node/npm) |
-| 143 | R3-045 | SQL editor + EXPLAIN visualizer | MISSING | — | — | Зависит от #142 |
+| 143 | R3-045 | SQL editor + EXPLAIN visualizer | DONE | `admin-ui/src/pages/QueryEditor.tsx`, `admin-ui/src/components/{ResultsTable,ExplainVisualizer,QueryHistory}.tsx`, `diesel/observability/PlanNode.java`, `AdminApi*.java`, `diesel/AdminUiSupport.java` | `SqlEditorTest.java`, `ExplainVisualizerTest.java`, `HistoryTest.java` | /api/query (любые авторизованные SQL), /api/explain (дерево плана), /api/history (последние 100); UI не собирался локально (нет node/npm) |
 | 144 | R3-045 | User mgmt + Backup UI + Repl monitor | MISSING | — | — | Зависит от #142 |
 | 145 | Промпт 111 | Wait-die + Wound-wait | MISSING | — | — | Только detection-based (WaitForGraph/DeadlockDetector), нет prevention стратегий |
 | 146 | Промпт 111 | No-wait | MISSING | — | — | Нет NoWaitPolicy |

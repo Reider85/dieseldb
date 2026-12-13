@@ -49,6 +49,50 @@ export interface TablesResponse {
   tables: string[];
 }
 
+export interface QueryResult {
+  status: 'rows' | 'scalar' | 'ok';
+  columns: string[];
+  rows: unknown[][];
+  rowCount: number;
+  durationMs: number;
+  error?: string;
+}
+
+export interface PlanNode {
+  type: string;
+  label: string;
+  cardinality?: number;
+  cost?: number;
+  children: PlanNode[];
+}
+
+export interface ExplainResult {
+  tree: PlanNode;
+  text: string;
+  nodeCount: number;
+  durationMs: number;
+  error?: string;
+}
+
+export interface HistoryEntry {
+  type: string;
+  sql: string;
+  status: string;
+  rowCount: number;
+  durationMs: number;
+  timestamp: string;
+}
+
+export interface HistoryResponse {
+  entries: HistoryEntry[];
+  count: number;
+}
+
+export interface SqlSuggestions {
+  tables: string[];
+  columnsByTable: Record<string, string[]>;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly redirectTo?: string;
@@ -124,4 +168,26 @@ export async function logout(): Promise<void> {
     window.localStorage.removeItem(TOKEN_KEY);
     window.location.assign('/login');
   }
+}
+
+export function executeQuery(sql: string): Promise<QueryResult> {
+  return request<QueryResult>('/query', { method: 'POST', body: JSON.stringify({ sql }) });
+}
+
+export function explainQuery(sql: string): Promise<ExplainResult> {
+  return request<ExplainResult>('/explain', { method: 'POST', body: JSON.stringify({ sql }) });
+}
+
+export function getHistory(): Promise<HistoryResponse> {
+  return request<HistoryResponse>('/history');
+}
+
+export async function getSuggestions(): Promise<SqlSuggestions> {
+  const tables = await getTables();
+  const columnsByTable: Record<string, string[]> = {};
+  for (const table of tables) {
+    const schema = await getSchema(table);
+    columnsByTable[table] = schema.columns.map((column) => column.name);
+  }
+  return { tables, columnsByTable };
 }
