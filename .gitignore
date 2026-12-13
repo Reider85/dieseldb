@@ -24,6 +24,12 @@ __pycache__/
 # the build directory at any depth).
 Cargo.lock
 
+# Next.js admin UI (prompt4 #142) generated output
+admin-ui/.next/
+admin-ui/out/
+admin-ui/next-env.d.ts
+admin-ui/*.tsbuildinfo
+
 # Benchmark timings
 timing/*
 !timing/timing.md

@@ -1,0 +1,255 @@
+package diesel.observability;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+
+import java.io.IOException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+
+public final class AdminApiHandler implements HttpHandler {
+
+    public static final String API_PATH = "/api";
+    public static final String METRICS_PATH = API_PATH + "/metrics";
+    public static final String LOGIN_PATH = API_PATH + "/login";
+    public static final String LOGOUT_PATH = API_PATH + "/logout";
+    public static final String TABLES_PATH = API_PATH + "/tables";
+    public static final String SCHEMA_PATH = API_PATH + "/schema";
+
+    private static final Gson GSON = new Gson();
+
+    private final AdminApi api;
+    private final MetricsRegistry registry;
+    private final long startNanos;
+
+    public AdminApiHandler(AdminApi api, MetricsRegistry registry, long startNanos) {
+        this.api = api;
+        this.registry = registry;
+        this.startNanos = startNanos;
+    }
+
+    @Override
+    public void handle(HttpExchange exchange) throws IOException {
+        try {
+            String method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
+            String path = exchange.getRequestURI().getPath();
+            switch (path) {
+                case METRICS_PATH -> {
+                    if (!requireMethod(exchange, method, "GET")) {
+                        return;
+                    }
+                    send(exchange, 200, metrics());
+                }
+                case LOGIN_PATH -> {
+                    if (!requireMethod(exchange, method, "POST")) {
+                        return;
+                    }
+                    login(exchange);
+                }
+                case LOGOUT_PATH -> {
+                    if (!requireMethod(exchange, method, "POST")) {
+                        return;
+                    }
+                    api.logout(token(exchange));
+                    send(exchange, 200, result(true));
+                }
+                case TABLES_PATH -> {
+                    if (!requireMethod(exchange, method, "GET")) {
+                        return;
+                    }
+                    AdminApi.Access access = api.check(token(exchange), null);
+                    if (!authorize(exchange, access)) {
+                        return;
+                    }
+                    JsonObject body = new JsonObject();
+                    body.add("tables", api.tables());
+                    send(exchange, 200, body);
+                }
+                case SCHEMA_PATH -> {
+                    if (!requireMethod(exchange, method, "GET")) {
+                        return;
+                    }
+                    String table = queryParam(exchange, "table");
+                    if (table == null || table.isBlank()) {
+                        send(exchange, 400, error("Missing table parameter", null));
+                        return;
+                    }
+                    AdminApi.Access access = api.check(token(exchange), table);
+                    if (!authorize(exchange, access)) {
+                        return;
+                    }
+                    JsonObject schema = api.schema(table);
+                    if (schema == null) {
+                        send(exchange, 404, error("Table not found: " + table, null));
+                        return;
+                    }
+                    send(exchange, 200, schema);
+                }
+                default -> send(exchange, 404, error("Unknown API path: " + path, null));
+            }
+        } catch (RuntimeException e) {
+            send(exchange, 500, error("Internal Server Error", null));
+        } finally {
+            exchange.close();
+        }
+    }
+
+    private void login(HttpExchange exchange) throws IOException {
+        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        JsonObject session = api.login(field(body, "username"), field(body, "password"));
+        if (session == null) {
+            send(exchange, 401, error("Invalid credentials", "/login"));
+            return;
+        }
+        send(exchange, 200, session);
+    }
+
+    private boolean authorize(HttpExchange exchange, AdminApi.Access access) throws IOException {
+        if (access == AdminApi.Access.OK) {
+            return true;
+        }
+        if (access == AdminApi.Access.UNAUTHENTICATED) {
+            send(exchange, 401, error("Authentication required", "/login"));
+        } else {
+            send(exchange, 403, error("Access denied", null));
+        }
+        return false;
+    }
+
+    private JsonObject metrics() {
+        long queries = 0;
+        for (Counter counter : registry.counters()) {
+            if (MetricsRegistry.QUERIES_TOTAL.equals(counter.getName())) {
+                queries += counter.get();
+            }
+        }
+        long elapsedSeconds = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000_000L);
+        Gauge connections = registry.getGauge(MetricsRegistry.CONNECTIONS_ACTIVE);
+
+        JsonObject latency = new JsonObject();
+        latency.addProperty("p50Ms", percentile(MetricsRegistry.QUERY_DURATION_SECONDS, 0.50) * 1000.0);
+        latency.addProperty("p99Ms", percentile(MetricsRegistry.QUERY_DURATION_SECONDS, 0.99) * 1000.0);
+
+        JsonObject body = new JsonObject();
+        body.addProperty("queriesTotal", queries);
+        body.addProperty("qps", queries / (double) elapsedSeconds);
+        body.add("latency", latency);
+        body.addProperty("activeConnections", connections == null ? 0.0 : connections.getValue());
+        body.addProperty("uptimeSeconds", elapsedSeconds);
+        return body;
+    }
+
+    private double percentile(String metricName, double quantile) {
+        double[] bounds = Histogram.boundaries();
+        long[] counts = new long[bounds.length + 1];
+        long total = 0;
+        for (Histogram histogram : registry.histograms()) {
+            if (!metricName.equals(histogram.getName())) {
+                continue;
+            }
+            long[] buckets = histogram.bucketCounts();
+            for (int i = 0; i < counts.length; i++) {
+                counts[i] += buckets[i];
+            }
+            total += histogram.count();
+        }
+        if (total == 0) {
+            return 0.0;
+        }
+        long rank = (long) Math.ceil(quantile * total);
+        long cumulative = 0;
+        for (int i = 0; i < counts.length; i++) {
+            if (counts[i] == 0) {
+                continue;
+            }
+            cumulative += counts[i];
+            if (cumulative >= rank) {
+                double lower = i == 0 ? 0.0 : bounds[i - 1];
+                double upper = i < bounds.length ? bounds[i] : bounds[bounds.length - 1];
+                double within = (rank - (cumulative - counts[i])) / (double) counts[i];
+                return lower + within * (upper - lower);
+            }
+        }
+        return 0.0;
+    }
+
+    private static JsonObject result(boolean ok) {
+        JsonObject body = new JsonObject();
+        body.addProperty("ok", ok);
+        return body;
+    }
+
+    private static JsonObject error(String message, String redirectTo) {
+        JsonObject body = new JsonObject();
+        body.addProperty("error", message);
+        if (redirectTo != null) {
+            body.addProperty("redirectTo", redirectTo);
+        }
+        return body;
+    }
+
+    private static boolean requireMethod(HttpExchange exchange, String method, String expected)
+            throws IOException {
+        if (method.equals(expected)) {
+            return true;
+        }
+        exchange.getResponseHeaders().set("Allow", expected);
+        send(exchange, 405, error("Method Not Allowed", null));
+        return false;
+    }
+
+    private static String token(HttpExchange exchange) {
+        String header = exchange.getRequestHeaders().getFirst("Authorization");
+        if (header != null && header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return header.substring(7).trim();
+        }
+        return null;
+    }
+
+    private static String queryParam(HttpExchange exchange, String name) {
+        String raw = exchange.getRequestURI().getRawQuery();
+        if (raw == null) {
+            return null;
+        }
+        for (String pair : raw.split("&")) {
+            String[] parts = pair.split("=", 2);
+            if (parts.length == 2 && parts[0].equals(name)) {
+                return URLDecoder.decode(parts[1], StandardCharsets.UTF_8);
+            }
+        }
+        return null;
+    }
+
+    private static String field(String body, String name) {
+        try {
+            JsonElement parsed = JsonParser.parseString(body);
+            if (parsed.isJsonObject()) {
+                JsonElement value = parsed.getAsJsonObject().get(name);
+                if (value != null && !value.isJsonNull()) {
+                    return value.getAsString();
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        for (String pair : body.split("&")) {
+            String[] parts = pair.split("=", 2);
+            if (parts.length == 2 && parts[0].equals(name)) {
+                return URLDecoder.decode(parts[1], StandardCharsets.UTF_8);
+            }
+        }
+        return null;
+    }
+
+    private static void send(HttpExchange exchange, int status, JsonElement body) throws IOException {
+        byte[] bytes = GSON.toJson(body).getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+    }
+}

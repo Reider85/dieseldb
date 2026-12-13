@@ -204,4 +204,7 @@ TpcExternalComparisonTest		perf
 PublicReportTest		perf
 RegressionTest		perf
 ComparisonTest		perf
-RewriterDebugTest		query
+RewriterDebugTest	query
+DashboardTest	network
+SchemaViewerTest	network
+AuthTest	network

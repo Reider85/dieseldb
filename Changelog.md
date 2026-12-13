@@ -1355,3 +1355,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.20 3.6.20 Prompt4 #140: TPC-H 22 queries, SF=1 streaming generator, reference verification, latency + opt-in SQL rewrite
 
 3.6.21 Prompt4 #141: weekly TPC CI, perf_history metrics, cross-engine comparison and public benchmark reports
+
+3.6.22 Prompt4 #142: Next.js admin UI scaffold (dashboard, schema viewer, login) with JSON metrics/schema/auth API on the metrics port

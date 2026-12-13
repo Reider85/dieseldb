@@ -190,6 +190,15 @@ public class ConfigLoader {
         return getString(METRICS_HOST, DEFAULT_METRICS_HOST);
     }
 
+    static final String ADMIN_UI_ENABLED = "admin-ui.enabled";
+    /** Opt-in: the JSON API adds schema/login routes to the metrics port. */
+    static final boolean DEFAULT_ADMIN_UI_ENABLED = false;
+
+    /** Whether the admin UI JSON API is registered on the metrics HTTP port. */
+    static boolean getAdminUiEnabled() {
+        return getBoolean(ADMIN_UI_ENABLED, DEFAULT_ADMIN_UI_ENABLED);
+    }
+
     // ─── PageScrubber configuration (prompt4 #53) ──────────────────
     static final String SCRUBBER_ENABLED = "scrubber.enabled";
     static final String SCRUBBER_INTERVAL_DAYS = "scrubber.interval.days";

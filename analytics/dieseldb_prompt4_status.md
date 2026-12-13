@@ -71,7 +71,7 @@
 | R3-041 Bitmap indexes | 135–137 | 2 | 0 | 1 | Частично готово (#135: BitmapIndex + WAH; #136: bitwise ops + BitmapScanExecutor) |
 | R3-042 Covering indexes (INCLUDE) | 138 | 1 | 0 | 0 | Готово (через `COVERING(...)`) |
 | R3-044 TPC-C / TPC-H | 139–141 | 0 | 0 | 3 | Не начато |
-| R3-045 Web admin UI | 142–144 | 0 | 0 | 3 | Не начато (только Grafana JSON) |
+| R3-045 Web admin UI | 142–144 | 1 | 0 | 2 | Частично готово (#142: JSON API + Next.js scaffold; #143–144 не начаты) |
 | Доборочный Промпт 111 (deadlock prevention) | 145–147 | 0 | 0 | 3 | Не начато (только detection-based) |
 | Доборочный Промпт 113 ALTER ADD COLUMN | 148 | 1 | 0 | 0 | Готово |
 | Доборочный Промпт 114 ALTER DROP COLUMN | 149 | 1 | 0 | 0 | Готово |
@@ -231,7 +231,7 @@
 | 139 | R3-044 | TPC-C workload (10 warehouses) | MISSING | — | — | Нет `benchmarks/tpcc/` |
 | 140 | R3-044 | TPC-H (22 queries, SF=1) | MISSING | — | — | Нет `benchmarks/tpch/` |
 | 141 | R3-044 | Regression tracking + benchmark report | MISSING | `analytics/performance_history.csv` (data file) | — | perf_history.csv есть, нет TPC regression workflow |
-| 142 | R3-045 | Web UI dashboard + schema viewer | MISSING | — | — | Только `dashboards/dieseldb.json` (Grafana), нет admin-ui |
+| 142 | R3-045 | Web UI dashboard + schema viewer | DONE | `admin-ui/` (Next.js), `diesel/observability/AdminApi*.java`, `diesel/AdminUiSupport.java` | `DashboardTest.java`, `SchemaViewerTest.java`, `AuthTest.java` | JSON API на порту метрик (`admin-ui.enabled`, default false); UI не собирался локально (нет node/npm) |
 | 143 | R3-045 | SQL editor + EXPLAIN visualizer | MISSING | — | — | Зависит от #142 |
 | 144 | R3-045 | User mgmt + Backup UI + Repl monitor | MISSING | — | — | Зависит от #142 |
 | 145 | Промпт 111 | Wait-die + Wound-wait | MISSING | — | — | Только detection-based (WaitForGraph/DeadlockDetector), нет prevention стратегий |

@@ -366,9 +366,12 @@ if (tlsHandler != null) {
         // MetricsHttpServer) — observability must not keep the database from
         // serving clients.
         if (ConfigLoader.getMetricsEnabled()) {
+            AdminUiSupport adminApi = ConfigLoader.getAdminUiEnabled()
+                    ? AdminUiSupport.forDatabase(database, getAuthenticator())
+                    : null;
             MetricsHttpServer metrics = new MetricsHttpServer(
                     ConfigLoader.getMetricsHost(), ConfigLoader.getMetricsPort(),
-                    HealthSupport.forDatabase(database));
+                    HealthSupport.forDatabase(database), adminApi);
             metrics.start();
             metricsHttpServer = metrics;
         }

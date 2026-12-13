@@ -38,6 +38,8 @@ public final class MetricsHttpServer {
     private final String host;
     private final int port;
     private final HealthCheck healthCheck;
+    private final AdminApi adminApi;
+    private final MetricsRegistry registry;
     private final AtomicInteger handledRequests = new AtomicInteger();
 
     private volatile HttpServer server;
@@ -50,7 +52,7 @@ public final class MetricsHttpServer {
      * @param port the TCP port; {@code 0} binds an ephemeral port (tests)
      */
     public MetricsHttpServer(String host, int port) {
-        this(host, port, null);
+        this(host, port, null, null);
     }
 
     /**
@@ -63,9 +65,37 @@ public final class MetricsHttpServer {
      * @param healthCheck the health orchestrator, or null to serve metrics only
      */
     public MetricsHttpServer(String host, int port, HealthCheck healthCheck) {
+        this(host, port, healthCheck, null);
+    }
+
+    /**
+     * Creates a server exposing the admin JSON API in addition to metrics.
+     *
+     * @param host        the bind address, e.g. {@code 0.0.0.0}
+     * @param port        the TCP port; {@code 0} binds an ephemeral port (tests)
+     * @param healthCheck the health orchestrator, or null for metrics only
+     * @param adminApi    the admin data provider, or null to omit {@code /api}
+     */
+    public MetricsHttpServer(String host, int port, HealthCheck healthCheck, AdminApi adminApi) {
+        this(host, port, healthCheck, adminApi, MetricsRegistry.getInstance());
+    }
+
+    /**
+     * Creates a server with an explicit metrics registry (isolated tests).
+     *
+     * @param host        the bind address
+     * @param port        the TCP port; {@code 0} binds an ephemeral port
+     * @param healthCheck the health orchestrator, or null
+     * @param adminApi    the admin data provider, or null
+     * @param registry    the metrics registry served by both endpoints
+     */
+    public MetricsHttpServer(String host, int port, HealthCheck healthCheck, AdminApi adminApi,
+                             MetricsRegistry registry) {
         this.host = host == null || host.isEmpty() ? "0.0.0.0" : host;
         this.port = port;
         this.healthCheck = healthCheck;
+        this.adminApi = adminApi;
+        this.registry = registry;
     }
 
     /**
@@ -81,6 +111,10 @@ public final class MetricsHttpServer {
         try {
             HttpServer http = HttpServer.create(new InetSocketAddress(host, port), 0);
             http.createContext(METRICS_PATH, this::handle);
+            if (adminApi != null) {
+                http.createContext(AdminApiHandler.API_PATH,
+                        new AdminApiHandler(adminApi, registry, System.nanoTime()));
+            }
             if (healthCheck != null) {
                 // Prefix context: /health also captures /health/live and
                 // /health/ready (longest-prefix match in the JDK server).
