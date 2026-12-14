@@ -197,6 +197,9 @@ LockTimeoutConfigTest	concurrency
 WaitDieTest		concurrency
 WoundWaitTest		concurrency
 NoDeadlockTest		concurrency
+NoWaitTest		concurrency
+LowContentionBenchmark		concurrency
+HighContentionWarningTest		concurrency
 
 TpcCTest		perf
 AcidIsolationTest		perf

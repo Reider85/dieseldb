@@ -4,6 +4,7 @@ import diesel.concurrency.DeadlockPreventionPolicy;
 import diesel.concurrency.LockManager;
 import diesel.concurrency.LockMode;
 import diesel.concurrency.LockTimeoutException;
+import diesel.concurrency.NoWaitPolicy;
 import diesel.concurrency.TransactionAbortedException;
 import diesel.concurrency.WaitDiePolicy;
 import diesel.concurrency.WaitForGraph;
@@ -39,6 +40,12 @@ class NoDeadlockTest {
     @Timeout(300)
     void woundWaitNeverProducesACycle() throws Exception {
         runWorkloads(new WoundWaitPolicy(), "WoundWaitPolicy");
+    }
+
+    @Test
+    @Timeout(300)
+    void noWaitNeverProducesACycle() throws Exception {
+        runWorkloads(new NoWaitPolicy(), "NoWaitPolicy");
     }
 
     private static void runWorkloads(DeadlockPreventionPolicy policy, String label) throws Exception {
