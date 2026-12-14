@@ -2701,7 +2701,7 @@ class QueryParser {
         }
         throw new SyntaxErrorException(
                 "Invalid ALTER TABLE syntax: expected ALTER TABLE <t> ADD COLUMN <c> <type>"
-                + " [ALGORITHM=COPY|INPLACE] [, LOCK=NONE|SHARED|EXCLUSIVE]"
+                + " [DEFAULT <expression>] [ALGORITHM=COPY|INPLACE] [, LOCK=NONE|SHARED|EXCLUSIVE]"
                 + " or ALTER TABLE <t> DROP COLUMN <c>"
                 + " [ALGORITHM=COPY|INPLACE] [, LOCK=NONE|SHARED|EXCLUSIVE]"
                 + " or ALTER TABLE <t> EXCHANGE PARTITION <p> WITH TABLE <other>"
@@ -2824,6 +2824,71 @@ class QueryParser {
     /** Parsed ALTER option tokens (null when the clause was absent). */
     private record AlterOptions(String algoToken, String lockToken) {}
 
+    /** Terminator for a DEFAULT expression inside ALTER ... ADD COLUMN. */
+    private static final java.util.regex.Pattern ALTER_DEFAULT_TERMINATOR_PATTERN =
+            java.util.regex.Pattern.compile("^(?:ALGORITHM|LOCK)\\s*=",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** DEFAULT expression and the ALTER option tokens left after removing it. */
+    private record AlterDefaultClause(String expression, String remainingOpts) {}
+
+    /**
+     * Splits a trailing {@code DEFAULT <expression>} clause off the ALTER
+     * options tail (prompt4 #148). Quoted strings and nested parentheses are
+     * respected; ALGORITHM=/LOCK= tokens terminate the expression.
+     */
+    private AlterDefaultClause extractAlterDefault(String opts, String sql) {
+        java.util.regex.Matcher matcher = DEFAULT_OPTION_PATTERN.matcher(opts);
+        if (!matcher.find() || !isOutsideQuotes(opts, matcher.start())) {
+            return new AlterDefaultClause(null, opts);
+        }
+        int start = matcher.end();
+        int end = opts.length();
+        boolean singleQuote = false;
+        boolean doubleQuote = false;
+        int depth = 0;
+        for (int i = start; i < opts.length(); i++) {
+            char current = opts.charAt(i);
+            if (current == '\\' && singleQuote && i + 1 < opts.length()) {
+                i++;
+                continue;
+            }
+            if (current == '\'') {
+                if (singleQuote && i + 1 < opts.length() && opts.charAt(i + 1) == '\'') {
+                    i++;
+                } else {
+                    singleQuote = !singleQuote;
+                }
+                continue;
+            }
+            if (current == '"') {
+                doubleQuote = !doubleQuote;
+                continue;
+            }
+            if (singleQuote || doubleQuote) {
+                continue;
+            }
+            if (current == '(') {
+                depth++;
+            } else if (current == ')') {
+                depth = Math.max(0, depth - 1);
+            } else if (depth == 0 && Character.isWhitespace(current)
+                    && ALTER_DEFAULT_TERMINATOR_PATTERN.matcher(opts.substring(i + 1).stripLeading()).find()) {
+                end = i;
+                break;
+            }
+        }
+        String expression = opts.substring(start, end).trim();
+        if (expression.isEmpty()) {
+            throw new SyntaxErrorException("Empty DEFAULT expression in " + sql);
+        }
+        if (DEFAULT_SUBQUERY_PATTERN.matcher(expression).find()) {
+            throw new SyntaxErrorException("Subqueries are not supported in DEFAULT expressions: " + sql);
+        }
+        return new AlterDefaultClause(expression,
+                opts.substring(0, matcher.start()) + opts.substring(end));
+    }
+
     /**
      * Parses the trailing option tokens of an ALTER TABLE statement: each token
      * must be {@code ALGORITHM=value} or {@code LOCK=value}; duplicates and
@@ -2891,15 +2956,23 @@ class QueryParser {
         String tableName = unquoteIdentifier(m.group("table"));
         String columnName = unquoteIdentifier(m.group("column"));
         String typeToken = m.group("type").toUpperCase();
+        String sql = "ALTER TABLE " + tableName + " ADD COLUMN " + columnName + " " + typeToken;
 
         Class<?> columnType = resolveColumnJavaType(typeToken);
-        AlterOptions options = parseAlterOptions(m.group("opts"));
+        AlterDefaultClause defaultClause = extractAlterDefault(m.group("opts"), sql);
+        AlterOptions options = parseAlterOptions(defaultClause.remainingOpts());
         diesel.schema.AlterAlgorithm algorithm =
                 resolveAlterAlgorithm(options.algoToken(), diesel.schema.AlterAlgorithm.DEFAULT);
         diesel.schema.AlterLockMode lockMode =
                 diesel.schema.AlterLockMode.fromToken(options.lockToken());
+        String defaultExpression = defaultClause.expression();
+        if (defaultExpression != null) {
+            validateDefaultExpressions(Map.of(columnName, defaultExpression),
+                    Map.of(columnName, columnType));
+        }
 
-        return new AlterTableAddColumnQuery(tableName, columnName, columnType, algorithm, lockMode);
+        return new AlterTableAddColumnQuery(tableName, columnName, columnType, algorithm, lockMode,
+                defaultExpression);
     }
 
     private Query<?> buildAlterDropColumnQuery(java.util.regex.Matcher m) {

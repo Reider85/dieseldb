@@ -1369,3 +1369,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.27 Prompt4 #146: No-wait deadlock prevention policy and client retry
 
 3.6.28 Prompt4 #147: config-driven deadlock prevention switch, engine wiring and policy benchmark comparison
+
+3.6.29 Prompt4 #148: ALTER TABLE ADD COLUMN DEFAULT with existing-row backfill and catalog persistence

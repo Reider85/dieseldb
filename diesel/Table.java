@@ -1671,6 +1671,23 @@ public class Table implements Serializable {
         this.columnDefaults = target;
     }
 
+    /**
+     * Adds (or removes) a single column DEFAULT without touching the others
+     * (prompt4 #148): ALTER TABLE ... ADD COLUMN ... DEFAULT registers the
+     * expression here so INSERT, catalog publication and table serialization
+     * all see it.
+     */
+    void setColumnDefault(String column, String expression) {
+        Map<String, String> updated = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        updated.putAll(getColumnDefaults());
+        if (expression == null) {
+            updated.remove(column);
+        } else {
+            updated.put(column, expression.trim());
+        }
+        this.columnDefaults = updated;
+    }
+
     Map<String, String> getColumnDefaults() {
         Map<String, String> defaults = columnDefaults;
         return defaults == null ? Map.of() : Collections.unmodifiableMap(defaults);

@@ -4788,8 +4788,15 @@ catalog.createTableSchema(
         if (activeAlters.containsKey(tableName)) {
             throw new DieselException("ALTER COPY already in progress on table " + tableName);
         }
+        String addedColumn = alterQuery.getColumnName();
+        String defaultExpression = alterQuery.getDefaultExpression();
 
         if (alterQuery.getAlgorithm() == diesel.schema.AlterAlgorithm.COPY) {
+            // Register the DEFAULT before the background rewrite starts so the
+            // shadow table and the final catalog publication both see it.
+            if (defaultExpression != null) {
+                table.setColumnDefault(addedColumn, defaultExpression);
+            }
             return executeAlterTableCopy(alterQuery, table);
         }
 
@@ -4815,21 +4822,72 @@ catalog.createTableSchema(
             table.getTableLock().writeLock().lock();
             try {
                 table.applySchemaChange(newColumns, newTypes, 
-                    "ADD COLUMN " + alterQuery.getColumnName() + " " + alterQuery.getColumnType().getSimpleName());
-                
+                    "ADD COLUMN " + addedColumn + " " + alterQuery.getColumnType().getSimpleName());
+
+                // Register DEFAULT after the schema swap: the evaluator needs
+                // the new column in the type map, and buildCatalogColumns picks
+                // the expression up from the table when publishing below.
+                if (defaultExpression != null) {
+                    table.setColumnDefault(addedColumn, defaultExpression);
+                }
+
                 // Publish the new schema version to the catalog
                 publishAlterCatalog(tableName, table);
                 
                 // Invalidate query cache (DDL contract)
                 invalidateCaches();
-                
-                return "Table altered successfully: added column " + alterQuery.getColumnName();
             } finally {
                 table.getTableLock().writeLock().unlock();
             }
         } finally {
             table.endAlterGate(lockMode);
         }
+
+        // Backfill runs after the LOCK gates are released: updateRowInPlace()
+        // waits on the writer gate and would otherwise time out. Concurrent
+        // INSERTs between the swap and the backfill already apply the default
+        // through InsertQuery.applyDefaults(), so no row can be missed.
+        if (defaultExpression != null) {
+            backfillAddedColumnDefault(table, addedColumn, alterQuery.getColumnType());
+        }
+        return "Table altered successfully: added column " + addedColumn;
+    }
+
+    /**
+     * Backfills existing rows of an ALTER TABLE ... ADD COLUMN ... DEFAULT
+     * (prompt4 #148). Tombstoned rows are skipped; live rows that already carry
+     * the column (e.g. a concurrent INSERT) keep their value. No-default ADD
+     * COLUMN stays metadata-only, preserving the INPLACE <100 ms contract.
+     */
+    private void backfillAddedColumnDefault(Table table, String column, Class<?> columnType) {
+        table.withWriteLock(() -> {
+            String currentUser = CurrentUserContext.currentUser();
+            int rowCount = table.getRawRowCount();
+            for (int i = 0; i < rowCount; i++) {
+                if (table.isDeleted(i)) {
+                    continue;
+                }
+                Map<String, Object> row = table.readPhysicalRow(i);
+                if (row == null) {
+                    continue;
+                }
+                boolean present = false;
+                for (String key : row.keySet()) {
+                    if (key.equalsIgnoreCase(column)) {
+                        present = true;
+                        break;
+                    }
+                }
+                if (present) {
+                    continue;
+                }
+                Object value = DefaultExpressionEvaluator.evaluateForColumn(
+                        table, column, row, currentUser, columnType);
+                row.put(column, value);
+                table.updateRowInPlace(i, row);
+            }
+            table.markAlterPersistDirty();
+        });
     }
 
     /**

@@ -32,6 +32,12 @@ final class DefaultExpressionEvaluator {
         return expression.evaluate(row, null, context);
     }
 
+    /** Evaluates a DEFAULT and coerces it to the column type (prompt4 #148 backfill). */
+    static Object evaluateForColumn(Table table, String column, Map<String, Object> row,
+                                    String currentUser, Class<?> expectedType) {
+        return InsertQuery.convertValue(evaluate(table, column, row, currentUser), column, expectedType);
+    }
+
     private static Expression compile(Table table, String column, String text) {
         Map<String, Class<?>> columnTypes = table.getColumnTypes();
         return new ExpressionParser(columnTypes, QueryParser::parseDefaultLiteral, true)

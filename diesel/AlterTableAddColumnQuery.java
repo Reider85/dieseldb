@@ -22,6 +22,8 @@ public final class AlterTableAddColumnQuery implements Query<String> {
     private final Class<?> columnType;
     private final diesel.schema.AlterAlgorithm algorithm;
     private final diesel.schema.AlterLockMode lockMode;
+    /** Verbatim DEFAULT expression (prompt4 #148), null when absent. */
+    private final String defaultExpression;
     
     /**
      * Creates a metadata-only ALTER TABLE ADD COLUMN query (R3-010 step 1).
@@ -33,7 +35,7 @@ public final class AlterTableAddColumnQuery implements Query<String> {
      */
     public AlterTableAddColumnQuery(String tableName, String columnName, Class<?> columnType) {
         this(tableName, columnName, columnType, diesel.schema.AlterAlgorithm.DEFAULT,
-                diesel.schema.AlterLockMode.NONE);
+                diesel.schema.AlterLockMode.NONE, null);
     }
     
     /**
@@ -48,7 +50,7 @@ public final class AlterTableAddColumnQuery implements Query<String> {
      */
     public AlterTableAddColumnQuery(String tableName, String columnName, Class<?> columnType,
                                     diesel.schema.AlterAlgorithm algorithm) {
-        this(tableName, columnName, columnType, algorithm, diesel.schema.AlterLockMode.NONE);
+        this(tableName, columnName, columnType, algorithm, diesel.schema.AlterLockMode.NONE, null);
     }
     
     /**
@@ -65,11 +67,34 @@ public final class AlterTableAddColumnQuery implements Query<String> {
     public AlterTableAddColumnQuery(String tableName, String columnName, Class<?> columnType,
                                     diesel.schema.AlterAlgorithm algorithm,
                                     diesel.schema.AlterLockMode lockMode) {
+        this(tableName, columnName, columnType, algorithm, lockMode, null);
+    }
+
+    /**
+     * Creates an ALTER TABLE ADD COLUMN query with a DEFAULT expression
+     * (prompt4 #148). Existing rows are backfilled with the expression value.
+     *
+     * @param tableName        Name of the table to modify
+     * @param columnName       Name of the new column (must not exist)
+     * @param columnType       Type of the new column
+     * @param algorithm        DEFAULT (instant), COPY (background rewrite) or INPLACE
+     * @param lockMode         NONE (default), SHARED or EXCLUSIVE
+     * @param defaultExpression Verbatim DEFAULT expression, or null when absent
+     * @throws IllegalArgumentException if a required argument is null
+     */
+    public AlterTableAddColumnQuery(String tableName, String columnName, Class<?> columnType,
+                                    diesel.schema.AlterAlgorithm algorithm,
+                                    diesel.schema.AlterLockMode lockMode,
+                                    String defaultExpression) {
         this.tableName = Objects.requireNonNull(tableName, "Table name cannot be null");
         this.columnName = Objects.requireNonNull(columnName, "Column name cannot be null");
         this.columnType = Objects.requireNonNull(columnType, "Column type cannot be null");
         this.algorithm = Objects.requireNonNull(algorithm, "Algorithm cannot be null");
         this.lockMode = Objects.requireNonNull(lockMode, "Lock mode cannot be null");
+        if (defaultExpression != null && defaultExpression.trim().isEmpty()) {
+            throw new IllegalArgumentException("DEFAULT expression cannot be empty");
+        }
+        this.defaultExpression = defaultExpression == null ? null : defaultExpression.trim();
         
         if (tableName.trim().isEmpty()) {
             throw new IllegalArgumentException("Table name cannot be empty");
@@ -103,6 +128,11 @@ public final class AlterTableAddColumnQuery implements Query<String> {
     public diesel.schema.AlterLockMode getLockMode() {
         return lockMode;
     }
+
+    /** Verbatim DEFAULT expression (prompt4 #148); null when the clause was absent. */
+    public String getDefaultExpression() {
+        return defaultExpression;
+    }
     
     @Override
     public boolean equals(Object o) {
@@ -113,12 +143,13 @@ public final class AlterTableAddColumnQuery implements Query<String> {
                columnName.equals(that.columnName) &&
                columnType.equals(that.columnType) &&
                algorithm == that.algorithm &&
-               lockMode == that.lockMode;
+               lockMode == that.lockMode &&
+               Objects.equals(defaultExpression, that.defaultExpression);
     }
     
     @Override
     public int hashCode() {
-        return Objects.hash(tableName, columnName, columnType, algorithm, lockMode);
+        return Objects.hash(tableName, columnName, columnType, algorithm, lockMode, defaultExpression);
     }
     
     @Override
@@ -136,6 +167,7 @@ public final class AlterTableAddColumnQuery implements Query<String> {
                ", columnType=" + columnType.getSimpleName() +
                ", algorithm=" + algorithm +
                ", lockMode=" + lockMode +
+               ", defaultExpression=" + defaultExpression +
                '}';
     }
     
