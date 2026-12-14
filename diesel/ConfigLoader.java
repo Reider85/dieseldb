@@ -652,4 +652,40 @@ public class ConfigLoader {
         double value = PlanFeedbackFileConfig.MAX_FACTOR;
         return value > 0 ? value : DEFAULT_PLAN_FEEDBACK_MAX_FACTOR;
     }
+
+    // ─── Deadlock prevention policy (prompt4 #147, step 3/3 of prompt3 #111) ───
+    public static final String LOCK_PREVENTION_POLICY = "lock.prevention.policy";
+    public static final String DEFAULT_LOCK_PREVENTION_POLICY = "detection";
+    private static volatile String lockPreventionPolicyFileValue;
+
+    /**
+     * Resolves {@code lock.prevention.policy}: wait_die | wound_wait | no_wait |
+     * detection. A system property (used by tests and operators) wins over the
+     * config file; an unknown value falls back to {@code detection} so a typo can
+     * never silently disable deadlock handling.
+     */
+    public static String getLockPreventionPolicy() {
+        String property = System.getProperty(LOCK_PREVENTION_POLICY);
+        if (property != null && !property.isBlank()) {
+            return normalizeLockPreventionPolicy(property);
+        }
+        String cached = lockPreventionPolicyFileValue;
+        if (cached == null) {
+            cached = normalizeLockPreventionPolicy(getString(LOCK_PREVENTION_POLICY, DEFAULT_LOCK_PREVENTION_POLICY));
+            lockPreventionPolicyFileValue = cached;
+        }
+        return cached;
+    }
+
+    private static String normalizeLockPreventionPolicy(String value) {
+        if (value == null) {
+            return DEFAULT_LOCK_PREVENTION_POLICY;
+        }
+        String normalized = value.trim().toLowerCase(java.util.Locale.ROOT)
+                .replace('-', '_').replace(' ', '_');
+        return switch (normalized) {
+            case "wait_die", "wound_wait", "no_wait", "detection" -> normalized;
+            default -> DEFAULT_LOCK_PREVENTION_POLICY;
+        };
+    }
 }

@@ -1367,3 +1367,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.26 Prompt4 #145: Wait-die and Wound-wait deadlock prevention policies
 
 3.6.27 Prompt4 #146: No-wait deadlock prevention policy and client retry
+
+3.6.28 Prompt4 #147: config-driven deadlock prevention switch, engine wiring and policy benchmark comparison

@@ -160,6 +160,8 @@ import diesel.observability.MetricsRegistry;
 import diesel.storage.page.CatalogTable;
 import diesel.storage.page.CatalogSchema;
 import diesel.concurrency.ConflictDetector;
+import diesel.concurrency.DeadlockPreventionPolicy;
+import diesel.concurrency.PreventionPolicyFactory;
 import diesel.concurrency.NestedSavepointStack;
 import diesel.concurrency.Savepoint;
 import diesel.wal.WALEntry;
@@ -225,6 +227,8 @@ public class Database {
     private final TxStatusTracker txStatusTracker = new TxStatusTracker();        // MVCC: tracks transaction status and commit CSNs
     private final VacuumManager vacuumManager = new VacuumManager(this);           // MVCC: dead row version reclamation
     private final ConflictDetector conflictDetector = new ConflictDetector();     // MVCC: SERIALIZABLE SSI conflict detection (prompt4 #5)
+    // prompt4 #147: config-driven deadlock prevention; null = detection-based (legacy)
+    private volatile DeadlockPreventionPolicy lockPreventionPolicy = PreventionPolicyFactory.fromConfig();
     private CatalogTable catalog;                                               // System catalog for table schemas
     private diesel.storage.page.PageManager pageManager;                             // Page manager for catalog storage
     private volatile KeyRotationManager keyRotationManager;                          // TDE background master-key rotation (#124)
@@ -326,6 +330,7 @@ public class Database {
             dir.mkdirs();
         }
         Table.flushPendingPersistsForDataDir(this.dataDir);
+        configureDeadlockPrevention();
         this.catalog = new CatalogTable(null);
         try {
             createPageManager();
@@ -374,6 +379,7 @@ public class Database {
             dir.mkdirs();
         }
         Table.flushPendingPersistsForDataDir(this.dataDir);
+        configureDeadlockPrevention();
         // Initialize catalog with null page manager (will be set later)
         this.catalog = new CatalogTable(null);
         try {
@@ -7412,6 +7418,63 @@ catalog.createTableSchema(
      */
     public ConflictDetector getConflictDetector() {
         return conflictDetector;
+    }
+
+    /** Wires the configured policy and the wound-holder callback into the SSI detector. */
+    private void configureDeadlockPrevention() {
+        conflictDetector.setPreventionPolicy(lockPreventionPolicy);
+        conflictDetector.setHolderAborter(this::abortHolderByTxid);
+    }
+
+    /** Returns the active deadlock prevention policy, or null for detection-based handling. */
+    public DeadlockPreventionPolicy getLockPreventionPolicy() {
+        return lockPreventionPolicy;
+    }
+
+    /** Replaces the prevention policy at runtime; null restores detection-based handling. */
+    public void setLockPreventionPolicy(DeadlockPreventionPolicy policy) {
+        this.lockPreventionPolicy = policy;
+        conflictDetector.setPreventionPolicy(policy);
+    }
+
+    /**
+     * Wound-wait hook: rolls back the transaction holding a conflicting row so
+     * the (older) requester can proceed. Returns false when no active holder
+     * exists, in which case the detector falls back to aborting the requester.
+     */
+    boolean abortHolderByTxid(long holderTxid) {
+        if (holderTxid <= 0) {
+            return false;
+        }
+        Transaction holder = null;
+        for (Transaction candidate : activeTransactions.values()) {
+            if (candidate.getTxid() == holderTxid && candidate.isActive()) {
+                holder = candidate;
+                break;
+            }
+        }
+        if (holder == null) {
+            return false;
+        }
+        try {
+            txStatusTracker.markAborted(holderTxid);
+            refreshVisibilityMapOnAbort(holder);
+            if (isWALEnabled() && asyncWALWriter != null) {
+                try {
+                    asyncWALWriter.appendAsync(holderTxid, WALOpcode.ABORT, null, null).get();
+                } catch (Exception e) {
+                    LOGGER.warn("WAL ABORT record failed (wound holder rollback continues): " + e.getMessage());
+                }
+            }
+            holder.rollback();
+            if (holder.getIsolationLevel() == IsolationLevel.SERIALIZABLE) {
+                conflictDetector.noteRollback(holderTxid);
+            }
+            return true;
+        } catch (RuntimeException e) {
+            LOGGER.warn("Could not wound holder transaction " + holderTxid + ": " + e.getMessage());
+            return false;
+        }
     }
 
     /**

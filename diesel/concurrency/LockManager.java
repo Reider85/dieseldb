@@ -84,6 +84,14 @@ public final class LockManager {
     }
 
     /**
+     * Creates a LockManager whose prevention policy and timeout come from
+     * {@code lock.prevention.policy} / {@code lock.timeout.ms}.
+     */
+    public static LockManager fromConfig() {
+        return PreventionPolicyFactory.newLockManager();
+    }
+
+    /**
      * Enables or replaces the deadlock prevention policy. Passing null disables it.
      */
     public void setPreventionPolicy(DeadlockPreventionPolicy preventionPolicy) {

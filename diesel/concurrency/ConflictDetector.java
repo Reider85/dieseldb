@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.LongPredicate;
 import diesel.SerializationFailureException;
 
 /**
@@ -55,6 +56,36 @@ public final class ConflictDetector {
 
     // Global index of which transactions are reading each row: RowRef -> set of txids
     private final ConcurrentMap<RowRef, Set<Long>> rowReaders = new ConcurrentHashMap<>();
+
+    // Optional deadlock prevention policy (prompt4 #147). Null = detection-based.
+    private volatile DeadlockPreventionPolicy preventionPolicy;
+    // Engine hook that aborts a wounded holder by txid; returns false when not found.
+    private volatile LongPredicate holderAborter = txid -> false;
+
+    /** Sets the prevention policy; null restores detection-based behaviour. */
+    public void setPreventionPolicy(DeadlockPreventionPolicy preventionPolicy) {
+        this.preventionPolicy = preventionPolicy;
+    }
+
+    public DeadlockPreventionPolicy getPreventionPolicy() {
+        return preventionPolicy;
+    }
+
+    /** Registers the callback used to wound a holder on an ABORT_HOLDER decision. */
+    public void setHolderAborter(LongPredicate holderAborter) {
+        this.holderAborter = holderAborter == null ? txid -> false : holderAborter;
+    }
+
+    /**
+     * Consults the policy for a conflict between the requester and the holder.
+     * ABORT_REQUESTER throws immediately; ABORT_HOLDER wounds the holder and
+     * lets the requester proceed (falling back to aborting the requester when
+     * the holder cannot be found); WAIT and a null policy keep the detection
+     * path of the caller.
+     */
+    private boolean applyPreventionPolicy(long requesterTxid, long holderTxid) {
+        return PreventionPolicyFactory.applyPolicy(preventionPolicy, requesterTxid, holderTxid, holderAborter);
+    }
 
     /**
      * Begin tracking a SERIALIZABLE transaction.
@@ -112,6 +143,9 @@ public final class ConflictDetector {
         
         // Condition 1: Pending foreign change (another transaction owns this row)
         if (pendingOwnerTxid != 0 && pendingOwnerTxid != txid) {
+            if (applyPreventionPolicy(txid, pendingOwnerTxid)) {
+                return;
+            }
             throw new SerializationFailureException(
                     "Serialization failure: transaction " + pendingOwnerTxid + " has an uncommitted change on table " + table + " row " + rowIndex);
         }
@@ -173,6 +207,9 @@ public final class ConflictDetector {
                 for (long readerTxid : readers) {
                     if (readerTxid != txid) {
                         // rw-conflict: readerTxid read row that we are writing
+                        if (applyPreventionPolicy(txid, readerTxid)) {
+                            continue;
+                        }
                         // Victim policy: writer detection loser — this transaction (committer) loses
                         throw new SerializationFailureException(
                                 "Serialization failure: rw-conflict detected at commit. Transaction " + readerTxid + " read table " + writeRef.table() + " row " + writeRef.rowIndex() + " before this transaction's commit. Committing transaction is the victim.");

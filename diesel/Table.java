@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.concurrency.PreventionPolicyFactory;
 import diesel.constraint.CheckConstraint;
 import diesel.fts.Language;
 import diesel.constraint.ConstraintNames;
@@ -3564,6 +3565,11 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         }
         long owner = meta.getOwnerTxid();
         if (meta.hasUncommittedChanges() && owner != 0 && owner != txid) {
+            Database database = getDatabase();
+            if (database != null && PreventionPolicyFactory.applyPolicy(database.getLockPreventionPolicy(),
+                    txid, owner, database::abortHolderByTxid)) {
+                return;
+            }
             throw new TransactionException(
                     "Write-write conflict on table " + name + ", row " + rowIndex
                     + ": transaction " + owner + " has an uncommitted change");
@@ -3593,6 +3599,11 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         }
         long owner = meta.getOwnerTxid();
         if (meta.hasUncommittedChanges() && owner != 0 && owner != txid) {
+            Database database = getDatabase();
+            if (database != null && PreventionPolicyFactory.applyPolicy(database.getLockPreventionPolicy(),
+                    txid, owner, database::abortHolderByTxid)) {
+                return;
+            }
             throw new SerializationFailureException(
                     "Serialization failure: transaction " + owner + " has an uncommitted change on table " + name + ", row " + rowIndex);
         }

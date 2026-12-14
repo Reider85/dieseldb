@@ -81,7 +81,7 @@ diesel/Database.java			smoke,query,query-full,storage,concurrency,network
 diesel/observability/*.java		smoke,query,network
 diesel/DieselDatabase.java		smoke,query,query-full,storage,concurrency,network
 diesel/TableStorage.java		storage,query-full
-diesel/ConfigLoader.java		storage,query,query-full
+diesel/ConfigLoader.java		storage,query,query-full,concurrency
 diesel/storage/*.java			storage
 diesel/storage/page/*.java		storage
 diesel/storage/json/*.java		storage
@@ -237,6 +237,7 @@ diesel/concurrency/WoundWaitPolicy.java	concurrency
 diesel/concurrency/TransactionAbortedException.java	concurrency
 diesel/concurrency/NoWaitPolicy.java	concurrency
 diesel/concurrency/TransactionRetry.java	concurrency
+diesel/concurrency/PreventionPolicyFactory.java	concurrency
 diesel/concurrency/Savepoint.java		concurrency
 diesel/concurrency/NestedSavepointStack.java	concurrency
 diesel/concurrency/SavepointManager.java	concurrency
