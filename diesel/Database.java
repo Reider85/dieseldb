@@ -3,6 +3,7 @@ package diesel;
 import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
 import diesel.constraint.CheckConstraint;
+import diesel.constraint.ColumnDependencyChecker;
 import diesel.constraint.ConstraintDependencyException;
 import diesel.constraint.ConstraintRegistry;
 import diesel.constraint.ConstraintValidationJob;
@@ -4966,6 +4967,17 @@ catalog.createTableSchema(
             throw new DieselException("Clustered index column cannot be dropped: " + column);
         }
 
+        List<ColumnDependencyChecker.ColumnDependent> dependents =
+                ColumnDependencyChecker.findDependents(this, table, column, viewRegistry.getAllViews());
+        if (!dependents.isEmpty() && !query.isCascade()) {
+            throw new ConstraintDependencyException("Cannot drop column " + column + " on table "
+                    + tableName + ": dependent objects "
+                    + ColumnDependencyChecker.describe(dependents) + "; use CASCADE");
+        }
+        if (!dependents.isEmpty()) {
+            dropColumnDependents(table, dependents);
+        }
+
         List<String> newColumns = new ArrayList<>(currentColumns);
         newColumns.removeIf(c -> c.equalsIgnoreCase(column));
         Map<String, Class<?>> newTypes = new HashMap<>(table.getColumnTypes());
@@ -5012,6 +5024,54 @@ catalog.createTableSchema(
         }
         scheduleDropColumnStrip(table);
         return "Table altered successfully: dropped column " + column;
+    }
+
+    /**
+     * Removes objects that reference a column being dropped with CASCADE (prompt4 #149).
+     * Runs before the COPY rewrite / INPLACE metadata swap so neither the shadow
+     * table nor the catalog republishes the removed constraints.
+     */
+    private void dropColumnDependents(Table table,
+                                      List<ColumnDependencyChecker.ColumnDependent> dependents) {
+        List<Table> affected = new ArrayList<>();
+        List<String> droppedViews = new ArrayList<>();
+        for (ColumnDependencyChecker.ColumnDependent dependent : dependents) {
+            Table owner = dependent.ownerTable() == null
+                    ? table : getTable(dependent.ownerTable());
+            switch (dependent.kind()) {
+                case CHECK, FOREIGN_KEY -> {
+                    if (owner == null) {
+                        break;
+                    }
+                    owner.getTableLock().writeLock().lock();
+                    try {
+                        cancelConstraintValidation(owner.getName(), dependent.name());
+                        if (dependent.kind() == ColumnDependencyChecker.Kind.CHECK) {
+                            ConstraintRegistry.remove(owner, dependent.name());
+                        } else {
+                            owner.removeForeignKey(dependent.name());
+                        }
+                    } finally {
+                        owner.getTableLock().writeLock().unlock();
+                    }
+                    if (!affected.contains(owner)) {
+                        affected.add(owner);
+                    }
+                }
+                case VIEW -> droppedViews.add(dependent.name());
+            }
+        }
+        if (!droppedViews.isEmpty()) {
+            for (String view : droppedViews) {
+                viewRegistry.remove(view);
+            }
+            persistViews();
+        }
+        for (Table owner : affected) {
+            publishAlterCatalog(owner.getName(), owner);
+            owner.markAlterPersistDirty();
+        }
+        invalidateCaches();
     }
 
     /**

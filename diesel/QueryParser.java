@@ -2702,7 +2702,7 @@ class QueryParser {
         throw new SyntaxErrorException(
                 "Invalid ALTER TABLE syntax: expected ALTER TABLE <t> ADD COLUMN <c> <type>"
                 + " [DEFAULT <expression>] [ALGORITHM=COPY|INPLACE] [, LOCK=NONE|SHARED|EXCLUSIVE]"
-                + " or ALTER TABLE <t> DROP COLUMN <c>"
+                + " or ALTER TABLE <t> DROP COLUMN <c> [CASCADE|RESTRICT]"
                 + " [ALGORITHM=COPY|INPLACE] [, LOCK=NONE|SHARED|EXCLUSIVE]"
                 + " or ALTER TABLE <t> EXCHANGE PARTITION <p> WITH TABLE <other>"
                     + " or ALTER TABLE <t> ADD [CONSTRAINT <name>] FOREIGN KEY ... [NOT VALID]"
@@ -2728,10 +2728,16 @@ class QueryParser {
             + "\\s+(?<type>[A-Za-z_]+)(?<opts>.*)$",
             java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    /** DROP COLUMN grammar (prompt4 #39): action clause plus optional KEY=VALUE options. */
+    /** DROP COLUMN grammar (#39; CASCADE/RESTRICT since #149) plus optional KEY=VALUE options. */
     private static final java.util.regex.Pattern ALTER_DROP_PATTERN = java.util.regex.Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+DROP\\s+COLUMN\\s+(?<column>[^\\s,]+)(?<opts>.*)$",
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+DROP\\s+COLUMN\\s+(?<column>[^\\s,]+)"
+            + "(?:\\s+(?<behavior>CASCADE|RESTRICT))?(?<opts>.*)$",
             java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Trailing CASCADE/RESTRICT after the ALGORITHM/LOCK options is also accepted. */
+    private static final java.util.regex.Pattern ALTER_COLUMN_BEHAVIOR_TAIL_PATTERN =
+            java.util.regex.Pattern.compile("\\s+(CASCADE|RESTRICT)\\s*$",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
 
     /**
      * EXCHANGE PARTITION grammar (prompt4 #65): metadata/data swap between a
@@ -2978,14 +2984,24 @@ class QueryParser {
     private Query<?> buildAlterDropColumnQuery(java.util.regex.Matcher m) {
         String tableName = unquoteIdentifier(m.group("table"));
         String columnName = unquoteIdentifier(m.group("column"));
-        AlterOptions options = parseAlterOptions(m.group("opts"));
+        String behavior = m.group("behavior");
+        String opts = m.group("opts");
+        java.util.regex.Matcher tail = ALTER_COLUMN_BEHAVIOR_TAIL_PATTERN.matcher(opts);
+        if (tail.find()) {
+            if (behavior == null) {
+                behavior = tail.group(1);
+            }
+            opts = opts.substring(0, tail.start());
+        }
+        AlterOptions options = parseAlterOptions(opts);
         // DROP defaults to INPLACE (the online path, MySQL 8 semantics).
         diesel.schema.AlterAlgorithm algorithm =
                 resolveAlterAlgorithm(options.algoToken(), diesel.schema.AlterAlgorithm.INPLACE);
         diesel.schema.AlterLockMode lockMode =
                 diesel.schema.AlterLockMode.fromToken(options.lockToken());
+        boolean cascade = behavior != null && behavior.equalsIgnoreCase("CASCADE");
 
-        return new AlterTableDropColumnQuery(tableName, columnName, algorithm, lockMode);
+        return new AlterTableDropColumnQuery(tableName, columnName, algorithm, lockMode, cascade);
     }
 
     private Query<Void> parseCreateIndexQuery(String normalized, Database database) {

@@ -2000,6 +2000,7 @@ public class Table implements Serializable {
             // Row maps keep the key until compact()/saveToFile strips it; the
             // hidden set keeps SELECT * from exposing it (prompt4 #39).
             markDroppedColumn(changedColumn);
+            setColumnDefault(changedColumn, null);
         } else {
             // INSERT statements may omit the added column (fills null)
             markAlterAddedColumn(changedColumn);

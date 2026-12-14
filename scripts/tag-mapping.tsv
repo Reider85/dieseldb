@@ -219,3 +219,7 @@ UsersCrudTest	network
 BackupUiTest	network
 ReplicationMonitorTest	network
 TraceViewerTest	network
+AlterDropColumnTest	query
+ColumnDropWithDependencyTest	query
+ColumnDropCascadeTest	query
+ColumnDropPersistTest	query
