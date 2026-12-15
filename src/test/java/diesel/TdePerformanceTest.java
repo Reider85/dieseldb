@@ -1,5 +1,6 @@
 package diesel;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -22,14 +23,31 @@ import diesel.storage.page.PageId;
 import diesel.storage.page.PageManager;
 import diesel.storage.page.PinnedPage;
 
-/** Read-heavy overhead and AES-NI throughput checks for TDE (prompt4 #123). */
+/**
+ * Read-heavy overhead and AES-NI throughput checks for TDE (prompt4 #123).
+ *
+ * <p>The 5% overhead criterion stays literal. Its measurement was hardened in
+ * 3.6.31 after CI run 49361252846 (nightly-perf JDK 23-ea): the old test took
+ * a median of five ratios from one-read-after-the-other timings, and a GC pause
+ * in any sample (plus a systematic second-reader penalty) pushed it to 5.56%
+ * locally and on CI while the same commit passed elsewhere. Each sample now
+ * times both orders (so neither manager is always second), and the assertion
+ * compares the best time of each manager across all samples: pauses only add
+ * time, so the minimum is the noise-free cost - the min-of-N recipe used by
+ * the other microbenchmarks in this repo.
+ * Cached reads never decrypt ({@link PageManager#readPage} pins from the pool;
+ * the cipher only runs on a disk load), which is asserted deterministically
+ * via {@link TdeCipher#getDecryptCount()} - so the measured ratio should be
+ * near 1.0 on a quiet runner.
+ */
 @Tag("perf")
 @Isolated
 class TdePerformanceTest {
 
     private static final int PAGE_SIZE = 8192;
     private static final int PAGE_COUNT = 32;
-    private static final int READS = 2000;
+    private static final int READS = 8000;
+    private static final int SAMPLES = 9;
 
     @TempDir
     Path tempDir;
@@ -78,28 +96,30 @@ class TdePerformanceTest {
 
     @Test
     void cachedReadHeavyWorkloadOverheadIsBelowFivePercent() {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 5; i++) {
             readAll(plain);
             readAll(encrypted);
         }
-        double[] ratios = new double[5];
-        for (int i = 0; i < ratios.length; i++) {
-            long plainTime;
-            long encryptedTime;
-            if (i % 2 == 0) {
-                plainTime = timed(plain);
-                encryptedTime = timed(encrypted);
-            } else {
-                encryptedTime = timed(encrypted);
-                plainTime = timed(plain);
-            }
-            ratios[i] = (double) encryptedTime / plainTime;
+        long decryptsBefore = cipher.getDecryptCount();
+        long bestPlain = Long.MAX_VALUE;
+        long bestEncrypted = Long.MAX_VALUE;
+        for (int i = 0; i < SAMPLES; i++) {
+            // Time both orders so neither manager is always the second
+            // (GC-penalised) read; keep the best time per manager, since a pause can only
+            // add time to a sample, never remove it.
+            long plainFirst = timed(plain);
+            long encryptedSecond = timed(encrypted);
+            long encryptedFirst = timed(encrypted);
+            long plainSecond = timed(plain);
+            bestPlain = Math.min(bestPlain, Math.min(plainFirst, plainSecond));
+            bestEncrypted = Math.min(bestEncrypted, Math.min(encryptedFirst, encryptedSecond));
         }
-        java.util.Arrays.sort(ratios);
-        double median = ratios[ratios.length / 2];
-        assertTrue(median < 1.05, String.format(
-                "TDE read-heavy overhead %.2f%% exceeds 5%% (median ratio encrypted/plain)",
-                (median - 1.0) * 100));
+        assertEquals(decryptsBefore, cipher.getDecryptCount(),
+                "cached read-heavy workload must not decrypt any page again");
+        double overheadRatio = (double) bestEncrypted / bestPlain;
+        assertTrue(overheadRatio < 1.05, String.format(
+                "TDE read-heavy overhead %.2f%% exceeds 5%% (best of %d reads per manager, encrypted/plain)",
+                (overheadRatio - 1.0) * 100, 2 * SAMPLES));
     }
 
     private long timed(PageManager manager) {

@@ -1373,3 +1373,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.29 Prompt4 #148: ALTER TABLE ADD COLUMN DEFAULT with existing-row backfill and catalog persistence
 
 3.6.30 Prompt4 #149: ALTER TABLE DROP COLUMN dependency checks and CASCADE/RESTRICT (CHECK/FK/VIEW), cascade cleanup, catalog/persist and acceptance tests
+
+3.6.31 De-flake nightly CI: deterministic full-page scan O(live) proof, best-of TDE overhead measurement (run 49361252846)
