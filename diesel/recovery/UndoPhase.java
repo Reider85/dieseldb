@@ -1,6 +1,7 @@
 package diesel.recovery;
 
 import diesel.wal.DmlPayload;
+import diesel.wal.TruncatePayload;
 import diesel.wal.WALEntry;
 import diesel.wal.WALManager;
 import diesel.wal.WALOpcode;
@@ -90,6 +91,7 @@ public final class UndoPhase {
         long undoneInserts = 0;
         long undoneUpdates = 0;
         long undoneDeletes = 0;
+        long undoneTruncates = 0;
         long ignored = 0;
 
         // Reverse segment order: newest segment number first.
@@ -159,6 +161,25 @@ LOGGER.warn("Skipping DELETE record without before-image at LSN " + lsn);
                                 payload.getRowIndex(), payload.getValues());
                         undoneDeletes++;
                     }
+                    case TRUNCATE -> {
+                        if (!entry.hasAfterImage()) {
+                            LOGGER.warn("Skipping TRUNCATE record without after-image at LSN " + lsn);
+                            ignored++;
+                            continue;
+                        }
+                        TruncatePayload payload;
+                        try {
+                            payload = TruncatePayload.deserialize(entry.getAfterImage());
+                        } catch (RuntimeException e) {
+                            LOGGER.warn("Skipping undecodable TRUNCATE payload at LSN "
+                                    + lsn + ": " + e.getMessage());
+                            ignored++;
+                            continue;
+                        }
+                        sink.onTruncateUndo(entry.getTxid(), payload.getTableName(),
+                                payload.getRows(), payload.getSequenceValues());
+                        undoneTruncates++;
+                    }
                     default -> {
                         // BEGIN/ABORT/COMMIT/CHECKPOINT/PAGE_IMAGE: no undo work.
                         ignored++;
@@ -167,7 +188,8 @@ LOGGER.warn("Skipping DELETE record without before-image at LSN " + lsn);
             }
         }
 
-        return new UndoResult(undoneInserts, undoneUpdates, undoneDeletes, ignored, endLsn);
+        return new UndoResult(undoneInserts, undoneUpdates, undoneDeletes, undoneTruncates,
+                ignored, endLsn);
     }
 
     /**

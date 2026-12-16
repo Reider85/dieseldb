@@ -274,6 +274,7 @@ diesel/HealthSupport.java		smoke,network
 diesel/AdminUiSupport.java		smoke,network
 diesel/DropTableQuery.java		query,query-full
 diesel/DropIndexQuery.java		query,query-full
+diesel/TruncateTableQuery.java		query,query-full
 diesel/IsolationLevel.java		concurrency
 diesel/RecoveryManager.java		smoke,storage
 diesel/ShowCreateIndexesQuery.java	query,query-full

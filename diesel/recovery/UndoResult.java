@@ -14,6 +14,7 @@ public final class UndoResult {
     private final long undoneInserts;
     private final long undoneUpdates;
     private final long undoneDeletes;
+    private final long undoneTruncates;
     private final long ignored;
     private final long lastLsn;
 
@@ -28,11 +29,21 @@ public final class UndoResult {
      */
     public UndoResult(long undoneInserts, long undoneUpdates, long undoneDeletes,
                       long ignored, long lastLsn) {
+        this(undoneInserts, undoneUpdates, undoneDeletes, 0, ignored, lastLsn);
+    }
+
+    public UndoResult(long undoneInserts, long undoneUpdates, long undoneDeletes,
+                      long undoneTruncates, long ignored, long lastLsn) {
         this.undoneInserts = requireNonNegative(undoneInserts, "undoneInserts");
         this.undoneUpdates = requireNonNegative(undoneUpdates, "undoneUpdates");
         this.undoneDeletes = requireNonNegative(undoneDeletes, "undoneDeletes");
+        this.undoneTruncates = requireNonNegative(undoneTruncates, "undoneTruncates");
         this.ignored = requireNonNegative(ignored, "ignored");
         this.lastLsn = lastLsn;
+    }
+
+    public long getUndoneTruncates() {
+        return undoneTruncates;
     }
 
     private static long requireNonNegative(long value, String name) {
@@ -74,7 +85,7 @@ public final class UndoResult {
      * Returns the number of logical undo operations delivered in total.
      */
     public long getTotalUndone() {
-        return undoneInserts + undoneUpdates + undoneDeletes;
+        return undoneInserts + undoneUpdates + undoneDeletes + undoneTruncates;
     }
 
     /**
@@ -97,6 +108,7 @@ public final class UndoResult {
         return "UndoResult{inserts=" + undoneInserts
                 + ", updates=" + undoneUpdates
                 + ", deletes=" + undoneDeletes
+                + ", truncates=" + undoneTruncates
                 + ", ignored=" + ignored
                 + ", lastLsn=" + lastLsn + '}';
     }

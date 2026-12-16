@@ -83,6 +83,12 @@ public class UndoLog {
                                 (Table.IndexStateSnapshot) ois.readObject();
                         return new DropIndexUndo(tableName, snapshot);
                     }
+                    case 6: {
+                        String tableName = (String) ois.readObject();
+                        Table.TruncateSnapshot snapshot =
+                                (Table.TruncateSnapshot) ois.readObject();
+                        return new TruncateUndo(tableName, snapshot);
+                    }
                     default:
                         throw new IOException("Unknown undo record type code: " + type);
                 }
@@ -326,6 +332,48 @@ public class UndoLog {
         }
 
         public Table.IndexStateSnapshot getSnapshot() {
+            return snapshot;
+        }
+    }
+
+    /**
+     * Undo record for TRUNCATE TABLE (prompt4 #151). Captures the complete
+     * pre-truncate rows, tombstones, MVCC metadata and sequence values so that
+     * ROLLBACK restores the exact pre-truncate state.
+     */
+    public static class TruncateUndo implements UndoRecord {
+        private final String tableName;
+        private final Table.TruncateSnapshot snapshot;
+
+        public TruncateUndo(String tableName, Table.TruncateSnapshot snapshot) {
+            this.tableName = tableName;
+            this.snapshot = snapshot;
+        }
+
+        @Override
+        public void apply(Table table) {
+            table.restoreTruncateSnapshot(snapshot);
+            table.saveToFile(table.getName());
+            table.saveToSerializedFile(table.getName());
+        }
+
+        @Override
+        public String getTableName() {
+            return tableName;
+        }
+
+        @Override
+        public byte[] serialize() throws IOException {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
+                oos.writeInt(6);
+                oos.writeObject(tableName);
+                oos.writeObject(snapshot);
+            }
+            return baos.toByteArray();
+        }
+
+        public Table.TruncateSnapshot getSnapshot() {
             return snapshot;
         }
     }

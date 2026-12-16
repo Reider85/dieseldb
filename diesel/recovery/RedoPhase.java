@@ -2,6 +2,7 @@ package diesel.recovery;
 
 import diesel.storage.page.PageManager;
 import diesel.wal.CommitPayload;
+import diesel.wal.TruncatePayload;
 import diesel.wal.WALEntry;
 import diesel.wal.WALManager;
 import diesel.wal.WALOpcode;
@@ -117,6 +118,7 @@ public final class RedoPhase {
         long applied = 0;
         long skipped = 0;
         long commitsReplayed = 0;
+        long truncatesReplayed = 0;
         long ignored = 0;
 
         for (WALSegment segment : wal.getSegments().values()) {
@@ -160,6 +162,18 @@ public final class RedoPhase {
                     }
                     mvccSink.onCommit(payload);
                     commitsReplayed++;
+                } else if (op == WALOpcode.TRUNCATE && mvccSink != null && entry.hasAfterImage()) {
+                    TruncatePayload payload;
+                    try {
+                        payload = TruncatePayload.deserialize(entry.getAfterImage());
+                    } catch (RuntimeException e) {
+                        LOGGER.warn("Skipping undecodable TRUNCATE payload at LSN "
+                                + lsn + ": " + e.getMessage());
+                        ignored++;
+                        continue;
+                    }
+                    mvccSink.onTruncateRedo(payload.getTableName());
+                    truncatesReplayed++;
                 } else {
                     ignored++;
                 }
@@ -169,6 +183,7 @@ public final class RedoPhase {
         // Redone pages must survive a crash that happens before the next flush.
         pages.flush();
 
-        return new RedoResult(applied, skipped, commitsReplayed, ignored, endLsn);
+        return new RedoResult(applied, skipped, commitsReplayed, truncatesReplayed,
+                ignored, endLsn);
     }
 }

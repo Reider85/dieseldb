@@ -174,6 +174,7 @@ import diesel.wal.CommitPayload;
 import diesel.wal.GroupCommitCoordinator;
 import diesel.wal.FsyncPolicy;
 import diesel.wal.SavepointPayload;
+import diesel.wal.TruncatePayload;
 import diesel.security.AccessDeniedException;
 import diesel.security.AuditBackend;
 import diesel.security.AuditLogger;
@@ -2013,7 +2014,7 @@ catalog.createTableSchema(
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
                 || parsedQuery instanceof DropViewQuery || parsedQuery instanceof DropFunctionQuery
                 || parsedQuery instanceof DropShardedTableQuery || parsedQuery instanceof DropPolicyQuery
-                || parsedQuery instanceof DropIndexQuery) {
+                || parsedQuery instanceof DropIndexQuery || parsedQuery instanceof TruncateTableQuery) {
             return Privilege.Action.DROP;
         }
         if (parsedQuery instanceof CreateIndexQueryBase
@@ -2059,6 +2060,11 @@ catalog.createTableSchema(
             for (String branch : setOperation.getBranches()) {
                 tables.addAll(extractTables(parse(branch), branch));
             }
+            return tables;
+        }
+
+        if (parsedQuery instanceof TruncateTableQuery truncate) {
+            tables.addAll(truncate.getTableNames());
             return tables;
         }
 
@@ -2457,6 +2463,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof DropIndexQuery q) {
             return dropIndex(q, currentTransaction);
         }
+        if (parsedQuery instanceof TruncateTableQuery q) {
+            return truncateTables(q, currentTransaction);
+        }
         if (parsedQuery instanceof DropFunctionQuery q) {
             return dropFunction(q);
         }
@@ -2629,6 +2638,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof CreateIndexQueryBase || parsedQuery instanceof CreateCompositeIndexQuery
                 || parsedQuery instanceof CreateCoveringIndexQuery || parsedQuery instanceof CreateExpressionIndexQuery
                 || parsedQuery instanceof DropIndexQuery
+                || parsedQuery instanceof TruncateTableQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
                 || parsedQuery instanceof AlterTableAddForeignKeyQuery
                 || parsedQuery instanceof AlterTableAddCheckConstraintQuery
@@ -2656,7 +2666,8 @@ catalog.createTableSchema(
         if (upper.startsWith("UPDATE")) return "UPDATE";
         if (upper.startsWith("DELETE")) return "DELETE";
         if (upper.startsWith("CREATE") || upper.startsWith("DROP") || upper.startsWith("ALTER")
-                || upper.startsWith("VALIDATE") || upper.startsWith("REFRESH")) return "DDL";
+                || upper.startsWith("VALIDATE") || upper.startsWith("REFRESH")
+                || upper.startsWith("TRUNCATE")) return "DDL";
         return "OTHER";
     }
 
@@ -6029,6 +6040,51 @@ catalog.createTableSchema(
         return "Index '" + indexName + "' dropped successfully from " + tableName;
     }
 
+    Object truncateTables(TruncateTableQuery query, Transaction currentTransaction) {
+        List<Table> tables = new ArrayList<>();
+        for (String tableName : query.getTableNames()) {
+            Table table = getTable(tableName);
+            if (table == null) {
+                throw new TableNotFoundException(
+                        ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
+            }
+            tables.add(table);
+        }
+
+        boolean inTransaction = currentTransaction != null && currentTransaction.isActive();
+        long txid = inTransaction ? currentTransaction.getTxid() : 0L;
+        List<String> truncated = new ArrayList<>();
+        for (Table table : tables) {
+            Table.TruncateSnapshot snapshot = table.fastTruncate(inTransaction);
+            if (inTransaction) {
+                currentTransaction.getUndoLog().addUndoRecord(
+                        new UndoLog.TruncateUndo(table.getName(), snapshot));
+                currentTransaction.registerModifiedTable(table.getName(), table);
+                appendTruncateWal(txid, table.getName(), snapshot);
+            } else {
+                table.saveToFile(table.getName());
+                table.saveToSerializedFile(table.getName());
+            }
+            truncated.add(table.getName());
+        }
+        invalidateCaches();
+        return "Table(s) truncated successfully: " + String.join(", ", truncated);
+    }
+
+    private void appendTruncateWal(long txid, String tableName, Table.TruncateSnapshot snapshot) {
+        WALWriter writer = walWriter;
+        if (writer == null || walConfig == null || !walConfig.isEnabled() || txid <= 0) {
+            return;
+        }
+        try {
+            byte[] payload = TruncatePayload.serialize(tableName, snapshot.rows,
+                    snapshot.sequenceValues);
+            writer.append(txid, WALOpcode.TRUNCATE, null, payload);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("WAL TRUNCATE append failed (statement continues): " + e.getMessage());
+        }
+    }
+
     Object executeCreateExpressionIndex(CreateExpressionIndexQuery indexQuery, Transaction currentTransaction) {
         Table table = getTable(indexQuery.getTableName());
         table.createExpressionIndex(indexQuery.getFunction(), indexQuery.getSourceColumn());
@@ -6513,6 +6569,10 @@ catalog.createTableSchema(
         }
         if (normalized.startsWith(SqlKeywords.DROP_TABLE)) {
             return extractTableFromDropTable(normalized);
+        }
+        if (normalized.startsWith(SqlKeywords.TRUNCATE_TABLE)) {
+            String rest = normalized.substring(SqlKeywords.TRUNCATE_TABLE.length()).trim();
+            return firstIdentifier(rest.split("\\s*,\\s*")[0].trim());
         }
         if (normalized.startsWith(SqlKeywords.DROP_INDEX)) {
             return extractTableFromDropIndex(normalized);

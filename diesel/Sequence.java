@@ -16,6 +16,7 @@ public class Sequence implements Serializable {
     private final Class<?> type;
     private final AtomicLong currentValue;
     private final long increment;
+    private final long startValue;
 
     /**
      * Creates a sequence starting at {@code startValue}.
@@ -35,6 +36,15 @@ public class Sequence implements Serializable {
         this.type = type;
         this.currentValue = new AtomicLong(startValue - increment);
         this.increment = increment;
+        this.startValue = startValue;
+    }
+
+    public synchronized void reset() {
+        currentValue.set(startValue - increment);
+    }
+
+    public synchronized void resetTo(long value) {
+        currentValue.set(value);
     }
 
     /**

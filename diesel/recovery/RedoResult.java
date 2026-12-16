@@ -23,6 +23,7 @@ public final class RedoResult {
     private final long applied;
     private final long skipped;
     private final long commitsReplayed;
+    private final long truncatesReplayed;
     private final long ignored;
     private final long lastLsn;
 
@@ -36,14 +37,24 @@ public final class RedoResult {
      * @param lastLsn         end-of-log snapshot of the window
      */
     public RedoResult(long applied, long skipped, long commitsReplayed, long ignored, long lastLsn) {
-        if (applied < 0 || skipped < 0 || commitsReplayed < 0 || ignored < 0) {
+        this(applied, skipped, commitsReplayed, 0, ignored, lastLsn);
+    }
+
+    public RedoResult(long applied, long skipped, long commitsReplayed, long truncatesReplayed,
+                      long ignored, long lastLsn) {
+        if (applied < 0 || skipped < 0 || commitsReplayed < 0 || truncatesReplayed < 0 || ignored < 0) {
             throw new IllegalArgumentException("Redo counters must be non-negative");
         }
         this.applied = applied;
         this.skipped = skipped;
         this.commitsReplayed = commitsReplayed;
+        this.truncatesReplayed = truncatesReplayed;
         this.ignored = ignored;
         this.lastLsn = lastLsn;
+    }
+
+    public long getTruncatesReplayed() {
+        return truncatesReplayed;
     }
 
     /**
@@ -85,7 +96,7 @@ public final class RedoResult {
      * Returns the total number of records scanned in the window.
      */
     public long getTotalRecords() {
-        return applied + skipped + commitsReplayed + ignored;
+        return applied + skipped + commitsReplayed + truncatesReplayed + ignored;
     }
 
     @Override
@@ -98,18 +109,20 @@ public final class RedoResult {
         }
         return applied == other.applied && skipped == other.skipped
                 && commitsReplayed == other.commitsReplayed
+                && truncatesReplayed == other.truncatesReplayed
                 && ignored == other.ignored && lastLsn == other.lastLsn;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(applied, skipped, commitsReplayed, ignored, lastLsn);
+        return Objects.hash(applied, skipped, commitsReplayed, truncatesReplayed, ignored, lastLsn);
     }
 
     @Override
     public String toString() {
         return "RedoResult{applied=" + applied + ", skipped=" + skipped
-                + ", commitsReplayed=" + commitsReplayed + ", ignored=" + ignored
+                + ", commitsReplayed=" + commitsReplayed
+                + ", truncatesReplayed=" + truncatesReplayed + ", ignored=" + ignored
                 + ", lastLsn=" + lastLsn + '}';
     }
 }

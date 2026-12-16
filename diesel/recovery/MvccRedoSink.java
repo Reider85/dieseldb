@@ -28,4 +28,7 @@ public interface MvccRedoSink {
      * @throws IOException if the consumer cannot apply the commit; aborts the redo pass
      */
     void onCommit(CommitPayload payload) throws IOException;
+
+    default void onTruncateRedo(String tableName) throws IOException {
+    }
 }

@@ -963,6 +963,163 @@ public class Table implements Serializable {
         markStatsDirty();
     }
 
+    static final class TruncateSnapshot implements Serializable {
+        private static final long serialVersionUID = 1L;
+        final List<Map<String, Object>> rows;
+        final BitSet deletedRows;
+        final Map<Integer, RowVersionMeta> rowVersions;
+        final Set<Integer> uncommittedMvccRows;
+        final Map<String, Long> sequenceValues;
+
+        TruncateSnapshot(List<Map<String, Object>> rows, BitSet deletedRows,
+                         Map<Integer, RowVersionMeta> rowVersions,
+                         Set<Integer> uncommittedMvccRows, Map<String, Long> sequenceValues) {
+            this.rows = new ArrayList<>();
+            for (Map<String, Object> row : rows) {
+                this.rows.add(row == null ? null : new LinkedHashMap<>(row));
+            }
+            this.deletedRows = deletedRows == null ? new BitSet() : (BitSet) deletedRows.clone();
+            this.rowVersions = rowVersions == null ? new HashMap<>()
+                    : new HashMap<>(rowVersions);
+            this.uncommittedMvccRows = uncommittedMvccRows == null ? new HashSet<>()
+                    : new HashSet<>(uncommittedMvccRows);
+            this.sequenceValues = sequenceValues == null ? new HashMap<>()
+                    : new HashMap<>(sequenceValues);
+        }
+    }
+
+    private TruncateSnapshot captureTruncateSnapshotUnsafe() {
+        Map<String, Long> sequenceValues = new HashMap<>();
+        if (sequences != null) {
+            for (Map.Entry<String, Sequence> entry : sequences.entrySet()) {
+                sequenceValues.put(entry.getKey(), entry.getValue().getCurrentValue());
+            }
+        }
+        return new TruncateSnapshot(rows, deletedRows, rowVersions, uncommittedMvccRows,
+                sequenceValues);
+    }
+
+    TruncateSnapshot fastTruncate() {
+        return fastTruncate(true);
+    }
+
+    TruncateSnapshot fastTruncate(boolean withSnapshot) {
+        tableLock.writeLock().lock();
+        try {
+            if (dualWrite != null) {
+                throw new IllegalStateException(
+                        "TRUNCATE TABLE not allowed during ALTER TABLE ... ALGORITHM=COPY on " + name);
+            }
+            TruncateSnapshot snapshot = withSnapshot ? captureTruncateSnapshotUnsafe() : null;
+            rows.clear();
+            if (storage != null) {
+                storage.beginBulkUpdate();
+                try {
+                    storage.setRows(Collections.emptyList());
+                } finally {
+                    storage.endBulkUpdate();
+                }
+            }
+            deletedRows = new BitSet();
+            rowVersions = new ConcurrentHashMap<>();
+            uncommittedMvccRows = ConcurrentHashMap.newKeySet();
+            rowLocks = new ConcurrentHashMap<>();
+            if (visibilityMap != null) {
+                visibilityMap.reset();
+            }
+            rowCount = 0;
+            version.incrementAndGet();
+            rebuildAllIndexes();
+            if (sequences != null) {
+                for (Sequence sequence : sequences.values()) {
+                    sequence.reset();
+                }
+            }
+            markStatsDirty();
+            mvccDirtySincePersist = true;
+            markAlterPersistDirty();
+            return snapshot;
+        } finally {
+            tableLock.writeLock().unlock();
+        }
+    }
+
+    void restoreTruncateSnapshot(TruncateSnapshot snapshot) {
+        tableLock.writeLock().lock();
+        try {
+            replaceRowsFromSnapshot(snapshot.rows);
+            deletedRows = (BitSet) snapshot.deletedRows.clone();
+            rowVersions = new ConcurrentHashMap<>(snapshot.rowVersions);
+            uncommittedMvccRows = new HashSet<>(snapshot.uncommittedMvccRows);
+            rowLocks = new ConcurrentHashMap<>();
+            if (visibilityMap != null) {
+                visibilityMap.reset();
+            }
+            if (sequences != null) {
+                for (Map.Entry<String, Long> entry : snapshot.sequenceValues.entrySet()) {
+                    Sequence sequence = sequences.get(entry.getKey());
+                    if (sequence != null) {
+                        sequence.resetTo(entry.getValue());
+                    }
+                }
+            }
+            rebuildAllIndexes();
+            rowCount = getLiveRowCount();
+            markStatsDirty();
+            mvccDirtySincePersist = true;
+            markAlterPersistDirty();
+        } finally {
+            tableLock.writeLock().unlock();
+        }
+    }
+
+    void restoreRowsFromRecovery(List<Map<String, Object>> recoveredRows,
+                                 Map<String, Long> sequenceValues) {
+        tableLock.writeLock().lock();
+        try {
+            replaceRowsFromSnapshot(recoveredRows);
+            deletedRows = new BitSet();
+            rowVersions = new ConcurrentHashMap<>();
+            uncommittedMvccRows = ConcurrentHashMap.newKeySet();
+            rowLocks = new ConcurrentHashMap<>();
+            if (visibilityMap != null) {
+                visibilityMap.reset();
+            }
+            if (sequences != null) {
+                for (Map.Entry<String, Long> entry : sequenceValues.entrySet()) {
+                    Sequence sequence = sequences.get(entry.getKey());
+                    if (sequence != null) {
+                        sequence.resetTo(entry.getValue());
+                    }
+                }
+            }
+            rebuildAllIndexes();
+            rowCount = getLiveRowCount();
+            markStatsDirty();
+            mvccDirtySincePersist = true;
+            markAlterPersistDirty();
+        } finally {
+            tableLock.writeLock().unlock();
+        }
+    }
+
+    private void replaceRowsFromSnapshot(List<Map<String, Object>> source) {
+        List<Map<String, Object>> replacement = new ArrayList<>();
+        for (Map<String, Object> row : source) {
+            replacement.add(row == null ? null : new LinkedHashMap<>(row));
+        }
+        rows.clear();
+        rows.addAll(replacement);
+        if (storage != null) {
+            storage.beginBulkUpdate();
+            try {
+                storage.setRows(replacement);
+            } finally {
+                storage.endBulkUpdate();
+            }
+        }
+    }
+
     /**
      * Resolves a user-visible index name to the internal key used by
      * {@code indexes}/{@code indexDefinitions}. Covers single-column keys,

@@ -195,6 +195,31 @@ public final class DatabaseRecoverySink implements MvccRedoSink, MvccUndoSink {
 
     // ─── metrics ────────────────────────────────────────────────────────
 
+    @Override
+    public void onTruncateRedo(String tableName) {
+        Table table = resolve(tableName);
+        if (table == null) {
+            rowsSkipped.incrementAndGet();
+            return;
+        }
+        table.fastTruncate(false);
+    }
+
+    @Override
+    public void onTruncateUndo(long txid, String tableName,
+                               java.util.List<Map<String, Object>> rows,
+                               Map<String, Long> sequenceValues) {
+        Table table = resolve(tableName);
+        if (table == null) {
+            rowsSkipped.incrementAndGet();
+            return;
+        }
+        table.restoreRowsFromRecovery(rows, sequenceValues);
+        table.saveToFile(tableName);
+        table.saveToSerializedFile(tableName);
+        undosApplied.incrementAndGet();
+    }
+
     /**
      * Returns the number of COMMIT payloads replayed into the tracker/tables.
      */

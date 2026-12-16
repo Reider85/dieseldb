@@ -60,4 +60,9 @@ public interface MvccUndoSink {
      */
     void onDeleteUndo(long txid, String table, int rowIndex, Map<String, Object> before)
             throws IOException;
+
+    default void onTruncateUndo(long txid, String tableName,
+                                java.util.List<Map<String, Object>> rows,
+                                Map<String, Long> sequenceValues) throws IOException {
+    }
 }

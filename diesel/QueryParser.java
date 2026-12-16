@@ -251,6 +251,9 @@ class QueryParser {
     private static final Pattern DROP_INDEX_PATTERN = Pattern.compile(
             "(?i)^DROP\\s+INDEX\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
                     + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$");
+    private static final Pattern TRUNCATE_TABLE_PATTERN = Pattern.compile(
+            "(?i)^TRUNCATE\\s+TABLE\\s+((?:" + IDENTIFIER_PATTERN + "\\s*,\\s*)*"
+                    + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
     private static final Pattern HEURISTIC_RESOLUTION_PATTERN = Pattern.compile(
             "(?i)^\\s*HEURISTIC\\s+(COMMIT|ABORT)\\s+'((?:''|[^'])*)'\\s*;?\\s*$");
     
@@ -1786,6 +1789,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.TRUNCATE_TABLE);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseTruncateTableQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.SHOW_TABLES);
             }
             @Override
@@ -2248,6 +2262,20 @@ class QueryParser {
         boolean ifExists = original.toUpperCase(Locale.ROOT).matches(
                 "(?s)^DROP\\s+INDEX\\s+IF\\s+EXISTS\\s+.*$");
         return new DropIndexQuery(indexName, tableName, ifExists);
+    }
+
+    private Query<?> parseTruncateTableQuery(String original) {
+        Matcher matcher = TRUNCATE_TABLE_PATTERN.matcher(stripTrailingSemicolon(original.trim()));
+        if (!matcher.matches()) {
+            throw new SyntaxErrorException(
+                    "Invalid TRUNCATE TABLE syntax: expected TRUNCATE TABLE <table>[, <table>...]");
+        }
+        String[] parts = matcher.group(1).split("\\s*,\\s*");
+        List<String> tableNames = new ArrayList<>();
+        for (String part : parts) {
+            tableNames.add(unquoteIdentifier(part.trim()));
+        }
+        return new TruncateTableQuery(tableNames);
     }
 
     /**

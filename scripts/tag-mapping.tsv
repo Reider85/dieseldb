@@ -227,3 +227,9 @@ DropIndexTest	query
 DropInTransactionTest	query
 DropNonExistentTest	query
 DropIndexResourceTest	query
+TruncateTableTest	query
+TruncateLargeTest	perf
+TruncateInTransactionTest	query
+TruncateMultipleTest	query
+AutoIncrementResetTest	query
+TruncateRecoveryTest	query
