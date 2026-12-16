@@ -43,6 +43,10 @@ timing/*
 # Test data directories created at repo root by integration tests
 /test_data_*/
 
+# Runtime table files written to the repo CWD by tests
+/DIESEL_*.csv
+/DIESEL_*.table
+
 # Maven Versions Plugin backup file (mvn versions:set)
 pom.xml.versionsBackup
 

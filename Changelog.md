@@ -1379,3 +1379,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.32 Prompt4 #150: DROP INDEX SQL with catalog/persist cleanup, transactional rollback via undo, and acceptance tests
 
 3.6.33 Prompt4 #151: TRUNCATE TABLE with O(1) bulk clear, sequence reset, minimal WAL and transactional/crash rollback
+
+3.6.34 Stop tracking runtime DIESEL_* table artifacts written to repo root by tests
