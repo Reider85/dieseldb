@@ -911,6 +911,117 @@ public class Table implements Serializable {
         return removed;
     }
 
+    /**
+     * Serializable snapshot of every index-related map, captured immediately
+     * before a DROP INDEX so that ROLLBACK can restore the exact pre-drop
+     * state (prompt4 #150). Shallow copies: the Index objects themselves are
+     * already Serializable (they are written to the .table file).
+     */
+    static final class IndexStateSnapshot implements Serializable {
+        private static final long serialVersionUID = 1L;
+        final Map<String, Index> indexes;
+        final Map<String, String> definitions;
+        final Map<String, List<String>> coverColumns;
+        final Map<String, ExpressionIndexDef> expressionIndexes;
+        final Map<String, String> namedUniqueConstraints;
+
+        IndexStateSnapshot(Map<String, Index> indexes, Map<String, String> definitions,
+                           Map<String, List<String>> coverColumns,
+                           Map<String, ExpressionIndexDef> expressionIndexes,
+                           Map<String, String> namedUniqueConstraints) {
+            this.indexes = new HashMap<>(indexes);
+            this.definitions = new HashMap<>(definitions);
+            this.coverColumns = new HashMap<>(coverColumns);
+            this.expressionIndexes = new HashMap<>(expressionIndexes);
+            this.namedUniqueConstraints = new HashMap<>(namedUniqueConstraints);
+        }
+    }
+
+    /** Captures all index metadata for rollback (prompt4 #150). Caller holds the write lock. */
+    IndexStateSnapshot captureIndexState() {
+        return new IndexStateSnapshot(indexes, indexDefinitions, coverColumnDefinitions,
+                expressionIndexes, namedUniqueConstraints);
+    }
+
+    /**
+     * Restores a snapshot captured by {@link #captureIndexState()} during
+     * ROLLBACK (prompt4 #150). All restored maps are replaced wholesale so
+     * stale entries left by intervening DML are removed as well.
+     */
+    void restoreIndexState(IndexStateSnapshot snapshot) {
+        indexes.clear();
+        indexDefinitions.clear();
+        coverColumnDefinitions.clear();
+        expressionIndexes.clear();
+        expressionIndexExpressions.clear();
+        namedUniqueConstraints.clear();
+        indexes.putAll(snapshot.indexes);
+        indexDefinitions.putAll(snapshot.definitions);
+        coverColumnDefinitions.putAll(snapshot.coverColumns);
+        expressionIndexes.putAll(snapshot.expressionIndexes);
+        namedUniqueConstraints.putAll(snapshot.namedUniqueConstraints);
+        markStatsDirty();
+    }
+
+    /**
+     * Resolves a user-visible index name to the internal key used by
+     * {@code indexes}/{@code indexDefinitions}. Covers single-column keys,
+     * composite "A+B" keys, expression keys, bitmap names embedded in the
+     * definition ("BITMAP:NAME") and named UNIQUE constraints.
+     */
+    String resolveIndexName(String indexName) {
+        if (indexName == null || indexName.isEmpty()) {
+            return null;
+        }
+        String mapped = namedUniqueConstraints.get(indexName.toUpperCase(Locale.ROOT));
+        if (mapped != null && indexDefinitions.containsKey(mapped)) {
+            return mapped;
+        }
+        for (String key : indexDefinitions.keySet()) {
+            if (key.equalsIgnoreCase(indexName)) {
+                return key;
+            }
+        }
+        for (Map.Entry<String, String> entry : indexDefinitions.entrySet()) {
+            String definition = entry.getValue();
+            if (definition.equalsIgnoreCase(indexName)) {
+                return entry.getKey();
+            }
+            int colon = definition.indexOf(':');
+            if (colon > 0 && definition.substring(colon + 1).equalsIgnoreCase(indexName)) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    /** True when an index with this user-visible name exists on this table. */
+    boolean hasIndexNamed(String indexName) {
+        return resolveIndexName(indexName) != null;
+    }
+
+    /**
+     * Drops a single index by its user-visible name and returns the removed
+     * internal key, or {@code null} when no such index exists. Caller holds
+     * the table write lock.
+     */
+    String dropIndexByName(String indexName) {
+        String key = resolveIndexName(indexName);
+        if (key == null) {
+            return null;
+        }
+        indexes.remove(key);
+        indexDefinitions.remove(key);
+        coverColumnDefinitions.remove(key);
+        expressionIndexes.values().removeIf(def ->
+                key.equalsIgnoreCase(def.hiddenKey) || key.equalsIgnoreCase(def.canonicalKey));
+        expressionIndexExpressions.clear();
+        namedUniqueConstraints.values().removeIf(key::equalsIgnoreCase);
+        markStatsDirty();
+        LOGGER.info("Dropped index {} of table {}", key, name);
+        return key;
+    }
+
     /** True when the index key names the column outright or as a composite member. */
     private static boolean indexKeyTouchesColumn(String indexKey, String column) {
         if (indexKey.equalsIgnoreCase(column)) {

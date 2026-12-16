@@ -77,6 +77,12 @@ public class UndoLog {
                         String name = (String) ois.readObject();
                         return new SavepointMarkerUndo(name);
                     }
+                    case 5: {
+                        String tableName = (String) ois.readObject();
+                        Table.IndexStateSnapshot snapshot =
+                                (Table.IndexStateSnapshot) ois.readObject();
+                        return new DropIndexUndo(tableName, snapshot);
+                    }
                     default:
                         throw new IOException("Unknown undo record type code: " + type);
                 }
@@ -279,7 +285,51 @@ public class UndoLog {
             return name;
         }
     }
-    
+
+    /**
+     * Undo record for DROP INDEX (prompt4 #150). Captures the complete
+     * pre-drop index state so that ROLLBACK restores indexes, definitions,
+     * covering/expression metadata and named UNIQUE constraints as they were.
+     */
+    public static class DropIndexUndo implements UndoRecord {
+        private final String tableName;
+        private final Table.IndexStateSnapshot snapshot;
+
+        public DropIndexUndo(String tableName, Table.IndexStateSnapshot snapshot) {
+            this.tableName = tableName;
+            this.snapshot = snapshot;
+        }
+
+        @Override
+        public void apply(Table table) {
+            table.restoreIndexState(snapshot);
+            // The DROP was not written to disk while the transaction was open,
+            // so persist the restored definition as part of ROLLBACK.
+            table.saveToFile(table.getName());
+            table.saveToSerializedFile(table.getName());
+        }
+
+        @Override
+        public String getTableName() {
+            return tableName;
+        }
+
+        @Override
+        public byte[] serialize() throws IOException {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
+                oos.writeInt(5); // Type code for DropIndexUndo
+                oos.writeObject(tableName);
+                oos.writeObject(snapshot);
+            }
+            return baos.toByteArray();
+        }
+
+        public Table.IndexStateSnapshot getSnapshot() {
+            return snapshot;
+        }
+    }
+
     // ─── UndoLog implementation ───────────────────────────────────────────────
     
     private Deque<UndoRecord> inMemoryRecords = new ArrayDeque<>();

@@ -124,6 +124,7 @@ public final class SqlKeywords {
     public static final String EVERY = "EVERY";
     public static final String ON_COMMIT = "ON COMMIT";
     public static final String DROP_TABLE = "DROP TABLE";
+    public static final String DROP_INDEX = "DROP INDEX";
     public static final String CREATE_INDEX = "CREATE INDEX";
     public static final String CREATE_UNIQUE_INDEX = "CREATE UNIQUE INDEX";
     public static final String CREATE_HASH_INDEX = "CREATE HASH INDEX";

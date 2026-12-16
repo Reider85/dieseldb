@@ -246,6 +246,11 @@ class QueryParser {
             "(?i)^CREATE\\s+SHARDED\\s+TABLE\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\(");
     private static final Pattern DROP_SHARDED_TABLE_PATTERN = Pattern.compile(
             "(?i)^DROP\\s+SHARDED\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+    // Prompt4 #150: DROP INDEX <name> [ON <table>] — the schema-level form
+    // omits ON and resolves the index across the registered tables.
+    private static final Pattern DROP_INDEX_PATTERN = Pattern.compile(
+            "(?i)^DROP\\s+INDEX\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
+                    + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$");
     private static final Pattern HEURISTIC_RESOLUTION_PATTERN = Pattern.compile(
             "(?i)^\\s*HEURISTIC\\s+(COMMIT|ABORT)\\s+'((?:''|[^'])*)'\\s*;?\\s*$");
     
@@ -1759,6 +1764,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.DROP_INDEX);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseDropIndexQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.DROP_TABLE);
             }
             @Override
@@ -2212,6 +2228,26 @@ class QueryParser {
             throw new IllegalArgumentException("Invalid DROP VIEW query: " + normalized);
         }
         return new DropViewQuery(unquoteIdentifier(viewName), ifExists);
+    }
+
+    /**
+     * Parses {@code DROP INDEX <name> [ON <table>]} (prompt4 #150). The table
+     * is optional: without it the engine searches every registered table.
+     *
+     * @param original the original (non-normalized) statement text
+     * @return the parsed drop-index query
+     * @throws SyntaxErrorException when the statement does not match the grammar
+     */
+    private Query<?> parseDropIndexQuery(String original) {
+        Matcher matcher = DROP_INDEX_PATTERN.matcher(stripTrailingSemicolon(original.trim()));
+        if (!matcher.matches()) {
+            throw new SyntaxErrorException("Invalid DROP INDEX syntax: expected DROP INDEX <name> [ON <table>]");
+        }
+        String indexName = unquoteIdentifier(matcher.group(1));
+        String tableName = matcher.group(2) == null ? null : unquoteIdentifier(matcher.group(2));
+        boolean ifExists = original.toUpperCase(Locale.ROOT).matches(
+                "(?s)^DROP\\s+INDEX\\s+IF\\s+EXISTS\\s+.*$");
+        return new DropIndexQuery(indexName, tableName, ifExists);
     }
 
     /**

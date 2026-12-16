@@ -1375,3 +1375,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.30 Prompt4 #149: ALTER TABLE DROP COLUMN dependency checks and CASCADE/RESTRICT (CHECK/FK/VIEW), cascade cleanup, catalog/persist and acceptance tests
 
 3.6.31 De-flake nightly CI: deterministic full-page scan O(live) proof, best-of TDE overhead measurement (run 49361252846)
+
+3.6.32 Prompt4 #150: DROP INDEX SQL with catalog/persist cleanup, transactional rollback via undo, and acceptance tests

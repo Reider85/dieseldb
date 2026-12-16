@@ -160,6 +160,27 @@ public final class CatalogTable implements AutoCloseable {
         }
     }
 
+    /**
+     * Removes an index from a table's catalog schema and flushes the catalog
+     * page (prompt4 #150: DROP INDEX).
+     *
+     * @return {@code true} when an index with that name was removed
+     */
+    public boolean dropIndex(String tableName, String indexName) {
+        synchronized (lock) {
+            CatalogSchema schema = getTableSchema(tableName);
+            if (schema == null || indexName == null) {
+                return false;
+            }
+            boolean removed = schema.getIndices().removeIf(
+                    index -> index.getName() != null && index.getName().equalsIgnoreCase(indexName));
+            if (removed) {
+                flush();
+            }
+            return removed;
+        }
+    }
+
     public CatalogSchema getTableSchema(String tableName) {
         synchronized (lock) {
             return schemasByName.get(tableName);

@@ -2012,7 +2012,8 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
                 || parsedQuery instanceof DropViewQuery || parsedQuery instanceof DropFunctionQuery
-                || parsedQuery instanceof DropShardedTableQuery || parsedQuery instanceof DropPolicyQuery) {
+                || parsedQuery instanceof DropShardedTableQuery || parsedQuery instanceof DropPolicyQuery
+                || parsedQuery instanceof DropIndexQuery) {
             return Privilege.Action.DROP;
         }
         if (parsedQuery instanceof CreateIndexQueryBase
@@ -2453,6 +2454,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof DropViewQuery q) {
             return dropView(q);
         }
+        if (parsedQuery instanceof DropIndexQuery q) {
+            return dropIndex(q, currentTransaction);
+        }
         if (parsedQuery instanceof DropFunctionQuery q) {
             return dropFunction(q);
         }
@@ -2624,6 +2628,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof CreateViewQuery || parsedQuery instanceof CreateTypeQuery
                 || parsedQuery instanceof CreateIndexQueryBase || parsedQuery instanceof CreateCompositeIndexQuery
                 || parsedQuery instanceof CreateCoveringIndexQuery || parsedQuery instanceof CreateExpressionIndexQuery
+                || parsedQuery instanceof DropIndexQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
                 || parsedQuery instanceof AlterTableAddForeignKeyQuery
                 || parsedQuery instanceof AlterTableAddCheckConstraintQuery
@@ -5946,6 +5951,84 @@ catalog.createTableSchema(
                 + indexQuery.getTableName() + "." + indexQuery.getColumnName();
     }
 
+    /**
+     * Executes DROP INDEX (prompt4 #150): removes the index from the in-memory
+     * structure, its definition/catalog metadata and the persisted table file,
+     * and registers an undo record so ROLLBACK restores it.
+     */
+    Object dropIndex(DropIndexQuery query, Transaction currentTransaction) {
+        String indexName = query.getIndexName();
+        String tableName = query.getTableName();
+
+        if (tableName == null) {
+            List<String> matches = new ArrayList<>();
+            for (Table candidate : getTables()) {
+                if (candidate.hasIndexNamed(indexName)) {
+                    matches.add(candidate.getName());
+                }
+            }
+            if (matches.isEmpty()) {
+                if (query.isIfExists()) {
+                    return "Index '" + indexName + "' does not exist, skipping DROP";
+                }
+                throw new IllegalArgumentException("Index '" + indexName + "' not found");
+            }
+            if (matches.size() > 1) {
+                throw new IllegalArgumentException("Index '" + indexName
+                        + "' exists on multiple tables (" + matches + "); use DROP INDEX "
+                        + indexName + " ON <table>");
+            }
+            tableName = matches.get(0);
+        }
+
+        Table table = getTable(tableName);
+        if (table == null) {
+            throw new TableNotFoundException(
+                    ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
+        }
+
+        String resolvedKey;
+        Table.IndexStateSnapshot snapshot;
+        table.getTableLock().writeLock().lock();
+        try {
+            resolvedKey = table.resolveIndexName(indexName);
+            if (resolvedKey == null) {
+                if (query.isIfExists()) {
+                    return "Index '" + indexName + "' does not exist, skipping DROP";
+                }
+                throw new IllegalArgumentException(
+                        "Index '" + indexName + "' not found on table " + tableName);
+            }
+            snapshot = table.captureIndexState();
+            table.dropIndexByName(indexName);
+        } finally {
+            table.getTableLock().writeLock().unlock();
+        }
+
+        if (currentTransaction != null && currentTransaction.isActive()) {
+            currentTransaction.getUndoLog().addUndoRecord(
+                    new UndoLog.DropIndexUndo(table.getName(), snapshot));
+            currentTransaction.updateTable(tableName, table);
+        }
+
+        CatalogTable catalog = getCatalog();
+        if (catalog != null) {
+            catalog.dropIndex(tableName, indexName);
+            if (!indexName.equalsIgnoreCase(resolvedKey)) {
+                catalog.dropIndex(tableName, resolvedKey);
+            }
+        }
+
+        // Inside a transaction the commit path persists the modified table;
+        // writing here would make a rolled-back DROP durable on disk.
+        if (currentTransaction == null || !currentTransaction.isActive()) {
+            table.saveToFile(tableName);
+            table.saveToSerializedFile(tableName);
+        }
+        invalidateCaches();
+        return "Index '" + indexName + "' dropped successfully from " + tableName;
+    }
+
     Object executeCreateExpressionIndex(CreateExpressionIndexQuery indexQuery, Transaction currentTransaction) {
         Table table = getTable(indexQuery.getTableName());
         table.createExpressionIndex(indexQuery.getFunction(), indexQuery.getSourceColumn());
@@ -6431,6 +6514,9 @@ catalog.createTableSchema(
         if (normalized.startsWith(SqlKeywords.DROP_TABLE)) {
             return extractTableFromDropTable(normalized);
         }
+        if (normalized.startsWith(SqlKeywords.DROP_INDEX)) {
+            return extractTableFromDropIndex(normalized);
+        }
         if (normalized.startsWith(SqlKeywords.DROP_VIEW)) {
             String rest = normalized.substring(SqlKeywords.DROP_VIEW.length()).trim();
             if (rest.matches("(?i)^IF\\s+EXISTS\\b.*")) {
@@ -6563,6 +6649,15 @@ catalog.createTableSchema(
         String[] parts = normalized.split("(?i)ON\\s+", 2);
         if (parts.length < 2) {
             throw new IllegalArgumentException("Cannot extract table name from query: invalid CREATE INDEX format");
+        }
+        return firstIdentifier(parts[1].split("\\s+")[0]);
+    }
+
+    /** Returns the ON-table of a DROP INDEX statement, or null for the schema-level form. */
+    private String extractTableFromDropIndex(String normalized) {
+        String[] parts = normalized.split("(?i)\\bON\\s+", 2);
+        if (parts.length < 2) {
+            return null;
         }
         return firstIdentifier(parts[1].split("\\s+")[0]);
     }
