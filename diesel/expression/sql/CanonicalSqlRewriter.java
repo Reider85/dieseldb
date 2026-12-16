@@ -198,7 +198,7 @@ public final class CanonicalSqlRewriter {
     }
 
     private String rewriteFunctionCalls(String sql) {
-        Pattern functions = Pattern.compile("(?i)\\b(SUBSTR|SUBSTRING|ROUND|LOWER|UPPER|TRIM)\\s*\\(");
+        Pattern functions = Pattern.compile("(?i)\\b(SUBSTR|SUBSTRING|ROUND|LOWER|UPPER|TRIM|NEXTVAL|CURRVAL)\\s*\\(");
         StringBuilder out = new StringBuilder();
         int pos = 0;
         while (true) {

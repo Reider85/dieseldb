@@ -126,6 +126,7 @@ public final class SqlKeywords {
     public static final String DROP_TABLE = "DROP TABLE";
     public static final String DROP_INDEX = "DROP INDEX";
     public static final String TRUNCATE_TABLE = "TRUNCATE TABLE";
+    public static final String CREATE_SEQUENCE = "CREATE SEQUENCE";
     public static final String CREATE_INDEX = "CREATE INDEX";
     public static final String CREATE_UNIQUE_INDEX = "CREATE UNIQUE INDEX";
     public static final String CREATE_HASH_INDEX = "CREATE HASH INDEX";
@@ -292,6 +293,7 @@ public final class SqlKeywords {
     public static final String CURRENT_USER = "CURRENT_USER";
     public static final String CURRENT_TENANT = "CURRENT_TENANT";
     public static final String NEXTVAL = "NEXTVAL";
+    public static final String CURRVAL = "CURRVAL";
     public static final String GEN_RANDOM_UUID = "GEN_RANDOM_UUID";
     public static final String UUIDV7 = "UUIDV7";
     public static final String GEN_RANDOM_UUID_V7 = "GEN_RANDOM_UUID_V7";

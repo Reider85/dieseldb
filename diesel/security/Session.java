@@ -1,8 +1,10 @@
 package diesel.security;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * An authenticated session bound to one connection
@@ -19,6 +21,7 @@ public final class Session {
     private volatile String sourceIp = "embedded";
     private volatile String activeRole;
     private volatile String tenantId;
+    private final Map<String, Long> sequenceValues = new ConcurrentHashMap<>();
 
     /**
      * @param userId             the authenticated user id
@@ -92,6 +95,17 @@ public final class Session {
 
     public void setTenantId(String tenantId) {
         this.tenantId = tenantId == null || tenantId.isBlank() ? null : tenantId;
+    }
+
+    public void recordSequenceValue(String sequenceName, long value) {
+        if (sequenceName != null) {
+            sequenceValues.put(sequenceName.toLowerCase(java.util.Locale.ROOT), value);
+        }
+    }
+
+    public Long getSequenceValue(String sequenceName) {
+        return sequenceName == null ? null
+                : sequenceValues.get(sequenceName.toLowerCase(java.util.Locale.ROOT));
     }
 
     @Override

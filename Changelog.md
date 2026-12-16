@@ -1381,3 +1381,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.33 Prompt4 #151: TRUNCATE TABLE with O(1) bulk clear, sequence reset, minimal WAL and transactional/crash rollback
 
 3.6.34 Stop tracking runtime DIESEL_* table artifacts written to repo root by tests
+
+3.6.35 Prompt4 #152: CREATE SEQUENCE with NEXTVAL/CURRVAL, cache blocks, CYCLE/MAXVALUE, DIESEL_SEQUENCES persistence and full expression integration

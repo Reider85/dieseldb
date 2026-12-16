@@ -186,6 +186,7 @@ import diesel.replication.ReplicationRegistry;
 import diesel.replication.Publication;
 import diesel.replication.Subscription;
 import diesel.replication.ReplicationApplyPipeline;
+import diesel.sequence.SequenceFunctionSelectQuery;
 import diesel.wal.WALManager;
 import diesel.security.Session;
 import diesel.security.Tenant;
@@ -218,10 +219,15 @@ import diesel.security.UserStoreBackend;
  */
 public class Database {
     private static final Logger LOGGER = LoggerFactory.getLogger(Database.class);
+    private static final Pattern SEQUENCE_FUNCTION_SQL =
+            Pattern.compile("(?i)\\b(NEXTVAL|CURRVAL)\\s*\\(");
+    private static final Pattern SCALAR_SEQUENCE_SELECT = Pattern.compile(
+            "(?is)^\\s*SELECT\\s+(NEXTVAL|CURRVAL)\\s*\\(.*\\)\\s*(?:AS\\s+[\\w\"]+)?\\s*;?\\s*$");
     private final Map<String, Table> tables = new ConcurrentHashMap<>();
     private final QueryCache queryCache = new QueryCache();
     private final PlanCache planCache = new PlanCache();
     private final Map<UUID, Transaction> activeTransactions = new ConcurrentHashMap<>();
+    private final SequenceManager sequenceManager = new SequenceManager(this);
     // prompt4 #58: hot-standby replica — reads allowed, writes rejected by
     // HotStandbyHandler before parsing. The replication apply pipeline does
     // not go through executeQuery, so it bypasses this gate by design.
@@ -1622,8 +1628,18 @@ catalog.createTableSchema(
         if (query == null) {
             throw new IllegalArgumentException(ErrorMessages.QUERY_NULL);
         }
-        return audited(AuditRecord.USER_EMBEDDED, AuditRecord.USER_EMBEDDED, query,
-                () -> executeQueryInternal(query, transactionId));
+        SequenceManager previousEmbeddedManager = SequenceManager.CURRENT.get();
+        SequenceManager.CURRENT.set(sequenceManager);
+        try {
+            return audited(AuditRecord.USER_EMBEDDED, AuditRecord.USER_EMBEDDED, query,
+                    () -> executeQueryInternal(query, transactionId));
+        } finally {
+            if (previousEmbeddedManager == null) {
+                SequenceManager.CURRENT.remove();
+            } else {
+                SequenceManager.CURRENT.set(previousEmbeddedManager);
+            }
+        }
     }
 
     /**
@@ -1840,6 +1856,8 @@ catalog.createTableSchema(
         String user = session != null ? session.getUserName() : AuditRecord.USER_EMBEDDED;
         String ip = session != null ? session.getSourceIp() : AuditRecord.USER_EMBEDDED;
         CurrentUserContext.State previousState = CurrentUserContext.capture();
+        SequenceManager previousManager = SequenceManager.CURRENT.get();
+        SequenceManager.CURRENT.set(sequenceManager);
         String effectiveUser = session != null && session.getActiveRole() != null
                 ? session.getActiveRole() : user;
         CurrentUserContext.set(session != null ? effectiveUser : null,
@@ -1870,6 +1888,11 @@ catalog.createTableSchema(
             return result;
         } finally {
             CurrentUserContext.restore(previousState);
+            if (previousManager == null) {
+                SequenceManager.CURRENT.remove();
+            } else {
+                SequenceManager.CURRENT.set(previousManager);
+            }
         }
     }
 
@@ -2008,7 +2031,8 @@ catalog.createTableSchema(
                 || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery
                 || parsedQuery instanceof CreateTypeQuery || parsedQuery instanceof CreateFunctionQuery
                 || parsedQuery instanceof CreateShardedTableQuery || parsedQuery instanceof CreatePolicyQuery
-                || parsedQuery instanceof CreateMaskingPolicyQuery || parsedQuery instanceof CreateTablespaceQuery) {
+                || parsedQuery instanceof CreateMaskingPolicyQuery || parsedQuery instanceof CreateTablespaceQuery
+                || parsedQuery instanceof CreateSequenceQuery) {
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
@@ -2266,6 +2290,8 @@ catalog.createTableSchema(
         String user = session != null ? session.getUserName() : AuditRecord.USER_EMBEDDED;
         String ip = session != null ? session.getSourceIp() : AuditRecord.USER_EMBEDDED;
         CurrentUserContext.State previousState = CurrentUserContext.capture();
+        SequenceManager previousPreparedManager = SequenceManager.CURRENT.get();
+        SequenceManager.CURRENT.set(sequenceManager);
         String effectiveUser = session != null && session.getActiveRole() != null
                 ? session.getActiveRole() : user;
         CurrentUserContext.set(session != null ? effectiveUser : null,
@@ -2285,6 +2311,11 @@ catalog.createTableSchema(
             });
         } finally {
             CurrentUserContext.restore(previousState);
+            if (previousPreparedManager == null) {
+                SequenceManager.CURRENT.remove();
+            } else {
+                SequenceManager.CURRENT.set(previousPreparedManager);
+            }
         }
     }
 
@@ -2466,6 +2497,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof TruncateTableQuery q) {
             return truncateTables(q, currentTransaction);
         }
+        if (parsedQuery instanceof CreateSequenceQuery q) {
+            return q.execute(this, -1);
+        }
         if (parsedQuery instanceof DropFunctionQuery q) {
             return dropFunction(q);
         }
@@ -2585,6 +2619,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof RuntimeFunctionSelectQuery q) {
             return q.execute(this, currentTransaction == null ? -1L : currentTransaction.getTxid());
         }
+        if (parsedQuery instanceof SequenceFunctionSelectQuery q) {
+            return q.execute(this, -1L);
+        }
         return executeDataQuery(parsedQuery, cleanQuery, currentTransaction);
     }
 
@@ -2627,6 +2664,7 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CteQuery cte) return queryTypeOf(cte.getInner());
         if (parsedQuery instanceof SelectQuery || parsedQuery instanceof ConstantSelectQuery
                 || parsedQuery instanceof RuntimeFunctionSelectQuery
+                || parsedQuery instanceof SequenceFunctionSelectQuery
                 || parsedQuery instanceof SetOperationQuery) return "SELECT";
         if (parsedQuery instanceof InsertQuery) return "INSERT";
         if (parsedQuery instanceof UpdateQuery) return "UPDATE";
@@ -2639,6 +2677,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof CreateCoveringIndexQuery || parsedQuery instanceof CreateExpressionIndexQuery
                 || parsedQuery instanceof DropIndexQuery
                 || parsedQuery instanceof TruncateTableQuery
+                || parsedQuery instanceof CreateSequenceQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
                 || parsedQuery instanceof AlterTableAddForeignKeyQuery
                 || parsedQuery instanceof AlterTableAddCheckConstraintQuery
@@ -2703,8 +2742,13 @@ catalog.createTableSchema(
     private Query<?> parse(String query) {
         String upperForRewrite = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        boolean sequenceSelect = upperForRewrite.startsWith("SELECT")
+                && SEQUENCE_FUNCTION_SQL.matcher(query).find();
+        if (sequenceSelect && SCALAR_SEQUENCE_SELECT.matcher(query).matches()) {
+            return parseRewritten(query);
+        }
         if ((upperForRewrite.startsWith("SELECT") || upperForRewrite.startsWith("WITH"))
-                && BenchmarkSupport.isCanonicalRewriteEnabled()) {
+                && (BenchmarkSupport.isCanonicalRewriteEnabled() || sequenceSelect)) {
             diesel.expression.sql.SqlMarkerContext.begin();
             try {
                 query = diesel.expression.sql.CanonicalSqlRewriter.rewrite(query).sql();
@@ -3942,6 +3986,18 @@ catalog.createTableSchema(
 
     public FunctionRegistry getFunctionRegistry() {
         return functionRegistry;
+    }
+
+    public SequenceManager getSequenceManager() {
+        return sequenceManager;
+    }
+
+    Table ensureSequenceTable() {
+        if (!tables.containsKey(diesel.sequence.Sequence.TABLE)) {
+            ensureSystemTable(diesel.sequence.Sequence.TABLE, diesel.sequence.Sequence.COLUMNS,
+                    diesel.sequence.Sequence.COL_NAME);
+        }
+        return tables.get(diesel.sequence.Sequence.TABLE);
     }
 
     public ShardMap getShardMap() {
@@ -7304,6 +7360,7 @@ catalog.createTableSchema(
         loadRlsFromSystemTables();
         loadMaskingPoliciesFromSystemTable();
         loadPlanFeedbackFromSystemTable();
+        sequenceManager.loadFromSystemTable();
         loadShardsFromSystemTable();
         try {
             recoverTwoPhaseTransactions();

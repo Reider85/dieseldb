@@ -233,3 +233,8 @@ TruncateInTransactionTest	query
 TruncateMultipleTest	query
 AutoIncrementResetTest	query
 TruncateRecoveryTest	query
+CreateSequenceTest	query
+CacheTest	query
+CycleTest	query
+SequencePersistAfterRestartTest	query
+SequenceExpressionTest	query

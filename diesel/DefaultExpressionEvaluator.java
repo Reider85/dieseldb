@@ -28,7 +28,7 @@ final class DefaultExpressionEvaluator {
         Expression expression = COMPILED.computeIfAbsent(key, ignored -> compile(table, column, text));
         EvaluationContext context = new EvaluationContext(currentUser,
                 diesel.function.CurrentTenantFunction.currentTenant(), LocalDateTime::now,
-                name -> lookupSequence(table, name));
+                name -> lookupSequence(table, name), name -> lookupCurrSequence(table, name));
         return expression.evaluate(row, null, context);
     }
 
@@ -55,10 +55,23 @@ final class DefaultExpressionEvaluator {
                 }
             }
         }
-        if (sequence == null) {
-            throw new IllegalArgumentException("Unknown sequence '" + name
-                    + "' in DEFAULT expression on table " + table.getName());
+        if (sequence != null) {
+            return sequence.nextValue();
         }
-        return sequence.nextValue();
+        SequenceManager manager = SequenceManager.CURRENT.get();
+        if (manager != null && manager.hasSequence(name)) {
+            return manager.nextVal(name);
+        }
+        throw new IllegalArgumentException("Unknown sequence '" + name
+                + "' in DEFAULT expression on table " + table.getName());
+    }
+
+    private static Object lookupCurrSequence(Table table, String name) {
+        SequenceManager manager = SequenceManager.CURRENT.get();
+        if (manager != null && manager.hasSequence(name)) {
+            return manager.currVal(name);
+        }
+        throw new IllegalArgumentException("Unknown sequence '" + name
+                + "' in DEFAULT expression on table " + table.getName());
     }
 }

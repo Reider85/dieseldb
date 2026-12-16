@@ -76,6 +76,7 @@ import diesel.cte.CommonTableExpression;
 import diesel.cte.CteRegistry;
 import diesel.cte.MaterializationHint;
 import diesel.optimizer.CteMaterializationPlanner;
+import diesel.sequence.SequenceFunctionSelectQuery;
 import diesel.window.WindowFrameSpec;
 import diesel.setop.SetOperationParser;
 import diesel.setop.SetOperationQuery;
@@ -254,6 +255,21 @@ class QueryParser {
     private static final Pattern TRUNCATE_TABLE_PATTERN = Pattern.compile(
             "(?i)^TRUNCATE\\s+TABLE\\s+((?:" + IDENTIFIER_PATTERN + "\\s*,\\s*)*"
                     + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+    private static final Pattern CREATE_SEQUENCE_PATTERN = Pattern.compile(
+            "(?i)^CREATE\\s+SEQUENCE\\s+(" + IDENTIFIER_PATTERN + ")\\s*([^;]*)\\s*;?\\s*$");
+    private static final Pattern SEQ_START_PATTERN = Pattern.compile("(?i)\\bSTART\\s+(?:WITH\\s+)?(-?\\d+)");
+    private static final Pattern SEQ_INCREMENT_PATTERN = Pattern.compile("(?i)\\bINCREMENT\\s+(?:BY\\s+)?(-?\\d+)");
+    private static final Pattern SEQ_MIN_PATTERN = Pattern.compile("(?i)\\bMINVALUE\\s+(-?\\d+)");
+    private static final Pattern SEQ_MAX_PATTERN = Pattern.compile("(?i)\\bMAXVALUE\\s+(-?\\d+)");
+    private static final Pattern SEQ_CACHE_PATTERN = Pattern.compile("(?i)\\bCACHE\\s+(\\d+)");
+    private static final Pattern SEQ_NO_CYCLE_PATTERN = Pattern.compile("(?i)\\bNO\\s+CYCLE\\b");
+    private static final Pattern SEQ_CYCLE_PATTERN = Pattern.compile("(?i)\\bCYCLE\\b");
+    private static final String SEQUENCE_ARG = "(?:'(?:''|[^'])*'|\"[^\"]*\"|[A-Za-z_]\\w*)";
+    private static final Pattern SEQUENCE_FUNCTION_SELECT_PATTERN = Pattern.compile(
+            "(?is)^SELECT\\s+(NEXTVAL|CURRVAL)\\s*\\(\\s*(" + SEQUENCE_ARG
+                    + ")\\s*\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*;?\\s*$");
+    private static final Pattern SEQUENCE_VALUE_CALL = Pattern.compile(
+            "(?is)^\\s*(NEXTVAL|CURRVAL)\\s*\\(\\s*(" + SEQUENCE_ARG + ")\\s*\\)\\s*$");
     private static final Pattern HEURISTIC_RESOLUTION_PATTERN = Pattern.compile(
             "(?i)^\\s*HEURISTIC\\s+(COMMIT|ABORT)\\s+'((?:''|[^'])*)'\\s*;?\\s*$");
     
@@ -1800,6 +1816,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.CREATE_SEQUENCE);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCreateSequenceQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.SHOW_TABLES);
             }
             @Override
@@ -2276,6 +2303,46 @@ class QueryParser {
             tableNames.add(unquoteIdentifier(part.trim()));
         }
         return new TruncateTableQuery(tableNames);
+    }
+
+    private Query<?> parseCreateSequenceQuery(String original) {
+        String sql = stripTrailingSemicolon(original.trim());
+        Matcher matcher = CREATE_SEQUENCE_PATTERN.matcher(sql);
+        if (!matcher.matches()) {
+            throw new SyntaxErrorException(
+                    "Invalid CREATE SEQUENCE syntax: expected CREATE SEQUENCE <name> "
+                            + "[START WITH n] [INCREMENT BY m] [MINVALUE n] [MAXVALUE n] "
+                            + "[CYCLE | NO CYCLE] [CACHE n]");
+        }
+        String name = unquoteIdentifier(matcher.group(1).trim());
+        String tail = matcher.group(2) == null ? "" : matcher.group(2);
+        long start = 1;
+        long increment = 1;
+        long min = Long.MIN_VALUE;
+        long max = Long.MAX_VALUE;
+        int cache = 1;
+        Matcher startMatcher = SEQ_START_PATTERN.matcher(tail);
+        if (startMatcher.find()) {
+            start = Long.parseLong(startMatcher.group(1));
+        }
+        Matcher incrementMatcher = SEQ_INCREMENT_PATTERN.matcher(tail);
+        if (incrementMatcher.find()) {
+            increment = Long.parseLong(incrementMatcher.group(1));
+        }
+        Matcher minMatcher = SEQ_MIN_PATTERN.matcher(tail);
+        if (minMatcher.find()) {
+            min = Long.parseLong(minMatcher.group(1));
+        }
+        Matcher maxMatcher = SEQ_MAX_PATTERN.matcher(tail);
+        if (maxMatcher.find()) {
+            max = Long.parseLong(maxMatcher.group(1));
+        }
+        Matcher cacheMatcher = SEQ_CACHE_PATTERN.matcher(tail);
+        if (cacheMatcher.find()) {
+            cache = Integer.parseInt(cacheMatcher.group(1));
+        }
+        boolean cycle = !SEQ_NO_CYCLE_PATTERN.matcher(tail).find() && SEQ_CYCLE_PATTERN.matcher(tail).find();
+        return new CreateSequenceQuery(name, start, increment, min, max, cycle, cache);
     }
 
     /**
@@ -4843,6 +4910,34 @@ LOGGER.error("Несбалансированные скобки в запрос�
         return TableReturningFunction.materialize(database, name, tableFunction, arguments, alias);
     }
 
+    private Query<List<Map<String, Object>>> tryParseSequenceSelect(String sql) {
+        Matcher matcher = SEQUENCE_FUNCTION_SELECT_PATTERN.matcher(sql);
+        if (!matcher.matches()) {
+            return null;
+        }
+        SequenceManager manager = currentDatabase != null
+                ? currentDatabase.getSequenceManager() : SequenceManager.CURRENT.get();
+        if (manager == null) {
+            return null;
+        }
+        String function = matcher.group(1).toUpperCase(Locale.ROOT);
+        String name = sequenceArgument(matcher.group(2));
+        String alias = matcher.group(3) == null
+                ? function.toLowerCase(Locale.ROOT) : unquoteIdentifier(matcher.group(3));
+        return new SequenceFunctionSelectQuery(alias, function, name);
+    }
+
+    static String sequenceArgument(String text) {
+        if (text == null) {
+            return "";
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+            return trimmed.substring(1, trimmed.length() - 1).replace("''", "'");
+        }
+        return unquoteIdentifier(trimmed);
+    }
+
     /**
      * Prompt 4 #48 (R3-013b): parses a constant SELECT without FROM, such as
      * {@code SELECT 1 = 1}, {@code SELECT TRUE} or {@code SELECT 'x' AS label}.
@@ -4857,6 +4952,10 @@ LOGGER.error("Несбалансированные скобки в запрос�
         String sql = original.trim();
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1).trim();
+        }
+        Query<List<Map<String, Object>>> sequenceSelect = tryParseSequenceSelect(sql);
+        if (sequenceSelect != null) {
+            return sequenceSelect;
         }
         Matcher currentTenant = CURRENT_TENANT_CONSTANT_SELECT.matcher(sql);
         if (currentTenant.matches()) {
@@ -7674,6 +7773,16 @@ LOGGER.debug("No WHERE clause in DELETE query");
             if (uuidFunction.matches()) {
                 return "GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunction.group(1))
                         ? UuidType.randomV4() : UuidType.timeOrderedV7();
+            }
+            Matcher sequenceCall = SEQUENCE_VALUE_CALL.matcher(valueStr.trim());
+            if (sequenceCall.matches()) {
+                SequenceManager manager = currentDatabase != null
+                        ? currentDatabase.getSequenceManager() : SequenceManager.CURRENT.get();
+                if (manager != null) {
+                    String name = sequenceArgument(sequenceCall.group(2));
+                    return "CURRVAL".equalsIgnoreCase(sequenceCall.group(1))
+                            ? manager.currVal(name) : manager.nextVal(name);
+                }
             }
             Matcher cast = POSTFIX_CAST.matcher(valueStr.trim());
             if (cast.matches()) {

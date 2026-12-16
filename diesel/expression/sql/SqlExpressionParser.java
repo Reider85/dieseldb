@@ -1,5 +1,7 @@
 package diesel.expression.sql;
 
+import diesel.SequenceManager;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -492,8 +494,37 @@ public final class SqlExpressionParser {
                 yield compare(args[0], args[1]) == 0 ? null : args[0];
             }
             case "YEAR", "MONTH", "DAY" -> extract(args.length == 0 ? null : args[0], name);
+            case "NEXTVAL", "CURRVAL" -> {
+                if (ctx.database() == null) {
+                    yield null;
+                }
+                String sequenceName = sequenceName(args, argTexts);
+                if (sequenceName == null || sequenceName.isEmpty()) {
+                    yield null;
+                }
+                SequenceManager manager = ctx.database().getSequenceManager();
+                yield "CURRVAL".equals(name)
+                        ? manager.currVal(sequenceName) : manager.nextVal(sequenceName);
+            }
             default -> resolve(row, ctx, name + "(" + (argTexts.isEmpty() ? "*" : argTexts.get(0)) + ")");
         };
+    }
+
+    private static String sequenceName(Object[] args, List<String> argTexts) {
+        if (args.length > 0 && args[0] != null) {
+            return args[0].toString();
+        }
+        if (argTexts.isEmpty()) {
+            return null;
+        }
+        String text = argTexts.get(0).trim();
+        if (text.length() >= 2 && text.startsWith("'") && text.endsWith("'")) {
+            return text.substring(1, text.length() - 1).replace("''", "'");
+        }
+        if (text.length() >= 2 && text.startsWith("\"") && text.endsWith("\"")) {
+            return text.substring(1, text.length() - 1);
+        }
+        return text;
     }
 
     private static SqlExpression column(String name) {

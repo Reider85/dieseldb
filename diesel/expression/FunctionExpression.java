@@ -37,6 +37,7 @@ public final class FunctionExpression implements Expression {
             case "CURRENT_USER" -> context.currentUser();
             case "CURRENT_TENANT" -> context.currentTenant();
             case "NEXTVAL" -> nextValue(existingRow, excludedRow, context);
+            case "CURRVAL" -> currValue(existingRow, excludedRow, context);
             case "LOWER" -> stringValue(argument(existingRow, excludedRow, context));
             case "UPPER" -> upperValue(argument(existingRow, excludedRow, context));
             case "GEN_RANDOM_UUID" -> UuidType.randomV4();
@@ -55,6 +56,18 @@ public final class FunctionExpression implements Expression {
             throw new IllegalArgumentException("NEXTVAL requires a sequence name");
         }
         return context.sequenceLookup().apply(argument.toString());
+    }
+
+    private Object currValue(Map<String, Object> existingRow, Map<String, Object> excludedRow,
+                             EvaluationContext context) {
+        if (arguments.size() != 1) {
+            throw new IllegalArgumentException("CURRVAL requires exactly one sequence name");
+        }
+        Object argument = arguments.get(0).evaluate(existingRow, excludedRow);
+        if (argument == null) {
+            throw new IllegalArgumentException("CURRVAL requires a sequence name");
+        }
+        return context.currvalLookup().apply(argument.toString());
     }
 
     private Object argument(Map<String, Object> existingRow, Map<String, Object> excludedRow,

@@ -148,7 +148,7 @@ public final class ExpressionParser {
             return new FunctionExpression(name, arguments, columnType);
         }
         while (true) {
-            if (name.equalsIgnoreCase("NEXTVAL")) {
+            if (name.equalsIgnoreCase("NEXTVAL") || name.equalsIgnoreCase("CURRVAL")) {
                 arguments.add(readSequenceName());
             } else {
                 arguments.add(parseAdditive());
