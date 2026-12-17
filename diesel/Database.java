@@ -129,6 +129,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -2069,7 +2070,9 @@ catalog.createTableSchema(
     private Privilege.Action extractAction(Query<?> parsedQuery) {
         if (parsedQuery instanceof CteQuery cte) return extractAction(cte.getInner());
         if (parsedQuery instanceof SelectQuery) return Privilege.Action.SELECT;
-        if (parsedQuery instanceof InsertQuery) return Privilege.Action.INSERT;
+        if (parsedQuery instanceof InsertQuery || parsedQuery instanceof BulkInsertQuery) {
+            return Privilege.Action.INSERT;
+        }
         if (parsedQuery instanceof UpdateQuery) return Privilege.Action.UPDATE;
         if (parsedQuery instanceof DeleteQuery) return Privilege.Action.DELETE;
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery
@@ -2135,6 +2138,11 @@ catalog.createTableSchema(
 
         if (parsedQuery instanceof TruncateTableQuery truncate) {
             tables.addAll(truncate.getTableNames());
+            return tables;
+        }
+
+        if (parsedQuery instanceof BulkInsertQuery bulk) {
+            tables.add(bulk.getTableName());
             return tables;
         }
 
@@ -2650,6 +2658,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof FlushCacheQuery q) {
             return executeFlushCache(q);
         }
+        if (parsedQuery instanceof BulkInsertQuery q) {
+            return executeBulkInsert(q, currentTransaction);
+        }
         if (parsedQuery instanceof CreatePublicationQuery q) {
             return executeCreatePublication(q);
         }
@@ -2718,7 +2729,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof RuntimeFunctionSelectQuery
                 || parsedQuery instanceof SequenceFunctionSelectQuery
                 || parsedQuery instanceof SetOperationQuery) return "SELECT";
-        if (parsedQuery instanceof InsertQuery) return "INSERT";
+        if (parsedQuery instanceof InsertQuery || parsedQuery instanceof BulkInsertQuery) return "INSERT";
         if (parsedQuery instanceof UpdateQuery) return "UPDATE";
         if (parsedQuery instanceof DeleteQuery) return "DELETE";
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof DropTableQuery
@@ -2754,7 +2765,7 @@ catalog.createTableSchema(
         String upper = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(sql.trim())).orElse("");
         if (upper.startsWith("SELECT")) return "SELECT";
-        if (upper.startsWith("INSERT")) return "INSERT";
+        if (upper.startsWith("INSERT") || upper.startsWith("BULK")) return "INSERT";
         if (upper.startsWith("UPDATE")) return "UPDATE";
         if (upper.startsWith("DELETE")) return "DELETE";
         if (upper.startsWith("CREATE") || upper.startsWith("DROP") || upper.startsWith("ALTER")
@@ -3033,6 +3044,135 @@ catalog.createTableSchema(
         planFeedbackStore.clear(this);
         invalidateCaches();
         return "Plan feedback cleared";
+    }
+
+    /**
+     * Prompt 4 #155: loads a file into a table as one atomic statement. Outside
+     * an explicit transaction a private transaction is started and committed
+     * only after the whole file succeeded; inside a transaction the inserted
+     * rows are bounded by an internal undo-log marker so a failure rolls back
+     * only this statement.
+     */
+    private Object executeBulkInsert(BulkInsertQuery bulk, Transaction currentTransaction) {
+        String tableName = bulk.getTableName();
+        Table table = getTableForQuery(tableName, currentTransaction);
+        if (table == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
+        }
+        Path file = bulk.getPath();
+        if (!Files.isRegularFile(file)) {
+            throw new DieselException("BULK INSERT source file is not a regular file: " + file);
+        }
+
+        boolean implicit = currentTransaction == null || !currentTransaction.isActive();
+        if (!implicit && currentTransaction.isBatchMode()) {
+            throw new DieselException("BULK INSERT is not supported in batch mode");
+        }
+
+        boolean previousAutoCommit = autoCommit;
+        int oldSize = table.rowMirror().size();
+        AtomicLong inserted = new AtomicLong();
+        Transaction transaction = currentTransaction;
+        String marker = null;
+        Transaction.BookkeepingSnapshot bookkeeping = null;
+        Set<Integer> modifiedRowsBefore = null;
+        if (implicit) {
+            transaction = beginInternalTransaction();
+        } else {
+            bookkeeping = transaction.snapshotBookkeeping();
+            Set<Integer> existing = transaction.getModifiedRows().get(tableName);
+            modifiedRowsBefore = existing == null ? Set.of() : new HashSet<>(existing);
+            marker = "__BULK_" + UUID.randomUUID().toString().replace("-", "").toUpperCase(Locale.ROOT);
+            transaction.getUndoLog().appendSavepointMarker(marker);
+        }
+
+        MvccReadContext.Context previousContext = MvccReadContext.get();
+        boolean succeeded = false;
+        try {
+            if (implicit) {
+                MvccReadContext.set(MvccReadContext.contextFor(transaction));
+            }
+            long count;
+            try {
+                count = BulkLoader.load(table, file, bulk.getFormat(), inserted);
+            } catch (IOException e) {
+                throw new DieselException("BULK INSERT failed: " + e.getMessage(), e);
+            }
+            queryResultCache.invalidateTable(tableName);
+            StatisticsCollector.noteRowsChanged(table, count);
+            StatisticsCollector.maybeAutoAnalyze(this, table);
+            if (implicit) {
+                executeCommit(transaction, transaction.getTransactionId());
+                recordAutoCommitDeltas(tableName, table, oldSize);
+                refreshMaterializedViewsAfterAutoCommit(tableName);
+            }
+            succeeded = true;
+            return "Bulk inserted " + count + " rows into " + tableName + " from " + file
+                    + " (" + bulk.getFormat().toUpperCase(Locale.ROOT) + ")";
+        } finally {
+            if (implicit) {
+                MvccReadContext.set(previousContext);
+                autoCommit = previousAutoCommit;
+                if (!succeeded && transaction != null && transaction.isActive()) {
+                    try {
+                        executeRollback(transaction, transaction.getTransactionId());
+                    } catch (RuntimeException e) {
+                        LOGGER.error("BULK INSERT rollback failed: {}", e.getMessage());
+                    }
+                }
+            } else {
+                MvccReadContext.set(previousContext);
+                if (!succeeded) {
+                    try {
+                        if (inserted.get() > 0) {
+                            transaction.getUndoLog().rollbackToMarker(this, marker);
+                            Set<Integer> after = transaction.getModifiedRows().get(tableName);
+                            List<Integer> added = new ArrayList<>();
+                            if (after != null) {
+                                for (Integer rowIndex : after) {
+                                    if (!modifiedRowsBefore.contains(rowIndex)) {
+                                        added.add(rowIndex);
+                                    }
+                                }
+                            }
+                            added.sort(Collections.reverseOrder());
+                            for (Integer rowIndex : added) {
+                                if (rowIndex < table.rowMirror().size()) {
+                                    Map<String, Object> preImage = new HashMap<>(table.rowMirror().get(rowIndex));
+                                    DeleteQuery.appendDeleteWal(table, transaction.getTxid(), rowIndex, preImage);
+                                    table.removeRow(rowIndex);
+                                }
+                            }
+                        }
+                        transaction.restoreBookkeeping(bookkeeping);
+                        queryResultCache.invalidateAll();
+                    } catch (IOException e) {
+                        LOGGER.error("BULK INSERT statement rollback failed: {}", e.getMessage());
+                        throw new DieselException("BULK INSERT rollback failed: " + e.getMessage(), e);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Starts a private MVCC transaction for a statement-level atomic operation
+     * (BULK INSERT). Mirrors BEGIN TRANSACTION but does not change auto-commit.
+     */
+    private Transaction beginInternalTransaction() {
+        UUID transactionId = beginTransaction(defaultIsolationLevel);
+        Transaction transaction = activeTransactions.get(transactionId);
+        if (isWALEnabled() && asyncWALWriter != null && transaction.getTxid() > 0) {
+            try {
+                asyncWALWriter.appendAsync(transaction.getTxid(), WALOpcode.BEGIN, null, null).get();
+            } catch (Exception e) {
+                activeTransactions.remove(transactionId);
+                txStatusTracker.markAborted(transaction.getTxid());
+                throw new TransactionException("BULK INSERT transaction begin failed due to WAL error: "
+                        + e.getMessage());
+            }
+        }
+        return transaction;
     }
 
     /** FLUSH CACHE [table] (prompt4 #154): drops cached SELECT results, all or one table's. */

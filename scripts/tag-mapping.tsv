@@ -244,3 +244,7 @@ TtlExpiryTest	query-full
 ExplainShowsCacheTest	query-full
 LruEvictionTest	query-full
 ManualFlushTest	query-full
+BulkInsertSqlTest	query-full
+BulkFormatSupportTest	query-full
+BulkInsertPerformanceTest	perf
+BulkStreamingTest	large

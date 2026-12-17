@@ -1387,3 +1387,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.36 Prompt4 #153: DROP SEQUENCE with DEFAULT dependency checks, CASCADE cleanup, persisted-state removal and full transactional undo
 
 3.6.37 Prompt4 #154: SELECT result cache with TTL/LRU, per-table DML invalidation, EXPLAIN counters and FLUSH CACHE
+
+3.6.38 Prompt4 #155: BULK INSERT FROM CSV/TSV/JSONL/AVRO with streaming readers and atomic transaction rollback

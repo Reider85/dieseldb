@@ -326,4 +326,7 @@ src/test/java/diesel/UsersCrudTest.java		network
 src/test/java/diesel/BackupUiTest.java		network
 src/test/java/diesel/ReplicationMonitorTest.java		network
 src/test/java/diesel/TraceViewerTest.java		network
+diesel/BulkInsertQuery.java		query,query-full
+diesel/BulkLoader.java		query,query-full,perf
+diesel/bulk/*.java		query,query-full,perf
 

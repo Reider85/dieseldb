@@ -141,6 +141,10 @@ class QueryParser {
             "^DROP\\s+TRIGGER\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
                     + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern BULK_INSERT_PATTERN = Pattern.compile(
+            "^" + SqlKeywords.BULK + "\\s+" + SqlKeywords.INSERT + "\\s+(?:INTO\\s+)?("
+                    + IDENTIFIER_PATTERN + ")\\s+FROM\\s+'(.*)'\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     // Precompiled patterns (hoisted from per-call sites to cut parse overhead).
     private static final Pattern SET_AUTOCOMMIT_PATTERN = Pattern.compile("^SET\\s+(?:SESSION\\s+)?AUTOCOMMIT\\s*(?:=\\s*|\\s+)(ON|OFF|TRUE|FALSE|1|0)\\s*;?$");
@@ -1797,6 +1801,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.BULK);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseBulkInsertQuery(n);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.DROP_INDEX);
             }
             @Override
@@ -2496,6 +2511,26 @@ class QueryParser {
                     "Invalid VACUUM syntax: expected 'VACUUM [TABLE <table name>]'");
         }
         return new VacuumQuery(rest.toUpperCase());
+    }
+
+    /**
+     * Parses a {@code BULK INSERT [INTO] table FROM 'file'} statement
+     * (prompt4 #155). The file extension decides the reader format; the
+     * normalized text preserves single-quoted path case and backslashes.
+     */
+    private Query<?> parseBulkInsertQuery(String normalized) {
+        Matcher matcher = BULK_INSERT_PATTERN.matcher(normalized.trim());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException(
+                    "Invalid BULK INSERT syntax: expected BULK INSERT [INTO] table FROM 'file'");
+        }
+        String rawIdentifier = matcher.group(1);
+        String tableName = unquoteIdentifier(rawIdentifier);
+        if (!rawIdentifier.startsWith("\"")) {
+            tableName = tableName.toUpperCase(java.util.Locale.ROOT);
+        }
+        String filePath = matcher.group(2).replace("''", "'");
+        return new BulkInsertQuery(tableName, filePath);
     }
 
     /**

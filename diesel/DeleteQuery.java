@@ -177,7 +177,7 @@ class DeleteQuery implements Query<List<Map<String, Object>>> {
      * enabled (prompt4 #19): the undo phase verifies the row survived without
      * a tombstone, which is what an uncommitted delete leaves behind.
      */
-    private void appendDeleteWal(Table table, long txid, int rowIndex, Map<String, Object> preImage) {
+    static void appendDeleteWal(Table table, long txid, int rowIndex, Map<String, Object> preImage) {
         Database database = table.getDatabase();
         if (database == null || !database.isWALEnabled()) {
             return;

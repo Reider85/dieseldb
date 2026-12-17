@@ -178,6 +178,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
             validateInput();
             Map<String, Object> row = buildRow(table);
             Map<String, Object> storedRow = insertRow(table, row);
+            lastAffectedRows = 1;
             result = returningRows(table, List.of(storedRow));
         } else {
             result = executeMultiRow(table);
@@ -240,7 +241,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         return built;
     }
 
-    private void applyDefaults(Table table, Map<String, Object> row) {
+    static void applyDefaults(Table table, Map<String, Object> row) {
         Set<String> present = new HashSet<>();
         for (String key : row.keySet()) {
             present.add(key.toUpperCase(Locale.ROOT));
@@ -268,6 +269,35 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
             }
         }
         return null;
+    }
+
+    /**
+     * Builds an insert row from a bulk-file row. Column names are matched
+     * case-insensitively; unknown fields are rejected and missing fields are
+     * left for the normal INSERT validation (defaults are applied here).
+     */
+    static Map<String, Object> buildRowFromMap(Table table, Map<String, Object> sourceRow) {
+        Map<String, Object> built = new HashMap<>();
+        Map<String, Class<?>> columnTypes = table.getColumnTypes();
+        for (Map.Entry<String, Object> entry : sourceRow.entrySet()) {
+            String column = entry.getKey();
+            Class<?> expectedType = columnTypes.get(column);
+            if (expectedType == null) {
+                for (Map.Entry<String, Class<?>> candidate : columnTypes.entrySet()) {
+                    if (candidate.getKey().equalsIgnoreCase(column)) {
+                        column = candidate.getKey();
+                        expectedType = candidate.getValue();
+                        break;
+                    }
+                }
+            }
+            if (expectedType == null) {
+                throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
+            }
+            built.put(column, convertValue(entry.getValue(), column, expectedType));
+        }
+        applyDefaults(table, built);
+        return built;
     }
 
     private List<Map<String, Object>> returningRows(Table table, List<Map<String, Object>> storedRows) {
@@ -453,6 +483,8 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         converters.put(BigDecimal.class, InsertQuery::parseBigDecimal);
         converters.put(Float.class, InsertQuery::parseFloat);
         converters.put(Double.class, InsertQuery::parseDouble);
+        converters.put(Boolean.class, (value, column) -> value instanceof Boolean b
+                ? b : Boolean.parseBoolean(value.toString()));
         converters.put(Character.class, InsertQuery::parseCharacter);
         converters.put(UUID.class, InsertQuery::parseUUID);
         converters.put(JsonbType.class, (value, column) -> JsonbType.canonical(value.toString()));
@@ -587,7 +619,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
                 String.format("Invalid value '%s' for column %s: expected %s", value, column, typeName));
     }
 
-    private Map<String, Object> insertRow(Table table, Map<String, Object> row) {
+    static Map<String, Object> insertRow(Table table, Map<String, Object> row) {
         validateEnumColumns(table, row);
         TriggerDmlBridge.fireBeforeInsert(table, row);
         NotNullEvaluator.validateRow(table, row);
@@ -613,7 +645,6 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
             Map<String, Object> storedRow = table.getVisibleRowForReader(rowIndex);
             TriggerDmlBridge.fireAfterInsert(table, storedRow == null ? row : storedRow);
 
-            lastAffectedRows = 1;
             LOGGER.debug("Inserted row into table {}: {}", table.getName(), row);
             return storedRow == null ? row : storedRow;
         } catch (IllegalStateException e) {
@@ -639,7 +670,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
      * #19): the after-image carries the table, row index and inserted values
      * so the undo phase can hide the row again after a crash.
      */
-    private void appendInsertWal(Table table, long txid, int rowIndex, Map<String, Object> row) {
+    static void appendInsertWal(Table table, long txid, int rowIndex, Map<String, Object> row) {
         Database database = table.getDatabase();
         if (database == null || !database.isWALEnabled()) {
             return;
