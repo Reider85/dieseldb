@@ -238,3 +238,9 @@ CacheTest	query
 CycleTest	query
 SequencePersistAfterRestartTest	query
 SequenceExpressionTest	query
+CacheHitTest	query-full
+AutoInvalidationTest	query-full
+TtlExpiryTest	query-full
+ExplainShowsCacheTest	query-full
+LruEvictionTest	query-full
+ManualFlushTest	query-full

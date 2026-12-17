@@ -76,6 +76,9 @@ public final class SqlKeywords {
     public static final String RESET_MAX_PARALLEL_WORKERS = "RESET MAX_PARALLEL_WORKERS";
     public static final String ANALYZE = "ANALYZE";
     public static final String VACUUM = "VACUUM";
+    public static final String FLUSH = "FLUSH";
+    public static final String CACHE = "CACHE";
+    public static final String FLUSH_CACHE = "FLUSH CACHE";
     public static final String EXPLAIN = "EXPLAIN";
     public static final String NULL = "NULL";
     public static final String INSERT_INTO = "INSERT INTO";

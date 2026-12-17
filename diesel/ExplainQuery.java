@@ -164,6 +164,14 @@ class ExplainQuery implements Query<String> {
             sb.append("  index-only scans: ").append(select.getLastIndexOnlyScanCount()).append('\n');
             sb.append("  heap row reads: ").append(select.getLastHeapRowReads()).append('\n');
         }
+        if ((verbose || analyze) && database != null) {
+            diesel.cache.QueryResultCache resultCache = database.getQueryResultCache();
+            if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') {
+                sb.append('\n');
+            }
+            sb.append("Query result cache: hits=").append(resultCache.getHitCount())
+                    .append(", misses=").append(resultCache.getMissCount()).append('\n');
+        }
         return sb.toString();
         } finally {
             if (feedbackHash != null) {

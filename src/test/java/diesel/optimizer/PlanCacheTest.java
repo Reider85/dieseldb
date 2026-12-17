@@ -2,6 +2,7 @@ package diesel.optimizer;
 
 import diesel.Database;
 import diesel.Table;
+import diesel.cache.QueryResultCache;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -26,9 +27,14 @@ class PlanCacheTest {
     @TempDir
     Path tempDir;
     private Database database;
+    private String previousResultCacheEnabled;
 
     @BeforeEach
     void setUp() {
+        // This class asserts plan-cache hit/miss counters; disable the SELECT
+        // result cache (prompt4 #154) so repeated SELECTs still reach the planner.
+        previousResultCacheEnabled = System.getProperty(QueryResultCache.ENABLED_KEY);
+        System.setProperty(QueryResultCache.ENABLED_KEY, "false");
         database = new Database(tempDir.toString());
         Map<String, Class<?>> types = new HashMap<>();
         types.put("ID", Long.class);
@@ -48,6 +54,11 @@ class PlanCacheTest {
         if (database != null) {
             database.close();
             database = null;
+        }
+        if (previousResultCacheEnabled == null) {
+            System.clearProperty(QueryResultCache.ENABLED_KEY);
+        } else {
+            System.setProperty(QueryResultCache.ENABLED_KEY, previousResultCacheEnabled);
         }
     }
 

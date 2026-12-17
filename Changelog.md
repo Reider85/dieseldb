@@ -1385,3 +1385,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.35 Prompt4 #152: CREATE SEQUENCE with NEXTVAL/CURRVAL, cache blocks, CYCLE/MAXVALUE, DIESEL_SEQUENCES persistence and full expression integration
 
 3.6.36 Prompt4 #153: DROP SEQUENCE with DEFAULT dependency checks, CASCADE cleanup, persisted-state removal and full transactional undo
+
+3.6.37 Prompt4 #154: SELECT result cache with TTL/LRU, per-table DML invalidation, EXPLAIN counters and FLUSH CACHE

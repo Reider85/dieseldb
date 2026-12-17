@@ -1,10 +1,12 @@
 package diesel;
 
+import diesel.cache.QueryResultCache;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import java.util.List;
 import java.util.Map;
@@ -15,14 +17,21 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("query-full")
+@ResourceLock(QueryResultCache.ENABLED_KEY)
 public class QueryCacheTest {
 
     private Database database;
+    private String previousResultCacheEnabled;
     @TempDir
     Path tempDir;
 
     @BeforeEach
     void setUp() {
+        // These assertions measure the parsed-plan QueryCache; the result cache
+        // (prompt4 #154) would short-circuit repeated SELECTs before parsing, so
+        // keep it disabled for this class.
+        previousResultCacheEnabled = System.getProperty(QueryResultCache.ENABLED_KEY);
+        System.setProperty(QueryResultCache.ENABLED_KEY, "false");
         database = new Database(tempDir.toString());
         dropTable();
         database.executeQuery("CREATE TABLE CACHE_TEST (ID LONG PRIMARY KEY, NAME STRING)", null);
@@ -35,6 +44,11 @@ public class QueryCacheTest {
         if (database != null) {
             database.close();
             database = null;
+        }
+        if (previousResultCacheEnabled == null) {
+            System.clearProperty(QueryResultCache.ENABLED_KEY);
+        } else {
+            System.setProperty(QueryResultCache.ENABLED_KEY, previousResultCacheEnabled);
         }
     }
 

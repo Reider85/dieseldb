@@ -1,1 +1,1 @@
-3.6.36 Prompt4 #153: DROP SEQUENCE with DEFAULT dependency checks, CASCADE cleanup, persisted-state removal and full transactional undo
+3.6.37 Prompt4 #154: SELECT result cache with TTL/LRU, per-table DML invalidation, EXPLAIN counters and FLUSH CACHE

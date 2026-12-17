@@ -1786,6 +1786,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.FLUSH);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseFlushCacheQuery(n);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.DROP_INDEX);
             }
             @Override
@@ -2485,6 +2496,38 @@ class QueryParser {
                     "Invalid VACUUM syntax: expected 'VACUUM [TABLE <table name>]'");
         }
         return new VacuumQuery(rest.toUpperCase());
+    }
+
+    /**
+     * Parses a {@code FLUSH CACHE} statement (prompt4 #154). Accepted forms:
+     * bare {@code FLUSH CACHE} (flush the whole result cache),
+     * {@code FLUSH CACHE <name>} and {@code FLUSH CACHE TABLE <name>} (flush
+     * only entries depending on that table). A trailing semicolon is tolerated.
+     *
+     * @param normalized the uppercased query text
+     * @return the parsed FLUSH CACHE query
+     * @throws IllegalArgumentException on malformed input
+     */
+    private Query<?> parseFlushCacheQuery(String normalized) {
+        String rest = normalized.substring(SqlKeywords.FLUSH.length()).trim();
+        if (!rest.startsWith(SqlKeywords.CACHE)) {
+            throw new IllegalArgumentException("Invalid FLUSH syntax: expected 'FLUSH CACHE [<table name>]'");
+        }
+        rest = rest.substring(SqlKeywords.CACHE.length()).trim();
+        if (rest.endsWith(";")) {
+            rest = rest.substring(0, rest.length() - 1).trim();
+        }
+        if (rest.isEmpty()) {
+            return new FlushCacheQuery(null);
+        }
+        if (rest.startsWith(SqlKeywords.TABLE)) {
+            rest = rest.substring(SqlKeywords.TABLE.length()).trim();
+        }
+        if (rest.isEmpty() || CharOps.containsWhitespace(rest) || rest.contains("(")) {
+            throw new IllegalArgumentException(
+                    "Invalid FLUSH CACHE syntax: expected 'FLUSH CACHE [<table name>]'");
+        }
+        return new FlushCacheQuery(unquoteIdentifier(rest).toUpperCase(java.util.Locale.ROOT));
     }
 
     /**

@@ -1,5 +1,8 @@
 package diesel;
 
+import diesel.cache.CacheInvalidator;
+import diesel.cache.CacheKey;
+import diesel.cache.QueryResultCache;
 import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
 import diesel.constraint.CheckConstraint;
@@ -228,6 +231,7 @@ public class Database {
     private final Map<String, Table> tables = new ConcurrentHashMap<>();
     private final QueryCache queryCache = new QueryCache();
     private final PlanCache planCache = new PlanCache();
+    private final QueryResultCache queryResultCache = new QueryResultCache();
     private final Map<UUID, Transaction> activeTransactions = new ConcurrentHashMap<>();
     private final SequenceManager sequenceManager = new SequenceManager(this);
     // prompt4 #58: hot-standby replica — reads allowed, writes rejected by
@@ -440,9 +444,20 @@ public class Database {
         return planCache;
     }
 
+    /**
+     * Returns this database's SELECT result cache (prompt4 #154), which serves
+     * repeated queries from cached rows with TTL expiry and LRU eviction.
+     *
+     * @return the result cache, never null
+     */
+    public QueryResultCache getQueryResultCache() {
+        return queryResultCache;
+    }
+
     void invalidateCaches() {
         queryCache.invalidateAll();
         planCache.invalidateAll();
+        queryResultCache.invalidateAll();
     }
 
     /**
@@ -1714,10 +1729,13 @@ catalog.createTableSchema(
         // the normalized (literal-free) structure and the actual literal
         // values match an entry from the current schema epoch; the MAX_ROWS
         // hint is excluded because it mutates the parsed AST per execution.
+        Transaction currentTransaction = transactionId != null ? activeTransactions.get(transactionId) : null;
+        boolean inActiveTransaction = currentTransaction != null && currentTransaction.isActive();
         QueryCache.NormalizedSql normalizedSelect = null;
         boolean feedbackContextSet = false;
         Query<?> parsedQuery = null;
         long parseNanos = 0;
+        CacheKey resultCacheKey = null;
         if (maxRowsHint == null && shardRoute == null && (shardJoin == null || shardJoin.isExplain())) {
             String trimmed = cleanQuery.trim();
             // Prompt 38 (java:S2259): toUpperCasePreservingQuotedIdentifiers can
@@ -1725,12 +1743,31 @@ catalog.createTableSchema(
             if (Optional.ofNullable(QueryParser.toUpperCasePreservingQuotedIdentifiers(trimmed)).orElse("").startsWith(SqlKeywords.SELECT)) {
                 try {
                     normalizedSelect = QueryCache.normalize(trimmed);
+                    // Prompt4 #154: eligibility is checked on the normalized
+                    // (literal-free) key so volatile tokens inside string
+                    // literals do not exclude a query.
+                    boolean resultCacheEligible = !inActiveTransaction && queryResultCache.isEnabled()
+                            && CteRegistry.current() == null
+                            && CacheInvalidator.isCacheable(normalizedSelect.key);
                     // Prompt 4 #49 (R3-013c): the compat flag changes literal
                     // values inside the AST, so entries parsed under one flag
                     // must not be served to the other; prefix the key.
                     if (ConfigLoader.getCompatUppercaseStringLiterals()) {
                         normalizedSelect = new QueryCache.NormalizedSql(
                                 "COMPAT_UC " + normalizedSelect.key, normalizedSelect.literals);
+                    }
+                    // Prompt4 #154: serve repeated SELECTs from the result cache
+                    // before parsing/executing. Active transactions keep their
+                    // own snapshot and never read or populate the shared cache.
+                    if (resultCacheEligible) {
+                        resultCacheKey = new CacheKey(normalizedSelect.key, normalizedSelect.literals);
+                        List<Map<String, Object>> cachedRows = queryResultCache.get(resultCacheKey);
+                        if (cachedRows != null) {
+                            recordQueryMetrics("SELECT", true, 0L);
+                            QueryProfiler.getInstance().record(cleanQuery, 0L, 0L, 0L, 0L, 0, 0);
+                            return MaskingApplier.apply(cleanQuery, cachedRows, maskingPolicyRegistry,
+                                    CurrentUserContext.currentUser());
+                        }
                     }
                     parsedQuery = queryCache.get(normalizedSelect, queryCache.currentEpoch());
                 } catch (IllegalArgumentException e) {
@@ -1776,7 +1813,6 @@ catalog.createTableSchema(
             feedbackContextSet = true;
         }
         applyMaxRowsHint(parsedQuery, maxRowsHint);
-        Transaction currentTransaction = transactionId != null ? activeTransactions.get(transactionId) : null;
 
         // Prompt 18: the execution phase is timed around the dispatch and the
         // phase breakdown is reported to the QueryProfiler (parse time is known
@@ -1813,6 +1849,13 @@ catalog.createTableSchema(
                 if (decision != null) {
                     planCache.put(planCacheKey, decision, select.getLastPlanNanos());
                 }
+            }
+            if (resultCacheKey != null && normalizedSelect != null
+                    && parsedQuery instanceof SelectQuery selectForCache
+                    && selectForCache.getDerivedMainTable() == null
+                    && result instanceof List<?>) {
+                queryResultCache.put(resultCacheKey, cachedRowMaps(result),
+                        CacheInvalidator.dependentTables(normalizedSelect.key));
             }
             recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
             recordQueryMetrics(metricType, true, System.nanoTime() - execStart);
@@ -2604,6 +2647,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof VacuumQuery q) {
             return executeVacuum(q);
         }
+        if (parsedQuery instanceof FlushCacheQuery q) {
+            return executeFlushCache(q);
+        }
         if (parsedQuery instanceof CreatePublicationQuery q) {
             return executeCreatePublication(q);
         }
@@ -2989,6 +3035,17 @@ catalog.createTableSchema(
         return "Plan feedback cleared";
     }
 
+    /** FLUSH CACHE [table] (prompt4 #154): drops cached SELECT results, all or one table's. */
+    private Object executeFlushCache(FlushCacheQuery flushQuery) {
+        String tableName = flushQuery.getTableName();
+        if (tableName == null) {
+            int removed = queryResultCache.invalidateAll();
+            return "Query result cache flushed (" + removed + " entries removed)";
+        }
+        int removed = queryResultCache.invalidateTable(tableName);
+        return "Query result cache flushed for " + tableName + " (" + removed + " entries removed)";
+    }
+
     private Object executeBeginTransaction(BeginTransactionQuery beginQuery, Transaction currentTransaction) {
         if (currentTransaction != null && currentTransaction.isActive()) {
             throw new TransactionException("Another transaction is already active for this client");
@@ -3170,6 +3227,9 @@ catalog.createTableSchema(
         currentTransaction.setInactive();
         activeTransactions.remove(transactionId);
         setAutoCommit(false);
+        // Prompt4 #154: a commit publishes rows invisible to concurrent cached
+        // SELECTs, so drop the result cache conservatively.
+        queryResultCache.invalidateAll();
         return ErrorMessages.TRANSACTION_COMMITTED;
     }
 
@@ -3299,6 +3359,9 @@ catalog.createTableSchema(
         
         activeTransactions.remove(transactionId);
         setAutoCommit(false);
+        // Prompt4 #154: rollback restores rows, invalidating any results cached
+        // after the DML statements ran inside the transaction.
+        queryResultCache.invalidateAll();
         return ErrorMessages.TRANSACTION_ROLLED_BACK;
     }
 
@@ -3359,6 +3422,8 @@ catalog.createTableSchema(
                 new Transaction.BookkeepingSnapshot(
                         result.getTarget().getModifiedSnapshot(), 
                         result.getTarget().getDeletedSnapshot()));
+        // Prompt4 #154: undoing to a savepoint changes visible rows.
+        queryResultCache.invalidateAll();
         
         // Write WAL RELEASE records for invalidated savepoints
         if (isWALEnabled() && asyncWALWriter != null) {
@@ -6481,6 +6546,10 @@ catalog.createTableSchema(
     }
 
     private Object executeDmlQuery(Query<?> parsedQuery, Table table, String tableName, Transaction currentTransaction) {
+        // Prompt4 #154: DML changes table rows, so cached SELECT results that
+        // depend on this table become stale immediately (conservative: also on
+        // a later rollback, which only costs an extra miss).
+        queryResultCache.invalidateTable(tableName);
         Object dmlResult;
         if (autoCommit && (currentTransaction == null || !currentTransaction.isActive())) {
             dmlResult = executeAutoCommitDml(parsedQuery, table, tableName);
@@ -7336,6 +7405,12 @@ catalog.createTableSchema(
             }
         }
         table.rebuildAllIndexes();
+        queryResultCache.invalidateTable(tableName);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> cachedRowMaps(Object result) {
+        return (List<Map<String, Object>>) result;
     }
 
     /**

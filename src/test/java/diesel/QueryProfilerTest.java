@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.cache.QueryResultCache;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,9 +37,14 @@ public class QueryProfilerTest {
 
     private Database database;
     private QueryProfiler profiler;
+    private String previousResultCacheEnabled;
 
     @BeforeEach
     void setUp() {
+        // parseTimeIsZeroOnQueryCacheHit asserts the parsed-plan cache path, so
+        // disable the SELECT result cache (prompt4 #154) for this class.
+        previousResultCacheEnabled = System.getProperty(QueryResultCache.ENABLED_KEY);
+        System.setProperty(QueryResultCache.ENABLED_KEY, "false");
         database = new Database(tempDir.toString());
         dropTable();
         database.executeQuery("CREATE TABLE PROFILER_TEST (ID LONG PRIMARY KEY, NAME STRING, AGE INTEGER)", null);
@@ -57,6 +63,11 @@ public class QueryProfilerTest {
         if (database != null) {
             database.close();
             database = null;
+        }
+        if (previousResultCacheEnabled == null) {
+            System.clearProperty(QueryResultCache.ENABLED_KEY);
+        } else {
+            System.setProperty(QueryResultCache.ENABLED_KEY, previousResultCacheEnabled);
         }
     }
 

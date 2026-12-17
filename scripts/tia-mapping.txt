@@ -63,6 +63,8 @@ diesel/TupleVisibility.java		concurrency
 diesel/QueryExecutor.java		query,query-full
 diesel/QueryOptimizer.java		query,query-full
 diesel/QueryCache.java			query,query-full
+diesel/cache/*.java			query,query-full
+diesel/FlushCacheQuery.java		query,query-full
 diesel/QueryProfiler.java		query,query-full
 diesel/ConditionEvaluator.java		query,query-full
 diesel/ThreeValuedLogic.java		query,query-full
