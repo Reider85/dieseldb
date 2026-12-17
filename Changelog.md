@@ -1391,3 +1391,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.38 Prompt4 #155: BULK INSERT FROM CSV/TSV/JSONL/AVRO with streaming readers and atomic transaction rollback
 
 3.6.39 Prompt4 #156: PostgreSQL COPY FROM/TO with WITH options, psql \\copy over libpq COPY IN/OUT state machine and acceptance tests
+
+3.6.40 Prompt4 #157: BATCH SIZE commits, ON ERROR stop/continue with file:line:column reports, progress callback + BULK STATUS/API, DISABLE INDEXES for BULK INSERT and COPY FROM

@@ -4,6 +4,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 
+import diesel.bulk.BulkBatchCommitter;
+import diesel.bulk.BulkErrorHandler;
+import diesel.bulk.BulkProgressReporter;
 import diesel.backup.BackupJob;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.observability.AdminApi;
@@ -407,6 +410,26 @@ public final class AdminUiSupport implements AdminApi {
             steps.add(step);
         }
         body.add("steps", steps);
+        return body;
+    }
+
+    @Override
+    public JsonObject bulkStatus(String token) {
+        BulkProgressReporter.Snapshot snapshot = BulkProgressReporter.last();
+        JsonObject body = new JsonObject();
+        body.addProperty("state", snapshot.state);
+        body.addProperty("rowsTotal", snapshot.rowsTotal);
+        body.addProperty("rowsLoaded", snapshot.rowsLoaded);
+        body.addProperty("rowsSkipped", BulkErrorHandler.lastSkipped());
+        body.addProperty("progressPercent", snapshot.percent);
+        body.addProperty("batchCommits", BulkBatchCommitter.lastCommitCount());
+        if (snapshot.lastError != null) {
+            body.addProperty("lastError", snapshot.lastError);
+        }
+        String report = BulkErrorHandler.lastReport();
+        if (report != null && !report.isEmpty()) {
+            body.addProperty("badRows", report);
+        }
         return body;
     }
 

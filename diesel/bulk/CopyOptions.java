@@ -17,15 +17,22 @@ public final class CopyOptions {
     private final String nullString;
     private final char quote;
     private final char escape;
+    private final BulkLoadOptions load;
 
     public CopyOptions(Format format, char delimiter, boolean header,
                        String nullString, char quote, char escape) {
+        this(format, delimiter, header, nullString, quote, escape, BulkLoadOptions.defaults());
+    }
+
+    public CopyOptions(Format format, char delimiter, boolean header,
+                       String nullString, char quote, char escape, BulkLoadOptions load) {
         this.format = format;
         this.delimiter = delimiter;
         this.header = header;
         this.nullString = nullString;
         this.quote = quote;
         this.escape = escape;
+        this.load = load == null ? BulkLoadOptions.defaults() : load;
     }
 
     /** Returns the PostgreSQL defaults for the given format. */
@@ -60,28 +67,36 @@ public final class CopyOptions {
         return escape;
     }
 
+    public BulkLoadOptions load() {
+        return load;
+    }
+
+    public CopyOptions withLoad(BulkLoadOptions value) {
+        return new CopyOptions(format, delimiter, header, nullString, quote, escape, value);
+    }
+
     public boolean isCsv() {
         return format == Format.CSV;
     }
 
     public CopyOptions withHeader(boolean value) {
-        return new CopyOptions(format, delimiter, value, nullString, quote, escape);
+        return new CopyOptions(format, delimiter, value, nullString, quote, escape, load);
     }
 
     public CopyOptions withDelimiter(char value) {
-        return new CopyOptions(format, value, header, nullString, quote, escape);
+        return new CopyOptions(format, value, header, nullString, quote, escape, load);
     }
 
     public CopyOptions withNullString(String value) {
-        return new CopyOptions(format, delimiter, header, value, quote, escape);
+        return new CopyOptions(format, delimiter, header, value, quote, escape, load);
     }
 
     public CopyOptions withQuote(char value) {
-        return new CopyOptions(format, delimiter, header, nullString, value, escape);
+        return new CopyOptions(format, delimiter, header, nullString, value, escape, load);
     }
 
     public CopyOptions withEscape(char value) {
-        return new CopyOptions(format, delimiter, header, nullString, quote, value);
+        return new CopyOptions(format, delimiter, header, nullString, quote, value, load);
     }
 
     @Override

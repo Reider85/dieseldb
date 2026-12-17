@@ -309,6 +309,16 @@ public final class SqlKeywords {
     public static final String BEGIN_BATCH = "BEGIN BATCH";
     public static final String END_BATCH = "END BATCH";
 
+    // Bulk load options (prompt4 #157)
+    public static final String SIZE = "SIZE";
+    public static final String ERROR = "ERROR";
+    public static final String STATUS = "STATUS";
+    public static final String PROGRESS = "PROGRESS";
+    public static final String INDEXES = "INDEXES";
+    public static final String BULK_STATUS = "BULK STATUS";
+    public static final String BATCH_SIZE = "BATCH SIZE";
+    public static final String ON_ERROR = "ON ERROR";
+
     // SHOW commands (backup/restore)
     public static final String SHOW = "SHOW";
     public static final String SHOW_TABLES = "SHOW TABLES";

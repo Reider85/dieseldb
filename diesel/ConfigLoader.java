@@ -368,6 +368,51 @@ public class ConfigLoader {
         return value > 0 ? value : DEFAULT_EXECUTOR_BATCH_SIZE;
     }
 
+    // ─── Bulk load batching / error handling (prompt4 #157) ───
+    public static final String BULK_BATCH_SIZE = "bulk.batch.size";
+    public static final int DEFAULT_BULK_BATCH_SIZE = 1000;
+    public static final String BULK_ON_ERROR = "bulk.on.error";
+    public static final String DEFAULT_BULK_ON_ERROR = "stop";
+    public static final String BULK_DISABLE_INDEXES = "bulk.disable.indexes";
+    public static final boolean DEFAULT_BULK_DISABLE_INDEXES = true;
+    public static final String BULK_PROGRESS_ENABLED = "bulk.progress.enabled";
+    public static final boolean DEFAULT_BULK_PROGRESS_ENABLED = false;
+
+    public static int getBulkBatchSize() {
+        String property = System.getProperty(BULK_BATCH_SIZE);
+        if (property != null && !property.isBlank()) {
+            try {
+                int value = Integer.parseInt(property.trim());
+                return value > 0 ? value : DEFAULT_BULK_BATCH_SIZE;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_BULK_BATCH_SIZE;
+            }
+        }
+        int value = getInt(BULK_BATCH_SIZE, DEFAULT_BULK_BATCH_SIZE);
+        return value > 0 ? value : DEFAULT_BULK_BATCH_SIZE;
+    }
+
+    public static diesel.bulk.BulkLoadOptions.OnError getBulkOnError() {
+        String property = System.getProperty(BULK_ON_ERROR);
+        String value = property != null && !property.isBlank()
+                ? property : getString(BULK_ON_ERROR, DEFAULT_BULK_ON_ERROR);
+        return diesel.bulk.BulkLoadOptions.parseOnError(value);
+    }
+
+    public static boolean getBulkDisableIndexes() {
+        String property = System.getProperty(BULK_DISABLE_INDEXES);
+        return property != null && !property.isBlank()
+                ? Boolean.parseBoolean(property.trim())
+                : getBoolean(BULK_DISABLE_INDEXES, DEFAULT_BULK_DISABLE_INDEXES);
+    }
+
+    public static boolean getBulkProgressEnabled() {
+        String property = System.getProperty(BULK_PROGRESS_ENABLED);
+        return property != null && !property.isBlank()
+                ? Boolean.parseBoolean(property.trim())
+                : getBoolean(BULK_PROGRESS_ENABLED, DEFAULT_BULK_PROGRESS_ENABLED);
+    }
+
     // ─── Vectorized SELECT operators (prompt4 #127, R3-038) ───
     public static final String EXECUTOR_VECTORIZED_ENABLED = "executor.vectorized.enabled";
     public static final boolean DEFAULT_EXECUTOR_VECTORIZED_ENABLED = false;

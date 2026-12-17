@@ -102,6 +102,10 @@ import diesel.optimizer.StatisticsCollector;
 import diesel.cte.CteRegistry;
 import diesel.setop.SetOperationParser;
 import diesel.setop.SetOperationQuery;
+import diesel.bulk.BulkBatchCommitter;
+import diesel.bulk.BulkErrorHandler;
+import diesel.bulk.BulkLoadOptions;
+import diesel.bulk.BulkProgressReporter;
 import diesel.bulk.CopyFromExecutor;
 import diesel.bulk.CopyToExecutor;
 import java.io.BufferedReader;
@@ -120,6 +124,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -258,6 +263,7 @@ public class Database {
     private IsolationLevel defaultIsolationLevel = IsolationLevel.READ_UNCOMMITTED;
     private boolean autoCommit = true;
     private String dataDir = "data";
+    private volatile BulkProgressReporter.Listener bulkProgressListener; // prompt4 #157
     
     // WAL subsystem (prompt4.md #15 - group commit coordinator)
     private volatile WALConfig walConfig;
@@ -2671,6 +2677,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof BulkInsertQuery q) {
             return executeBulkInsert(q, currentTransaction);
         }
+        if (parsedQuery instanceof BulkStatusQuery) {
+            return executeBulkStatus();
+        }
         if (parsedQuery instanceof CopyQuery q) {
             return executeCopy(q, currentTransaction);
         }
@@ -3080,45 +3089,100 @@ catalog.createTableSchema(
         if (!Files.isRegularFile(file)) {
             throw new DieselException("BULK INSERT source file is not a regular file: " + file);
         }
+        BulkLoadOptions options = bulk.getOptions();
+        boolean header = bulk.getFormat().equals("csv") || bulk.getFormat().equals("tsv");
+        long total = options.progress() ? countBulkRows(file, header) : -1;
         long count = executeAtomicLoad(table, tableName, currentTransaction, SqlKeywords.BULK + " "
-                + SqlKeywords.INSERT, inserted -> {
+                + SqlKeywords.INSERT, options, total, context -> {
             try {
-                return BulkLoader.load(table, file, bulk.getFormat(), inserted);
+                return BulkLoader.load(table, file, bulk.getFormat(), context);
             } catch (IOException e) {
                 throw new DieselException("BULK INSERT failed: " + e.getMessage(), e);
             }
         });
-        return "Bulk inserted " + count + " rows into " + tableName + " from " + file
+        String result = "Bulk inserted " + count + " rows into " + tableName + " from " + file
                 + " (" + bulk.getFormat().toUpperCase(Locale.ROOT) + ")";
+        if (options.onError() == BulkLoadOptions.OnError.CONTINUE
+                && BulkErrorHandler.lastSkipped() > 0) {
+            result += " (skipped " + BulkErrorHandler.lastSkipped() + " bad rows; see BULK STATUS)";
+        }
+        return result;
+    }
+
+    private static long countBulkRows(Path file, boolean header) {
+        try {
+            return BulkProgressReporter.countRows(file, header);
+        } catch (IOException e) {
+            return -1;
+        }
+    }
+
+    /** Mutable per-load state shared by the executor, the loader and the COPY sink. */
+    static final class BulkLoadContext {
+        final AtomicLong inserted = new AtomicLong();
+        final BulkLoadOptions options;
+        final BulkErrorHandler errors;
+        BulkBatchCommitter committer;
+        BulkProgressReporter progress;
+        Transaction transaction;
+        int deltaStart;
+        long statsMark;
+
+        BulkLoadContext(BulkLoadOptions options) {
+            this.options = options;
+            this.errors = new BulkErrorHandler(options.onError());
+        }
+
+        void rowInserted() {
+            inserted.incrementAndGet();
+            if (committer != null) {
+                committer.rowLoaded();
+            }
+            if (progress != null) {
+                progress.rowLoaded();
+            }
+        }
+
+        void rowSkipped() {
+            if (progress != null) {
+                progress.rowSkipped();
+            }
+        }
     }
 
     @FunctionalInterface
     private interface BulkLoadAction {
-        long load(AtomicLong inserted) throws IOException;
+        long load(BulkLoadContext context) throws IOException;
     }
 
     /**
-     * Runs a bulk row load as one atomic statement (prompt4 #155, reused by
-     * COPY FROM in #156). Outside an explicit transaction a private transaction
-     * is committed only after the whole input succeeded; inside a transaction
-     * an internal undo-log marker bounds the statement.
+     * Runs a bulk row load (prompt4 #155/#157). Outside an explicit transaction
+     * the load uses a private MVCC transaction committed at every BATCH SIZE
+     * boundary and once more for the trailing rows; inside a transaction an
+     * internal undo-log marker keeps the whole statement atomic.
      */
     private long executeAtomicLoad(Table table, String tableName, Transaction currentTransaction,
-                                   String operation, BulkLoadAction action) {
+                                   String operation, BulkLoadOptions options, long rowsTotal,
+                                   BulkLoadAction action) {
         boolean implicit = currentTransaction == null || !currentTransaction.isActive();
         if (!implicit && currentTransaction.isBatchMode()) {
             throw new DieselException(operation + " is not supported in batch mode");
         }
 
+        BulkBatchCommitter.resetStats();
+        BulkErrorHandler.resetStats();
+        BulkProgressReporter.reset();
         boolean previousAutoCommit = autoCommit;
-        int oldSize = table.rowMirror().size();
-        AtomicLong inserted = new AtomicLong();
+        BulkLoadContext context = new BulkLoadContext(options);
+        context.deltaStart = table.rowMirror().size();
         Transaction transaction = currentTransaction;
+        context.transaction = transaction;
         String marker = null;
         Transaction.BookkeepingSnapshot bookkeeping = null;
         Set<Integer> modifiedRowsBefore = null;
         if (implicit) {
             transaction = beginInternalTransaction();
+            context.transaction = transaction;
         } else {
             bookkeeping = transaction.snapshotBookkeeping();
             Set<Integer> existing = transaction.getModifiedRows().get(tableName);
@@ -3127,29 +3191,70 @@ catalog.createTableSchema(
             transaction.getUndoLog().appendSavepointMarker(marker);
         }
 
+        if (implicit && options.batchSize() > 0) {
+            context.committer = new BulkBatchCommitter(options.batchSize(), () -> {
+                Transaction current = context.transaction;
+                if (current == null || !current.isActive()) {
+                    return;
+                }
+                executeCommit(current, current.getTransactionId());
+                recordAutoCommitDeltas(tableName, table, context.deltaStart);
+                refreshMaterializedViewsAfterAutoCommit(tableName);
+                queryResultCache.invalidateTable(tableName);
+                StatisticsCollector.noteRowsChanged(table, context.inserted.get() - context.statsMark);
+                context.statsMark = context.inserted.get();
+                context.deltaStart = table.rowMirror().size();
+                context.transaction = beginInternalTransaction();
+                MvccReadContext.set(MvccReadContext.contextFor(context.transaction));
+            });
+        }
+        if (options.progress()) {
+            context.progress = new BulkProgressReporter(rowsTotal, bulkProgressListener);
+        }
+
         MvccReadContext.Context previousContext = MvccReadContext.get();
         boolean succeeded = false;
         try {
             if (implicit) {
-                MvccReadContext.set(MvccReadContext.contextFor(transaction));
+                MvccReadContext.set(MvccReadContext.contextFor(context.transaction));
             }
             long count;
             try {
-                count = action.load(inserted);
+                count = action.load(context);
             } catch (IOException e) {
                 throw new DieselException(operation + " failed: " + e.getMessage(), e);
             }
+            count = context.inserted.get();
             queryResultCache.invalidateTable(tableName);
-            StatisticsCollector.noteRowsChanged(table, count);
+            StatisticsCollector.noteRowsChanged(table, count - context.statsMark);
             StatisticsCollector.maybeAutoAnalyze(this, table);
             if (implicit) {
-                executeCommit(transaction, transaction.getTransactionId());
-                recordAutoCommitDeltas(tableName, table, oldSize);
-                refreshMaterializedViewsAfterAutoCommit(tableName);
+                boolean pending = context.committer == null || !context.committer.enabled()
+                        || context.committer.pendingRows() > 0;
+                Transaction current = context.transaction;
+                if (pending && current != null && current.isActive()) {
+                    executeCommit(current, current.getTransactionId());
+                    if (context.committer != null) {
+                        context.committer.noteCommit();
+                    }
+                    recordAutoCommitDeltas(tableName, table, context.deltaStart);
+                    refreshMaterializedViewsAfterAutoCommit(tableName);
+                } else if (current != null && current.isActive()) {
+                    executeRollback(current, current.getTransactionId());
+                }
+            }
+            if (context.progress != null) {
+                context.progress.finish();
             }
             succeeded = true;
             return count;
+        } catch (RuntimeException e) {
+            if (context.progress != null) {
+                context.progress.fail(e.getMessage());
+            }
+            throw e;
         } finally {
+            transaction = context.transaction;
             if (implicit) {
                 MvccReadContext.set(previousContext);
                 autoCommit = previousAutoCommit;
@@ -3164,7 +3269,7 @@ catalog.createTableSchema(
                 MvccReadContext.set(previousContext);
                 if (!succeeded) {
                     try {
-                        if (inserted.get() > 0) {
+                        if (context.inserted.get() > 0) {
                             transaction.getUndoLog().rollbackToMarker(this, marker);
                             Set<Integer> after = transaction.getModifiedRows().get(tableName);
                             List<Integer> added = new ArrayList<>();
@@ -3214,12 +3319,24 @@ catalog.createTableSchema(
             if (!Files.isRegularFile(file)) {
                 throw new DieselException("COPY FROM source file is not a regular file: " + file);
             }
-            long count = executeAtomicLoad(table, tableName, currentTransaction, "COPY FROM", inserted -> {
+            BulkLoadOptions options = copy.getOptions().load();
+            boolean deferIndexes = options.disableIndexes();
+            long total = options.progress()
+                    ? countBulkRows(file, copy.getOptions().header()) : -1;
+            long count = executeAtomicLoad(table, tableName, currentTransaction, "COPY FROM",
+                    options, total, context -> {
+                if (deferIndexes) {
+                    table.beginBulkUpdate();
+                }
                 try {
                     return CopyFromExecutor.load(file, copy.getOptions(), table.getColumns(),
-                            BulkLoader.insertSink(table, inserted));
+                            BulkLoader.insertSink(table, context));
                 } catch (IOException e) {
                     throw new DieselException("COPY FROM failed: " + e.getMessage(), e);
+                } finally {
+                    if (deferIndexes) {
+                        table.endBulkUpdate();
+                    }
                 }
             });
             return "COPY " + count;
@@ -3247,12 +3364,22 @@ catalog.createTableSchema(
         if (table == null) {
             throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
         }
-        long count = executeAtomicLoad(table, tableName, null, "COPY FROM STDIN", inserted -> {
+        BulkLoadOptions options = copy.getOptions().load();
+        boolean deferIndexes = options.disableIndexes();
+        long count = executeAtomicLoad(table, tableName, null, "COPY FROM STDIN",
+                options, -1, context -> {
+            if (deferIndexes) {
+                table.beginBulkUpdate();
+            }
             try {
                 return CopyFromExecutor.loadStream(input, "stdin", copy.getOptions(), table.getColumns(),
-                        BulkLoader.insertSink(table, inserted));
+                        BulkLoader.insertSink(table, context));
             } catch (IOException e) {
                 throw new DieselException("COPY FROM STDIN failed: " + e.getMessage(), e);
+            } finally {
+                if (deferIndexes) {
+                    table.endBulkUpdate();
+                }
             }
         });
         return "COPY " + count;
@@ -3296,6 +3423,30 @@ catalog.createTableSchema(
             }
         }
         return transaction;
+    }
+
+    /** Registers a progress listener for the next BULK INSERT / COPY FROM (prompt4 #157). */
+    public void setBulkProgressListener(BulkProgressReporter.Listener listener) {
+        this.bulkProgressListener = listener;
+    }
+
+    public void clearBulkProgressListener() {
+        this.bulkProgressListener = null;
+    }
+
+    /** BULK STATUS (prompt4 #157): last load's progress and bad-row report. */
+    private Object executeBulkStatus() {
+        BulkProgressReporter.Snapshot snapshot = BulkProgressReporter.last();
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("STATE", snapshot.state);
+        row.put("ROWS_TOTAL", snapshot.rowsTotal);
+        row.put("ROWS_LOADED", snapshot.rowsLoaded);
+        row.put("ROWS_SKIPPED", BulkErrorHandler.lastSkipped());
+        row.put("PROGRESS_PERCENT", snapshot.percent);
+        row.put("BATCH_COMMITS", BulkBatchCommitter.lastCommitCount());
+        row.put("LAST_ERROR", snapshot.lastError);
+        row.put("BAD_ROWS", BulkErrorHandler.lastReport());
+        return List.of(row);
     }
 
     /** FLUSH CACHE [table] (prompt4 #154): drops cached SELECT results, all or one table's. */

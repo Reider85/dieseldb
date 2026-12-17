@@ -9,36 +9,40 @@ import diesel.bulk.JsonlBulkReader;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Prompt 4 #155: streams rows from a bulk file into a table. The file is never
- * materialised: one logical row is converted and inserted at a time, while the
- * storage backend's index rebuild is deferred to a single pass at the end.
- * Transactional rollback is owned by the caller so a failed file leaves no
- * partially inserted rows.
+ * Prompt 4 #155/#157: streams rows from a bulk file into a table. The file is
+ * never materialised: one logical row is converted and inserted at a time.
+ * Prompt #157 adds per-row batching, bad-row handling, progress reporting and
+ * an optional deferred index rebuild; all of them live in the load context
+ * owned by {@code Database}.
  */
 final class BulkLoader {
     private BulkLoader() {
     }
 
-    /** Loads all rows and returns the number inserted. */
-    static long load(Table table, Path file, String format, AtomicLong inserted) throws IOException {
+    /** Loads all rows and returns the net number of rows added. */
+    static long load(Table table, Path file, String format, Database.BulkLoadContext context) throws IOException {
         long start = table.getLiveRowCount();
+        boolean deferIndexes = context.options.disableIndexes();
         try (BulkFileReader reader = open(file, format)) {
-            table.beginBulkUpdate();
+            if (deferIndexes) {
+                table.beginBulkUpdate();
+            }
             try {
                 while (reader.hasNext()) {
                     Map<String, Object> raw = reader.next();
                     try {
                         InsertQuery.insertRow(table, InsertQuery.buildRowFromMap(table, raw));
-                        inserted.incrementAndGet();
+                        context.rowInserted();
                     } catch (RuntimeException e) {
-                        throw new IOException(reader.location() + ": " + e.getMessage(), e);
+                        handleRowError(context, reader.location(), e);
                     }
                 }
             } finally {
-                table.endBulkUpdate();
+                if (deferIndexes) {
+                    table.endBulkUpdate();
+                }
             }
         }
         return table.getLiveRowCount() - start;
@@ -48,15 +52,24 @@ final class BulkLoader {
      * Shared INSERT sink used by COPY FROM: every row goes through exactly the
      * same conversion, validation, trigger, MVCC and WAL path as BULK INSERT.
      */
-    static CopyFromExecutor.RowSink insertSink(Table table, AtomicLong inserted) {
+    static CopyFromExecutor.RowSink insertSink(Table table, Database.BulkLoadContext context) {
         return (raw, location) -> {
             try {
                 InsertQuery.insertRow(table, InsertQuery.buildRowFromMap(table, raw));
-                inserted.incrementAndGet();
+                context.rowInserted();
             } catch (RuntimeException e) {
-                throw new IOException(location + ": " + e.getMessage(), e);
+                handleRowError(context, location, e);
             }
         };
+    }
+
+    private static void handleRowError(Database.BulkLoadContext context, String location,
+                                       RuntimeException cause) throws IOException {
+        IOException failure = context.errors.handle(location, cause);
+        if (failure != null) {
+            throw failure;
+        }
+        context.rowSkipped();
     }
 
     private static BulkFileReader open(Path file, String format) throws IOException {

@@ -1,5 +1,7 @@
 package diesel;
 
+import diesel.bulk.BulkLoadOptions;
+
 import java.nio.file.Path;
 import java.util.Locale;
 
@@ -13,10 +15,16 @@ class BulkInsertQuery implements Query<String> {
     private final String tableName;
     private final String filePath;
     private final String format;
+    private final BulkLoadOptions options;
 
     BulkInsertQuery(String tableName, String filePath) {
+        this(tableName, filePath, BulkLoadOptions.defaults());
+    }
+
+    BulkInsertQuery(String tableName, String filePath, BulkLoadOptions options) {
         this.tableName = tableName;
         this.filePath = filePath;
+        this.options = options == null ? BulkLoadOptions.defaults() : options;
         String lower = filePath.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".csv")) {
             this.format = "csv";
@@ -46,6 +54,10 @@ class BulkInsertQuery implements Query<String> {
 
     String getFormat() {
         return format;
+    }
+
+    BulkLoadOptions getOptions() {
+        return options;
     }
 
     @Override

@@ -328,7 +328,14 @@ src/test/java/diesel/BackupUiTest.java		network
 src/test/java/diesel/ReplicationMonitorTest.java		network
 src/test/java/diesel/TraceViewerTest.java		network
 diesel/BulkInsertQuery.java		query,query-full
+diesel/BulkStatusQuery.java		query,query-full
 diesel/CopyQuery.java		query,query-full,network
 diesel/BulkLoader.java		query,query-full,perf
 diesel/bulk/*.java		query,query-full,perf
+src/test/java/diesel/BatchSizeTest.java		query-full
+src/test/java/diesel/OnErrorContinueTest.java		query-full
+src/test/java/diesel/OnErrorStopTest.java		query-full
+src/test/java/diesel/ProgressTest.java		query-full
+src/test/java/diesel/DisableIndexesTest.java		query-full
+src/test/java/diesel/BulkStatusApiTest.java		network
 

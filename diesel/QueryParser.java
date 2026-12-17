@@ -10,6 +10,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import diesel.bulk.BulkLoadOptions;
 import diesel.bulk.CopyOptions;
 import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
@@ -144,8 +145,12 @@ class QueryParser {
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern BULK_INSERT_PATTERN = Pattern.compile(
             "^" + SqlKeywords.BULK + "\\s+" + SqlKeywords.INSERT + "\\s+(?:INTO\\s+)?("
-                    + IDENTIFIER_PATTERN + ")\\s+FROM\\s+'(.*)'\\s*;?\\s*$",
+                    + IDENTIFIER_PATTERN + ")\\s+FROM\\s+'((?:''|[^'])*)'"
+                    + "\\s*(?:WITH\\s*\\((.*)\\))?\\s*;?\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern BULK_STATUS_PATTERN = Pattern.compile(
+            "^" + SqlKeywords.BULK + "\\s+" + SqlKeywords.STATUS + "\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern COPY_PATTERN = Pattern.compile(
             "^" + SqlKeywords.COPY + "\\s+(" + IDENTIFIER_PATTERN + ")\\s+(FROM|TO)\\s+"
                     + "(STDIN|STDOUT|'(?:''|[^'])*')\\s*(?:WITH\\s*\\((.*)\\))?\\s*;?\\s*$",
@@ -1811,6 +1816,9 @@ class QueryParser {
             @Override
             @SuppressWarnings("unused")
             public Query<?> parse(String n, String o, Database d) {
+                if (BULK_STATUS_PATTERN.matcher(n.trim()).matches()) {
+                    return new BulkStatusQuery();
+                }
                 return parseBulkInsertQuery(n);
             }
         });
@@ -2549,7 +2557,18 @@ class QueryParser {
             tableName = tableName.toUpperCase(java.util.Locale.ROOT);
         }
         String filePath = matcher.group(2).replace("''", "'");
-        return new BulkInsertQuery(tableName, filePath);
+        BulkLoadOptions options = BulkLoadOptions.defaults();
+        String optionText = matcher.group(3);
+        if (optionText != null && !optionText.trim().isEmpty()) {
+            for (String part : splitCopyOptionList(optionText)) {
+                if (part.isEmpty()) {
+                    continue;
+                }
+                String[] keyValue = splitOption(part);
+                options = applyBulkLoadOption(options, keyValue[0], keyValue[1]);
+            }
+        }
+        return new BulkInsertQuery(tableName, filePath, options);
     }
 
     /**
@@ -2587,11 +2606,12 @@ class QueryParser {
             throw new IllegalArgumentException(
                     "Invalid COPY syntax: FROM requires a file or STDIN, TO requires a file or STDOUT");
         }
-        return new CopyQuery(tableName, direction, target, filePath, parseCopyOptions(matcher.group(4)));
+        return new CopyQuery(tableName, direction, target, filePath,
+                parseCopyOptions(matcher.group(4), direction == CopyQuery.Direction.FROM));
     }
 
     /** Parses the optional WITH (key value, ...) list of a COPY statement. */
-    private static CopyOptions parseCopyOptions(String text) {
+    private static CopyOptions parseCopyOptions(String text, boolean load) {
         CopyOptions options = CopyOptions.defaultsFor(CopyOptions.Format.TEXT);
         if (text == null || text.trim().isEmpty()) {
             return options;
@@ -2600,34 +2620,107 @@ class QueryParser {
             if (part.isEmpty()) {
                 continue;
             }
-            int split = 0;
-            while (split < part.length() && !Character.isWhitespace(part.charAt(split))
-                    && part.charAt(split) != '=') {
-                split++;
-            }
-            String key = part.substring(0, split).toUpperCase(java.util.Locale.ROOT);
-            int valueStart = split;
-            while (valueStart < part.length() && Character.isWhitespace(part.charAt(valueStart))) {
-                valueStart++;
-            }
-            if (valueStart < part.length() && part.charAt(valueStart) == '=') {
-                valueStart++;
-                while (valueStart < part.length() && Character.isWhitespace(part.charAt(valueStart))) {
-                    valueStart++;
-                }
-            }
-            String value = part.substring(valueStart).trim();
+            String[] keyValue = splitOption(part);
+            String key = keyValue[0];
+            String value = keyValue[1];
             switch (key) {
-                case "FORMAT" -> options = CopyOptions.defaultsFor(parseCopyFormat(value));
+                case "FORMAT" -> options = CopyOptions.defaultsFor(parseCopyFormat(value))
+                        .withLoad(options.load());
                 case "HEADER" -> options = options.withHeader(parseCopyBoolean(value, key));
                 case "DELIMITER" -> options = options.withDelimiter(parseCopyChar(value, key));
                 case "NULL" -> options = options.withNullString(unquoteCopyValue(value));
                 case "QUOTE" -> options = options.withQuote(parseCopyChar(value, key));
                 case "ESCAPE" -> options = options.withEscape(parseCopyChar(value, key));
-                default -> throw new IllegalArgumentException("Unsupported COPY option: " + key);
+                default -> {
+                    if (!load) {
+                        throw new IllegalArgumentException("Unsupported COPY option: " + key);
+                    }
+                    options = options.withLoad(applyBulkLoadOption(options.load(), key, value));
+                }
             }
         }
         return options;
+    }
+
+    /** Splits one WITH option into an uppercased key and its trimmed value. */
+    private static String[] splitOption(String part) {
+        int split = 0;
+        while (split < part.length() && !Character.isWhitespace(part.charAt(split))
+                && part.charAt(split) != '=') {
+            split++;
+        }
+        String key = part.substring(0, split).toUpperCase(java.util.Locale.ROOT);
+        int valueStart = split;
+        while (valueStart < part.length() && Character.isWhitespace(part.charAt(valueStart))) {
+            valueStart++;
+        }
+        if (valueStart < part.length() && part.charAt(valueStart) == '=') {
+            valueStart++;
+            while (valueStart < part.length() && Character.isWhitespace(part.charAt(valueStart))) {
+                valueStart++;
+            }
+        }
+        return new String[]{key, part.substring(valueStart).trim()};
+    }
+
+    /**
+     * Applies one prompt4 #157 load option. Accepts both spaced SQL forms and
+     * underscore aliases: {@code BATCH SIZE 10000}, {@code ON ERROR = continue},
+     * {@code DISABLE INDEXES}, {@code INDEXES = deferred}, {@code PROGRESS true}.
+     */
+    private static BulkLoadOptions applyBulkLoadOption(BulkLoadOptions options, String key, String value) {
+        switch (key) {
+            case "BATCH", "BATCH_SIZE", "BATCHSIZE" -> {
+                String text = value.trim();
+                if (text.toUpperCase(java.util.Locale.ROOT).startsWith(SqlKeywords.SIZE)) {
+                    text = text.substring(SqlKeywords.SIZE.length()).trim();
+                }
+                int size;
+                try {
+                    size = Integer.parseInt(text);
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException("Invalid BATCH SIZE value: " + value);
+                }
+                if (size <= 0) {
+                    throw new IllegalArgumentException("BATCH SIZE must be positive: " + value);
+                }
+                return options.withBatchSize(size);
+            }
+            case "ON", "ON_ERROR", "ONERROR" -> {
+                String text = value.trim().toUpperCase(java.util.Locale.ROOT);
+                if (key.equals("ON")) {
+                    if (!text.startsWith(SqlKeywords.ERROR)) {
+                        throw new IllegalArgumentException("Unsupported bulk load option: ON " + value);
+                    }
+                    text = text.substring(SqlKeywords.ERROR.length()).trim();
+                }
+                int equals = text.indexOf('=');
+                if (equals >= 0) {
+                    text = text.substring(equals + 1).trim();
+                }
+                return options.withOnError(BulkLoadOptions.parseOnError(text));
+            }
+            case "DISABLE", "DISABLE_INDEXES", "DISABLEINDEXES" -> {
+                if (key.equals("DISABLE") && !value.trim().equalsIgnoreCase(SqlKeywords.INDEXES)) {
+                    throw new IllegalArgumentException("Unsupported bulk load option: DISABLE " + value);
+                }
+                return options.withDisableIndexes(value.isEmpty()
+                        || value.trim().equalsIgnoreCase(SqlKeywords.INDEXES)
+                        || parseCopyBoolean(value, key));
+            }
+            case SqlKeywords.INDEXES -> {
+                String text = value.trim().toUpperCase(java.util.Locale.ROOT);
+                return switch (text) {
+                    case "DEFERRED", "DISABLED" -> options.withDisableIndexes(true);
+                    case "IMMEDIATE", "ON" -> options.withDisableIndexes(false);
+                    default -> throw new IllegalArgumentException("Invalid INDEXES value: " + value);
+                };
+            }
+            case SqlKeywords.PROGRESS -> {
+                return options.withProgress(parseCopyBoolean(value, key));
+            }
+            default -> throw new IllegalArgumentException("Unsupported bulk load option: " + key);
+        }
     }
 
     private static CopyOptions.Format parseCopyFormat(String value) {

@@ -251,3 +251,9 @@ BulkStreamingTest	large
 CopyFromTest	query-full
 CopyToTest	query-full
 PsqlCopyTest	network
+BatchSizeTest	query-full
+OnErrorContinueTest	query-full
+OnErrorStopTest	query-full
+ProgressTest	query-full
+DisableIndexesTest	query-full
+BulkStatusApiTest	network

@@ -28,6 +28,7 @@ public final class AdminApiHandler implements HttpHandler {
     public static final String USERS_PATH = API_PATH + "/users";
     public static final String ROLES_PATH = API_PATH + "/roles";
     public static final String BACKUP_PATH = API_PATH + "/backup";
+    public static final String BULK_STATUS_PATH = API_PATH + "/bulk/status";
     public static final String REPLICATION_PATH = API_PATH + "/replication";
     public static final String TRACES_PATH = API_PATH + "/traces";
 
@@ -184,6 +185,17 @@ public final class AdminApiHandler implements HttpHandler {
                             ? api.backupStatus(token)
                             : api.backupStart(token, field(readBody(exchange), "dir"));
                     send(exchange, result.has("error") ? 400 : 200, result);
+                }
+                case BULK_STATUS_PATH -> {
+                    if (!requireMethod(exchange, method, "GET")) {
+                        return;
+                    }
+                    String token = token(exchange);
+                    if (!authorize(exchange, api.check(token, null))) {
+                        return;
+                    }
+                    JsonObject body = api.bulkStatus(token);
+                    send(exchange, body.has("error") ? 401 : 200, body);
                 }
                 case REPLICATION_PATH -> {
                     if (!requireMethod(exchange, method, "GET")) {

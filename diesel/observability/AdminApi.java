@@ -75,6 +75,13 @@ public interface AdminApi {
         return body;
     }
 
+    default JsonObject bulkStatus(String token) {
+        JsonObject body = new JsonObject();
+        body.addProperty("state", "IDLE");
+        body.addProperty("progressPercent", -1);
+        return body;
+    }
+
     default JsonObject replication(String token) {
         JsonObject body = new JsonObject();
         body.addProperty("role", "off");
