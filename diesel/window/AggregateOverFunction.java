@@ -68,10 +68,7 @@ public final class AggregateOverFunction implements WindowFunction {
                         BigDecimal sum = prefix[end].subtract(prefix[start]);
                         BigDecimal result = functionName.equals("AVG")
                                 ? sum.divide(BigDecimal.valueOf(count), 12, RoundingMode.HALF_UP) : sum;
-                        Object sample = sample(orderedPartition, start, end);
-                        Object value = functionName.equals("AVG") && isIntegralSample(sample)
-                                ? result : coerce(result, sample);
-                        orderedPartition.get(i).put(outputKey, value);
+                        orderedPartition.get(i).put(outputKey, coerce(result, sample(orderedPartition, start, end)));
                     }
                 }
                 default -> orderedPartition.get(i).put(outputKey, extremum(orderedPartition, start, end));
@@ -113,11 +110,6 @@ public final class AggregateOverFunction implements WindowFunction {
             return ((Comparable) left).compareTo(right);
         }
         return left.toString().compareTo(right.toString());
-    }
-
-    private static boolean isIntegralSample(Object sample) {
-        return sample instanceof Long || sample instanceof Integer
-                || sample instanceof Short || sample instanceof Byte;
     }
 
     private static Object coerce(BigDecimal value, Object sample) {
