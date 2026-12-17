@@ -10,8 +10,11 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Handles individual client connections for libpq protocol.
@@ -29,6 +32,19 @@ public class LibpqClientHandler implements Runnable {
     private String username = null;
     private String currentDatabase = null;
     private Map<String, Object> sessionParams = new HashMap<>();
+
+    // Prompt 4 #156: active COPY FROM STDIN session. CopyData payloads are
+    // buffered until CopyDone, then replayed through Database.executeCopyStream.
+    private CopyQuery copyQuery;
+    private StringBuilder copyBuffer;
+
+    private static final Pattern COPY_FROM_STDIN = Pattern.compile(
+            "(?i)^\\s*COPY\\s+.+\\s+FROM\\s+STDIN\\b");
+    private static final Pattern COPY_TO_STDOUT = Pattern.compile(
+            "(?i)^\\s*COPY\\s+.+\\s+TO\\s+STDOUT\\b");
+    private static final Pattern PSQL_COPY = Pattern.compile(
+            "(?i)^\\\\copy\\s+(\\S+)\\s+(FROM|TO)\\s+('(?:''|[^'])*')\\s*(?:WITH\\s*\\((.*)\\))?\\s*;?\\s*$",
+            Pattern.DOTALL);
     
     public LibpqClientHandler(Socket clientSocket, Database database, String authMethod) throws IOException {
         this.clientSocket = clientSocket;
@@ -57,8 +73,8 @@ public class LibpqClientHandler implements Runnable {
     }
     
     private void handleConnection() throws IOException {
-        // Handle startup message
-        LibpqMessage startupMessage = readMessage();
+        // Handle startup message (real libpq sends it without a type byte)
+        LibpqMessage startupMessage = readStartupMessage();
         if (startupMessage == null) {
             sendErrorResponse("Missing startup message");
             return;
@@ -94,6 +110,59 @@ public class LibpqClientHandler implements Runnable {
         }
     }
     
+    /**
+     * Reads a startup message in either framing: the typed form used by the
+     * project's JDBC test client ({@code '0' + length + payload}) or the real
+     * libpq form ({@code length + protocol version + parameters}, no type byte).
+     */
+    private LibpqMessage readStartupMessage() throws IOException {
+        byte[] header = new byte[5];
+        int total = 0;
+        while (total < 5) {
+            int n = input.read(header, total, 5 - total);
+            if (n == -1) {
+                if (total == 0) {
+                    return null;
+                }
+                throw new IOException("Connection closed mid-startup-header");
+            }
+            total += n;
+        }
+        if (header[0] == LibpqProtocol.STARTUP_MESSAGE) {
+            int length = readInt(header, 1);
+            if (length < 4) {
+                throw new IOException("Invalid startup length: " + length);
+            }
+            byte[] payload = new byte[length - 4];
+            readFully(payload, 0, payload.length);
+            return new LibpqMessage(LibpqProtocol.STARTUP_MESSAGE, payload);
+        }
+        int length = readInt(header, 0);
+        if (length < 8 || length > 65536) {
+            throw new IOException("Invalid startup length: " + length);
+        }
+        byte[] payload = new byte[length - 4];
+        payload[0] = header[4];
+        readFully(payload, 1, payload.length - 1);
+        return new LibpqMessage(LibpqProtocol.STARTUP_MESSAGE, payload);
+    }
+
+    private static int readInt(byte[] bytes, int offset) {
+        return ((bytes[offset] & 0xFF) << 24) | ((bytes[offset + 1] & 0xFF) << 16)
+                | ((bytes[offset + 2] & 0xFF) << 8) | (bytes[offset + 3] & 0xFF);
+    }
+
+    private void readFully(byte[] target, int offset, int length) throws IOException {
+        int total = 0;
+        while (total < length) {
+            int n = input.read(target, offset + total, length - total);
+            if (n == -1) {
+                throw new IOException("Connection closed mid-startup-payload");
+            }
+            total += n;
+        }
+    }
+
     private String[] parseStartupMessage(LibpqMessage message) {
         ByteBuffer buffer = ByteBuffer.wrap(message.getPayload());
         
@@ -221,6 +290,10 @@ public class LibpqClientHandler implements Runnable {
     }
     
     private void handleMessage(LibpqMessage message) throws IOException {
+        if (copyQuery != null) {
+            handleCopyDataMessage(message);
+            return;
+        }
         switch (message.getType()) {
             case 'Q': // Simple query
                 handleSimpleQuery(message);
@@ -254,6 +327,16 @@ public class LibpqClientHandler implements Runnable {
         // Handle psql meta-commands
         if (query.startsWith("\\")) {
             handlePsqlMetaCommand(query);
+            return;
+        }
+
+        // Prompt 4 #156: psql \copy is sent as COPY ... FROM STDIN / TO STDOUT
+        if (COPY_FROM_STDIN.matcher(query).find()) {
+            startCopyFromStdin(query);
+            return;
+        }
+        if (COPY_TO_STDOUT.matcher(query).find()) {
+            exportCopyToStdout(query);
             return;
         }
         
@@ -290,7 +373,8 @@ public class LibpqClientHandler implements Runnable {
             }
             
             // Send command complete
-            String tag = getCommandCompleteTag(query);
+            String tag = result instanceof String text && text.startsWith("COPY ")
+                    ? text : getCommandCompleteTag(query);
             byte[] complete = LibpqProtocol.encodeCommandComplete(tag);
             output.write(complete);
             
@@ -303,6 +387,100 @@ public class LibpqClientHandler implements Runnable {
         sendReadyForQuery(LibpqProtocol.IDLE);
     }
     
+    /**
+     * Starts a COPY FROM STDIN session: respond with CopyInResponse and wait for
+     * CopyData/CopyDone messages from psql's client-side {@code \copy}.
+     */
+    private void startCopyFromStdin(String query) throws IOException {
+        try {
+            CopyQuery copy = parseCopyQuery(query);
+            if (copy.getTarget() != CopyQuery.Target.STDIN
+                    || copy.getDirection() != CopyQuery.Direction.FROM) {
+                throw new IllegalArgumentException("Expected COPY FROM STDIN");
+            }
+            output.write(LibpqProtocol.encodeCopyResponse(LibpqProtocol.COPY_IN_RESPONSE));
+            copyQuery = copy;
+            copyBuffer = new StringBuilder();
+        } catch (Exception e) {
+            sendErrorResponse("COPY FROM STDIN failed: " + e.getMessage());
+            sendReadyForQuery(LibpqProtocol.IDLE);
+        }
+    }
+
+    /** Consumes messages while a COPY FROM STDIN session is active. */
+    private void handleCopyDataMessage(LibpqMessage message) throws IOException {
+        switch (message.getType()) {
+            case 'd' -> copyBuffer.append(new String(message.getPayload(), StandardCharsets.UTF_8));
+            case 'c' -> finishCopyFromStdin();
+            case 'f' -> {
+                String reason = new String(message.getPayload(), StandardCharsets.UTF_8).trim();
+                sendErrorResponse("COPY FROM STDIN failed: " + reason);
+                clearCopySession();
+                sendReadyForQuery(LibpqProtocol.IDLE);
+            }
+            case 'H' -> { /* Flush has no effect during COPY. */ }
+            case 'X' -> clientSocket.close();
+            default -> {
+                sendErrorResponse("Unexpected message during COPY FROM STDIN: " + (char) message.getType());
+                clearCopySession();
+                sendReadyForQuery(LibpqProtocol.IDLE);
+            }
+        }
+    }
+
+    private void finishCopyFromStdin() throws IOException {
+        CopyQuery copy = copyQuery;
+        String data = copyBuffer == null ? "" : copyBuffer.toString();
+        clearCopySession();
+        try (BufferedReader reader = new BufferedReader(new StringReader(data))) {
+            String result = String.valueOf(database.executeCopyStream(copy, reader));
+            output.write(LibpqProtocol.encodeCommandComplete(result));
+        } catch (Exception e) {
+            sendErrorResponse("COPY FROM STDIN failed: " + e.getMessage());
+        } finally {
+            sendReadyForQuery(LibpqProtocol.IDLE);
+        }
+    }
+
+    /** Handles COPY TO STDOUT: CopyOutResponse, one CopyData per row, CopyDone. */
+    private void exportCopyToStdout(String query) throws IOException {
+        try {
+            CopyQuery copy = parseCopyQuery(query);
+            if (copy.getTarget() != CopyQuery.Target.STDOUT
+                    || copy.getDirection() != CopyQuery.Direction.TO) {
+                throw new IllegalArgumentException("Expected COPY TO STDOUT");
+            }
+            output.write(LibpqProtocol.encodeCopyResponse(LibpqProtocol.COPY_OUT_RESPONSE));
+            String result = String.valueOf(database.exportCopyStream(copy, line -> {
+                try {
+                    output.write(LibpqProtocol.encodeCopyData(
+                            (line + "\n").getBytes(StandardCharsets.UTF_8)));
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }));
+            output.write(LibpqProtocol.encodeCopyDone());
+            output.write(LibpqProtocol.encodeCommandComplete(result));
+        } catch (Exception e) {
+            sendErrorResponse("COPY TO STDOUT failed: " + e.getMessage());
+        } finally {
+            sendReadyForQuery(LibpqProtocol.IDLE);
+        }
+    }
+
+    private CopyQuery parseCopyQuery(String query) {
+        Query<?> parsed = new QueryParser().parse(query, database);
+        if (!(parsed instanceof CopyQuery copy)) {
+            throw new IllegalArgumentException("Expected a COPY statement");
+        }
+        return copy;
+    }
+
+    private void clearCopySession() {
+        copyQuery = null;
+        copyBuffer = null;
+    }
+
     private void handleParse(LibpqMessage message) throws IOException {
         // Parse message format: [statementName][null][query][null][paramCount][paramTypes...]
         ByteBuffer buffer = ByteBuffer.wrap(message.getPayload());
@@ -374,7 +552,9 @@ public class LibpqClientHandler implements Runnable {
     }
     
     private void handlePsqlMetaCommand(String command) throws IOException {
-        if (command.equals("\\l")) {
+        if (command.toLowerCase(Locale.ROOT).startsWith("\\copy")) {
+            handlePsqlCopy(command);
+        } else if (command.equals("\\l")) {
             // List databases
             handleListDatabases();
         } else if (command.startsWith("\\dt")) {
@@ -393,6 +573,30 @@ public class LibpqClientHandler implements Runnable {
         sendReadyForQuery(LibpqProtocol.IDLE);
     }
     
+    /**
+     * Prompt 4 #156: literal {@code \copy table from 'file' [with (...)]} meta-command.
+     * Real psql rewrites this to COPY FROM STDIN/TO STDOUT (handled above); a
+     * client that sends the backslash form gets the equivalent server-side
+     * file COPY so the statement still works through diesel.
+     */
+    private void handlePsqlCopy(String command) throws IOException {
+        Matcher matcher = PSQL_COPY.matcher(command.trim());
+        if (!matcher.matches()) {
+            sendErrorResponse("Invalid \\copy syntax: expected \\copy table { from | to } 'file' [with (...)]");
+            return;
+        }
+        String sql = "COPY " + matcher.group(1) + " " + matcher.group(2).toUpperCase(Locale.ROOT)
+                + " " + matcher.group(3)
+                + (matcher.group(4) == null ? "" : " WITH (" + matcher.group(4) + ")");
+        try {
+            Object result = database.executeQuery(sql, UUID.randomUUID());
+            String tag = result instanceof String text && text.startsWith("COPY ") ? text : "COPY 0";
+            output.write(LibpqProtocol.encodeCommandComplete(tag));
+        } catch (Exception e) {
+            sendErrorResponse("\\copy failed: " + e.getMessage());
+        }
+    }
+
     private void handleListDatabases() throws IOException {
         // Send row description
         LibpqMessage.FieldDescription[] fields = {

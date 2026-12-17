@@ -10,6 +10,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import diesel.bulk.CopyOptions;
 import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
 import diesel.constraint.CheckConstraint;
@@ -144,6 +145,10 @@ class QueryParser {
     private static final Pattern BULK_INSERT_PATTERN = Pattern.compile(
             "^" + SqlKeywords.BULK + "\\s+" + SqlKeywords.INSERT + "\\s+(?:INTO\\s+)?("
                     + IDENTIFIER_PATTERN + ")\\s+FROM\\s+'(.*)'\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern COPY_PATTERN = Pattern.compile(
+            "^" + SqlKeywords.COPY + "\\s+(" + IDENTIFIER_PATTERN + ")\\s+(FROM|TO)\\s+"
+                    + "(STDIN|STDOUT|'(?:''|[^'])*')\\s*(?:WITH\\s*\\((.*)\\))?\\s*;?\\s*$",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     // Precompiled patterns (hoisted from per-call sites to cut parse overhead).
@@ -1812,6 +1817,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.COPY);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseCopyQuery(n);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.DROP_INDEX);
             }
             @Override
@@ -2015,6 +2031,9 @@ class QueryParser {
      * are not handled here so that the caller can fall back to the legacy parser.
      */
     private Query<?> parseWithLexer(String originalQuery, String normalizedQuery, Database database) {
+        if (normalizedQuery.startsWith(SqlKeywords.COPY)) {
+            return null; // COPY option literals are parsed by the dedicated strategy
+        }
         try {
             SqlLexer lexer = new SqlLexer();
             List<SqlLexer.Token> tokens = lexer.tokenize(originalQuery);
@@ -2531,6 +2550,165 @@ class QueryParser {
         }
         String filePath = matcher.group(2).replace("''", "'");
         return new BulkInsertQuery(tableName, filePath);
+    }
+
+    /**
+     * Parses a PostgreSQL-compatible {@code COPY} statement (prompt4 #156).
+     * Single-quoted option values keep their case and backslashes through
+     * {@link #toUpperCasePreservingQuotedIdentifiers}.
+     */
+    private Query<?> parseCopyQuery(String normalized) {
+        Matcher matcher = COPY_PATTERN.matcher(normalized.trim());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("Invalid COPY syntax: expected COPY table { FROM | TO } "
+                    + "{'file' | STDIN | STDOUT} [WITH (FORMAT csv|text, HEADER true, DELIMITER 'x', "
+                    + "NULL 'x', QUOTE 'x', ESCAPE 'x')]");
+        }
+        String rawIdentifier = matcher.group(1);
+        String tableName = unquoteIdentifier(rawIdentifier);
+        if (!rawIdentifier.startsWith("\"")) {
+            tableName = tableName.toUpperCase(java.util.Locale.ROOT);
+        }
+        CopyQuery.Direction direction = "FROM".equalsIgnoreCase(matcher.group(2))
+                ? CopyQuery.Direction.FROM : CopyQuery.Direction.TO;
+        String targetToken = matcher.group(3);
+        CopyQuery.Target target;
+        String filePath = null;
+        if (targetToken.equalsIgnoreCase("STDIN")) {
+            target = CopyQuery.Target.STDIN;
+        } else if (targetToken.equalsIgnoreCase("STDOUT")) {
+            target = CopyQuery.Target.STDOUT;
+        } else {
+            target = CopyQuery.Target.FILE;
+            filePath = targetToken.substring(1, targetToken.length() - 1).replace("''", "'");
+        }
+        if ((direction == CopyQuery.Direction.FROM && target == CopyQuery.Target.STDOUT)
+                || (direction == CopyQuery.Direction.TO && target == CopyQuery.Target.STDIN)) {
+            throw new IllegalArgumentException(
+                    "Invalid COPY syntax: FROM requires a file or STDIN, TO requires a file or STDOUT");
+        }
+        return new CopyQuery(tableName, direction, target, filePath, parseCopyOptions(matcher.group(4)));
+    }
+
+    /** Parses the optional WITH (key value, ...) list of a COPY statement. */
+    private static CopyOptions parseCopyOptions(String text) {
+        CopyOptions options = CopyOptions.defaultsFor(CopyOptions.Format.TEXT);
+        if (text == null || text.trim().isEmpty()) {
+            return options;
+        }
+        for (String part : splitCopyOptionList(text)) {
+            if (part.isEmpty()) {
+                continue;
+            }
+            int split = 0;
+            while (split < part.length() && !Character.isWhitespace(part.charAt(split))
+                    && part.charAt(split) != '=') {
+                split++;
+            }
+            String key = part.substring(0, split).toUpperCase(java.util.Locale.ROOT);
+            int valueStart = split;
+            while (valueStart < part.length() && Character.isWhitespace(part.charAt(valueStart))) {
+                valueStart++;
+            }
+            if (valueStart < part.length() && part.charAt(valueStart) == '=') {
+                valueStart++;
+                while (valueStart < part.length() && Character.isWhitespace(part.charAt(valueStart))) {
+                    valueStart++;
+                }
+            }
+            String value = part.substring(valueStart).trim();
+            switch (key) {
+                case "FORMAT" -> options = CopyOptions.defaultsFor(parseCopyFormat(value));
+                case "HEADER" -> options = options.withHeader(parseCopyBoolean(value, key));
+                case "DELIMITER" -> options = options.withDelimiter(parseCopyChar(value, key));
+                case "NULL" -> options = options.withNullString(unquoteCopyValue(value));
+                case "QUOTE" -> options = options.withQuote(parseCopyChar(value, key));
+                case "ESCAPE" -> options = options.withEscape(parseCopyChar(value, key));
+                default -> throw new IllegalArgumentException("Unsupported COPY option: " + key);
+            }
+        }
+        return options;
+    }
+
+    private static CopyOptions.Format parseCopyFormat(String value) {
+        String format = unquoteCopyValue(value).toUpperCase(java.util.Locale.ROOT);
+        return switch (format) {
+            case "CSV" -> CopyOptions.Format.CSV;
+            case "TEXT" -> CopyOptions.Format.TEXT;
+            default -> throw new IllegalArgumentException("Unsupported COPY FORMAT: " + value);
+        };
+    }
+
+    private static boolean parseCopyBoolean(String value, String key) {
+        if (value.isEmpty() || value.equalsIgnoreCase("TRUE") || value.equals("1")) {
+            return true;
+        }
+        if (value.equalsIgnoreCase("FALSE") || value.equals("0")) {
+            return false;
+        }
+        throw new IllegalArgumentException("Invalid boolean value for COPY option " + key + ": " + value);
+    }
+
+    private static char parseCopyChar(String value, String key) {
+        String decoded = decodeCopyEscapes(unquoteCopyValue(value));
+        if (decoded.length() != 1) {
+            throw new IllegalArgumentException("COPY option " + key + " requires exactly one character: " + value);
+        }
+        return decoded.charAt(0);
+    }
+
+    private static String unquoteCopyValue(String value) {
+        String trimmed = value.trim();
+        if (trimmed.length() >= 2 && trimmed.charAt(0) == '\'' && trimmed.charAt(trimmed.length() - 1) == '\'') {
+            return trimmed.substring(1, trimmed.length() - 1).replace("''", "'");
+        }
+        return trimmed;
+    }
+
+    /** Decodes the common backslash escapes used inside quoted COPY option values. */
+    private static String decodeCopyEscapes(String value) {
+        StringBuilder result = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' && i + 1 < value.length()) {
+                char next = value.charAt(i + 1);
+                switch (next) {
+                    case 't' -> { result.append('\t'); i++; }
+                    case 'n' -> { result.append('\n'); i++; }
+                    case 'r' -> { result.append('\r'); i++; }
+                    default -> result.append(c);
+                }
+            } else {
+                result.append(c);
+            }
+        }
+        return result.toString();
+    }
+
+    /** Splits a COPY option list on commas that are not inside single quotes. */
+    private static List<String> splitCopyOptionList(String text) {
+        List<String> parts = new ArrayList<>();
+        StringBuilder part = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\'' && inQuotes && i + 1 < text.length() && text.charAt(i + 1) == '\'') {
+                part.append("''");
+                i++;
+                continue;
+            }
+            if (c == '\'') {
+                inQuotes = !inQuotes;
+            }
+            if (c == ',' && !inQuotes) {
+                parts.add(part.toString().trim());
+                part.setLength(0);
+            } else {
+                part.append(c);
+            }
+        }
+        parts.add(part.toString().trim());
+        return parts;
     }
 
     /**

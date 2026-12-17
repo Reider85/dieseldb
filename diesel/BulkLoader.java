@@ -2,6 +2,7 @@ package diesel;
 
 import diesel.bulk.AvroBulkReader;
 import diesel.bulk.BulkFileReader;
+import diesel.bulk.CopyFromExecutor;
 import diesel.bulk.CsvBulkReader;
 import diesel.bulk.JsonlBulkReader;
 
@@ -41,6 +42,21 @@ final class BulkLoader {
             }
         }
         return table.getLiveRowCount() - start;
+    }
+
+    /**
+     * Shared INSERT sink used by COPY FROM: every row goes through exactly the
+     * same conversion, validation, trigger, MVCC and WAL path as BULK INSERT.
+     */
+    static CopyFromExecutor.RowSink insertSink(Table table, AtomicLong inserted) {
+        return (raw, location) -> {
+            try {
+                InsertQuery.insertRow(table, InsertQuery.buildRowFromMap(table, raw));
+                inserted.incrementAndGet();
+            } catch (RuntimeException e) {
+                throw new IOException(location + ": " + e.getMessage(), e);
+            }
+        };
     }
 
     private static BulkFileReader open(Path file, String format) throws IOException {

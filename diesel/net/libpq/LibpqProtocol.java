@@ -88,6 +88,26 @@ public final class LibpqProtocol {
         return buffer.array();
     }
     
+    /** Encodes a CopyInResponse ('G') or CopyOutResponse ('H') with text format. */
+    public static byte[] encodeCopyResponse(byte type) {
+        return encodeMessage(type, new byte[]{0, 0});
+    }
+
+    /** Encodes a CopyDone ('c') message. */
+    public static byte[] encodeCopyDone() {
+        return encodeMessage(COPY_DONE, new byte[0]);
+    }
+
+    /** Encodes a CopyData ('d') message carrying one COPY row. */
+    public static byte[] encodeCopyData(byte[] row) {
+        return encodeMessage(COPY_DATA, row);
+    }
+
+    /** Encodes a CopyFail ('f') message. */
+    public static byte[] encodeCopyFail(String message) {
+        return encodeMessage(COPY_FAIL, (message + "\0").getBytes(StandardCharsets.UTF_8));
+    }
+
     /**
      * Decodes a message from a ByteBuffer.
      * 

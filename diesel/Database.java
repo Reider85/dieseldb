@@ -102,6 +102,8 @@ import diesel.optimizer.StatisticsCollector;
 import diesel.cte.CteRegistry;
 import diesel.setop.SetOperationParser;
 import diesel.setop.SetOperationQuery;
+import diesel.bulk.CopyFromExecutor;
+import diesel.bulk.CopyToExecutor;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
@@ -2073,6 +2075,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof InsertQuery || parsedQuery instanceof BulkInsertQuery) {
             return Privilege.Action.INSERT;
         }
+        if (parsedQuery instanceof CopyQuery copy) {
+            return copy.isFrom() ? Privilege.Action.INSERT : Privilege.Action.SELECT;
+        }
         if (parsedQuery instanceof UpdateQuery) return Privilege.Action.UPDATE;
         if (parsedQuery instanceof DeleteQuery) return Privilege.Action.DELETE;
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery
@@ -2143,6 +2148,11 @@ catalog.createTableSchema(
 
         if (parsedQuery instanceof BulkInsertQuery bulk) {
             tables.add(bulk.getTableName());
+            return tables;
+        }
+
+        if (parsedQuery instanceof CopyQuery copy) {
+            tables.add(copy.getTableName());
             return tables;
         }
 
@@ -2661,6 +2671,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof BulkInsertQuery q) {
             return executeBulkInsert(q, currentTransaction);
         }
+        if (parsedQuery instanceof CopyQuery q) {
+            return executeCopy(q, currentTransaction);
+        }
         if (parsedQuery instanceof CreatePublicationQuery q) {
             return executeCreatePublication(q);
         }
@@ -2730,6 +2743,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof SequenceFunctionSelectQuery
                 || parsedQuery instanceof SetOperationQuery) return "SELECT";
         if (parsedQuery instanceof InsertQuery || parsedQuery instanceof BulkInsertQuery) return "INSERT";
+        if (parsedQuery instanceof CopyQuery copy) return copy.isFrom() ? "INSERT" : "SELECT";
         if (parsedQuery instanceof UpdateQuery) return "UPDATE";
         if (parsedQuery instanceof DeleteQuery) return "DELETE";
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof DropTableQuery
@@ -2766,6 +2780,9 @@ catalog.createTableSchema(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(sql.trim())).orElse("");
         if (upper.startsWith("SELECT")) return "SELECT";
         if (upper.startsWith("INSERT") || upper.startsWith("BULK")) return "INSERT";
+        if (upper.startsWith("COPY")) {
+            return upper.contains(" FROM ") ? "INSERT" : "SELECT";
+        }
         if (upper.startsWith("UPDATE")) return "UPDATE";
         if (upper.startsWith("DELETE")) return "DELETE";
         if (upper.startsWith("CREATE") || upper.startsWith("DROP") || upper.startsWith("ALTER")
@@ -3063,10 +3080,34 @@ catalog.createTableSchema(
         if (!Files.isRegularFile(file)) {
             throw new DieselException("BULK INSERT source file is not a regular file: " + file);
         }
+        long count = executeAtomicLoad(table, tableName, currentTransaction, SqlKeywords.BULK + " "
+                + SqlKeywords.INSERT, inserted -> {
+            try {
+                return BulkLoader.load(table, file, bulk.getFormat(), inserted);
+            } catch (IOException e) {
+                throw new DieselException("BULK INSERT failed: " + e.getMessage(), e);
+            }
+        });
+        return "Bulk inserted " + count + " rows into " + tableName + " from " + file
+                + " (" + bulk.getFormat().toUpperCase(Locale.ROOT) + ")";
+    }
 
+    @FunctionalInterface
+    private interface BulkLoadAction {
+        long load(AtomicLong inserted) throws IOException;
+    }
+
+    /**
+     * Runs a bulk row load as one atomic statement (prompt4 #155, reused by
+     * COPY FROM in #156). Outside an explicit transaction a private transaction
+     * is committed only after the whole input succeeded; inside a transaction
+     * an internal undo-log marker bounds the statement.
+     */
+    private long executeAtomicLoad(Table table, String tableName, Transaction currentTransaction,
+                                   String operation, BulkLoadAction action) {
         boolean implicit = currentTransaction == null || !currentTransaction.isActive();
         if (!implicit && currentTransaction.isBatchMode()) {
-            throw new DieselException("BULK INSERT is not supported in batch mode");
+            throw new DieselException(operation + " is not supported in batch mode");
         }
 
         boolean previousAutoCommit = autoCommit;
@@ -3094,9 +3135,9 @@ catalog.createTableSchema(
             }
             long count;
             try {
-                count = BulkLoader.load(table, file, bulk.getFormat(), inserted);
+                count = action.load(inserted);
             } catch (IOException e) {
-                throw new DieselException("BULK INSERT failed: " + e.getMessage(), e);
+                throw new DieselException(operation + " failed: " + e.getMessage(), e);
             }
             queryResultCache.invalidateTable(tableName);
             StatisticsCollector.noteRowsChanged(table, count);
@@ -3107,8 +3148,7 @@ catalog.createTableSchema(
                 refreshMaterializedViewsAfterAutoCommit(tableName);
             }
             succeeded = true;
-            return "Bulk inserted " + count + " rows into " + tableName + " from " + file
-                    + " (" + bulk.getFormat().toUpperCase(Locale.ROOT) + ")";
+            return count;
         } finally {
             if (implicit) {
                 MvccReadContext.set(previousContext);
@@ -3117,7 +3157,7 @@ catalog.createTableSchema(
                     try {
                         executeRollback(transaction, transaction.getTransactionId());
                     } catch (RuntimeException e) {
-                        LOGGER.error("BULK INSERT rollback failed: {}", e.getMessage());
+                        LOGGER.error("{} rollback failed: {}", operation, e.getMessage());
                     }
                 }
             } else {
@@ -3147,11 +3187,94 @@ catalog.createTableSchema(
                         transaction.restoreBookkeeping(bookkeeping);
                         queryResultCache.invalidateAll();
                     } catch (IOException e) {
-                        LOGGER.error("BULK INSERT statement rollback failed: {}", e.getMessage());
-                        throw new DieselException("BULK INSERT rollback failed: " + e.getMessage(), e);
+                        LOGGER.error("{} statement rollback failed: {}", operation, e.getMessage());
+                        throw new DieselException(operation + " rollback failed: " + e.getMessage(), e);
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Prompt 4 #156: server-side COPY FROM/TO. STDIN/STDOUT targets are parsed
+     * for protocol clients but can only be executed through the libpq handler.
+     */
+    private Object executeCopy(CopyQuery copy, Transaction currentTransaction) {
+        if (copy.getTarget() != CopyQuery.Target.FILE) {
+            throw new DieselException("COPY " + (copy.isFrom() ? "FROM STDIN" : "TO STDOUT")
+                    + " requires a libpq client; embedded execution only supports file paths");
+        }
+        String tableName = copy.getTableName();
+        Table table = getTableForQuery(tableName, currentTransaction);
+        if (table == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
+        }
+        Path file = copy.getPath();
+        if (copy.isFrom()) {
+            if (!Files.isRegularFile(file)) {
+                throw new DieselException("COPY FROM source file is not a regular file: " + file);
+            }
+            long count = executeAtomicLoad(table, tableName, currentTransaction, "COPY FROM", inserted -> {
+                try {
+                    return CopyFromExecutor.load(file, copy.getOptions(), table.getColumns(),
+                            BulkLoader.insertSink(table, inserted));
+                } catch (IOException e) {
+                    throw new DieselException("COPY FROM failed: " + e.getMessage(), e);
+                }
+            });
+            return "COPY " + count;
+        }
+        try {
+            long count = CopyToExecutor.export(table, file, copy.getOptions());
+            return "COPY " + count;
+        } catch (IOException e) {
+            throw new DieselException("COPY TO failed: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Prompt 4 #156: executes a COPY FROM STDIN received over libpq. The SQL
+     * has already been parsed by the handler; the buffered CopyData rows are
+     * replayed through the same atomic load wrapper as file-based COPY FROM.
+     */
+    Object executeCopyStream(CopyQuery copy, BufferedReader input) {
+        if (copy.getDirection() != CopyQuery.Direction.FROM
+                || copy.getTarget() != CopyQuery.Target.STDIN) {
+            throw new DieselException("COPY stream execution requires COPY FROM STDIN");
+        }
+        String tableName = copy.getTableName();
+        Table table = getTableForQuery(tableName, null);
+        if (table == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
+        }
+        long count = executeAtomicLoad(table, tableName, null, "COPY FROM STDIN", inserted -> {
+            try {
+                return CopyFromExecutor.loadStream(input, "stdin", copy.getOptions(), table.getColumns(),
+                        BulkLoader.insertSink(table, inserted));
+            } catch (IOException e) {
+                throw new DieselException("COPY FROM STDIN failed: " + e.getMessage(), e);
+            }
+        });
+        return "COPY " + count;
+    }
+
+    /**
+     * Prompt 4 #156: streams COPY TO STDOUT rows into the libpq CopyData sink.
+     */
+    Object exportCopyStream(CopyQuery copy, java.util.function.Consumer<String> lines) {
+        if (copy.getDirection() != CopyQuery.Direction.TO
+                || copy.getTarget() != CopyQuery.Target.STDOUT) {
+            throw new DieselException("COPY stream export requires COPY TO STDOUT");
+        }
+        Table table = getTableForQuery(copy.getTableName(), null);
+        if (table == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + copy.getTableName()
+                    + ErrorMessages.DOES_NOT_EXIST);
+        }
+        try {
+            return "COPY " + CopyToExecutor.exportStream(table, copy.getOptions(), lines);
+        } catch (IOException e) {
+            throw new DieselException("COPY TO STDOUT failed: " + e.getMessage(), e);
         }
     }
 

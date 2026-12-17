@@ -1389,3 +1389,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.37 Prompt4 #154: SELECT result cache with TTL/LRU, per-table DML invalidation, EXPLAIN counters and FLUSH CACHE
 
 3.6.38 Prompt4 #155: BULK INSERT FROM CSV/TSV/JSONL/AVRO with streaming readers and atomic transaction rollback
+
+3.6.39 Prompt4 #156: PostgreSQL COPY FROM/TO with WITH options, psql \\copy over libpq COPY IN/OUT state machine and acceptance tests

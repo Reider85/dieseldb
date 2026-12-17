@@ -248,3 +248,6 @@ BulkInsertSqlTest	query-full
 BulkFormatSupportTest	query-full
 BulkInsertPerformanceTest	perf
 BulkStreamingTest	large
+CopyFromTest	query-full
+CopyToTest	query-full
+PsqlCopyTest	network
