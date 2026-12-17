@@ -1397,3 +1397,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.41 Prompt4 #158: Virtual Threads for client handlers with platform/virtual/hybrid concurrency mode, 10000-thread acceptance tests
 
 3.6.42 Prompt4 #159: record/record-pattern refactoring, pattern matching switch, code style guide
+
+3.6.43 fix RotationTest timing flake under nightly storage-csv load
