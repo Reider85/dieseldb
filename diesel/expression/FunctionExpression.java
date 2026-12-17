@@ -12,15 +12,11 @@ import java.util.Map;
  * A SQL function call inside an expression. Supported functions are NOW(),
  * CURRENT_TIMESTAMP, CURRENT_DATE, CURRENT_USER and NEXTVAL(sequence).
  */
-public final class FunctionExpression implements Expression {
-    private final String name;
-    private final List<Expression> arguments;
-    private final Class<?> targetType;
-
-    public FunctionExpression(String name, List<Expression> arguments, Class<?> targetType) {
-        this.name = name.toUpperCase(Locale.ROOT);
-        this.arguments = List.copyOf(arguments);
-        this.targetType = targetType;
+public record FunctionExpression(String name, List<Expression> arguments, Class<?> targetType)
+        implements Expression {
+    public FunctionExpression {
+        name = name.toUpperCase(Locale.ROOT);
+        arguments = List.copyOf(arguments);
     }
 
     @Override

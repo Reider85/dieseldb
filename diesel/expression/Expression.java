@@ -2,7 +2,9 @@ package diesel.expression;
 
 import java.util.Map;
 
-public interface Expression {
+public sealed interface Expression
+        permits LiteralExpression, ColumnReference, ExcludedReference,
+                ArithmeticExpression, FunctionExpression {
     Object evaluate(Map<String, Object> existingRow, Map<String, Object> excludedRow);
 
     default Object evaluate(Map<String, Object> existingRow, Map<String, Object> excludedRow,

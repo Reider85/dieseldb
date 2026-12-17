@@ -57,25 +57,30 @@ public abstract class AbstractSetOperationQuery implements SetOperationQuery {
     private static List<Map<String, Object>> evaluate(SetOperationPrecedence.Expression expression,
                                                       Function<String, Iterator<Map<String, Object>>> branchExecutor,
                                                       SetOperationSchema schema) {
-        if (expression instanceof SetOperationPrecedence.SelectOperand leaf) {
-            List<Map<String, Object>> rows = new ArrayList<>();
-            Iterator<Map<String, Object>> source = branchExecutor.apply(leaf.sql());
-            while (source.hasNext()) {
-                rows.add(source.next());
+        return switch (expression) {
+            case SetOperationPrecedence.SelectOperand(String sql) -> {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                Iterator<Map<String, Object>> source = branchExecutor.apply(sql);
+                while (source.hasNext()) {
+                    rows.add(source.next());
+                }
+                yield rows;
             }
-            return rows;
-        }
-        SetOperationPrecedence.OperationChain chain = (SetOperationPrecedence.OperationChain) expression;
-        List<Supplier<Iterator<Map<String, Object>>>> suppliers = new ArrayList<>();
-        for (SetOperationPrecedence.Expression operand : chain.operands()) {
-            if (operand instanceof SetOperationPrecedence.SelectOperand leaf) {
-                suppliers.add(() -> branchExecutor.apply(leaf.sql()));
-            } else {
-                suppliers.add(() -> evaluate(operand, branchExecutor, schema).iterator());
+            case SetOperationPrecedence.OperationChain(var operands, var operators, var distinct) -> {
+                List<Supplier<Iterator<Map<String, Object>>>> suppliers = new ArrayList<>();
+                for (SetOperationPrecedence.Expression operand : operands) {
+                    Supplier<Iterator<Map<String, Object>>> supplier = switch (operand) {
+                        case SetOperationPrecedence.SelectOperand(String sql) ->
+                                () -> branchExecutor.apply(sql);
+                        case SetOperationPrecedence.OperationChain chain ->
+                                () -> evaluate(chain, branchExecutor, schema).iterator();
+                    };
+                    suppliers.add(supplier);
+                }
+                yield new SetOperationExecutor(suppliers, distinct, operators, schema,
+                        List.of(), null, null, Long.MAX_VALUE).execute();
             }
-        }
-        return new SetOperationExecutor(suppliers, chain.distinct(), chain.operators(), schema,
-                List.of(), null, null, Long.MAX_VALUE).execute();
+        };
     }
 
     @Override

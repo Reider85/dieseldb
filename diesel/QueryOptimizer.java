@@ -1,5 +1,21 @@
 package diesel;
 
+import diesel.constraint.AlterTableAddCheckConstraintQuery;
+import diesel.constraint.AlterTableAddForeignKeyQuery;
+import diesel.constraint.DropConstraintQuery;
+import diesel.constraint.ValidateConstraintQuery;
+import diesel.function.RuntimeFunctionSelectQuery;
+import diesel.materializedview.CreateMaterializedViewQuery;
+import diesel.materializedview.RefreshMaterializedViewQuery;
+import diesel.sequence.SequenceFunctionSelectQuery;
+import diesel.security.rls.CreatePolicyQuery;
+import diesel.security.rls.DropPolicyQuery;
+import diesel.setop.SetOperationQuery;
+import diesel.trigger.CreateTriggerQuery;
+import diesel.trigger.DropTriggerQuery;
+import diesel.view.CreateViewQuery;
+import diesel.view.DropViewQuery;
+
 import java.util.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -75,6 +91,57 @@ public final class QueryOptimizer {
         return ConfigLoader.getEnableCbo()
                 && distinctValues > 0
                 && distinctValues < ConfigLoader.getBitmapCardinalityThreshold();
+    }
+
+    /**
+     * Classifies a parsed query for the {@code diesel_queries_total{type}}
+     * label (prompt4 #44). Uses Java 21 pattern matching switch so the
+     * statement-kind cascade stays exhaustive and easy to extend
+     * (prompt4 #159).
+     */
+    static String queryTypeOf(Query<?> parsedQuery) {
+        return switch (parsedQuery) {
+            case CteQuery cte -> queryTypeOf(cte.getInner());
+            case SelectQuery query -> "SELECT";
+            case ConstantSelectQuery query -> "SELECT";
+            case RuntimeFunctionSelectQuery query -> "SELECT";
+            case SequenceFunctionSelectQuery query -> "SELECT";
+            case SetOperationQuery query -> "SELECT";
+            case InsertQuery query -> "INSERT";
+            case BulkInsertQuery query -> "INSERT";
+            case CopyQuery copy -> copy.isFrom() ? "INSERT" : "SELECT";
+            case UpdateQuery query -> "UPDATE";
+            case DeleteQuery query -> "DELETE";
+            case CreateTableQuery query -> "DDL";
+            case DropTableQuery query -> "DDL";
+            case CreateShardedTableQuery query -> "DDL";
+            case DropShardedTableQuery query -> "DDL";
+            case CreateMaterializedViewQuery query -> "DDL";
+            case RefreshMaterializedViewQuery query -> "DDL";
+            case CreateViewQuery query -> "DDL";
+            case CreateTypeQuery query -> "DDL";
+            case CreateIndexQueryBase query -> "DDL";
+            case CreateCompositeIndexQuery query -> "DDL";
+            case CreateCoveringIndexQuery query -> "DDL";
+            case CreateExpressionIndexQuery query -> "DDL";
+            case DropIndexQuery query -> "DDL";
+            case TruncateTableQuery query -> "DDL";
+            case CreateSequenceQuery query -> "DDL";
+            case DropSequenceQuery query -> "DDL";
+            case AlterTableExchangePartitionQuery query -> "DDL";
+            case AlterTableAddForeignKeyQuery query -> "DDL";
+            case AlterTableAddCheckConstraintQuery query -> "DDL";
+            case ValidateConstraintQuery query -> "DDL";
+            case DropConstraintQuery query -> "DDL";
+            case CreateTriggerQuery query -> "DDL";
+            case DropTriggerQuery query -> "DDL";
+            case DropViewQuery query -> "DDL";
+            case HeuristicResolutionQuery query -> "DDL";
+            case CreatePolicyQuery query -> "DDL";
+            case DropPolicyQuery query -> "DDL";
+            case CreateTablespaceQuery query -> "DDL";
+            default -> "OTHER";
+        };
     }
 
     /* ──────────────────────────────────────────────

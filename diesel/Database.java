@@ -2746,37 +2746,7 @@ catalog.createTableSchema(
      * label (prompt4 #44).
      */
     private static String queryTypeOf(Query<?> parsedQuery) {
-        if (parsedQuery instanceof CteQuery cte) return queryTypeOf(cte.getInner());
-        if (parsedQuery instanceof SelectQuery || parsedQuery instanceof ConstantSelectQuery
-                || parsedQuery instanceof RuntimeFunctionSelectQuery
-                || parsedQuery instanceof SequenceFunctionSelectQuery
-                || parsedQuery instanceof SetOperationQuery) return "SELECT";
-        if (parsedQuery instanceof InsertQuery || parsedQuery instanceof BulkInsertQuery) return "INSERT";
-        if (parsedQuery instanceof CopyQuery copy) return copy.isFrom() ? "INSERT" : "SELECT";
-        if (parsedQuery instanceof UpdateQuery) return "UPDATE";
-        if (parsedQuery instanceof DeleteQuery) return "DELETE";
-        if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof DropTableQuery
-                || parsedQuery instanceof CreateShardedTableQuery || parsedQuery instanceof DropShardedTableQuery
-                || parsedQuery instanceof CreateMaterializedViewQuery || parsedQuery instanceof RefreshMaterializedViewQuery
-                || parsedQuery instanceof CreateViewQuery || parsedQuery instanceof CreateTypeQuery
-                || parsedQuery instanceof CreateIndexQueryBase || parsedQuery instanceof CreateCompositeIndexQuery
-                || parsedQuery instanceof CreateCoveringIndexQuery || parsedQuery instanceof CreateExpressionIndexQuery
-                || parsedQuery instanceof DropIndexQuery
-                || parsedQuery instanceof TruncateTableQuery
-                || parsedQuery instanceof CreateSequenceQuery
-                || parsedQuery instanceof DropSequenceQuery
-                || parsedQuery instanceof AlterTableExchangePartitionQuery
-                || parsedQuery instanceof AlterTableAddForeignKeyQuery
-                || parsedQuery instanceof AlterTableAddCheckConstraintQuery
-                || parsedQuery instanceof ValidateConstraintQuery
-                || parsedQuery instanceof DropConstraintQuery
-                    || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof DropTriggerQuery
-                    || parsedQuery instanceof DropViewQuery || parsedQuery instanceof HeuristicResolutionQuery
-                    || parsedQuery instanceof CreatePolicyQuery || parsedQuery instanceof DropPolicyQuery
-                    || parsedQuery instanceof CreateTablespaceQuery) {
-            return "DDL";
-        }
-        return "OTHER";
+        return QueryOptimizer.queryTypeOf(parsedQuery);
     }
 
     /**

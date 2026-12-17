@@ -12,21 +12,10 @@ public final class WindowFrameSpec {
         UNBOUNDED_PRECEDING, PRECEDING, CURRENT_ROW, FOLLOWING, UNBOUNDED_FOLLOWING
     }
 
-    public static final class Boundary {
-        private final BoundaryKind kind;
-        private final BigDecimal offset;
-
-        private Boundary(BoundaryKind kind, BigDecimal offset) {
-            this.kind = Objects.requireNonNull(kind, "kind must not be null");
-            this.offset = offset == null ? BigDecimal.ZERO : offset;
-        }
-
-        public BoundaryKind kind() {
-            return kind;
-        }
-
-        public BigDecimal offset() {
-            return offset;
+    public record Boundary(BoundaryKind kind, BigDecimal offset) {
+        public Boundary {
+            kind = Objects.requireNonNull(kind, "kind must not be null");
+            offset = offset == null ? BigDecimal.ZERO : offset;
         }
     }
 

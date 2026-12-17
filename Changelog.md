@@ -1395,3 +1395,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.40 Prompt4 #157: BATCH SIZE commits, ON ERROR stop/continue with file:line:column reports, progress callback + BULK STATUS/API, DISABLE INDEXES for BULK INSERT and COPY FROM
 
 3.6.41 Prompt4 #158: Virtual Threads for client handlers with platform/virtual/hybrid concurrency mode, 10000-thread acceptance tests
+
+3.6.42 Prompt4 #159: record/record-pattern refactoring, pattern matching switch, code style guide

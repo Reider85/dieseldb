@@ -4,17 +4,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Map;
 
-public final class ArithmeticExpression implements Expression {
-    private final char operator;
-    private final Expression left;
-    private final Expression right;
-
-    public ArithmeticExpression(char operator, Expression left, Expression right) {
-        this.operator = operator;
-        this.left = left;
-        this.right = right;
-    }
-
+public record ArithmeticExpression(char operator, Expression left, Expression right) implements Expression {
     @Override
     public Object evaluate(Map<String, Object> existingRow, Map<String, Object> excludedRow) {
         return evaluate(existingRow, excludedRow, EvaluationContext.EMPTY);
