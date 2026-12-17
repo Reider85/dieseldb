@@ -10,6 +10,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import diesel.concurrency.ThreadModeSelector;
+import diesel.concurrency.VirtualThreadScheduler;
 import diesel.net.*;
 import diesel.net.messages.*;
 import diesel.observability.MetricsHttpServer;
@@ -69,7 +71,7 @@ public class DatabaseServer {
     /** First fatal startup error (bind / TLS init); null while healthy. */
     private volatile IOException startupError;
     private volatile boolean running;
-    private final ThreadPoolExecutor executor;
+    private final ExecutorService executor;
     private final int socketTimeout;
     private final int legacyPort;
     private final Properties configOverride;
@@ -144,10 +146,9 @@ public class DatabaseServer {
         this.legacyPort = legacyPort;
         this.database = database;
         this.configOverride = configOverride;
-        this.executor = new ThreadPoolExecutor(
-                poolSize, poolSize, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(queueCapacity),
-                new ThreadPoolExecutor.AbortPolicy());
+        this.executor = VirtualThreadScheduler.newClientExecutor(
+                ThreadModeSelector.resolve(configOverride),
+                poolSize, queueCapacity, ConfigLoader.getConcurrencyMaxVirtualThreads());
         // Prompt4 #44: connections-active gauge; the most recently created
         // server wins the JVM-wide registration (tests start many servers).
         MetricsRegistry.getInstance()
@@ -164,6 +165,10 @@ public class DatabaseServer {
      */
     public void setPreBoundServerSocket(ServerSocket socket) {
         this.preBoundSocket = socket;
+    }
+
+    public ThreadModeSelector.Mode getThreadMode() {
+        return ThreadModeSelector.resolve(configOverride);
     }
 
     /**
@@ -1367,7 +1372,7 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
     /**
      * Handles a client connection, submitting it to the executor or closing it if rejected.
      */
-    private void handleClientConnection(Socket clientSocket, ThreadPoolExecutor executor, 
+    private void handleClientConnection(Socket clientSocket, ExecutorService executor,
                                      Database database, int effectiveSocketTimeout, Properties config) {
         activeConnections.incrementAndGet();
         try {

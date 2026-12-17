@@ -257,3 +257,8 @@ OnErrorStopTest	query-full
 ProgressTest	query-full
 DisableIndexesTest	query-full
 BulkStatusApiTest	network
+ConfigSwitchTest	network
+VirtualThreadConcurrencyTest	network
+VirtualThreadSchedulerTest	concurrency
+VirtualThreadMemoryTest	concurrency
+CpuBoundStaysPlatformTest	concurrency

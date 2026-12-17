@@ -733,4 +733,47 @@ public class ConfigLoader {
             default -> DEFAULT_LOCK_PREVENTION_POLICY;
         };
     }
+
+    public static final String CONCURRENCY_MODE = "concurrency.mode";
+    public static final String DEFAULT_CONCURRENCY_MODE = "platform";
+    public static final String CONCURRENCY_MAX_VIRTUAL_THREADS = "concurrency.max.virtual.threads";
+    public static final int DEFAULT_CONCURRENCY_MAX_VIRTUAL_THREADS = 100;
+    private static volatile String concurrencyModeFileValue;
+
+    public static String getConcurrencyMode() {
+        String property = System.getProperty(CONCURRENCY_MODE);
+        if (property != null && !property.isBlank()) {
+            return normalizeConcurrencyMode(property);
+        }
+        String cached = concurrencyModeFileValue;
+        if (cached == null) {
+            cached = normalizeConcurrencyMode(getString(CONCURRENCY_MODE, DEFAULT_CONCURRENCY_MODE));
+            concurrencyModeFileValue = cached;
+        }
+        return cached;
+    }
+
+    private static String normalizeConcurrencyMode(String value) {
+        if (value == null) {
+            return DEFAULT_CONCURRENCY_MODE;
+        }
+        String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (normalized) {
+            case "platform", "virtual", "hybrid" -> normalized;
+            default -> DEFAULT_CONCURRENCY_MODE;
+        };
+    }
+
+    public static int getConcurrencyMaxVirtualThreads() {
+        String property = System.getProperty(CONCURRENCY_MAX_VIRTUAL_THREADS);
+        if (property != null && !property.isBlank()) {
+            try {
+                int value = Integer.parseInt(property.trim());
+                return value > 0 ? value : DEFAULT_CONCURRENCY_MAX_VIRTUAL_THREADS;
+            } catch (NumberFormatException ignored) {
+                return DEFAULT_CONCURRENCY_MAX_VIRTUAL_THREADS;
+            }
+        }
+        return getInt(CONCURRENCY_MAX_VIRTUAL_THREADS, DEFAULT_CONCURRENCY_MAX_VIRTUAL_THREADS);
+    }
 }

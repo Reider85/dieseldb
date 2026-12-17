@@ -149,7 +149,7 @@ diesel/storage/avro/AvroStatistics.java	storage-avro
 diesel/storage/avro/AvroTransactionManager.java	storage-avro
 diesel/storage/avro/AvroMetrics.java	storage-avro
 diesel/storage/avro/AvroAuditLogger.java	storage-avro
-diesel/DatabaseServer.java		network
+diesel/DatabaseServer.java		network,concurrency
 diesel/DatabaseClient.java		network
 diesel/Cursor.java			network
 diesel/PreparedStatement.java		network
@@ -240,6 +240,8 @@ diesel/concurrency/TransactionAbortedException.java	concurrency
 diesel/concurrency/NoWaitPolicy.java	concurrency
 diesel/concurrency/TransactionRetry.java	concurrency
 diesel/concurrency/PreventionPolicyFactory.java	concurrency
+diesel/concurrency/ThreadModeSelector.java	concurrency
+diesel/concurrency/VirtualThreadScheduler.java	concurrency
 diesel/concurrency/Savepoint.java		concurrency
 diesel/concurrency/NestedSavepointStack.java	concurrency
 diesel/concurrency/SavepointManager.java	concurrency

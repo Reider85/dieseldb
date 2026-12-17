@@ -1,5 +1,7 @@
 package diesel;
 
+import diesel.concurrency.ThreadModeSelector;
+import diesel.concurrency.VirtualThreadScheduler;
 import diesel.net.libpq.LibpqProtocol;
 import diesel.net.libpq.LibpqMessage;
 import diesel.net.libpq.ScramSha256;
@@ -11,7 +13,6 @@ import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.util.Base64;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * libpq protocol server running on port 5432.
@@ -35,7 +36,7 @@ public class LibpqServer {
         this.database = database;
         this.port = port;
         this.authMethod = authMethod != null ? authMethod : "scram-sha-256";
-        this.executor = Executors.newCachedThreadPool();
+        this.executor = VirtualThreadScheduler.newLibpqExecutor(ThreadModeSelector.resolve(null));
     }
     
     /**
