@@ -1399,3 +1399,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.42 Prompt4 #159: record/record-pattern refactoring, pattern matching switch, code style guide
 
 3.6.43 fix RotationTest timing flake under nightly storage-csv load
+
+3.6.44 Use macos-15-intel runner for Nightly Flaky to avoid recurring macOS arm64 capacity cancellations

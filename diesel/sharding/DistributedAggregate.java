@@ -142,7 +142,13 @@ public final class DistributedAggregate {
         if (total == null || count == 0) {
             return null;
         }
-        return coerce(total.divide(BigDecimal.valueOf(count), 16, java.math.RoundingMode.HALF_UP), sample);
+        BigDecimal average = total.divide(BigDecimal.valueOf(count), 12, java.math.RoundingMode.HALF_UP);
+        return isIntegralSample(sample) ? average : coerce(average, sample);
+    }
+
+    private static boolean isIntegralSample(Object sample) {
+        return sample instanceof Long || sample instanceof Integer
+                || sample instanceof Short || sample instanceof Byte;
     }
 
     private static BigDecimal decimal(Object value) {

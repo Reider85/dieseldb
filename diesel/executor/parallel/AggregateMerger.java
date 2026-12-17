@@ -1,6 +1,7 @@
 package diesel.executor.parallel;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -131,7 +132,16 @@ public final class AggregateMerger {
             return null;
         }
         double average = total.doubleValue() / count;
-        return coerce(BigDecimal.valueOf(average), spec.columnType());
+        BigDecimal result = BigDecimal.valueOf(average);
+        if (isIntegralColumnType(spec.columnType())) {
+            return result.setScale(12, RoundingMode.HALF_UP);
+        }
+        return coerce(result, spec.columnType());
+    }
+
+    private static boolean isIntegralColumnType(Class<?> columnType) {
+        return columnType == Integer.class || columnType == Long.class
+                || columnType == Short.class || columnType == Byte.class;
     }
 
     private static Object extreme(List<Object> partials, boolean minimum) {
