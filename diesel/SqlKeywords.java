@@ -125,6 +125,7 @@ public final class SqlKeywords {
     public static final String ON_COMMIT = "ON COMMIT";
     public static final String DROP_TABLE = "DROP TABLE";
     public static final String DROP_INDEX = "DROP INDEX";
+    public static final String DROP_SEQUENCE = "DROP SEQUENCE";
     public static final String TRUNCATE_TABLE = "TRUNCATE TABLE";
     public static final String CREATE_SEQUENCE = "CREATE SEQUENCE";
     public static final String CREATE_INDEX = "CREATE INDEX";

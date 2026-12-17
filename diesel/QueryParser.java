@@ -252,6 +252,9 @@ class QueryParser {
     private static final Pattern DROP_INDEX_PATTERN = Pattern.compile(
             "(?i)^DROP\\s+INDEX\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
                     + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$");
+    private static final Pattern DROP_SEQUENCE_PATTERN = Pattern.compile(
+            "(?i)^DROP\\s+SEQUENCE\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
+                    + "(?:\\s+(CASCADE))?\\s*;?\\s*$");
     private static final Pattern TRUNCATE_TABLE_PATTERN = Pattern.compile(
             "(?i)^TRUNCATE\\s+TABLE\\s+((?:" + IDENTIFIER_PATTERN + "\\s*,\\s*)*"
                     + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
@@ -1794,6 +1797,17 @@ class QueryParser {
         strategies.add(new QueryParseStrategy() {
             @Override
             public boolean matches(String n) {
+                return n.startsWith(SqlKeywords.DROP_SEQUENCE);
+            }
+            @Override
+            @SuppressWarnings("unused")
+            public Query<?> parse(String n, String o, Database d) {
+                return parseDropSequenceQuery(o);
+            }
+        });
+        strategies.add(new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
                 return n.startsWith(SqlKeywords.DROP_TABLE);
             }
             @Override
@@ -2289,6 +2303,20 @@ class QueryParser {
         boolean ifExists = original.toUpperCase(Locale.ROOT).matches(
                 "(?s)^DROP\\s+INDEX\\s+IF\\s+EXISTS\\s+.*$");
         return new DropIndexQuery(indexName, tableName, ifExists);
+    }
+
+    private Query<?> parseDropSequenceQuery(String original) {
+        String sql = stripTrailingSemicolon(original.trim());
+        Matcher matcher = DROP_SEQUENCE_PATTERN.matcher(sql);
+        if (!matcher.matches()) {
+            throw new SyntaxErrorException(
+                    "Invalid DROP SEQUENCE syntax: expected DROP SEQUENCE [IF EXISTS] <name> [CASCADE]");
+        }
+        String name = unquoteIdentifier(matcher.group(1));
+        boolean ifExists = original.toUpperCase(Locale.ROOT).matches(
+                "(?s)^DROP\\s+SEQUENCE\\s+IF\\s+EXISTS\\s+.*$");
+        boolean cascade = matcher.group(2) != null;
+        return new DropSequenceQuery(name, ifExists, cascade);
     }
 
     private Query<?> parseTruncateTableQuery(String original) {

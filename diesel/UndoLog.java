@@ -5,7 +5,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
@@ -33,7 +35,13 @@ public class UndoLog {
          * Applies this undo operation to the given table.
          */
         void apply(Table table);
-        
+
+        /**
+         * Applies a record whose effects span the database rather than one table.
+         */
+        default void apply(Database database) {
+        }
+
         /**
          * The table this record belongs to, or null when the record was
          * created without table context (unit tests).
@@ -88,6 +96,16 @@ public class UndoLog {
                         Table.TruncateSnapshot snapshot =
                                 (Table.TruncateSnapshot) ois.readObject();
                         return new TruncateUndo(tableName, snapshot);
+                    }
+                    case 7: {
+                        String sequenceName = (String) ois.readObject();
+                        SequenceManager.Snapshot snapshot =
+                                (SequenceManager.Snapshot) ois.readObject();
+                        @SuppressWarnings("unchecked")
+                        List<diesel.constraint.SequenceDependencyChecker.SequenceDependent> defaults =
+                                (List<diesel.constraint.SequenceDependencyChecker.SequenceDependent>)
+                                        ois.readObject();
+                        return new DropSequenceUndo(sequenceName, snapshot, defaults);
                     }
                     default:
                         throw new IOException("Unknown undo record type code: " + type);
@@ -403,6 +421,57 @@ public class UndoLog {
     /**
      * Adds an undo record to the log.
      */
+    public static class DropSequenceUndo implements UndoRecord {
+        private final String sequenceName;
+        private final SequenceManager.Snapshot snapshot;
+        private final List<diesel.constraint.SequenceDependencyChecker.SequenceDependent> removedDefaults;
+
+        public DropSequenceUndo(String sequenceName, SequenceManager.Snapshot snapshot,
+                                List<diesel.constraint.SequenceDependencyChecker.SequenceDependent> removedDefaults) {
+            this.sequenceName = sequenceName;
+            this.snapshot = snapshot;
+            this.removedDefaults = removedDefaults == null ? new ArrayList<>() : new ArrayList<>(removedDefaults);
+        }
+
+        @Override
+        public void apply(Table table) {
+        }
+
+        @Override
+        public void apply(Database database) {
+            database.restoreDroppedSequence(this);
+        }
+
+        @Override
+        public String getTableName() {
+            return diesel.sequence.Sequence.TABLE;
+        }
+
+        @Override
+        public byte[] serialize() throws IOException {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
+                oos.writeInt(7);
+                oos.writeObject(sequenceName);
+                oos.writeObject(snapshot);
+                oos.writeObject(removedDefaults);
+            }
+            return baos.toByteArray();
+        }
+
+        public String getSequenceName() {
+            return sequenceName;
+        }
+
+        public SequenceManager.Snapshot getSnapshot() {
+            return snapshot;
+        }
+
+        public List<diesel.constraint.SequenceDependencyChecker.SequenceDependent> getRemovedDefaults() {
+            return removedDefaults;
+        }
+    }
+
     public void addUndoRecord(UndoRecord record) {
         inMemoryRecords.addLast(record);
         inMemoryBytes.addAndGet(estimateRecordSize(record));
@@ -637,6 +706,10 @@ public class UndoLog {
     
     /** Resolves the record's table and applies the record, when table context is known. */
     private void applyRecord(UndoRecord record, Database database) {
+        if (record instanceof DropSequenceUndo dropSequence && database != null) {
+            dropSequence.apply(database);
+            return;
+        }
         String tableName = record.getTableName();
         if (tableName == null || database == null) {
             return;

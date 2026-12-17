@@ -276,6 +276,7 @@ diesel/DropTableQuery.java		query,query-full
 diesel/DropIndexQuery.java		query,query-full
 diesel/TruncateTableQuery.java		query,query-full
 diesel/CreateSequenceQuery.java		query,query-full
+diesel/DropSequenceQuery.java		query,query-full
 diesel/SequenceManager.java		query,query-full
 diesel/sequence/*.java		query,query-full
 diesel/IsolationLevel.java		concurrency

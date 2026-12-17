@@ -12,6 +12,8 @@ import diesel.constraint.ConstraintValidator;
 import diesel.constraint.DropConstraintQuery;
 import diesel.constraint.ForeignKeyConstraint;
 import diesel.constraint.NamedConstraint;
+import diesel.constraint.SequenceDependencyChecker;
+import diesel.constraint.SequenceDependencyChecker.SequenceDependent;
 import diesel.constraint.ValidateConstraintQuery;
 import diesel.types.EnumType;
 import diesel.materializedview.CreateMaterializedViewQuery;
@@ -2038,7 +2040,8 @@ catalog.createTableSchema(
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
                 || parsedQuery instanceof DropViewQuery || parsedQuery instanceof DropFunctionQuery
                 || parsedQuery instanceof DropShardedTableQuery || parsedQuery instanceof DropPolicyQuery
-                || parsedQuery instanceof DropIndexQuery || parsedQuery instanceof TruncateTableQuery) {
+                || parsedQuery instanceof DropIndexQuery || parsedQuery instanceof DropSequenceQuery
+                || parsedQuery instanceof TruncateTableQuery) {
             return Privilege.Action.DROP;
         }
         if (parsedQuery instanceof CreateIndexQueryBase
@@ -2500,6 +2503,9 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreateSequenceQuery q) {
             return q.execute(this, -1);
         }
+        if (parsedQuery instanceof DropSequenceQuery q) {
+            return dropSequence(q, currentTransaction);
+        }
         if (parsedQuery instanceof DropFunctionQuery q) {
             return dropFunction(q);
         }
@@ -2678,6 +2684,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof DropIndexQuery
                 || parsedQuery instanceof TruncateTableQuery
                 || parsedQuery instanceof CreateSequenceQuery
+                || parsedQuery instanceof DropSequenceQuery
                 || parsedQuery instanceof AlterTableExchangePartitionQuery
                 || parsedQuery instanceof AlterTableAddForeignKeyQuery
                 || parsedQuery instanceof AlterTableAddCheckConstraintQuery
@@ -3114,6 +3121,7 @@ catalog.createTableSchema(
             }
         }
         persistModifiedTables(currentTransaction.getModifiedTables(), true);
+        sequenceManager.persistIfDirty();
         recordMaterializedViewDeltas(currentTransaction, commitCsn);
         refreshMaterializedViewsOnCommit(currentTransaction, transactionId);
         // Stamp every changed row with the commit CSN so snapshot readers can
@@ -6094,6 +6102,73 @@ catalog.createTableSchema(
         }
         invalidateCaches();
         return "Index '" + indexName + "' dropped successfully from " + tableName;
+    }
+
+    Object dropSequence(DropSequenceQuery query, Transaction currentTransaction) {
+        String name = query.getName();
+        if (!sequenceManager.hasSequence(name)) {
+            if (query.isIfExists()) {
+                return "Sequence '" + name + "' does not exist, skipping DROP";
+            }
+            throw new IllegalArgumentException("Sequence '" + name + "' not found");
+        }
+
+        List<SequenceDependent> candidates = new ArrayList<>();
+        for (Table candidate : getTables()) {
+            for (Map.Entry<String, String> entry : candidate.getColumnDefaults().entrySet()) {
+                candidates.add(new SequenceDependent(candidate.getName(), entry.getKey(), entry.getValue()));
+            }
+        }
+        List<SequenceDependent> dependents =
+                SequenceDependencyChecker.collectDependents(candidates, name);
+        if (!dependents.isEmpty() && !query.isCascade()) {
+            throw new ConstraintDependencyException("Cannot drop sequence " + name
+                    + ": dependent objects " + SequenceDependencyChecker.describe(dependents)
+                    + "; use CASCADE");
+        }
+
+        SequenceManager.Snapshot snapshot = sequenceManager.capture(name);
+        boolean inTransaction = currentTransaction != null && currentTransaction.isActive();
+        if (inTransaction) {
+            currentTransaction.getUndoLog().addUndoRecord(
+                    new UndoLog.DropSequenceUndo(name, snapshot, dependents));
+        }
+        if (query.isCascade()) {
+            for (SequenceDependent dependent : dependents) {
+                Table table = getTable(dependent.tableName());
+                if (table == null) {
+                    continue;
+                }
+                table.setColumnDefault(dependent.column(), null);
+                publishAlterCatalog(dependent.tableName(), table);
+                if (inTransaction) {
+                    table.markAlterPersistDirty();
+                    currentTransaction.registerModifiedTable(dependent.tableName(), table);
+                } else {
+                    table.saveToFile(dependent.tableName());
+                    table.saveToSerializedFile(dependent.tableName());
+                }
+            }
+        }
+        sequenceManager.drop(name, !inTransaction);
+        invalidateCaches();
+        return "Sequence '" + name + "' dropped successfully";
+    }
+
+    void restoreDroppedSequence(UndoLog.DropSequenceUndo undo) {
+        sequenceManager.restore(undo.getSnapshot());
+        for (SequenceDependent dependent : undo.getRemovedDefaults()) {
+            Table table = getTable(dependent.tableName());
+            if (table == null) {
+                continue;
+            }
+            table.setColumnDefault(dependent.column(), dependent.expression());
+            publishAlterCatalog(dependent.tableName(), table);
+            table.markAlterPersistDirty();
+            table.saveToFile(dependent.tableName());
+            table.saveToSerializedFile(dependent.tableName());
+        }
+        invalidateCaches();
     }
 
     Object truncateTables(TruncateTableQuery query, Transaction currentTransaction) {

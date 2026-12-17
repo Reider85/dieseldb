@@ -108,6 +108,11 @@ public final class Session {
                 : sequenceValues.get(sequenceName.toLowerCase(java.util.Locale.ROOT));
     }
 
+    public Long clearSequenceValue(String sequenceName) {
+        return sequenceName == null ? null
+                : sequenceValues.remove(sequenceName.toLowerCase(java.util.Locale.ROOT));
+    }
+
     @Override
     public String toString() {
         return "Session{userId=" + userId + ", userName='" + userName + "'}";

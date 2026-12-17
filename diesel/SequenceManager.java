@@ -4,7 +4,9 @@ import diesel.security.Session;
 import diesel.sequence.Sequence;
 import diesel.sequence.SequenceCache;
 
+import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -21,6 +23,10 @@ public final class SequenceManager {
             new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Map<String, SequenceCache> caches = new ConcurrentHashMap<>();
     private final AtomicLong diskPersists = new AtomicLong();
+    private boolean dirty;
+
+    public record Snapshot(Map<String, Object> row, Long currValue) implements Serializable {
+    }
 
     public SequenceManager(Database database) {
         this.database = database;
@@ -62,6 +68,60 @@ public final class SequenceManager {
 
     public boolean hasSequence(String name) {
         return name != null && sequences.containsKey(name);
+    }
+
+    public Snapshot capture(String name) {
+        Sequence sequence = lookup(name);
+        Session session = CurrentUserContext.currentSession();
+        Long value = session != null
+                ? session.getSequenceValue(sequence.getName())
+                : CURRVAL.get().get(currKey(sequence.getName()));
+        return new Snapshot(new HashMap<>(sequence.toRow()), value);
+    }
+
+    public void drop(String name, boolean persistNow) {
+        Sequence sequence = lookup(name);
+        sequences.remove(sequence.getName());
+        caches.remove(sequence.getName());
+        clearCurrVal(sequence.getName());
+        if (persistNow) {
+            persist();
+        } else {
+            dirty = true;
+        }
+    }
+
+    public void restore(Snapshot snapshot) {
+        Sequence sequence = Sequence.fromRow(snapshot.row());
+        if (sequence == null) {
+            return;
+        }
+        sequences.put(sequence.getName(), sequence);
+        caches.remove(sequence.getName());
+        if (snapshot.currValue() != null) {
+            Session session = CurrentUserContext.currentSession();
+            if (session != null) {
+                session.recordSequenceValue(sequence.getName(), snapshot.currValue());
+            } else {
+                CURRVAL.get().put(currKey(sequence.getName()), snapshot.currValue());
+            }
+        }
+        persist();
+    }
+
+    public void persistIfDirty() {
+        if (dirty) {
+            persist();
+        }
+    }
+
+    private void clearCurrVal(String name) {
+        Session session = CurrentUserContext.currentSession();
+        if (session != null) {
+            session.clearSequenceValue(name);
+        } else {
+            CURRVAL.get().remove(currKey(name));
+        }
     }
 
     private Sequence lookup(String name) {
@@ -124,5 +184,6 @@ public final class SequenceManager {
         table.replaceRowsAtomically(rows);
         table.saveToFile(Sequence.TABLE);
         diskPersists.incrementAndGet();
+        dirty = false;
     }
 }
