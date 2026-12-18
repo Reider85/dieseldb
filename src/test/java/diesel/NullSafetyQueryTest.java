@@ -1,5 +1,6 @@
 package diesel;
 
+import java.math.BigDecimal;
 import org.junit.jupiter.api.parallel.ResourceLock;
 
 import org.junit.jupiter.api.MethodOrderer;
@@ -300,7 +301,7 @@ public class NullSafetyQueryTest extends AbstractDieselTest {
         checkAggregate("TrueFalseNullTest", "prompt 60 sum skips null",
                 "SELECT SUM(AMOUNT) FROM AGG_TEST", "SUM(AMOUNT)", 60);
         checkAggregate("TrueFalseNullTest", "prompt 60 avg skips null",
-                "SELECT AVG(AMOUNT) FROM AGG_TEST", "AVG(AMOUNT)", 20);
+                "SELECT AVG(AMOUNT) FROM AGG_TEST", "AVG(AMOUNT)", new BigDecimal("20.000000000000"));
         checkAggregate("TrueFalseNullTest", "prompt 60 min skips null",
                 "SELECT MIN(AMOUNT) FROM AGG_TEST", "MIN(AMOUNT)", 10);
         checkAggregate("TrueFalseNullTest", "prompt 60 max skips null",

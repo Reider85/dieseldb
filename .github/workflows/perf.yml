@@ -167,5 +167,5 @@ jobs:
             gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$body_file"
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
-              --body-file "$body_file" --label "performance"
+              --body-file "$body_file"
           fi

@@ -82,7 +82,7 @@ public final class TpcHEngineExecutor {
     private static Object runQ17(Database db) {
         String avgTable = "TPC_Q17_AVG";
         String linesTable = "TPC_Q17_LINES";
-        recreate(db, avgTable, "CREATE TABLE TPC_Q17_AVG (L_PARTKEY LONG, AVG_QTY LONG)");
+        recreate(db, avgTable, "CREATE TABLE TPC_Q17_AVG (L_PARTKEY LONG, AVG_QTY BIGDECIMAL)");
         recreate(db, linesTable, "CREATE TABLE TPC_Q17_LINES "
                 + "(L_PARTKEY LONG, L_EXTENDEDPRICE DECIMAL(12,2), QTY_X5 LONG)");
 

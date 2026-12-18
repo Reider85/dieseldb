@@ -5,6 +5,7 @@ import static diesel.ThreeValuedLogic.FALSE;
 import static diesel.ThreeValuedLogic.UNKNOWN;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -107,6 +108,7 @@ import diesel.ErrorMessages;
  */
 class SelectQuery implements Query<List<Map<String, Object>>> {
     private static final Logger LOGGER = LoggerFactory.getLogger(SelectQuery.class);
+    private static final int AVG_SCALE = 12;
     static final String FTS_RELEVANCE_KEY = "__FTS_RELEVANCE__";
     static final String FTS_SNIPPET_PREFIX = "__FTS_SNIPPET_";
     static final String JSONB_PREFIX = "__JSONB_";
@@ -3362,9 +3364,19 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         }
         Double avg = AggregateFunctions.average(values);
         if (avg != null) {
-            return coerceNumericResult(BigDecimal.valueOf(avg), combinedColumnTypes.get(columnKey));
+            BigDecimal result = BigDecimal.valueOf(avg);
+            Class<?> columnType = combinedColumnTypes.get(columnKey);
+            if (isIntegralColumnType(columnType)) {
+                return result.setScale(AVG_SCALE, RoundingMode.HALF_UP);
+            }
+            return coerceNumericResult(result, columnType);
         }
         return null;
+    }
+
+    private static boolean isIntegralColumnType(Class<?> columnType) {
+        return columnType == Integer.class || columnType == Long.class
+                || columnType == Short.class || columnType == Byte.class;
     }
 
     private Object computeSum(QueryParser.AggregateFunction agg, List<Map<String, Object>> rows,
@@ -5579,7 +5591,11 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                 }
                 BigDecimal decimal = number instanceof Long exact
                         ? BigDecimal.valueOf(exact) : BigDecimal.valueOf(number.doubleValue());
-                row.put(alias, coerceNumericResult(decimal, type));
+                if (SqlKeywords.AVG.equals(agg.functionName) && isIntegralColumnType(type)) {
+                    row.put(alias, decimal.setScale(AVG_SCALE, RoundingMode.HALF_UP));
+                } else {
+                    row.put(alias, coerceNumericResult(decimal, type));
+                }
             }
         }
 
