@@ -1,1 +1,1 @@
-3.6.47 Raise JSONL 1M benchmark ceiling on shared macOS CI runners
+3.6.48 Deflake ValidateFlattenSchemaIsONLogNTest under nightly JSONL CI load

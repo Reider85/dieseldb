@@ -4,6 +4,7 @@ import diesel.storage.JsonlSchemaManager;
 import diesel.storage.json.JsonParserConfig;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -13,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -35,7 +37,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Tag("storage")
 @StorageType("jsonl")
+@Isolated
 class ValidateFlattenSchemaIsONLogNTest {
+    private static final int REPS = 5;
 
     private static JsonParserConfig flatten() {
         return JsonParserConfig.builder()
@@ -68,6 +72,12 @@ class ValidateFlattenSchemaIsONLogNTest {
         return cols;
     }
 
+    private static long timeManager(List<String> schema) {
+        long start = System.nanoTime();
+        manager(schema);
+        return System.nanoTime() - start;
+    }
+
     /**
      * Prompt acceptance: 5000 columns validate in milliseconds, not seconds.
      * The ratio-bound is calibrated correctly for O(C log C): a 10x column
@@ -77,8 +87,11 @@ class ValidateFlattenSchemaIsONLogNTest {
      * absolute bound (raised from the prompt's 50ms to 200ms for
      * loaded-Windows parallel-suite headroom; new path is single-digit ms,
      * old path ~25M comparisons = hundreds of ms) is a
-     * catastrophic-regression guard. Unmeasured JIT warmup on a fresh small
-     * fixture first (EvictionUnderPinnedHeadTest precedent).
+     * catastrophic-regression guard. Both shapes are warmed up, then measured
+     * best-of-REPS over interleaved repetitions (EvictionUnderPinnedHeadTest
+     * precedent): a transient CPU burst or neighbor fork inflates one sample
+     * while sustained load slows both shapes equally, so the ratio stays
+     * ~10-15x and the 25x bound still catches the ~100x quadratic regression.
      */
     @Test
     @Timeout(30)
@@ -88,27 +101,37 @@ class ValidateFlattenSchemaIsONLogNTest {
         final double maxRatio = 25.0;
         final long absoluteBoundMillis = 200;
 
-        // Warmup: hot-compile the constructor + walk on a small fixture.
-        manager(wideSchema(small));
+        List<String> smallSchema = wideSchema(small);
+        List<String> bigSchema = wideSchema(big);
 
-        long smallStart = System.nanoTime();
-        manager(wideSchema(small));
-        long smallNanos = System.nanoTime() - smallStart;
+        // Warmup: hot-compile the constructor + walk on both shapes.
+        manager(smallSchema);
+        manager(bigSchema);
 
-        long bigStart = System.nanoTime();
-        assertDoesNotThrow(() -> manager(wideSchema(big)),
-                "conflict-free wide schema must construct");
-        long bigNanos = System.nanoTime() - bigStart;
+        long[] smallSamples = new long[REPS];
+        long[] bigSamples = new long[REPS];
+        long smallNanos = Long.MAX_VALUE;
+        long bigNanos = Long.MAX_VALUE;
+        for (int r = 0; r < REPS; r++) {
+            smallSamples[r] = timeManager(smallSchema);
+            smallNanos = Math.min(smallNanos, smallSamples[r]);
+            bigSamples[r] = timeManager(bigSchema);
+            bigNanos = Math.min(bigNanos, bigSamples[r]);
+        }
 
         long bigMillis = TimeUnit.NANOSECONDS.toMillis(bigNanos);
         double ratio = (double) bigNanos / Math.max(1L, smallNanos);
         assertTrue(ratio <= maxRatio,
                 "validateFlattenSchema must be O(C log C): t(" + big + ")/t(" + small
                         + ")=" + String.format(Locale.ROOT, "%.1f", ratio)
-                        + ", expected <= " + maxRatio + " (o2 JSONL-1)");
+                        + ", expected <= " + maxRatio + " (o2 JSONL-1); best small="
+                        + smallNanos + " ns, best big=" + bigNanos
+                        + " ns, small samples=" + Arrays.toString(smallSamples)
+                        + ", big samples=" + Arrays.toString(bigSamples));
         assertTrue(bigMillis < absoluteBoundMillis,
                 "validateFlattenSchema over " + big + " columns took " + bigMillis
-                        + " ms, expected < " + absoluteBoundMillis + " ms (o2 JSONL-1)");
+                        + " ms, expected < " + absoluteBoundMillis + " ms (o2 JSONL-1); "
+                        + "big samples=" + Arrays.toString(bigSamples));
     }
 
     // ─── Conflict detection equivalence with the old pairwise scan ───
