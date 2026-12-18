@@ -116,6 +116,8 @@ public final class PageCipher implements AutoCloseable {
      * current master key and persists both the page bytes and IV/tag record.
      * The page is never read or written outside the per-page write lock, so a
      * concurrent writer cannot make rotation observe a stale page/metadata pair.
+     * Both fsyncs run after the lock is released, so a slow disk cannot block
+     * concurrent readers or writers of the same page.
      */
     public void reencryptPage(PageId pageId, FileChannel pageChannel, long offset, int pageSize,
                               BeforeWrite beforeWrite) throws IOException {
@@ -130,12 +132,13 @@ public final class PageCipher implements AutoCloseable {
             byte[] oldMetadata = readMetadata(pageId);
             beforeWrite.accept(oldCiphertext, oldMetadata);
             ByteBuffer plaintext = decryptLocked(pageId, ciphertext);
-            ByteBuffer reencrypted = encryptLocked(pageId, plaintext);
+            ByteBuffer reencrypted = encryptLocked(pageId, plaintext, false);
             writeFully(pageChannel, reencrypted, offset);
-            pageChannel.force(true);
         } finally {
             lock.unlock();
         }
+        metadata.force(true);
+        pageChannel.force(true);
     }
 
     private static void readFully(FileChannel channel, ByteBuffer buffer, long offset) throws IOException {
@@ -203,6 +206,11 @@ public final class PageCipher implements AutoCloseable {
     }
 
     private ByteBuffer encryptLocked(PageId pageId, ByteBuffer plaintext) throws IOException {
+        return encryptLocked(pageId, plaintext, true);
+    }
+
+    private ByteBuffer encryptLocked(PageId pageId, ByteBuffer plaintext, boolean forceMetadata)
+            throws IOException {
         ensureOpen();
         int pageSize = plaintext.remaining();
         byte[] plain = new byte[pageSize];
@@ -222,7 +230,7 @@ public final class PageCipher implements AutoCloseable {
         byte[] record = new byte[METADATA_LENGTH];
         System.arraycopy(iv, 0, record, 0, TdeCipher.IV_LENGTH);
         System.arraycopy(sealed, pageSize, record, TdeCipher.IV_LENGTH, TdeCipher.TAG_LENGTH);
-        writeMetadata(pageId, record);
+        writeMetadata(pageId, record, forceMetadata);
 
         return ByteBuffer.wrap(sealed, 0, pageSize);
     }
@@ -256,9 +264,15 @@ public final class PageCipher implements AutoCloseable {
     }
 
     private void writeMetadata(PageId pageId, byte[] record) throws IOException {
+        writeMetadata(pageId, record, true);
+    }
+
+    private void writeMetadata(PageId pageId, byte[] record, boolean force) throws IOException {
         long offset = pageId.pageNum() * (long) METADATA_LENGTH;
         writeFully(offset, record);
-        metadata.force(true);
+        if (force) {
+            metadata.force(true);
+        }
     }
 
     private byte[] readMetadata(PageId pageId) throws IOException {

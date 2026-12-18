@@ -5,8 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.ReadableByteChannel;
+import java.nio.channels.WritableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -194,6 +199,53 @@ class RotationTest {
     }
 
     @Test
+    void reencryptReleasesPageLockBeforeFsync() throws Exception {
+        try (FileChannel delegate = FileChannel.open(pageFile,
+                StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            CountDownLatch forceEntered = new CountDownLatch(1);
+            CountDownLatch releaseForce = new CountDownLatch(1);
+            FileChannel blocking = new BlockingForceChannel(delegate, forceEntered, releaseForce);
+            AtomicReference<Throwable> rotatorFailure = new AtomicReference<>();
+            Thread rotator = new Thread(() -> {
+                try {
+                    pageCipher.reencryptPage(PAGE_ID, blocking, 0, PAGE_SIZE, (oldText, oldMeta) -> { });
+                } catch (Throwable t) {
+                    rotatorFailure.set(t);
+                }
+            }, "rotation-fsync-probe");
+            rotator.setDaemon(true);
+            rotator.start();
+
+            assertTrue(forceEntered.await(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                    "rotator must reach page fsync");
+
+            AtomicReference<Throwable> writerFailure = new AtomicReference<>();
+            Thread writer = new Thread(() -> {
+                try {
+                    pageCipher.encrypt(PAGE_ID, ByteBuffer.wrap(new byte[PAGE_SIZE]));
+                } catch (Throwable t) {
+                    writerFailure.set(t);
+                }
+            }, "writer-during-fsync-probe");
+            writer.setDaemon(true);
+            writer.start();
+            writer.join(TimeUnit.SECONDS.toMillis(PROBE_TIMEOUT_SECONDS));
+
+            releaseForce.countDown();
+            rotator.join(TimeUnit.SECONDS.toMillis(PROBE_TIMEOUT_SECONDS));
+
+            assertFalse(writer.isAlive(), "writer must not wait for rotation's fsync");
+            if (writerFailure.get() != null) {
+                throw new AssertionError("writer probe failed", writerFailure.get());
+            }
+            assertFalse(rotator.isAlive(), "rotator must finish after fsync is released");
+            if (rotatorFailure.get() != null) {
+                throw new AssertionError("rotator probe failed", rotatorFailure.get());
+            }
+        }
+    }
+
+    @Test
     void writersAreNotBlockedMoreThan100ms() throws Exception {
         int pageSize = PAGE_SIZE;
         try (FileChannel channel = FileChannel.open(pageFile,
@@ -273,6 +325,109 @@ class RotationTest {
         }
         assertTrue(iterations.get() > 0, "writer must run while rotation is in progress");
         return maxWriterMs.get();
+    }
+
+    private static final class BlockingForceChannel extends FileChannel {
+
+        private final FileChannel delegate;
+        private final CountDownLatch forceEntered;
+        private final CountDownLatch releaseForce;
+
+        BlockingForceChannel(FileChannel delegate, CountDownLatch forceEntered, CountDownLatch releaseForce) {
+            this.delegate = delegate;
+            this.forceEntered = forceEntered;
+            this.releaseForce = releaseForce;
+        }
+
+        @Override
+        public int read(ByteBuffer dst) throws IOException {
+            return delegate.read(dst);
+        }
+
+        @Override
+        public long read(ByteBuffer[] dsts, int offset, int length) throws IOException {
+            return delegate.read(dsts, offset, length);
+        }
+
+        @Override
+        public int read(ByteBuffer dst, long position) throws IOException {
+            return delegate.read(dst, position);
+        }
+
+        @Override
+        public int write(ByteBuffer src) throws IOException {
+            return delegate.write(src);
+        }
+
+        @Override
+        public long write(ByteBuffer[] srcs, int offset, int length) throws IOException {
+            return delegate.write(srcs, offset, length);
+        }
+
+        @Override
+        public int write(ByteBuffer src, long position) throws IOException {
+            return delegate.write(src, position);
+        }
+
+        @Override
+        public long position() throws IOException {
+            return delegate.position();
+        }
+
+        @Override
+        public FileChannel position(long newPosition) throws IOException {
+            return delegate.position(newPosition);
+        }
+
+        @Override
+        public long size() throws IOException {
+            return delegate.size();
+        }
+
+        @Override
+        public FileChannel truncate(long size) throws IOException {
+            return delegate.truncate(size);
+        }
+
+        @Override
+        public void force(boolean metaData) throws IOException {
+            forceEntered.countDown();
+            try {
+                releaseForce.await(30, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            delegate.force(metaData);
+        }
+
+        @Override
+        public long transferTo(long position, long count, WritableByteChannel target) throws IOException {
+            return delegate.transferTo(position, count, target);
+        }
+
+        @Override
+        public long transferFrom(ReadableByteChannel src, long position, long count) throws IOException {
+            return delegate.transferFrom(src, position, count);
+        }
+
+        @Override
+        public MappedByteBuffer map(MapMode mode, long position, long size) throws IOException {
+            return delegate.map(mode, position, size);
+        }
+
+        @Override
+        public FileLock lock(long position, long size, boolean shared) throws IOException {
+            return delegate.lock(position, size, shared);
+        }
+
+        @Override
+        public FileLock tryLock(long position, long size, boolean shared) throws IOException {
+            return delegate.tryLock(position, size, shared);
+        }
+
+        @Override
+        protected void implCloseChannel() throws IOException {
+        }
     }
 
     private static void assertNotEqualsBytes(byte[] a, byte[] b) {
