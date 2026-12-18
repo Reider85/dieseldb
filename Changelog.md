@@ -1419,3 +1419,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.52 Release PageCipher page lock before fsync in rotation; add deterministic fsync lock-release test
 
 3.6.53 Fix CI 50263327527: message for unsupported COPY options in COPY parser; harden DelimitedIoPerfTest baseline (best-of-5, 0.25 ratio bound)
+
+3.6.54 Fix Release on Push tag creation via Git Data API; pass vector module option to javadoc via additionalOptions

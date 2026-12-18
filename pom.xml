@@ -6,7 +6,7 @@
 
     <groupId>com.dieseldb</groupId>
     <artifactId>dieseldb</artifactId>
-<version>3.6.53</version>
+<version>3.6.54</version>
     <packaging>jar</packaging>
 
     <licenses>
@@ -271,7 +271,9 @@
                     <doclint>none</doclint>
                     <quiet>true</quiet>
                     <failOnError>false</failOnError>
-                    <additionalparam>${diesel.vector.argline}</additionalparam>
+                    <additionalOptions>
+                        <additionalOption>${diesel.vector.argline}</additionalOption>
+                    </additionalOptions>
                 </configuration>
                 <executions>
                     <execution>

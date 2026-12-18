@@ -44,7 +44,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.inputs.commit_sha || github.ref }}
+          ref: ${{ github.event.inputs.commit_sha || github.sha }}
           fetch-depth: 0
 
       # Permission check removed - user confirmed repo permissions are properly configured
@@ -136,12 +136,22 @@ jobs:
         if: success() && steps.guard.outputs.exists == 'false' && github.event.inputs.dry_run != 'true'
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git config user.name "github-actions[bot]"
-          git tag -a "$TAG" -m "Release $TAG (commit $(git rev-parse --short HEAD))"
-          git push origin "$TAG"
+          SHA="$(git rev-parse HEAD)"
+          SHORT="$(git rev-parse --short HEAD)"
+          TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags" \
+            -f tag="$TAG" \
+            -f message="Release $TAG (commit $SHORT)" \
+            -f object="$SHA" \
+            -f type=commit \
+            --jq .sha)"
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/$TAG" \
+            -f sha="$TAG_SHA" \
+            --jq .ref
+          echo "Created tag $TAG at $SHA via Git Data API (annotated tag $TAG_SHA)"
 
       - name: Verify tag was pushed
         if: success() && steps.guard.outputs.exists == 'false' && github.event.inputs.dry_run != 'true'
