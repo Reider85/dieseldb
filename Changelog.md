@@ -1403,3 +1403,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.44 Use macos-15-intel runner for Nightly Flaky to avoid recurring macOS arm64 capacity cancellations
 
 3.6.45 Revert unrelated WIP files accidentally included in 3.6.44
+
+3.6.46 Relax NONE-mode p99 commit latency bound on shared macOS CI runners
