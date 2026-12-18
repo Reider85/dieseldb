@@ -1409,3 +1409,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.47 Raise JSONL 1M benchmark ceiling on shared macOS CI runners
 
 3.6.48 Deflake ValidateFlattenSchemaIsONLogNTest under nightly JSONL CI load
+
+3.6.49 Deflake InplaceTest timing under shared CI background persist
