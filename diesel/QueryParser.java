@@ -2635,7 +2635,8 @@ class QueryParser {
                     if (!load) {
                         throw new IllegalArgumentException("Unsupported COPY option: " + key);
                     }
-                    options = options.withLoad(applyBulkLoadOption(options.load(), key, value));
+                    options = options.withLoad(applyBulkLoadOption(options.load(), key, value,
+                            "Unsupported COPY option: "));
                 }
             }
         }
@@ -2669,6 +2670,11 @@ class QueryParser {
      * {@code DISABLE INDEXES}, {@code INDEXES = deferred}, {@code PROGRESS true}.
      */
     private static BulkLoadOptions applyBulkLoadOption(BulkLoadOptions options, String key, String value) {
+        return applyBulkLoadOption(options, key, value, "Unsupported bulk load option: ");
+    }
+
+    private static BulkLoadOptions applyBulkLoadOption(BulkLoadOptions options, String key, String value,
+                                                       String unsupportedPrefix) {
         switch (key) {
             case "BATCH", "BATCH_SIZE", "BATCHSIZE" -> {
                 String text = value.trim();
@@ -2719,7 +2725,7 @@ class QueryParser {
             case SqlKeywords.PROGRESS -> {
                 return options.withProgress(parseCopyBoolean(value, key));
             }
-            default -> throw new IllegalArgumentException("Unsupported bulk load option: " + key);
+            default -> throw new IllegalArgumentException(unsupportedPrefix + key);
         }
     }
 

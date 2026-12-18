@@ -1417,3 +1417,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.51 Fix CI 50018524329: invalidate SELECT result cache on standby apply with version guard; close DB in TsvStorageTest; disable result cache in perf benchmarks
 
 3.6.52 Release PageCipher page lock before fsync in rotation; add deterministic fsync lock-release test
+
+3.6.53 Fix CI 50263327527: message for unsupported COPY options in COPY parser; harden DelimitedIoPerfTest baseline (best-of-5, 0.25 ratio bound)
