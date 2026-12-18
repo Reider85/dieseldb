@@ -499,7 +499,9 @@ class JsonlStorageAdvancedTest {
                 // fall through to default performance ceiling
             }
         }
-        return 60_000;
+        boolean mac = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
+        boolean sharedCi = System.getenv("CI") != null;
+        return (mac && sharedCi) ? 120_000 : 60_000;
     }
 
     private static List<String> benchCols() {
