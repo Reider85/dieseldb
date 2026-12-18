@@ -1411,3 +1411,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.48 Deflake ValidateFlattenSchemaIsONLogNTest under nightly JSONL CI load
 
 3.6.49 Deflake InplaceTest timing under shared CI background persist
+
+3.6.50 Fix RotationTest writer-latency assertion (root cause of CI run 50013947230)

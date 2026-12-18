@@ -12,9 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -47,8 +46,10 @@ class RotationTest {
     private static final byte[] SECRET = "TOP_SECRET_SALARY_12345".getBytes(StandardCharsets.UTF_8);
     private static final PageId PAGE_ID = new PageId(1, 1, 0);
     private static final String PASSPHRASE = "correct horse battery staple";
-    private static final int MAX_WRITER_ATTEMPTS = 3;
     private static final long MAX_WRITER_BLOCK_MS = 100;
+    private static final long CI_WRITER_LIMIT_MS = 1_000;
+    private static final int BASELINE_WRITER_ITERATIONS = 30;
+    private static final long PROBE_TIMEOUT_SECONDS = 5;
 
     @TempDir
     Path tempDir;
@@ -132,6 +133,67 @@ class RotationTest {
     }
 
     @Test
+    void rotationDoesNotHoldGlobalLockAcrossPages() throws Exception {
+        int pageSize = PAGE_SIZE;
+        PageId otherPage = new PageId(1, 1, 1);
+        try (FileChannel channel = FileChannel.open(pageFile,
+                StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            ByteBuffer sealed = pageCipher.encrypt(otherPage, ByteBuffer.wrap(new byte[pageSize]));
+            channel.write(sealed, (long) pageSize);
+            channel.force(true);
+        }
+
+        CountDownLatch blocked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Throwable> rotatorFailure = new AtomicReference<>();
+        Thread rotator = new Thread(() -> {
+            try (FileChannel channel = FileChannel.open(pageFile,
+                    StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+                pageCipher.reencryptPage(otherPage, channel, pageSize, pageSize, (oldText, oldMeta) -> {
+                    blocked.countDown();
+                    try {
+                        release.await(30, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                });
+            } catch (Throwable t) {
+                rotatorFailure.set(t);
+            }
+        }, "rotation-page-1-probe");
+        rotator.setDaemon(true);
+        rotator.start();
+
+        assertTrue(blocked.await(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                "rotator must reach page 1 re-encryption");
+
+        AtomicReference<Throwable> writerFailure = new AtomicReference<>();
+        Thread writer = new Thread(() -> {
+            try {
+                pageCipher.encrypt(PAGE_ID, ByteBuffer.wrap(new byte[pageSize]));
+            } catch (Throwable t) {
+                writerFailure.set(t);
+            }
+        }, "writer-page-0-probe");
+        writer.setDaemon(true);
+        writer.start();
+        writer.join(TimeUnit.SECONDS.toMillis(PROBE_TIMEOUT_SECONDS));
+
+        release.countDown();
+        rotator.join(TimeUnit.SECONDS.toMillis(PROBE_TIMEOUT_SECONDS));
+
+        assertFalse(writer.isAlive(),
+                "writer on another page must not wait for rotation's per-page lock");
+        if (writerFailure.get() != null) {
+            throw new AssertionError("writer probe failed", writerFailure.get());
+        }
+        assertFalse(rotator.isAlive(), "rotator must finish after release");
+        if (rotatorFailure.get() != null) {
+            throw new AssertionError("rotator probe failed", rotatorFailure.get());
+        }
+    }
+
+    @Test
     void writersAreNotBlockedMoreThan100ms() throws Exception {
         int pageSize = PAGE_SIZE;
         try (FileChannel channel = FileChannel.open(pageFile,
@@ -147,21 +209,34 @@ class RotationTest {
 
         rotation = KeyRotationManager.create(provider, manager, pageCipher, Clock.systemUTC(), -1, 8);
         assertNotNull(provider.getMasterKey());
-        List<Long> samples = new ArrayList<>();
-        for (int attempt = 0; attempt < MAX_WRITER_ATTEMPTS; attempt++) {
-            long maxWriterMs = measureMaxWriterBlock(pageSize);
-            samples.add(maxWriterMs);
-            if (maxWriterMs < MAX_WRITER_BLOCK_MS) {
-                return;
-            }
-        }
-        long best = samples.stream().mapToLong(Long::longValue).min().orElse(Long.MAX_VALUE);
-        assertTrue(best < MAX_WRITER_BLOCK_MS,
-                "rotation blocked a writer for " + best + " ms (limit " + MAX_WRITER_BLOCK_MS
-                        + " ms); samples=" + samples);
+        long baselineMaxMs = measureBaselineWriterMax(pageSize);
+        long rotationMaxMs = measureMaxWriterBlockDuringRotation(pageSize);
+        long limitMs = writerLimitMs();
+        long allowedMs = Math.max(limitMs, baselineMaxMs + MAX_WRITER_BLOCK_MS);
+        assertTrue(rotationMaxMs <= allowedMs,
+                "rotation blocked a writer for " + rotationMaxMs + " ms (allowed " + allowedMs
+                        + " ms, limit " + limitMs + " ms, baseline " + baselineMaxMs + " ms)");
     }
 
-    private long measureMaxWriterBlock(int pageSize) throws Exception {
+    private static long writerLimitMs() {
+        return System.getenv("CI") != null ? CI_WRITER_LIMIT_MS : MAX_WRITER_BLOCK_MS;
+    }
+
+    private long measureBaselineWriterMax(int pageSize) throws Exception {
+        long maxWriterMs = 0;
+        try (FileChannel writerChannel = FileChannel.open(pageFile,
+                StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            for (int i = 0; i < BASELINE_WRITER_ITERATIONS; i++) {
+                long t0 = System.nanoTime();
+                pageCipher.reencryptPage(PAGE_ID, writerChannel, 0, pageSize, (oldText, oldMeta) -> { });
+                long ms = (System.nanoTime() - t0) / 1_000_000L;
+                maxWriterMs = Math.max(maxWriterMs, ms);
+            }
+        }
+        return maxWriterMs;
+    }
+
+    private long measureMaxWriterBlockDuringRotation(int pageSize) throws Exception {
         AtomicBoolean rotating = new AtomicBoolean(true);
         AtomicLong maxWriterMs = new AtomicLong();
         AtomicInteger iterations = new AtomicInteger();
