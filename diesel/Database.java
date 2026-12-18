@@ -1745,6 +1745,7 @@ catalog.createTableSchema(
         Query<?> parsedQuery = null;
         long parseNanos = 0;
         CacheKey resultCacheKey = null;
+        long resultCacheVersion = 0;
         if (maxRowsHint == null && shardRoute == null && (shardJoin == null || shardJoin.isExplain())) {
             String trimmed = cleanQuery.trim();
             // Prompt 38 (java:S2259): toUpperCasePreservingQuotedIdentifiers can
@@ -1770,6 +1771,7 @@ catalog.createTableSchema(
                     // own snapshot and never read or populate the shared cache.
                     if (resultCacheEligible) {
                         resultCacheKey = new CacheKey(normalizedSelect.key, normalizedSelect.literals);
+                        resultCacheVersion = queryResultCache.getVersion();
                         List<Map<String, Object>> cachedRows = queryResultCache.get(resultCacheKey);
                         if (cachedRows != null) {
                             recordQueryMetrics("SELECT", true, 0L);
@@ -1863,8 +1865,8 @@ catalog.createTableSchema(
                     && parsedQuery instanceof SelectQuery selectForCache
                     && selectForCache.getDerivedMainTable() == null
                     && result instanceof List<?>) {
-                queryResultCache.put(resultCacheKey, cachedRowMaps(result),
-                        CacheInvalidator.dependentTables(normalizedSelect.key));
+                queryResultCache.putIfVersion(resultCacheKey, cachedRowMaps(result),
+                        CacheInvalidator.dependentTables(normalizedSelect.key), resultCacheVersion);
             }
             recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
             recordQueryMetrics(metricType, true, System.nanoTime() - execStart);

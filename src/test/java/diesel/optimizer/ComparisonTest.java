@@ -24,6 +24,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 @Isolated
 @ResourceLock("plan_feedback.enabled")
 @ResourceLock("runtime_stats.auto_analyze.enabled")
+@ResourceLock("cache.enabled")
 class ComparisonTest {
 
     private static final String SMALL = "PF_SMALL";
@@ -38,6 +39,7 @@ class ComparisonTest {
 
     private String previousFeedbackSetting;
     private String previousAutoAnalyzeSetting;
+    private String previousCacheSetting;
     private Database adaptive;
     private Database plain;
 
@@ -45,7 +47,11 @@ class ComparisonTest {
     void setUp() {
         previousFeedbackSetting = System.getProperty("plan_feedback.enabled");
         previousAutoAnalyzeSetting = System.getProperty("runtime_stats.auto_analyze.enabled");
+        previousCacheSetting = System.getProperty("cache.enabled");
         System.setProperty("runtime_stats.auto_analyze.enabled", "false");
+        // Prompt4 #154: the SELECT result cache would serve repeated benchmark
+        // queries from memory, collapsing both plans to ~0 ms.
+        System.setProperty("cache.enabled", "false");
     }
 
     @AfterEach
@@ -67,6 +73,11 @@ class ComparisonTest {
             System.clearProperty("runtime_stats.auto_analyze.enabled");
         } else {
             System.setProperty("runtime_stats.auto_analyze.enabled", previousAutoAnalyzeSetting);
+        }
+        if (previousCacheSetting == null) {
+            System.clearProperty("cache.enabled");
+        } else {
+            System.setProperty("cache.enabled", previousCacheSetting);
         }
     }
 

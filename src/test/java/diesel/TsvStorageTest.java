@@ -332,9 +332,10 @@ class TsvStorageTest {
     @Test
     void databaseWithTsvStorage() {
         String prev = System.getProperty("diesel.storage.type");
+        Database db = null;
         try {
             System.setProperty("diesel.storage.type", "tsv");
-            Database db = new Database(tempDir.toString());
+            db = new Database(tempDir.toString());
             db.executeQuery("CREATE TABLE DBTSV (ID LONG, NAME STRING, SCORE INTEGER)", null);
             db.executeQuery("INSERT INTO DBTSV (ID, NAME, SCORE) VALUES (1, 'Alice', 100)", null);
             db.executeQuery("INSERT INTO DBTSV (ID, NAME, SCORE) VALUES (2, 'Bob', 200)", null);
@@ -353,6 +354,9 @@ class TsvStorageTest {
             File tsvFile = new File(tempDir.toString(), "DBTSV.tsv");
             assertTrue(tsvFile.exists(), "TSV file should be created on disk");
         } finally {
+            if (db != null) {
+                db.close();
+            }
             if (prev == null) {
                 System.clearProperty("diesel.storage.type");
             } else {
@@ -364,14 +368,18 @@ class TsvStorageTest {
     @Test
     void databaseCreatesTsvStorageForPrimaryKeyTable() {
         String prev = System.getProperty("diesel.storage.type");
+        Database db = null;
         try {
             System.setProperty("diesel.storage.type", "tsv");
-            Database db = new Database(tempDir.toString());
+            db = new Database(tempDir.toString());
             db.executeQuery("CREATE TABLE DBTSVPK (ID LONG PRIMARY KEY, NAME STRING)", null);
             db.executeQuery("INSERT INTO DBTSVPK (ID, NAME) VALUES (1, 'Alice')", null);
             Table table = db.getTable("DBTSVPK");
             assertInstanceOf(TsvRowStorage.class, table.getStorage());
         } finally {
+            if (db != null) {
+                db.close();
+            }
             if (prev == null) {
                 System.clearProperty("diesel.storage.type");
             } else {

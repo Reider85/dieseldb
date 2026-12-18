@@ -1413,3 +1413,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.49 Deflake InplaceTest timing under shared CI background persist
 
 3.6.50 Fix RotationTest writer-latency assertion (root cause of CI run 50013947230)
+
+3.6.51 Fix CI 50018524329: invalidate SELECT result cache on standby apply with version guard; close DB in TsvStorageTest; disable result cache in perf benchmarks

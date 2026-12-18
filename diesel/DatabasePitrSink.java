@@ -178,6 +178,9 @@ public final class DatabasePitrSink implements PitrSink {
             tombstones += rows.length;
         }
         commitDelegate().onCommit(payload);
+        // Standby apply bypasses executeQuery, so cached SELECT results on the
+        // replica must be dropped explicitly after commit-time tombstones.
+        database.getQueryResultCache().invalidateAll();
         return tombstones;
     }
 
@@ -186,6 +189,7 @@ public final class DatabasePitrSink implements PitrSink {
         if (tracker != null) {
             tracker.registerRecoveredAbort(txid);
         }
+        database.getQueryResultCache().invalidateAll();
     }
 
     /** Returns the number of tables touched by apply/hide operations. */
@@ -215,5 +219,8 @@ public final class DatabasePitrSink implements PitrSink {
 
     private void noteApplied(String table) {
         appliedByTable.merge(table, 1L, Long::sum);
+        // Physical replication appends rows without going through executeQuery,
+        // so any cached SELECT results for this table are now stale.
+        database.getQueryResultCache().invalidateTable(table);
     }
 }

@@ -46,6 +46,7 @@ public final class QueryResultCache {
     private final long ttlSeconds;
     private final long ttlNanos;
     private final LinkedHashMap<CacheKey, CachedResult> entries;
+    private long mutationVersion;
     private long hitCount;
     private long missCount;
     private long evictionCount;
@@ -111,6 +112,24 @@ public final class QueryResultCache {
      * recording the TTL deadline relative to now.
      */
     public synchronized void put(CacheKey key, List<Map<String, Object>> rows, Set<String> tables) {
+        putUnconditionally(key, rows, tables);
+    }
+
+    /**
+     * Stores a result only when no invalidation ran since {@code version} was
+     * read (before the SELECT executed). Prevents a concurrent DML/apply from
+     * losing its invalidation to a late cache population of the pre-mutation
+     * rows.
+     */
+    public synchronized void putIfVersion(CacheKey key, List<Map<String, Object>> rows,
+                                          Set<String> tables, long version) {
+        if (version != mutationVersion) {
+            return;
+        }
+        putUnconditionally(key, rows, tables);
+    }
+
+    private void putUnconditionally(CacheKey key, List<Map<String, Object>> rows, Set<String> tables) {
         if (!enabled || key == null || rows == null) {
             return;
         }
@@ -118,11 +137,17 @@ public final class QueryResultCache {
         entries.put(key, new CachedResult(rows, tables == null ? Set.of() : tables, now, now + ttlNanos));
     }
 
+    /** Returns the current cache invalidation generation. */
+    public synchronized long getVersion() {
+        return mutationVersion;
+    }
+
     /** Removes every entry that depends on {@code tableName}; returns how many were dropped. */
     public synchronized int invalidateTable(String tableName) {
         if (tableName == null) {
             return invalidateAll();
         }
+        mutationVersion++;
         int removed = 0;
         var iterator = entries.entrySet().iterator();
         while (iterator.hasNext()) {
@@ -136,6 +161,7 @@ public final class QueryResultCache {
 
     /** Drops every entry; returns how many were removed. */
     public synchronized int invalidateAll() {
+        mutationVersion++;
         int removed = entries.size();
         entries.clear();
         return removed;

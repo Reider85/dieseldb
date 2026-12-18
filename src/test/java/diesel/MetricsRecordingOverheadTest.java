@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
 
 import java.nio.file.Path;
 
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * absorb runner jitter while still catching a real recording-cost regression.
  */
 @Tag("perf")
+@ResourceLock("cache.enabled")
 public class MetricsRecordingOverheadTest {
 
     private static final int METRICS_OPS = 200_000;
@@ -52,9 +54,14 @@ public class MetricsRecordingOverheadTest {
     Path tempDir;
 
     private Database database;
+    private String previousCacheSetting;
 
     @BeforeEach
     void setUp() {
+        previousCacheSetting = System.getProperty("cache.enabled");
+        // Prompt4 #154: measure the real executeQuery pipeline, not a result
+        // cache hit that short-circuits parsing/execution.
+        System.setProperty("cache.enabled", "false");
         database = new Database(tempDir.toString());
         database.executeQuery(
                 "CREATE TABLE OVERHEAD_BENCH (ID LONG PRIMARY KEY, NAME STRING)", null);
@@ -66,6 +73,11 @@ public class MetricsRecordingOverheadTest {
         if (database != null) {
             database.close();
             database = null;
+        }
+        if (previousCacheSetting == null) {
+            System.clearProperty("cache.enabled");
+        } else {
+            System.setProperty("cache.enabled", previousCacheSetting);
         }
     }
 
@@ -83,7 +95,7 @@ public class MetricsRecordingOverheadTest {
 
         assertTrue(ratio < MAX_OVERHEAD_RATIO,
                 String.format(java.util.Locale.ROOT,
-                        "metric recording overhead %.4f%% >= %.0f%% "
+                        "metric recording overhead %.4f%% >= %.1f%% "
                                 + "(metrics=%.0f ns/op, query=%.0f ns/op)",
                         ratio * 100, MAX_OVERHEAD_RATIO * 100,
                         metricsNanosPerOp, queryNanosPerOp));
