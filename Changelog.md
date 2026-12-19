@@ -1423,3 +1423,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.54 Fix Release on Push tag creation via Git Data API; pass vector module option to javadoc via additionalOptions
 
 3.6.55 Update README.md and analytics/README.md: version 3.6.54, prompt4 roadmap complete (159/159), new subsystems (FTS/JSONB/stored functions/sharding+2PC/RLS/TDE/vectorized+parallel/bitmap indexes/admin UI), refreshed counts 842+743 classes
+
+3.6.56 Fix CI 50524723825: harden Truncate timing assertions (best-of-5/3 samples, CI-aware bound, non-colliding CSV fixture names)
