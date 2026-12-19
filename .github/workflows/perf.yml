@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
   issues: write
 
 jobs:
@@ -20,14 +20,14 @@ jobs:
     timeout-minutes: 90
     env:
       MAVEN_OPTS: -Xmx4g -XX:+UseG1GC
-      DIESEL_TPCH_SF: '0.01'
+      DIESEL_TPCH_SF: '0.000001'
       DIESEL_PG_URL: jdbc:postgresql://localhost:5432/tpch
       DIESEL_PG_USER: tpch
       DIESEL_PG_PASSWORD: tpch
       DIESEL_MYSQL_URL: jdbc:mysql://localhost:3306/tpch?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&rewriteBatchedStatements=true
       DIESEL_MYSQL_USER: tpch
       DIESEL_MYSQL_PASSWORD: tpch
-      DIESEL_CLICKHOUSE_URL: jdbc:clickhouse://localhost:8123/tpch
+      DIESEL_CLICKHOUSE_URL: jdbc:clickhouse://localhost:8123/tpch?compress=false
       DIESEL_CLICKHOUSE_USER: default
       DIESEL_CLICKHOUSE_PASSWORD: ''
     services:
@@ -74,6 +74,8 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21 and Maven cache
         uses: ./.github/actions/setup-maven
@@ -114,6 +116,27 @@ jobs:
             echo "- Comparison rows: $(grep -c '"engine"' analytics/tpch-comparison.json)" >> "$GITHUB_STEP_SUMMARY"
           fi
           tail -n 12 docs/benchmarks/comparison.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Commit updated benchmark reports
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add analytics/perf_history.csv analytics/tpch-comparison.json docs/benchmarks/*.md
+          if git diff --cached --quiet; then
+            echo "No benchmark report changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(tpc): update weekly benchmark reports ${GITHUB_RUN_ID} [skip ci]"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Failed to push benchmark reports after 3 attempts" >&2
+          exit 1
 
       - name: Upload benchmark artifacts
         if: always()

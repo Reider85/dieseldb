@@ -136,10 +136,11 @@ abstract class JdbcDatabase implements ExternalDatabase {
             return timestamp.toLocalDateTime().toLocalDate();
         }
         if (value instanceof Float number) {
-            return BigDecimal.valueOf(number.doubleValue());
+            return Double.isFinite(number.doubleValue())
+                    ? BigDecimal.valueOf(number.doubleValue()) : null;
         }
         if (value instanceof Double number) {
-            return BigDecimal.valueOf(number.doubleValue());
+            return Double.isFinite(number) ? BigDecimal.valueOf(number) : null;
         }
         return value;
     }

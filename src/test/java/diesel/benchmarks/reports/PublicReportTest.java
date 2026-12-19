@@ -31,33 +31,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PublicReportTest {
 
     private static final String SCENARIO = "ci-miniature";
-    private static final Path HISTORY = Path.of("analytics", "perf_history.csv");
-    private static final Path COMPARISON = Path.of("analytics", "tpch-comparison.json");
-    private static final Path DOCS = Path.of("docs", "benchmarks");
 
     @TempDir
     Path tempDir;
 
     @Test
     void publishesMarkdownReportsWithMermaidCharts() throws IOException {
-        measureLocal();
-        BenchmarkReportGenerator.generate(HISTORY, COMPARISON, DOCS, SCENARIO);
+        Path history = tempDir.resolve("perf_history.csv");
+        Path comparisonPath = tempDir.resolve("tpch-comparison.json");
+        Path docs = tempDir.resolve("docs");
+        measureLocal(history, comparisonPath);
+        BenchmarkReportGenerator.generate(history, comparisonPath, docs, SCENARIO);
 
-        String tpcC = Files.readString(DOCS.resolve("tpc-c-results.md"));
-        String tpcH = Files.readString(DOCS.resolve("tpc-h-results.md"));
-        String comparison = Files.readString(DOCS.resolve("comparison.md"));
+        String tpcC = Files.readString(docs.resolve("tpc-c-results.md"));
+        String tpcH = Files.readString(docs.resolve("tpc-h-results.md"));
+        String comparison = Files.readString(docs.resolve("comparison.md"));
         assertTrue(tpcC.contains("# TPC-C results") && tpcC.contains("```mermaid"));
         assertTrue(tpcH.contains("# TPC-H results") && tpcH.contains("```mermaid"));
         assertTrue(comparison.contains("PostgreSQL 16") && comparison.contains("MySQL 8")
                 && comparison.contains("ClickHouse"));
-        assertTrue(comparison.contains("n/a"), "external engines are pending until the first weekly CI run");
+        assertTrue(tpcH.matches("(?s).*\\| Q1 \\| [0-9]+\\.[0-9]{2} \\|.*"),
+                "DieselDB Q1 latency must be a measured number");
         assertFalse(tpcC.contains("| DieselDB | n/a |"), "DieselDB tpmC must be a measured number");
     }
 
     @SuppressWarnings("unchecked")
-    private void measureLocal() throws IOException {
+    private void measureLocal(Path history, Path comparisonPath) throws IOException {
         BenchmarkSupport.setMaxResultRows(0);
-        Database db = new Database(tempDir.resolve("data").toString());
+        Path dataDir = tempDir.resolve("data");
+        Database db = new Database(dataDir.toString());
         try {
             TpcHConfig config = TpcHConfig.ci();
             TpcHDataset dataset = TpcHDataGenerator.generate(config);
@@ -69,7 +71,7 @@ class PublicReportTest {
                 TpcHLatencyRunner.Latency latency = TpcHLatencyRunner.measure(db, query, 0, 2);
                 List<Map<String, Object>> rows = (List<Map<String, Object>>) TpcHEngineExecutor.run(db, query);
                 double millis = latency.micros() / 1_000.0;
-                BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
+                BenchmarkMetrics.append(history, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
                         "tpch", SCENARIO, "latency.q" + query + ".ms", millis, "ms",
                         BenchmarkMetrics.SOURCE_DIESEL, commit, "rows=" + rows.size()));
                 Map<String, Object> row = new LinkedHashMap<>();
@@ -85,23 +87,23 @@ class PublicReportTest {
             workload.createSchema();
             workload.loadData();
             TpcCWorkload.TpcCResult result = workload.run(50);
-            BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
+            BenchmarkMetrics.append(history, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
                     "tpcc", SCENARIO, "tpmC", result.tpmC(), "tpmC",
                     BenchmarkMetrics.SOURCE_DIESEL, commit, "newOrders=" + result.newOrders()));
-            BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
+            BenchmarkMetrics.append(history, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
                     "tpcc", SCENARIO, "p99_ms", result.p99Micros() / 1_000.0, "ms",
                     BenchmarkMetrics.SOURCE_DIESEL, commit, ""));
-            BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
+            BenchmarkMetrics.append(history, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
                     "tpcc", SCENARIO, "throughput_tps", result.throughputPerSecond(), "tps",
                     BenchmarkMetrics.SOURCE_DIESEL, commit, ""));
-            Files.createDirectories(COMPARISON.toAbsolutePath().getParent());
-            Files.writeString(COMPARISON, new com.google.gson.GsonBuilder().setPrettyPrinting()
+            Files.createDirectories(comparisonPath.toAbsolutePath().getParent());
+            Files.writeString(comparisonPath, new com.google.gson.GsonBuilder().setPrettyPrinting()
                     .create().toJson(comparison));
             assertTrue(result.newOrders() > 0, "local seed must produce at least one New-Order");
             assertTrue(new BigDecimal(Double.toString(result.tpmC())).signum() > 0);
         } finally {
             db.close();
-            BenchmarkSupport.cleanup(tempDir);
+            BenchmarkSupport.cleanup(dataDir);
         }
     }
 }

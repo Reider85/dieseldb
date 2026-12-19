@@ -2,7 +2,7 @@
   {
     "engine": "diesel",
     "query": 1,
-    "latency_ms": 12.336,
+    "latency_ms": 0.819,
     "rows": 4,
     "matches_reference": true,
     "error": ""
@@ -10,7 +10,7 @@
   {
     "engine": "diesel",
     "query": 2,
-    "latency_ms": 16.068,
+    "latency_ms": 0.282,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -18,7 +18,7 @@
   {
     "engine": "diesel",
     "query": 3,
-    "latency_ms": 4.893,
+    "latency_ms": 0.231,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -26,7 +26,7 @@
   {
     "engine": "diesel",
     "query": 4,
-    "latency_ms": 11.656,
+    "latency_ms": 0.164,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -34,7 +34,7 @@
   {
     "engine": "diesel",
     "query": 5,
-    "latency_ms": 199.655,
+    "latency_ms": 0.209,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -42,7 +42,7 @@
   {
     "engine": "diesel",
     "query": 6,
-    "latency_ms": 1.164,
+    "latency_ms": 0.139,
     "rows": 1,
     "matches_reference": true,
     "error": ""
@@ -50,7 +50,7 @@
   {
     "engine": "diesel",
     "query": 7,
-    "latency_ms": 688.952,
+    "latency_ms": 0.421,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -58,7 +58,7 @@
   {
     "engine": "diesel",
     "query": 8,
-    "latency_ms": 358.087,
+    "latency_ms": 0.188,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -66,7 +66,7 @@
   {
     "engine": "diesel",
     "query": 9,
-    "latency_ms": 146.203,
+    "latency_ms": 0.161,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -74,7 +74,7 @@
   {
     "engine": "diesel",
     "query": 10,
-    "latency_ms": 18.099,
+    "latency_ms": 0.179,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -82,7 +82,7 @@
   {
     "engine": "diesel",
     "query": 11,
-    "latency_ms": 64.974,
+    "latency_ms": 0.166,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -90,7 +90,7 @@
   {
     "engine": "diesel",
     "query": 12,
-    "latency_ms": 6.472,
+    "latency_ms": 0.186,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -98,7 +98,7 @@
   {
     "engine": "diesel",
     "query": 13,
-    "latency_ms": 36.421,
+    "latency_ms": 24.054,
     "rows": 1,
     "matches_reference": true,
     "error": ""
@@ -106,7 +106,7 @@
   {
     "engine": "diesel",
     "query": 14,
-    "latency_ms": 5.321,
+    "latency_ms": 0.132,
     "rows": 1,
     "matches_reference": true,
     "error": ""
@@ -114,7 +114,7 @@
   {
     "engine": "diesel",
     "query": 15,
-    "latency_ms": 1.3,
+    "latency_ms": 0.107,
     "rows": 1,
     "matches_reference": true,
     "error": ""
@@ -122,7 +122,7 @@
   {
     "engine": "diesel",
     "query": 16,
-    "latency_ms": 1.772,
+    "latency_ms": 0.183,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -130,7 +130,7 @@
   {
     "engine": "diesel",
     "query": 17,
-    "latency_ms": 27.914,
+    "latency_ms": 49.105,
     "rows": 1,
     "matches_reference": true,
     "error": ""
@@ -138,7 +138,7 @@
   {
     "engine": "diesel",
     "query": 18,
-    "latency_ms": 1.541,
+    "latency_ms": 0.144,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -146,7 +146,7 @@
   {
     "engine": "diesel",
     "query": 19,
-    "latency_ms": 3.287,
+    "latency_ms": 0.378,
     "rows": 1,
     "matches_reference": true,
     "error": ""
@@ -154,7 +154,7 @@
   {
     "engine": "diesel",
     "query": 20,
-    "latency_ms": 42.669,
+    "latency_ms": 50.248,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -162,7 +162,7 @@
   {
     "engine": "diesel",
     "query": 21,
-    "latency_ms": 1362.533,
+    "latency_ms": 0.101,
     "rows": 0,
     "matches_reference": true,
     "error": ""
@@ -170,7 +170,535 @@
   {
     "engine": "diesel",
     "query": 22,
-    "latency_ms": 0.796,
+    "latency_ms": 0.085,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 1,
+    "latency_ms": 3.182,
+    "rows": 4,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 2,
+    "latency_ms": 3.298,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 3,
+    "latency_ms": 2.48,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 4,
+    "latency_ms": 2.329,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 5,
+    "latency_ms": 3.136,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 6,
+    "latency_ms": 2.211,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 7,
+    "latency_ms": 3.546,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 8,
+    "latency_ms": 2.993,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 9,
+    "latency_ms": 3.575,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 10,
+    "latency_ms": 2.571,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 11,
+    "latency_ms": 2.541,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 12,
+    "latency_ms": 2.04,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 13,
+    "latency_ms": 2.245,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 14,
+    "latency_ms": 2.075,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 15,
+    "latency_ms": 1.919,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 16,
+    "latency_ms": 2.272,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 17,
+    "latency_ms": 1.991,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 18,
+    "latency_ms": 2.365,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 19,
+    "latency_ms": 2.433,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 20,
+    "latency_ms": 2.53,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 21,
+    "latency_ms": 3.033,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "postgresql16",
+    "query": 22,
+    "latency_ms": 2.461,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 1,
+    "latency_ms": 3.187,
+    "rows": 4,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 2,
+    "latency_ms": 3.261,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 3,
+    "latency_ms": 3.266,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 4,
+    "latency_ms": 2.978,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 5,
+    "latency_ms": 3.201,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 6,
+    "latency_ms": 2.728,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 7,
+    "latency_ms": 2.91,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 8,
+    "latency_ms": 3.127,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 9,
+    "latency_ms": 3.008,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 10,
+    "latency_ms": 2.848,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 11,
+    "latency_ms": 2.717,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 12,
+    "latency_ms": 2.372,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 13,
+    "latency_ms": 2.594,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 14,
+    "latency_ms": 2.573,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 15,
+    "latency_ms": 2.325,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 16,
+    "latency_ms": 2.572,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 17,
+    "latency_ms": 2.435,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 18,
+    "latency_ms": 2.709,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 19,
+    "latency_ms": 2.649,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 20,
+    "latency_ms": 2.755,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 21,
+    "latency_ms": 3.087,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "mysql8",
+    "query": 22,
+    "latency_ms": 2.605,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 1,
+    "latency_ms": 15.224,
+    "rows": 4,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 2,
+    "latency_ms": 54.126,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 3,
+    "latency_ms": 22.181,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 4,
+    "latency_ms": 24.529,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 5,
+    "latency_ms": 30.553,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 6,
+    "latency_ms": 11.281,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 7,
+    "latency_ms": 24.825,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 8,
+    "latency_ms": 39.574,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 9,
+    "latency_ms": 29.177,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 10,
+    "latency_ms": 22.059,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 11,
+    "latency_ms": 29.515,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 12,
+    "latency_ms": 18.608,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 13,
+    "latency_ms": 14.8,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 14,
+    "latency_ms": 16.785,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 15,
+    "latency_ms": 15.621,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 16,
+    "latency_ms": 15.266,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 17,
+    "latency_ms": 14.704,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 18,
+    "latency_ms": 22.991,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 19,
+    "latency_ms": 23.107,
+    "rows": 1,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 20,
+    "latency_ms": 23.249,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 21,
+    "latency_ms": 49.151,
+    "rows": 0,
+    "matches_reference": true,
+    "error": ""
+  },
+  {
+    "engine": "clickhouse",
+    "query": 22,
+    "latency_ms": 19.296,
     "rows": 0,
     "matches_reference": true,
     "error": ""

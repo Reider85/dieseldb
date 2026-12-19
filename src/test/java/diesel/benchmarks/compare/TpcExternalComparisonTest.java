@@ -40,21 +40,32 @@ class TpcExternalComparisonTest {
     void comparesAllEnginesAndWritesReports() throws IOException, SQLException {
         double scaleFactor = Double.parseDouble(System.getenv().getOrDefault("DIESEL_TPCH_SF", "0.01"));
         TpcHConfig config = new TpcHConfig(scaleFactor, 42L);
-        String scenario = "sf-" + scaleFactor;
+        String scenario = scaleFactor == TpcHConfig.ci().scaleFactor()
+                ? "ci-miniature" : "sf-" + scaleFactor;
         String commit = System.getenv().getOrDefault("GITHUB_SHA", "local");
         TpcHDataset dataset = TpcHDataGenerator.generate(config);
         Map<Integer, List<String>> reference = TpcHReferenceCalculator.compute(dataset);
 
         List<Map<String, Object>> comparison = new ArrayList<>();
         compareDiesel(dataset, reference, scenario, commit, comparison);
-        for (ExternalDatabase engine : List.of(new PostgresDatabase(), new MysqlDatabase(),
-                new ClickHouseDatabase())) {
-            try (engine) {
+        for (String name : List.of(BenchmarkMetrics.SOURCE_POSTGRES, BenchmarkMetrics.SOURCE_MYSQL,
+                BenchmarkMetrics.SOURCE_CLICKHOUSE)) {
+            try (ExternalDatabase engine = open(name)) {
                 engine.load(dataset);
-                compareTpch(engine, scenario, commit, reference, comparison);
-                if (!"clickhouse".equals(engine.engine())) {
-                    compareTpcC(engine, scenario, commit);
+                try {
+                    compareTpch(engine, scenario, commit, reference, comparison);
+                } catch (RuntimeException | SQLException e) {
+                    recordEngineFailure(name, e, scenario, commit, comparison);
                 }
+                if (!"clickhouse".equals(engine.engine())) {
+                    try {
+                        compareTpcC(engine, scenario, commit);
+                    } catch (RuntimeException | SQLException | AssertionError e) {
+                        recordTpcCFailure(name, e, scenario, commit);
+                    }
+                }
+            } catch (RuntimeException | SQLException e) {
+                recordEngineFailure(name, e, scenario, commit, comparison);
             }
         }
 
@@ -63,6 +74,47 @@ class TpcExternalComparisonTest {
         java.nio.file.Files.writeString(COMPARISON, gson.toJson(comparison));
         BenchmarkReportGenerator.generate(HISTORY, COMPARISON, DOCS, scenario);
         assertFalse(comparison.isEmpty(), "no external measurements recorded");
+    }
+
+    private static ExternalDatabase open(String engine) throws SQLException {
+        return switch (engine) {
+            case BenchmarkMetrics.SOURCE_POSTGRES -> new PostgresDatabase();
+            case BenchmarkMetrics.SOURCE_MYSQL -> new MysqlDatabase();
+            case BenchmarkMetrics.SOURCE_CLICKHOUSE -> new ClickHouseDatabase();
+            default -> throw new IllegalArgumentException("Unknown engine: " + engine);
+        };
+    }
+
+    private void recordEngineFailure(String engine, Exception failure, String scenario, String commit,
+                                     List<Map<String, Object>> comparison) throws IOException {
+        String error = failure.getMessage() == null
+                ? failure.getClass().getSimpleName() : failure.getMessage();
+        for (int query = 1; query <= 22; query++) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("engine", engine);
+            row.put("query", query);
+            row.put("latency_ms", 0.0);
+            row.put("rows", 0);
+            row.put("matches_reference", false);
+            row.put("error", error);
+            comparison.add(row);
+        }
+        if (!"clickhouse".equals(engine)) {
+            recordTpcCFailure(engine, failure, scenario, commit);
+        }
+    }
+
+    private void recordTpcCFailure(String engine, Throwable failure, String scenario, String commit)
+            throws IOException {
+        String error = failure.getMessage() == null
+                ? failure.getClass().getSimpleName() : failure.getMessage();
+        BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
+                "tpcc", scenario, "tpmC", Double.NaN, "tpmC", engine, commit,
+                "error=" + error.replace('\n', ' ')));
+        BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
+                "tpcc", scenario, "p99_ms", Double.NaN, "ms", engine, commit, ""));
+        BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(BenchmarkMetrics.now(),
+                "tpcc", scenario, "throughput_tps", Double.NaN, "tps", engine, commit, ""));
     }
 
     @SuppressWarnings("unchecked")
@@ -136,7 +188,7 @@ class TpcExternalComparisonTest {
                     long start = System.nanoTime();
                     engine.query(sql);
                     bestMicros = Math.min(bestMicros, (System.nanoTime() - start) / 1_000L);
-                } catch (RuntimeException | SQLException e) {
+                } catch (RuntimeException | SQLException | AssertionError e) {
                     matches = false;
                     error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                     break;

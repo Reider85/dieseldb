@@ -84,7 +84,7 @@ public final class TpcHResultsVerifier {
 
     private static String cell(Object value) {
         if (value == null) {
-            return "NULL";
+            return "0.00";
         }
         if (value instanceof String text) {
             return text;

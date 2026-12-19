@@ -74,7 +74,7 @@ final class ExternalTpcCWorkload {
             long id = 1;
             try (PreparedStatement warehouse = connection.prepareStatement("INSERT INTO TPCC_WAREHOUSE VALUES (?, ?)");
                  PreparedStatement district = connection.prepareStatement("INSERT INTO TPCC_DISTRICT VALUES (?, ?, ?, ?)");
-                 PreparedStatement customer = connection.prepareStatement("INSERT INTO TPCC_CUSTOMER VALUES (?, ?, ?, ?, ?, ?)");
+                 PreparedStatement customer = connection.prepareStatement("INSERT INTO TPCC_CUSTOMER VALUES (?, ?, ?, ?, ?)");
                  PreparedStatement stock = connection.prepareStatement("INSERT INTO TPCC_STOCK VALUES (?, ?, ?, ?)")) {
                 for (int w = 1; w <= config.warehouses(); w++) {
                     warehouse.setLong(1, w);

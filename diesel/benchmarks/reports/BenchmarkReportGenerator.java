@@ -39,11 +39,14 @@ public final class BenchmarkReportGenerator {
                 JsonObject row = element.getAsJsonObject();
                 String engine = row.get("engine").getAsString();
                 int query = row.get("query").getAsInt();
-                latency.computeIfAbsent(engine, k -> new LinkedHashMap<>()).put(query,
-                        row.get("latency_ms").getAsDouble());
+                boolean matched = row.get("matches_reference").getAsBoolean();
+                matches.put(engine + ".q" + query, matched);
                 rows.computeIfAbsent(engine, k -> new LinkedHashMap<>()).put(query,
                         row.get("rows").getAsInt());
-                matches.put(engine + ".q" + query, row.get("matches_reference").getAsBoolean());
+                if (matched) {
+                    latency.computeIfAbsent(engine, k -> new LinkedHashMap<>()).put(query,
+                            row.get("latency_ms").getAsDouble());
+                }
             }
         }
         writeTpcH(docsDir, scenario, latency, rows, matches);
@@ -108,12 +111,14 @@ public final class BenchmarkReportGenerator {
             Double p99 = latest(entries, "tpcc", scenario, "p99_ms", engine);
             Double tps = latest(entries, "tpcc", scenario, "throughput_tps", engine);
             String failures = "n/a";
-            for (int i = entries.size() - 1; i >= 0; i--) {
-                BenchmarkMetrics.Entry e = entries.get(i);
-                if ("tpcc".equals(e.workload()) && scenario.equals(e.scenario())
-                        && "tpmC".equals(e.metric()) && engine.equals(e.source())) {
-                    failures = e.detail();
-                    break;
+            if (!BenchmarkMetrics.SOURCE_CLICKHOUSE.equals(engine)) {
+                for (int i = entries.size() - 1; i >= 0; i--) {
+                    BenchmarkMetrics.Entry e = entries.get(i);
+                    if ("tpcc".equals(e.workload()) && scenario.equals(e.scenario())
+                            && "tpmC".equals(e.metric()) && engine.equals(e.source())) {
+                        failures = e.detail().isEmpty() ? "n/a" : e.detail();
+                        break;
+                    }
                 }
             }
             md.append("| ").append(engine).append(" | ").append(fmt(tpmC)).append(" | ")
@@ -122,20 +127,23 @@ public final class BenchmarkReportGenerator {
         }
         Double diesel = latest(entries, "tpcc", scenario, "tpmC", BenchmarkMetrics.SOURCE_DIESEL);
         if (diesel != null) {
+            List<String> labels = new ArrayList<>();
+            List<Double> values = new ArrayList<>();
+            Map<Integer, Double> chartValues = new LinkedHashMap<>();
+            addChartValue(labels, values, chartValues, "DieselDB", diesel);
+            addChartValue(labels, values, chartValues, "PostgreSQL16",
+                    latest(entries, "tpcc", scenario, "tpmC", BenchmarkMetrics.SOURCE_POSTGRES));
+            addChartValue(labels, values, chartValues, "MySQL8",
+                    latest(entries, "tpcc", scenario, "tpmC", BenchmarkMetrics.SOURCE_MYSQL));
             md.append("\n```mermaid\nxychart-beta\n    title \"tpmC by engine\"\n")
-                    .append("    x-axis [").append(String.join(", ",
-                            List.of("DieselDB", "PostgreSQL16", "MySQL8"))).append("]\n")
-                    .append("    y-axis \"tpmC\" 0 --> ").append(axisMax(Map.of(1, diesel))).append("\n")
-                    .append("    bar [").append(fmt(diesel));
-            Double pg = latest(entries, "tpcc", scenario, "tpmC", BenchmarkMetrics.SOURCE_POSTGRES);
-            Double mysql = latest(entries, "tpcc", scenario, "tpmC", BenchmarkMetrics.SOURCE_MYSQL);
-            if (pg != null) {
-                md.append(", ").append(fmt(pg));
+                    .append("    x-axis [").append(String.join(", ", labels)).append("]\n")
+                    .append("    y-axis \"tpmC\" 0 --> ").append(axisMax(chartValues)).append("\n")
+                    .append("    bar [");
+            List<String> bars = new ArrayList<>();
+            for (Double value : values) {
+                bars.add(fmt(value));
             }
-            if (mysql != null) {
-                md.append(", ").append(fmt(mysql));
-            }
-            md.append("]\n```\n");
+            md.append(String.join(", ", bars)).append("]\n```\n");
         }
         md.append("\nMethodology: same warehouse count and transaction mix for every engine; ")
                 .append("the timing window excludes schema creation and data loading.\n");
@@ -149,8 +157,9 @@ public final class BenchmarkReportGenerator {
         md.append("DieselDB is compared with PostgreSQL 16, MySQL 8 and ClickHouse on the same ")
                 .append("deterministic TPC-H dataset (`").append(scenario).append("`) and on ")
                 .append("the TPC-C New-Order metric. External numbers come from real weekly CI ")
-                .append("runs (no published third-party estimates); `n/a` means the first weekly ")
-                .append("CI run has not populated that column yet.\n\n");
+                .append("runs (no published third-party estimates); `n/a` means the engine could ")
+                .append("not execute the query or does not support the workload, with the failure ")
+                .append("reason recorded in `analytics/tpch-comparison.json`.\n\n");
         md.append("| Query | DieselDB (ms) | PostgreSQL 16 | MySQL 8 | ClickHouse | DieselDB / PG |\n");
         md.append("|---:|---:|---:|---:|---:|---:|\n");
         for (int q = 1; q <= 22; q++) {
@@ -172,8 +181,8 @@ public final class BenchmarkReportGenerator {
         }
         md.append("\n## Caveats\n\n");
         md.append("- ClickHouse does not support OLTP transactions; only TPC-H is compared.\n");
-        md.append("- Correlated subqueries in some canonical TPC-H queries may be unsupported by ")
-                .append("ClickHouse; those rows are `n/a` and listed in the JSON artifact.\n");
+        md.append("- Any external query that fails correctness verification is reported as `n/a` ")
+                .append("with the error recorded in `analytics/tpch-comparison.json`.\n");
         md.append("- DieselDB correctness uses a miniature CI scale because canonical comma-join ")
                 .append("queries build large cross products; the comparison scenario is recorded ")
                 .append("in every report.\n");
@@ -182,6 +191,15 @@ public final class BenchmarkReportGenerator {
 
     private static Double at(Map<String, Map<Integer, Double>> latency, String engine, int query) {
         return latency.getOrDefault(engine, Map.of()).get(query);
+    }
+
+    private static void addChartValue(List<String> labels, List<Double> values,
+                                      Map<Integer, Double> chartValues, String label, Double value) {
+        if (value != null) {
+            labels.add(label);
+            values.add(value);
+            chartValues.put(chartValues.size() + 1, value);
+        }
     }
 
     private static Double latest(List<BenchmarkMetrics.Entry> entries, String workload,
@@ -214,7 +232,10 @@ public final class BenchmarkReportGenerator {
     }
 
     private static String fmt(Double value) {
-        return value == null ? "n/a" : String.format(java.util.Locale.ROOT, "%.2f", value);
+        if (value == null || !Double.isFinite(value)) {
+            return "n/a";
+        }
+        return String.format(java.util.Locale.ROOT, "%.2f", value);
     }
 
     private static void write(Path path, String content) throws IOException {

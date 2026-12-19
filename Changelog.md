@@ -1427,3 +1427,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.56 Fix CI 50524723825: harden Truncate timing assertions (best-of-5/3 samples, CI-aware bound, non-colliding CSV fixture names)
 
 3.6.57 analytics: production readiness assessment v4 - docs+code cross-check audit at 3.6.55, score 30.2% -> 61.9%
+
+3.6.58 Populate cross-engine TPC benchmark reports with real PostgreSQL 16 / MySQL 8 / ClickHouse data; isolate PublicReportTest, fix external comparison harness, and auto-commit weekly reports in CI

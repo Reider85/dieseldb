@@ -4,7 +4,7 @@ import java.sql.SQLException;
 
 final class ClickHouseDatabase extends JdbcDatabase {
 
-    private static final String DEFAULT_URL = "jdbc:clickhouse://localhost:8123/tpch";
+    private static final String DEFAULT_URL = "jdbc:clickhouse://localhost:8123/tpch?compress=false";
 
     ClickHouseDatabase() throws SQLException {
         this(System.getenv().getOrDefault("DIESEL_CLICKHOUSE_URL", DEFAULT_URL),
@@ -23,10 +23,10 @@ final class ClickHouseDatabase extends JdbcDatabase {
 
     @Override
     protected String createTable(String name, String columns) {
-        String clickHouseColumns = columns.replaceAll("BIGINT", "Int64")
-                .replaceAll("VARCHAR\\([0-9]+\\)", "String")
-                .replaceAll("DECIMAL\\(12,2\\)", "Decimal(12,2)")
-                .replaceAll("DATE", "Date");
+        String clickHouseColumns = columns.replaceAll("(?i)\\bBIGINT\\b", "Int64")
+                .replaceAll("(?i)\\bVARCHAR\\([0-9]+\\)", "String")
+                .replaceAll("(?i)\\bDECIMAL\\(12,2\\)", "Decimal(12,2)")
+                .replaceAll("(?i)\\bDATE\\b", "Date");
         return "CREATE TABLE " + name + " " + clickHouseColumns + " ENGINE = MergeTree ORDER BY tuple()";
     }
 }
