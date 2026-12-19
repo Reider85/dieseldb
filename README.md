@@ -2,7 +2,7 @@
 
 # DieselDB
 
-**Production-grade database engine in pure Java 21 — ARIES recovery, MVCC/SSI, WAL, cost-based optimizer, Raft replication. No JVM bloat excuses: this is a real DBMS, built like PostgreSQL, in Java.**
+**Production-grade database engine in pure Java 21 — ARIES recovery, MVCC/SSI, WAL, cost-based optimizer, JSONB + full-text search, stored functions, RLS + TDE, sharding with 2PC, vectorized + parallel execution, Raft replication. No JVM bloat excuses: this is a real DBMS, built like PostgreSQL, in Java.**
 
 [![CI](https://github.com/Reider85/dieseldb/actions/workflows/ci.yml/badge.svg)](https://github.com/Reider85/dieseldb/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -24,16 +24,17 @@
 |---|---|
 | 🗄 **Storage engine** | Page-based storage with BufferPool (LRU, O(1) eviction, O_DIRECT), slotted pages, CRC32C checksums, background scrubber |
 | 🛡 **Durability** | ARIES crash recovery (Analysis → Redo → Undo), segmented WAL with group commit, PITR, physical + incremental backups |
-| ⚡ **Concurrency** | MVCC with SSI for SERIALIZABLE, granular lock manager, deadlock detection, savepoints, online `ALTER TABLE` |
-| 🧠 **Optimizer** | Cost-based planner: statistics + histograms, join order enumeration, predicate push-down, access paths, plan cache |
-| 📝 **SQL** | CTE + recursive CTE, window functions, UNION/INTERSECT/EXCEPT, LATERAL/OUTER APPLY, ON CONFLICT upsert, RETURNING, FK/CHECK constraints, views, materialized views, triggers, partitioning |
-| 🔌 **Protocols** | Native binary protocol v2 (ZSTD compression) + **libpq wire protocol with SCRAM-SHA-256** — connect `psql` directly |
-| 🌍 **Drivers** | JDBC, Python, Node.js, Go, Rust |
-| 📡 **HA** | Physical streaming replication + slots + sync standby, logical CDC (publications/subscriptions), Raft consensus |
-| 🔍 **Observability** | Prometheus `/metrics`, `/health` liveness/readiness probes, 9 JMX MBeans, slow query log, Grafana dashboard |
-| 🔐 **Security** | RBAC (8 actions), TLS 1.3/mTLS/SNI multi-tenant, async audit log |
+| ⚡ **Concurrency** | MVCC with SSI for SERIALIZABLE, granular lock manager, deadlock detection + prevention policies (wait-die/wound-wait/no-wait), savepoints, online `ALTER TABLE` |
+| 🧠 **Optimizer** | Cost-based planner: statistics + histograms, join order enumeration, predicate push-down, access paths (Seq/Index/Bitmap/Index-only), plan cache, runtime cardinality feedback + auto-ANALYZE, adaptive join switching |
+| 🚀 **Execution** | SIMD-vectorized batch execution (`jdk.incubator.vector`), opt-in parallel scan/aggregation with a CBO cost model, TPC-C/TPC-H verified with weekly CI regression gate |
+| 📝 **SQL** | CTE + recursive CTE, window functions, UNION/INTERSECT/EXCEPT, LATERAL/OUTER APPLY, ON CONFLICT upsert, RETURNING, FK/CHECK constraints, views, materialized views, triggers, partitioning, JSONB (GIN), full-text search (BM25 + snippet), stored functions, sequences, TRUNCATE, BULK INSERT + COPY |
+| 🔌 **Protocols** | Native binary protocol v2 (ZSTD compression) + **libpq wire protocol with SCRAM-SHA-256** — connect `psql` directly, `\copy` included |
+| 🌍 **Drivers** | JDBC, Python, Node.js, Go, Rust + Next.js web admin UI |
+| 📡 **HA** | Physical streaming replication + slots + sync standby, logical CDC (publications/subscriptions), Raft consensus, sharding with distributed planner + 2PC |
+| 🔍 **Observability** | Prometheus `/metrics`, `/health` liveness/readiness probes, 9 JMX MBeans, slow query log, Grafana dashboard, web admin UI with EXPLAIN visualizer |
+| 🔐 **Security** | RBAC (8 actions + column-level grants + masking), Row-Level Security policies, TLS 1.3/mTLS/SNI multi-tenant, TDE at rest (AES-256-GCM, KMS/Vault), async audit log |
 
-**609 source classes · 521 test classes · ~247K lines of Java** — built with an AI-driven prompt-by-prompt workflow, each step verified by tests.
+**842 source classes · 743 test classes · ~276K lines of Java** — built with an AI-driven prompt-by-prompt workflow (159-prompt production roadmap complete), each step verified by tests.
 
 ## Quick start
 
@@ -59,13 +60,13 @@ Everything — architecture diagram, SQL reference, storage engines, replication
 
 ## Contributing
 
-PRs are welcome! Good first areas: full-text search SQL integration, JSON column type, EXISTS/BETWEEN parsing. See [CONTRIBUTING.md](CONTRIBUTING.md).
+PRs are welcome! Good first areas: `EXISTS`/`ANY`/`ALL`/`CASE`/`CAST` parsing, remaining data types (TEXT/VARCHAR/DECIMAL/TIMESTAMP), logical auto-failover on top of Raft. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
 <div align="center">
 
-If DieselDB looks interesting — **give it a ⭐** to follow the roadmap to v3.5.70.
+If DieselDB looks interesting — **give it a ⭐** to follow the roadmap to v4.0.0.
 
 Apache-2.0 · © Reider85 (Vasiliy Zhila)
 

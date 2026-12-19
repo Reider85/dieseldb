@@ -1,10 +1,10 @@
 # DieselDB
 
-> **Production-grade Java database engine with ARIES recovery, WAL, page-based storage, online schema changes, SSI concurrency control, and a cost-based optimizer**
+> **Production-grade Java database engine with ARIES recovery, WAL, page-based storage, online schema changes, SSI concurrency control, a cost-based optimizer, JSONB/full-text search, RLS + TDE security, sharding with 2PC, and vectorized/parallel execution**
 
-A modern, embeddable and client-server database engine written in Java 21 (LTS) featuring crash recovery with ARIES, write-ahead logging with group commit, page-based storage with MVCC, online schema changes, RBAC security, and full PostgreSQL wire protocol compatibility.
+A modern, embeddable and client-server database engine written in Java 21 (LTS) featuring crash recovery with ARIES, write-ahead logging with group commit, page-based storage with MVCC, online schema changes, RBAC + Row-Level Security + TDE, sharding with two-phase commit, and full PostgreSQL wire protocol compatibility.
 
-DieselDB focuses on modern DB-engineering practices: ARIES crash recovery, segmented WAL with group commit, page-based storage with BufferPool (LRU eviction), MVCC with SSI for SERIALIZABLE, online `ALTER TABLE` (DEFAULT/COPY/INPLACE + LOCK), RBAC + TLS/mTLS/SNI multi-tenancy, async audit log — plus a full SQL layer: CTE (including recursive), window functions, set operations, views, materialized views, triggers, constraints, table partitioning, and UPSERT/RETURNING.
+DieselDB focuses on modern DB-engineering practices: ARIES crash recovery, segmented WAL with group commit, page-based storage with BufferPool (LRU eviction), MVCC with SSI for SERIALIZABLE, online `ALTER TABLE` (DEFAULT/COPY/INPLACE + LOCK), RBAC + RLS + column masking + TDE at rest + TLS/mTLS/SNI multi-tenancy, async audit log — plus a full SQL layer: CTE (including recursive), window functions, set operations, views, materialized views, triggers, constraints, table partitioning, UPSERT/RETURNING, JSONB, full-text search with BM25, SQL stored functions, sequences, and sharding with a distributed query planner and 2PC.
 
 [![CI](https://github.com/Reider85/dieseldb/actions/workflows/ci.yml/badge.svg)](https://github.com/Reider85/dieseldb/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Reider85/dieseldb)](https://github.com/Reider85/dieseldb/releases)
@@ -16,7 +16,7 @@ DieselDB focuses on modern DB-engineering practices: ARIES crash recovery, segme
 [![Maven](https://img.shields.io/badge/Maven-3.9%2B-blue.svg)](https://maven.apache.org/)
 [![Last commit](https://img.shields.io/github/last-commit/Reider85/dieseldb)](https://github.com/Reider85/dieseldb/commits/main)
 
-> 🚀 **Status:** Production-like. Current version `3.5.70` — see [§ Releases](#releases) and [§ Roadmap](#roadmap).
+> 🚀 **Status:** Production-like. Current version `3.6.54` — the full prompt4 roadmap (159 implementation prompts) is complete; see [§ Releases](#releases) and [§ Roadmap](#roadmap).
 
 ---
 
@@ -60,8 +60,8 @@ DieselDB is a production-grade embeddable and client-server DBMS written in Java
 - **MVCC** with tuple-level versioning (`xmin`/`xmax`/`commandId`), SSI `ConflictDetector` for SERIALIZABLE
 - **Granular LockManager** with 5 modes (IS/IX/S/X/SIX) + `WaitForGraph` deadlock detector (daemon thread + cycle detection + victim selection)
 - **Online `ALTER TABLE`** (DEFAULT/COPY/INPLACE + LOCK=NONE/SHARED/EXCLUSIVE + `DualWriteCoordinator`)
-- **6 index types**: BTree, BTreeClustered, CompositeBTree, CoveringBTree (index-only scans), Hash, Unique
-- **Cost-based query optimizer** (`diesel.optimizer`, 20 classes): `StatisticsCollector` + `ANALYZE TABLE`, `CostEstimator`, join order enumeration, predicate push-down, subquery unnesting, LRU `PlanCache`, access-path selection (SeqScan / IndexScan / BitmapScan), CTE materialization planning
+- **10 index types**: BTree, BTreeClustered, CompositeBTree, CoveringBTree (index-only scans + `INCLUDE`), Hash, Unique, Bitmap (WAH compression), GIN (JSONB/ARRAY), FTS (inverted), BloomFilter
+- **Cost-based query optimizer** (`diesel.optimizer`, 27 classes): `StatisticsCollector` + `ANALYZE TABLE`, `CostEstimator`, join order enumeration, predicate push-down, subquery unnesting, LRU `PlanCache`, access-path selection (SeqScan / IndexScan / BitmapScan / IndexOnly), CTE materialization planning, `AdaptiveJoinExecutor`, `RuntimeStatisticsCollector` + `PlanFeedback`, `ParallelCostModel`, `BitmapScanCostModel`
 - **Full SQL layer**: CTE with `WITH RECURSIVE` + `MATERIALIZED`/`NOT MATERIALIZED` hints, window functions (ranking, navigation, aggregates with frames), `UNION`/`INTERSECT`/`EXCEPT`, `FULL OUTER JOIN`, `LATERAL JOIN`, `CROSS APPLY`/`OUTER APPLY`, `ON CONFLICT` upsert, `RETURNING`, foreign keys with CASCADE, CHECK/NOT NULL/DEFAULT constraints, updatable views with `WITH CHECK OPTION`, materialized views with refresh policies and CBO query rewrite, BEFORE/AFTER row and statement triggers, `PARTITION BY RANGE/LIST/HASH` with partition pruning, `EXCHANGE PARTITION` and subpartitioning
 - **RBAC** with 8 actions (SELECT/INSERT/UPDATE/DELETE/CREATE/DROP/ALTER/ADMIN), users, roles, tenants
 - **TLS 1.3/1.2 AEAD-only** + mTLS + SNI multi-tenant (cipher allow-list, not deny-list — SSL Labs A+ compliant)
@@ -77,6 +77,26 @@ DieselDB is a production-grade embeddable and client-server DBMS written in Java
 - **Prometheus `/metrics`** + `/health`/`/health/live`/`/health/ready` endpoints + `MetricsRegistry` (lock-free counters, p50/p95/p99 latency histograms)
 - **SIMD-vectorized aggregates** (COUNT/MIN/MAX/AVG/SUM via `jdk.incubator.vector`)
 - **Adaptive Query Optimizer** with plan cache (LRU) and fingerprint normalization, integrated with the CBO
+- **Full-text search** (`diesel.fts`, 13 classes): `Tokenizer`, Snowball-style stemmers (Porter2 EN + Snowball RU), stop-word lists (en/ru), `TsVector`/`TsQuery`, inverted index (`FullTextIndex`), `CREATE FTS INDEX`, `MATCH`/`AGAINST` with boolean and phrase queries, Okapi BM25 relevance scoring, `ORDER BY relevance` and the `snippet()` highlight function
+- **JSONB column type** (`diesel.jsonb` + `diesel.types`): `->`/`->>`/`@>`/`?` operators, `jsonb_set`, GIN index over JSONB documents
+- **Extended types**: UUID v4/v7 (`gen_random_uuid()`/`uuidv7()`), SQL `ARRAY` with `&&`/`@>`/`<@`/`||` operators + GIN index, `ENUM` with `CREATE TYPE` persistence, `INTERVAL` literals/arithmetic, `INET`/`CIDR` (subnet operators) and `BIT`/`BIT VARYING` (bitwise operators)
+- **SQL stored functions** (`diesel.function`): `CREATE FUNCTION`/`DROP FUNCTION` with overloads, volatility classes (IMMUTABLE/STABLE/VOLATILE) with parse-time inlining, TABLE-returning functions in `FROM`, named and default arguments, `generate_series`
+- **Sharding + 2PC** (`diesel.sharding` + `diesel.tx`): `CREATE SHARDED TABLE` + `ShardMap` with remote-node routing, distributed query planner (WHERE push-down, fan-out merge, distributed aggregates/joins), two-phase commit coordinator (PREPARE/COMMIT/ROLLBACK PREPARED, persistent coordinator log, startup recovery, per-phase timeouts + exponential-backoff retries + heuristic DBA resolution)
+- **Row-Level Security** (`diesel.security.rls` + `diesel.security.column`): `CREATE POLICY`/`DROP POLICY`, `ENABLE ROW LEVEL SECURITY`, PERMISSIVE (OR) / RESTRICTIVE (AND) policy combination, `BYPASSRLS` role attribute, `current_tenant()`, column-level `GRANT`/`REVOKE` + data-masking policies
+- **TDE at rest** (`diesel.security.tde`): AES-256-GCM page cipher with sidecar IV/tag, file/KMS/Vault master-key providers, background key rotation with journal, per-tablespace encryption policies, AES-GCM-encrypted WAL segments
+- **Vectorized execution** (`diesel.executor`): columnar `Batch` container + typed columns, SIMD filter/project/expressions/aggregate/group-by via `jdk.incubator.vector` (`executor.mode = row|vectorized`, batch size 1024)
+- **Parallel query execution** (`diesel.executor.parallel`): opt-in parallel scan (`RangeSplitter`/`ParallelScanExecutor`/`GatherNode`), fused parallel aggregation (`PartialAggregate`/`AggregateMerger`), adaptive/partition-aware splitting + CBO parallel cost model, `SET max_parallel_workers`
+- **Bitmap indexes** (`diesel.index.bitmap`): in-house WAH (Word-Aligned Hybrid) compression, `CREATE BITMAP INDEX` with a dedicated NULL bitmap, bitwise AND/OR/NOT for combined WHERE, `BitmapScanExecutor` + CBO bitmap cost model with combined bitmap+B-tree plans
+- **Adaptive runtime feedback** (`diesel.optimizer`): `AdaptiveJoinExecutor` (runtime hash ↔ nested-loop switching), `RuntimeStatisticsCollector` (EXPLAIN ANALYZE actual vs estimated cardinality, >10x divergence triggers auto-ANALYZE, `DIESEL_STATS_HISTORY`), persistent `PlanFeedback` (90-day decay, CBO estimate correction)
+- **Index-only scans + MVCC VisibilityMap**: `INCLUDE (...)` covering indexes, standalone `IndexOnlyScanExecutor` (zero heap reads), per-table visibility map fast path
+- **SELECT result cache** (`diesel.cache`): TTL + LRU with per-table DML invalidation, `EXPLAIN` cache counters, `FLUSH CACHE`
+- **Sequences**: standalone `CREATE SEQUENCE`/`DROP SEQUENCE` with `NEXTVAL`/`CURRVAL`, cache blocks, `CYCLE`/`MAXVALUE`/`MINVALUE`
+- **Bulk loading**: `BULK INSERT FROM CSV/TSV/JSONL/AVRO` (streaming readers, atomic rollback, deferred index maintenance), PostgreSQL `COPY FROM`/`COPY TO` + psql `\copy` over libpq, `WITH (BATCH SIZE n, ON ERROR = stop|continue, PROGRESS)` options + `BULK STATUS`
+- **Deadlock prevention policies** (`diesel.concurrency`): `lock.prevention.policy = detection | wait_die | wound_wait | no_wait` with client retry on `no_wait`
+- **Virtual Threads** (Java 21): client handlers on `concurrency.mode = platform | virtual | hybrid` (10,000-connection acceptance tests)
+- **DDL completion**: `TRUNCATE TABLE` (O(1) bulk clear + sequence reset + minimal WAL), `DROP INDEX` (transactional, dependency-checked), `ALTER TABLE ADD COLUMN DEFAULT` with existing-row backfill, `ALTER TABLE DROP COLUMN ... CASCADE/RESTRICT`
+- **Benchmarks** (`diesel.benchmarks`): TPC-C workload (10 warehouses, 5 transaction types, ACID + kill-9 durability checks, tpmC), TPC-H (22 canonical queries at SF=1 with reference verification), weekly CI benchmark run with a >10% regression gate and cross-engine comparison against PostgreSQL/MySQL/ClickHouse
+- **Web admin UI** (`admin-ui/`, Next.js): dashboard, schema viewer, SQL editor with EXPLAIN visualizer + query history, user/backup/replication management, trace viewer — served via the JSON Admin API on the metrics port (`admin-ui.enabled`)
 - **O(1) BufferPool eviction** (unpinned-page queue), O(1) catalog lookup (LinkedHashMap name index), O(1) dirty-page index (LinkedHashSet), inverse position-to-rowId maps in CSV/TSV/JSONL index managers
 
 ### Why DieselDB?
@@ -90,7 +110,7 @@ DieselDB is a **production-grade database engine** implementing:
 - Multi-tenant TLS with SNI-based keystore routing (like modern enterprise API gateways)
 - A cost-based optimizer with statistics, histograms and access-path selection (like the Postgres planner)
 
-The project is under active development (current version `3.5.70`), moving toward a v3.5.70 stable release. The core subsystems (storage, WAL, recovery, concurrency, security, network, replication, observability) are production-implemented and covered by a test suite of **521 test classes**. A small number of high-level features (JSONB, stored functions, sharding/2PC, RLS, TDE, vectorized execution) are on the roadmap — see [§ Roadmap](#roadmap).
+The project is under active development (current version `3.6.54`), moving toward a v4.0.0 stable release. The entire prompt4 production-readiness roadmap (159 prompts) is implemented: the core subsystems (storage, WAL, recovery, concurrency, security, network, replication, observability), the full SQL layer (CTE, windows, set ops, views, triggers, JSONB, FTS, stored functions, sharding/2PC, RLS, TDE), and the performance layer (CBO, vectorized + parallel execution, bitmap indexes) are production-implemented and covered by a test suite of **743 test classes**. A small number of high-level features (geo types, BLOB/TEXT types, logical auto-failover, connection pooling) are on the roadmap — see [§ Roadmap](#roadmap).
 
 ---
 
@@ -100,9 +120,9 @@ The project is under active development (current version `3.5.70`), moving towar
 
 | Category | Implementation in code |
 |---|---|
-| **SQL DDL** | `CREATE TABLE` (incl. `CREATE PARTITIONED TABLE`), `DROP TABLE`, `ALTER TABLE ADD/DROP COLUMN`, `CREATE INDEX` (6 types), `CREATE VIEW` / `DROP VIEW`, `CREATE MATERIALIZED VIEW`, `CREATE/DROP TRIGGER`, `CREATE USER`, `CREATE ROLE`, `CREATE TENANT`, `GRANT`, `REVOKE`, `ALTER USER`, `CREATE PUBLICATION`/`CREATE SUBSCRIPTION` |
-| **SQL DML** | `INSERT INTO ... VALUES`, `INSERT INTO ... SELECT`, `INSERT ... ON CONFLICT` (upsert), `UPDATE`, `DELETE`, `RETURNING` for INSERT/UPDATE/DELETE |
-| **SQL DQL** | `SELECT` with `WHERE` (11 operators), 7+ JOIN types incl. `FULL OUTER JOIN`, `LATERAL JOIN`, `CROSS APPLY`/`OUTER APPLY`, `GROUP BY`, `HAVING` (aggregates), `ORDER BY`, `LIMIT`/`OFFSET`, `DISTINCT`, `AS`, scalar + IN-list subqueries, derived tables, CTE (`WITH`, `WITH RECURSIVE`, `MATERIALIZED` hints), window functions (`ROW_NUMBER`, `RANK`, `DENSE_RANK`, `NTILE`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE`, aggregates `OVER` with `ROWS`/`RANGE` frames), set operations (`UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT` with precedence) |
+| **SQL DDL** | `CREATE TABLE` (incl. `CREATE PARTITIONED TABLE`, `CREATE SHARDED TABLE`), `DROP TABLE` (with CASCADE), `ALTER TABLE ADD/DROP COLUMN` (DEFAULT backfill, CASCADE/RESTRICT), `CREATE INDEX` (6 types + `BITMAP`, `GIN`, `FTS`), `DROP INDEX`, `CREATE SEQUENCE`/`DROP SEQUENCE`, `TRUNCATE TABLE`, `CREATE VIEW` / `DROP VIEW`, `CREATE MATERIALIZED VIEW`, `CREATE/DROP TRIGGER`, `CREATE/DROP FUNCTION`, `CREATE TYPE` (ENUM), `CREATE POLICY`, `CREATE USER`, `CREATE ROLE`, `CREATE TENANT`, `GRANT`, `REVOKE`, `ALTER USER`, `CREATE PUBLICATION`/`CREATE SUBSCRIPTION` |
+| **SQL DML** | `INSERT INTO ... VALUES`, `INSERT INTO ... SELECT`, `INSERT ... ON CONFLICT` (upsert), `UPDATE`, `DELETE`, `RETURNING` for INSERT/UPDATE/DELETE, `TRUNCATE TABLE`, `BULK INSERT FROM CSV/TSV/JSONL/AVRO` (batching, ON ERROR, progress), `COPY FROM`/`COPY TO` (+ psql `\copy`) |
+| **SQL DQL** | `SELECT` with `WHERE` (11 operators), 7+ JOIN types incl. `FULL OUTER JOIN`, `LATERAL JOIN`, `CROSS APPLY`/`OUTER APPLY`, `GROUP BY`, `HAVING` (aggregates), `ORDER BY`, `LIMIT`/`OFFSET`, `DISTINCT`, `AS`, scalar + IN-list subqueries, derived tables, CTE (`WITH`, `WITH RECURSIVE`, `MATERIALIZED` hints), window functions (`ROW_NUMBER`, `RANK`, `DENSE_RANK`, `NTILE`, `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE`, aggregates `OVER` with `ROWS`/`RANGE` frames), set operations (`UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT` with precedence), full-text `MATCH`/`AGAINST` with BM25 scoring, JSONB operators, sequence functions (`NEXTVAL`/`CURRVAL`) |
 | **Constraints** | `FOREIGN KEY` (+ `CASCADE` / `SET NULL` / `RESTRICT`, multi-level), `CHECK` (incl. named, composite), `NOT NULL`, `DEFAULT` expressions, `ADD CONSTRAINT NOT VALID` + background validation, `DROP CONSTRAINT` with dependency check |
 | **Views** | `CREATE VIEW` / `OR REPLACE`, updatable views (INSERT/UPDATE/DELETE rewrite), `WITH CHECK OPTION`, `DROP TABLE ... CASCADE` dependency handling |
 | **Materialized views** | `CREATE MATERIALIZED VIEW`, `REFRESH` (MANUAL / ON COMMIT / EVERY cron), `CONCURRENTLY` (shadow swap), incremental delta journal, CBO query rewrite with freshness gate, `EXPLAIN` shows MV scans |
@@ -110,9 +130,9 @@ The project is under active development (current version `3.5.70`), moving towar
 | **Partitioning** | `PARTITION BY RANGE/LIST/HASH`, partition pruning in the optimizer, `EXCHANGE PARTITION`, subpartitioning |
 | **Transactions** | `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `RELEASE SAVEPOINT`, `ROLLBACK TO SAVEPOINT`, `SET AUTOCOMMIT`, `SET TRANSACTION ISOLATION LEVEL`, `BEGIN BATCH` / `END BATCH` |
 | **Isolation levels** | `READ_UNCOMMITTED` (default), `READ_COMMITTED`, `REPEATABLE_READ`, `SERIALIZABLE` — see [Development Status](#development-status) for semantics notes |
-| **Indexes** | 6 types: `BTREE`, `UNIQUE`, `HASH`, `UNIQUE CLUSTERED`, `COMPOSITE`, `COVERING` (+ `AVRO` for Avro storage) |
-| **Meta** | `SHOW TABLES`, `SHOW CREATE TABLE`, `SHOW CREATE INDEXES` |
-| **Admin** | `EXPLAIN [ANALYZE]` (CBO access paths + MV rewrite), `ANALYZE TABLE` (statistics), `VACUUM`, `VACUUM TABLE`, `ALTER STATUS`, `/* MAX_ROWS=N */` hint |
+| **Indexes** | 10 types: `BTREE`, `UNIQUE`, `HASH`, `UNIQUE CLUSTERED`, `COMPOSITE`, `COVERING`/`INCLUDE` (+ `AVRO` for Avro storage), `BITMAP` (WAH compression), `GIN` (JSONB/ARRAY), `FTS` (inverted), + MVCC `VisibilityMap` fast path for index-only scans |
+| **Meta** | `SHOW TABLES`, `SHOW CREATE TABLE`, `SHOW CREATE INDEXES`, `BULK STATUS` |
+| **Admin** | `EXPLAIN [ANALYZE] [VERBOSE]` (CBO access paths + MV rewrite + runtime stats), `ANALYZE TABLE` (statistics), `VACUUM`, `VACUUM TABLE`, `ALTER STATUS`, `FLUSH CACHE`, `SET max_parallel_workers`, `/* MAX_ROWS=N */` hint |
 | **Prepared statements** | Server-side (`?`-placeholders, LRU plan cache) |
 | **Server-side cursors** | `OPEN_CURSOR`, `FETCH_CURSOR`, `CLOSE_CURSOR` |
 | **Storage backends** | `in_memory` (default), `csv`, `tsv`, `jsonl` (streaming + block + delta), `avro` (58-class subsystem) |
@@ -120,32 +140,39 @@ The project is under active development (current version `3.5.70`), moving towar
 | **Crash recovery** | ARIES (Analysis → Redo → Undo), segmented WAL, group commit, async writer, 4 fsync policies, WAL archiver, checkpoint manager |
 | **Concurrency** | MVCC (tuple-level), SSI `ConflictDetector`, `LockManager` (5 modes IS/IX/S/X/SIX), `WaitForGraph` deadlock detector (daemon), `LockTimeoutManager`, `SavepointManager` + nested stack |
 | **Online ALTER** | `ALGORITHM=DEFAULT/COPY/INPLACE` + `LOCK=NONE/SHARED/EXCLUSIVE`, `DualWriteCoordinator`, `ALTER STATUS` monitoring, `Database.cancelAlter()` |
-| **Security** | RBAC (8 actions, users, roles, tenants), `Authenticator` + `PasswordHasher` (constant-time), `Session`/`SessionToken`, async `AuditLogger` (bounded queue + 90-day retention + gzip archive) |
+| **Security** | RBAC (8 actions, users, roles, tenants), `Authenticator` + `PasswordHasher` (constant-time), `Session`/`SessionToken`, async `AuditLogger` (bounded queue + 90-day retention + gzip archive), Row-Level Security (`CREATE POLICY`, PERMISSIVE/RESTRICTIVE, `BYPASSRLS`, `current_tenant()`), column-level privileges + masking policies, TDE (AES-256-GCM pages, KMS/Vault keys, rotation) |
 | **TLS** | TLS 1.3/1.2 AEAD-only, mTLS (`none`/`request`/`require`), SNI multi-tenant (per-hostname keystore) |
 | **Network** | Binary protocol v2 (DSEL magic, CRC32, 21 message types), ZSTD/GZIP wire compression, legacy v1 protocol on port 5440 (deprecated, scheduled for removal); libpq protocol (port 5432) with SCRAM-SHA-256 for psql/JDBC/Python/Node/Go/Rust clients |
 | **Backup** | `PhysicalBackup` + `PhysicalRestore` (with `BackupManifest` JSON + checksums), `IncrementalBackup` (page-level CRC delta + parent-linked manifest), `BackupScheduler` (5-field cron, default daily 02:00), `AvroBackupManager` + `AvroRestoreManager` |
 | **Monitoring** | 9 JMX MBeans (`diesel:type=...`), `QueryProfiler` with per-phase breakdown (parse/plan/execute/sort), slow query log; `MetricsRegistry` (lock-free `LongAdder` counters, bucketed p50/p95/p99 histograms), `PrometheusExporter` + `MetricsHttpServer` on `/metrics` (port 9090), `HealthCheck`/`LivenessCheck`/`ReadinessCheck` on `/health`/`/health/live`/`/health/ready` |
-| **Query optimizer** | Adaptive (`QueryOptimizer`) with LRU plan cache + fingerprint normalization + replan threshold, **plus a full cost-based optimizer** (`diesel.optimizer`, 20 classes): `StatisticsCollector`, `ColumnStatistics` + `Histogram`, `CostEstimator`, `JoinCostModel`, `JoinOrderEnumerator`, `PredicatePushDown`, `SubqueryUnnester`, `SeqScanPath`/`IndexScanPath`/`BitmapScanPath`, `CteMaterializationPlanner`, `PlanCache` |
+| **Query optimizer** | Adaptive (`QueryOptimizer`) with LRU plan cache + fingerprint normalization + replan threshold, **plus a full cost-based optimizer** (`diesel.optimizer`, 27 classes): `StatisticsCollector`, `ColumnStatistics` + `Histogram`, `CostEstimator`, `JoinCostModel`, `JoinOrderEnumerator`, `PredicatePushDown`, `SubqueryUnnester`, `SeqScanPath`/`IndexScanPath`/`BitmapScanPath`, `CteMaterializationPlanner`, `PlanCache`, `AdaptiveJoinExecutor` (runtime hash ↔ nested-loop switching), `RuntimeStatisticsCollector` (actual vs estimated + auto-ANALYZE), `PlanFeedback` (persistent cardinality corrections), `ParallelCostModel` |
+| **Vectorized execution** | Columnar `Batch` + SIMD filter/project/expressions/aggregate/group-by via `jdk.incubator.vector` (`executor.mode = row|vectorized`); opt-in parallel scan + parallel aggregation + adaptive/partition-aware parallelism (`parallel_scan.enabled`, `max_parallel_workers`) |
 | **Aggregates** | `COUNT`, `MIN`, `MAX`, `AVG`, `SUM` — SIMD-vectorized via `jdk.incubator.vector` |
 | **Schema versioning** | `SchemaVersion` (immutable), `SchemaVersionRegistry` (bounded history + pin-based protection), `AlterAlgorithm` enum, `AlterLockMode` enum |
 | **CLI** | `CliRepl` interactive REPL with `HELP`, `DUMP`, `BACKUP`, `PHYSICAL-RESTORE`, `RESTORE` meta-commands; interactive login/password prompt via `System.console().readPassword()` (no echo), piped-stdin fallback |
 | **Replication** | Physical streaming (WalSender/WalReceiver on `replication.port` 5433, PostgreSQL standby convention), replication slots (`ReplicationSlotRegistry`), synchronous standby ACK (`replication.role = standby` + `WITH (sync=true)`), logical CDC via `LogicalDecoder` + `CREATE PUBLICATION`/`CREATE SUBSCRIPTION`, **Raft consensus** (`RaftNode`, `RaftLog`, `RaftState`, `RaftNetwork`, leader election, quorum) |
 | **PITR** | `PitrManager` + `PointInTimeRecovery` — recovery via commit-timestamped WAL replay (RECOVERY_TARGET_TIME) |
 | **Checksummed pages** | `CRC32C` (hardware-accelerated), `ChecksummedPage` with corruption detection, `PageValidator`, background `PageScrubber` + `CheckpointStrategy` (sharp/fuzzy) |
-| **Full-text search** | `diesel.fts` foundation (Prompt4 #103): `Tokenizer`, Snowball-style stemmers (Porter2 EN + Snowball RU), stop-word lists (en/ru), `TsVector`, `Language`. Library-level today; SQL `MATCH`/index integration in progress |
+| **Full-text search** | `diesel.fts` (13 classes): `Tokenizer`, Snowball-style stemmers (Porter2 EN + Snowball RU), stop-word lists (en/ru), `TsVector`/`TsQuery`, inverted `FullTextIndex`, `CREATE FTS INDEX`, `MATCH`/`AGAINST` (boolean + phrase), Okapi BM25 scoring, `ORDER BY relevance`, `snippet()` highlighter |
+| **JSONB** | `JSONB` column type, `->`/`->>`/`@>`/`?` operators, `jsonb_set`, GIN index |
+| **Extended types** | `UUID` v4/v7 (`gen_random_uuid()`, `uuidv7()`), `ARRAY` (`&&`/`@>`/`<@`/`||` + GIN), `ENUM` (`CREATE TYPE` + persistence), `INTERVAL` literals/arithmetic, `INET`/`CIDR` (containment + subnet ops), `BIT`/`BIT VARYING` (bitwise ops) |
+| **Stored functions** | `CREATE FUNCTION`/`DROP FUNCTION`, overloads, IMMUTABLE/STABLE/VOLATILE with parse-time inlining, expression indexes on function results, TABLE-returning functions in `FROM`, named/default args, `generate_series` |
+| **Sharding & 2PC** | `CREATE SHARDED TABLE` + `ShardMap`, distributed query planner (push-down, fan-out merge, distributed aggregates/joins), 2PC coordinator (persistent log, startup recovery, timeouts, retries, heuristic resolution) |
+| **Row-Level Security** | `CREATE POLICY`/`DROP POLICY`, `ENABLE ROW LEVEL SECURITY`, PERMISSIVE/RESTRICTIVE, `BYPASSRLS`, `current_tenant()`, `SET ROLE`; column-level `GRANT`/`REVOKE` + masking policies |
+| **TDE** | AES-256-GCM page cipher + sidecar IV/tag, file/KMS/Vault master-key providers, background key rotation, per-tablespace encryption, AES-GCM WAL segments |
 | **Drivers** | JDBC (`diesel-jdbc`, Hibernate-compatible `DatabaseMetaData`), Python (`diesel-python`, psycopg2-compatible asyncio + sync), Node.js (`diesel-node`, pg-compatible Promise/async), Go (`diesel-go`, `database/sql` + lib/pq-style), Rust (`diesel-rs`, tokio-postgres-style) |
 | **BufferPool O(1)** | `LruEvictionPolicy` with unpinned-page queue (O(1) eviction under pinned-head), `CatalogTable` with LinkedHashMap name index (O(1) getTableSchema/dropTableSchema), `BufferPool` LinkedHashSet dirty-page index (O(1) getDirtyPageCount/flushDirtyMatching), inverse position-to-rowId maps in `DelimitedIndexManager`/`JsonlIndexManager` (O(1) instead of O(R) entry-set scan) |
 
 ### 🚧 In Active Development (planned for v4.0.0)
 
-- Full-text search SQL integration: inverted index (`FullTextIndex`), `MATCH`/`AGAINST` syntax, BM25 scoring
-- JSON column type (binary JSONB-like storage)
-- Logical replication auto-failover (Patroni-equivalent) — physical streaming + sync standby + slots are already implemented
-- Stored procedures / functions (`CREATE FUNCTION`)
-- `TRUNCATE TABLE`, `DROP INDEX`, standalone `CREATE SEQUENCE` DDL
-- Geo / spatial types
-- BLOB / CLOB / TEXT / VARCHAR / DECIMAL(p,s) / TIMESTAMP / INTERVAL / ARRAY / MAP / ENUM column types
-- Sharding + distributed query planner, 2PC, Row-Level Security, TDE at rest, vectorized batch executor
+- Geo / spatial types (PostGIS-equivalent)
+- BLOB / CLOB / BINARY / TEXT / VARCHAR / DECIMAL(p,s) / NUMERIC / TIMESTAMP / TIME / MAP column types (`JSONB`, `ARRAY`, `ENUM`, `UUID`, `INTERVAL`, `INET`, `BIT` are already implemented)
+- `EXISTS` / `ANY` / `ALL` / `SOME` subqueries, `BETWEEN`, `CASE` expression, `CAST`, regex operators (`~`, `REGEXP`), `STDDEV`/`VARIANCE`/`GROUP_CONCAT`, `COUNT(DISTINCT x)`
+- Logical replication auto-failover (Patroni-equivalent) — physical streaming + sync standby + slots + Raft consensus are already implemented
+- Connection pooling (server-side PgBouncer-equivalent)
+- Parallel single-query execution beyond scan/aggregation (parallel joins, work-stealing)
+- `LogicalDump` / `LogicalRestore` (currently stubs), `TablespaceRegistry` multi-tablespace
+- `TupleVisibility` proper RC vs RR vs SERIALIZABLE semantics; default isolation switch to `READ_COMMITTED`
 
 See [§ Roadmap](#roadmap) for the full list of planned features.
 
@@ -183,22 +210,26 @@ flowchart TB
         Triggers["Triggers<br/>BEFORE/AFTER row,<br/>FOR EACH STATEMENT"]
         Constraints["Constraints<br/>FK + CASCADE, CHECK,<br/>NOT NULL, DEFAULT"]
         Partition["Partitioning<br/>Range / List / Hash,<br/>Pruner, Exchange, Subpartition"]
-        FTS["Full-text search (in progress)<br/>Tokenizer, Stemmer (en/ru),<br/>StopWords, TsVector"]
+        FTS["Full-text search<br/>InvertedIndex, MATCH/AGAINST,<br/>BM25, snippet(), GIN"]
     end
 
     subgraph Optimizer["Query Optimizer"]
         Adaptive["QueryOptimizer (adaptive)<br/>+ QueryCache (AST)"]
         CBO["Cost-Based Optimizer<br/>CostEstimator, JoinCostModel,<br/>JoinOrderEnumerator, PredicatePushDown,<br/>SubqueryUnnester"]
         Stats["StatisticsCollector<br/>+ Histograms (ANALYZE TABLE)"]
+        Runtime["RuntimeStats + PlanFeedback<br/>(auto-ANALYZE, cardinality<br/>corrections, ParallelCostModel)"]
         PlanCache["PlanCache (LRU)"]
         Profiler["QueryProfiler (JMX)"]
     end
 
     subgraph Executor["Executor"]
         Select["SelectQuery executor<br/>(joins, subqueries, window<br/>+ set-operation plumbing)"]
-        JoinExec["Join executors<br/>FullOuterJoin, LateralJoin,<br/>CrossApply, OuterApply"]
+        JoinExec["Join executors<br/>FullOuterJoin, LateralJoin,<br/>CrossApply, OuterApply,<br/>AdaptiveJoin (hash/loop switch)"]
         AvroExec["AvroQueryExecutor"]
         Agg["AggregateFunctions (SIMD)"]
+        VecExec["Vectorized executor<br/>Batch + SIMD filter/project/<br/>aggregate/group-by"]
+        ParExec["Parallel executor<br/>RangeSplitter, ParallelScanExecutor,<br/>GatherNode, parallel aggregation"]
+        BitmapExec["BitmapScanExecutor<br/>+ IndexOnlyScanExecutor"]
     end
 
     subgraph Storage["Storage"]
@@ -234,6 +265,7 @@ flowchart TB
         Sync["Sync standby ACK"]
         Logical["LogicalDecoder + Publication/Subscription"]
         Raft["Raft consensus<br/>RaftNode / RaftLog / RaftState<br/>leader election + quorum"]
+        Sharding["Sharding + 2PC<br/>ShardMap, DistributedQueryPlanner,<br/>TwoPhaseCommitCoordinator"]
         Pitr["PitrManager (PITR)"]
     end
 
@@ -251,9 +283,11 @@ flowchart TB
     end
 
     subgraph Security["Security"]
-        RBAC["Privilege (8 actions)"]
+        RBAC["Privilege (8 actions)<br/>+ column-level GRANT/REVOKE + masking"]
+        Rls["Row-Level Security<br/>CREATE POLICY, BYPASSRLS,<br/>current_tenant()"]
         Users["User + Role + TenantStore"]
         TLS["TLS 1.3/1.2 + mTLS + SNI"]
+        TDE["TDE at rest<br/>AES-256-GCM pages + WAL segments,<br/>file/KMS/Vault keys, rotation"]
     end
 
     Client --> Server
@@ -279,37 +313,50 @@ flowchart TB
 
 | Package | .java files | Role |
 |---|---|---|
-| `diesel` (root) | 143 | Engine core: `Database`, `QueryParser`, `SelectQuery`, index classes, `Table`, `LibpqServer`, `DatabaseServer`, `DatabaseClient`, `CliRepl`, `VacuumManager` |
-| `diesel.optimizer` | 20 | Cost-based optimizer: `StatisticsCollector`, `CostEstimator`, `JoinCostModel`, `JoinOrderEnumerator`, `PredicatePushDown`, `SubqueryUnnester`, access paths, `PlanCache` |
+| `diesel` (root) | 178 | Engine core: `Database`, `QueryParser`, `SelectQuery`, index classes, `Table`, `LibpqServer`, `DatabaseServer`, `DatabaseClient`, `CliRepl`, `VacuumManager`, query objects (`TruncateTableQuery`, `BulkInsertQuery`, `CopyQuery`, `CreateSequenceQuery`, `CreateFtsIndexQuery`, `CreateBitmapIndexQuery`, `CreateGinIndexQuery`, `CreateShardedTableQuery`, ...) |
+| `diesel.optimizer` | 27 | Cost-based optimizer: `StatisticsCollector`, `CostEstimator`, `JoinCostModel`, `JoinOrderEnumerator`, `PredicatePushDown`, `SubqueryUnnester`, access paths, `PlanCache`, `AdaptiveJoinExecutor`, `RuntimeStatisticsCollector` + `PlanFeedback`, `ParallelCostModel`, `BitmapScanCostModel` |
+| `diesel.executor` | 23 | Vectorized + parallel execution: columnar `Batch` + typed columns, `SimdAccelerator`, `VectorizedScan`/`Filter`/`Project`/`Expression`/`Aggregate`/`GroupBy`, `RowBatchAdapter`, `RangeSplitter`/`ParallelScanExecutor`/`GatherNode`, `ParallelAggregationExecutor`/`PartialAggregate`/`AggregateMerger`, `AdaptiveParallelismDecider`, `PartitionAwareParallelScan` |
 | `diesel.cte` | 5 | CTE engine: `CommonTableExpression`, `CteRegistry`, `RecursiveCteIterator`, `RecursiveCteTerminator`, `MaterializationHint` |
 | `diesel.window` | 15 | Window functions: ranking (`RowNumber`, `Rank`, `DenseRank`, `Ntile`), navigation (`Lag`, `Lead`, `FirstValue`, `LastValue`, `NthValue`), `AggregateOverFunction`, frame evaluation |
 | `diesel.setop` | 10 | `UNION`/`INTERSECT`/`EXCEPT`: query objects, streaming `SetOperationExecutor`, precedence, parser |
 | `diesel.join` | 4 | `FullOuterJoinExecutor`, `LateralJoinExecutor`, `CrossApplyExecutor`, `OuterApplyExecutor` |
-| `diesel.constraint` | 20 | `ForeignKeyConstraint`, `CheckConstraint`, `NotNullConstraint`, `CascadeExecutor`, `ValidateConstraintQuery`, `DropConstraintQuery`, `DependencyChecker` |
+| `diesel.constraint` | 22 | `ForeignKeyConstraint`, `CheckConstraint`, `NotNullConstraint`, `CascadeExecutor`, `ValidateConstraintQuery`, `DropConstraintQuery`, `DependencyChecker` |
 | `diesel.view` | 14 | `CreateViewQuery`, `ViewRegistry`, `ViewExpander`, `ViewDmlRewriter`, `UpdatableViewChecker`, `CheckOptionValidator`, `ViewDependencyChecker` |
 | `diesel.materializedview` | 10 | `CreateMaterializedViewQuery`, `MaterializedViewManager`/`Refresher`/`RefreshScheduler`/`DeltaJournal`, CBO `QueryRewriter`, `RefreshPolicy` |
 | `diesel.trigger` | 8 | `Trigger`, `TriggerManager`, `TriggerExecutor` (BEFORE/AFTER row + statement), `CreateTriggerQuery`, `DropTriggerQuery` |
 | `diesel.partition` | 8 | `PartitionManager`, `RangePartition`, `ListPartition`, `HashPartition`, `PartitionPruner`, `PartitionExchange`, subpartitioning |
-| `diesel.fts` | 5 | Full-text search foundation: `Tokenizer`, `Stemmer` (Porter2 EN / Snowball RU), `StopWords`, `TsVector`, `Language` |
-| `diesel.expression` | 8 | Expression engine: `FunctionExpression` (incl. `NEXTVAL`), evaluators |
-| `diesel.storage` | 142 | `StorageFactory`, `RowStorage` interface, all 5 backends, `CompressionFactory` |
+| `diesel.fts` | 13 | Full-text search: `Tokenizer`, `Stemmer` (Porter2 EN / Snowball RU), `StopWords`, `TsVector`/`TsQuery`/`TsQueryParser`, `InvertedIndex`, `FullTextIndex`, `Bm25Calculator`/`RelevanceScorer`, `Highlighter`, `FtsPredicate` |
+| `diesel.jsonb` | 5 | JSONB: `JsonbSql` (operator evaluation), `JsonbPredicate`, `JsonbProjection`, `JsonbGinIndex`, `JsonbSetExpression` |
+| `diesel.types` | 11 | Extended types: `JsonbType`/`JsonbValue`, `ArrayType`, `EnumType`, `IntervalType`, `UuidType`, `InetType`/`CidrType`, `BitType`/`BitVaryingType`, `TypeOperatorSql` |
+| `diesel.function` | 15 | Stored functions: `FunctionRegistry` (overloads), `CreateFunctionQuery`/`DropFunctionQuery`, `FunctionVolatility`, `FunctionInliningRewriter`, `TableReturningFunction`, named/default args |
+| `diesel.expression` | 15 | Expression engine: `FunctionExpression` (incl. `NEXTVAL`), `ExpressionParser`, `EXCLUDED.col` references, evaluators |
+| `diesel.index` | 7 | Index contracts + bitmap scan: `CoveringIndex`, `IndexOnlyScanExecutor`, `BitmapIndex`, `BitmapOperations`, `BitmapScanExecutor`, `CompressedBitmap`, `WahCompressor` |
+| `diesel.mvcc` | 1 | `VisibilityMap` — per-table committed-page fast path for MVCC visibility |
+| `diesel.sequence` | 3 | Standalone sequences: `Sequence`, `SequenceCache`, `SequenceFunctionSelectQuery` |
+| `diesel.sharding` | 14 | Sharding: `ShardMap`/`ShardRouter`/`ShardPlacement`, `DistributedQueryPlanner`/`DistributedJoinPlanner`/`DistributedAggregate`, `BroadcastJoinExecutor`, `ColocatedJoinChecker`, `ResultMerger` |
+| `diesel.tx` | 10 | Two-phase commit: `TwoPhaseCommitCoordinator`, `CoordinatorLog`/`CoordinatorState`, `ParticipantVote`/`TransactionParticipant`, `TwoPcTimeoutManager`, heuristic resolution |
+| `diesel.bulk` | 13 | Bulk loading: `BulkLoader`/`BulkInsertQuery`/`BulkStatusQuery`, `BulkBatchCommitter`/`BulkErrorHandler`/`BulkProgressReporter`, CSV/JSONL/AVRO readers, `CopyFromExecutor`/`CopyToExecutor`/`CopyOptions` |
+| `diesel.cache` | 4 | SELECT result cache: `QueryResultCache`, `CacheKey`, `CachedResult`, `CacheInvalidator` |
+| `diesel.array` | 2 | SQL `ARRAY`: `ArraySql` (operators), `ArrayGinIndex` |
+| `diesel.benchmarks` | 16 | TPC benchmarks: TPC-C (`TpcCWorkload`, ACID checker, tpmC), TPC-H (22 queries, SF=1 streaming generator, reference verifier), `BenchmarkMetrics`/`BenchmarkReportGenerator` |
+| `diesel.storage` | 143 | `StorageFactory`, `RowStorage` interface, all 5 backends, `CompressionFactory` |
 | `diesel.storage.avro` | 58 | AVRO subsystem: `AvroRowStorage`, `AvroBackupManager`, `AvroRecoveryManager`, `AvroBloomFilter`, `SchemaEvolutionManager`, `AvroTypeMapper` (UUID/ARRAY/ENUM/MAP), etc. |
 | `diesel.storage.page` | 32 | Page-based: `Page`, `BufferPool`, `PageManager`, `SlottedPageLayout`, `CatalogTable` (multi-page), `PageScrubber`, `AdaptiveFlushStrategy`, `AtomicFileWriter`, `O_DIRECT_BufferPool`, JMX MBeans |
 | `diesel.storage.json` | 15 | Streaming JSON (library-neutral): `JsonStreamParser`, Jackson/Gson adapters |
 | `diesel.storage.tablespace` | 3 | `Tablespace` + `TablespaceFile` + `TablespaceRegistry` (in development) |
 | `diesel.net` | 53 | `WireProtocol`, `MessageType`, TLS handlers, compression handshake — `net.messages` 37 (wire v2 message+codec pairs, 21 message types), `net.libpq` 4 (libpq protocol, `ScramSha256`) |
-| `diesel.security` | 23 | RBAC (`Privilege`, `User`, `Role`, `TenantStore`), `Authenticator`, `AuditLogger` |
-| `diesel.wal` | 19 | `WALManager`, `WALSegment`, `AsyncWALWriter`, `GroupCommitCoordinator`, `WALArchiver` |
+| `diesel.security` | 57 | RBAC (`Privilege`, `User`, `Role`, `TenantStore`), `Authenticator`, `AuditLogger`; `security.rls` 8 (policies, `RlsApplier`, `BypassRlsChecker`), `security.column` 8 (column grants, masking policies), `security.tde` 17 (`TdeCipher`, KMS/Vault providers, `KeyRotationManager`, `WalCipher`) |
+| `diesel.wal` | 20 | `WALManager`, `WALSegment`, `AsyncWALWriter`, `GroupCommitCoordinator`, `WALArchiver` |
 | `diesel.recovery` | 20 | ARIES: `ARIESAlgorithm`, `AnalysisPhase`, `RedoPhase`, `UndoPhase`, `SharpCheckpoint`/`FuzzyCheckpoint`, `CheckpointStrategy`, `PointInTimeRecovery`/`PitrManager` |
-| `diesel.concurrency` | 13 | `LockManager`, `DeadlockDetector`, `WaitForGraph`, `ConflictDetector`, `SavepointManager` |
-| `diesel.backup` | 13 | `DieselBackup`, `PhysicalBackup`, `IncrementalBackup`, `BackupScheduler` (cron), `LogicalDump` (in development), `BackupManifest` |
+| `diesel.concurrency` | 22 | `LockManager`, `DeadlockDetector`, `WaitForGraph`, `ConflictDetector`, `SavepointManager`, deadlock-prevention policies (wait-die / wound-wait / no-wait) |
+| `diesel.backup` | 14 | `DieselBackup`, `PhysicalBackup`, `IncrementalBackup`, `BackupScheduler` (cron), `LogicalDump` (in development), `BackupManifest` |
 | `diesel.replication` | 32 | `WalSender`/`WalReceiver`, `ReplicationSlot`/`ReplicationSlotRegistry`, `HotStandbyHandler`, `LogicalDecoder`/`Publication`/`Subscription`/`StreamingApplier` + **`replication.raft` 16 classes** (`RaftNode`, `RaftLog`, `RaftState`, `RaftNetwork`, election, messages) |
-| `diesel.observability` | 11 | `MetricsRegistry` (lock-free `Counter`/`Gauge`/`Histogram`), `PrometheusExporter`, `MetricsHttpServer`, `HealthCheck`/`LivenessCheck`/`ReadinessCheck`, `HealthJson` |
+| `diesel.observability` | 15 | `MetricsRegistry` (lock-free `Counter`/`Gauge`/`Histogram`), `PrometheusExporter`, `MetricsHttpServer`, `HealthCheck`/`LivenessCheck`/`ReadinessCheck`, `HealthJson`, `AdminApi`/`AdminApiHandler` (web admin UI JSON API), `PlanNode` (EXPLAIN tree), `TraceStore` |
 | `diesel.checksum` | 3 | `CRC32C` (hardware-accelerated), `ChecksummedPage`, `PageValidator` |
 | `diesel.schema` | 5 | `SchemaVersion`, `SchemaVersionRegistry`, `AlterAlgorithm`, `AlterLockMode` |
 | `diesel.logging` | 5 | Structured logging support |
 
-**Totals: 609 main classes + 521 test classes ≈ 247,000 lines of code** (≈137K main + ≈110K test). Additionally: 5 separate driver modules in `drivers/` (JDBC, Python, Node.js, Go, Rust).
+**Totals: 842 main classes + 743 test classes ≈ 276,000 lines of code** (≈160K main + ≈116K test). Additionally: 5 separate driver modules in `drivers/` (JDBC, Python, Node.js, Go, Rust) and a Next.js admin UI in `admin-ui/`.
 
 ---
 ## Quick Start
@@ -325,11 +372,11 @@ flowchart TB
 git clone https://github.com/Reider85/dieseldb.git
 cd dieseldb
 
-# Quick test (smoke tests only)
-mvn test
+# Quick test (fast profile: smoke, query, index)
+mvn -Pfast test
 
-# Full test suite (all test classes)
-mvn -Ptest test
+# Aggregated test suite (all tag groups)
+mvn -Pall test
 
 # Build JAR
 mvn package
@@ -418,7 +465,9 @@ client.disconnect();
 
 ## SQL Reference
 
-### Supported data types (14 types)
+### Supported data types
+
+Core types (14) plus the extended type system:
 
 ```sql
 CREATE TABLE users (
@@ -432,18 +481,27 @@ CREATE TABLE users (
   user_code    STRING,
   created      DATETIME,
   created_ms   DATETIME_MS,
-  uuid         UUID,
+  uuid         UUID,           -- UUID v4/v7 + gen_random_uuid()/uuidv7()
   level        SHORT,
   byte_val     BYTE,
   long_val     LONG,
   float_val    FLOAT,
   double_val   DOUBLE,
   char_val     CHAR,
-  seq_val      INTEGER SEQUENCE(seq1 1 1)
+  seq_val      INTEGER SEQUENCE(seq1 1 1),
+
+  -- extended types
+  doc          JSONB,          -- ->, ->>, @>, ? operators + GIN index
+  tags         ARRAY,          -- &&, @>, <@, || operators + GIN index
+  status       ENUM('new','active','archived'),  -- CREATE TYPE persistence
+  span         INTERVAL,       -- interval literals + arithmetic
+  ip           INET,           -- INET/CIDR subnet operators
+  flags        BIT,            -- BIT/BIT VARYING bitwise operators
+  by           BIGDECIMAL DEFAULT 0 CHECK (by >= 0)
 );
 ```
 
-> 🚧 **In development** (planned for v4.0.0): `VARCHAR`, `NVARCHAR`, `DECIMAL(p,s)`, `NUMERIC`, `TEXT`, `BLOB`, `CLOB`, `TIMESTAMP`, `TIMESTAMPTZ`, `TIME`, `INTERVAL`, `ARRAY`, `MAP`, `ENUM`, `JSON`, `GEOMETRY`. See [Roadmap](#roadmap).
+> 🚧 **Still planned for v4.0.0**: `VARCHAR`, `NVARCHAR`, `DECIMAL(p,s)`, `NUMERIC`, `TEXT`, `BLOB`, `CLOB`, `TIMESTAMP`, `TIMESTAMPTZ`, `TIME`, `MAP`, `GEOMETRY`. See [Roadmap](#roadmap).
 
 ### DDL
 
@@ -499,6 +557,43 @@ GRANT SELECT, INSERT ON users TO reader;
 GRANT ROLE reader TO alice;
 REVOKE INSERT ON users FROM reader;
 ALTER USER alice PASSWORD 'newsecret';
+
+-- Sequences
+CREATE SEQUENCE seq_order_id START 1000 CACHE 50;
+SELECT NEXTVAL('seq_order_id'), CURRVAL('seq_order_id');
+DROP SEQUENCE seq_order_id;
+
+-- TRUNCATE / DROP INDEX
+TRUNCATE TABLE orders;                 -- O(1) bulk clear, sequence reset, minimal WAL
+DROP INDEX idx_name;                   -- transactional, dependency-checked
+
+-- Stored functions (SQL-only bodies)
+CREATE FUNCTION add_tax(amount BIGDECIMAL) RETURNS BIGDECIMAL
+  LANGUAGE SQL IMMUTABLE AS 'amount * 1.2';
+SELECT add_tax(price) FROM products;
+
+-- Full-text search
+CREATE FTS INDEX ON documents (body);
+SELECT id, SNIPPET(body, 'diesel', 40) FROM documents
+WHERE MATCH(body) AGAINST('diesel & recovery')
+ORDER BY relevance DESC;
+
+-- Row-Level Security
+ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON orders
+  USING (tenant_id = current_tenant());
+CREATE POLICY recent_orders ON orders
+  FOR SELECT RESTRICTIVE USING (created > '2026-01-01');
+
+-- Sharding + 2PC
+CREATE SHARDED TABLE events (id LONG PRIMARY KEY, region STRING)
+  WITH (sharding_key = region, shard_count = 4, nodes = 'localhost:3306');
+-- the distributed planner pushes WHERE down, merges results and
+-- distributes JOINs/aggregates; multi-shard writes go through 2PC
+
+-- JSONB operators
+SELECT doc->'address'->>'city' AS city FROM users WHERE doc @> '{"role": "admin"}';
+UPDATE users SET doc = jsonb_set(doc, '{age}', '31') WHERE id = 1;
 ```
 
 ### DML
@@ -520,6 +615,16 @@ DELETE FROM users WHERE id = 5 RETURNING id;
 
 UPDATE users SET age = 31 WHERE name = 'Alice';
 DELETE FROM users WHERE id = 2;
+
+-- Bulk loading
+TRUNCATE TABLE staging;
+BULK INSERT INTO staging FROM 'data/import.csv'
+  WITH (BATCH SIZE 5000, ON ERROR = continue, INDEXES = deferred);
+BULK STATUS;   -- progress of running/last bulk load
+
+-- PostgreSQL COPY (psql \copy works over libpq)
+COPY users TO 'data/users.csv' WITH (FORMAT csv, HEADER true);
+COPY staging FROM 'data/staging.tsv' WITH (FORMAT tsv);
 ```
 
 ### DQL
@@ -724,21 +829,24 @@ For all backends, page-based storage is available via `diesel.storage.page`:
 
 ## Indexes
 
-6 index types (classes in the root package `diesel`):
+10 index types (core classes in the root package `diesel`, bitmap/FTS/GIN executors in `diesel.index`, `diesel.fts`, `diesel.jsonb`):
 
 | Type | Class | Usage |
 |---|---|---|
 | **BTree** | `BTreeIndex` (820 LoC) | Secondary B-tree index, parallel scan via `ForkJoinPool` |
 | **BTreeClustered** | `BTreeClusteredIndex` | Unique clustered B-tree over PK, physical row order follows key order |
 | **CompositeBTree** | `CompositeBTreeIndex` | Multi-column B-tree, exact lookup + prefix lookup for leading columns |
-| **CoveringBTree** | `CoveringBTreeIndex` | Index-only scans (if SELECT-columns ⊂ covering set) |
+| **CoveringBTree** | `CoveringBTreeIndex` | Index-only scans (if SELECT-columns ⊂ covering set); `COVERING (...)` and SQL-standard `INCLUDE (...)` are equivalent syntaxes |
 | **Hash** | `HashIndex` | `ConcurrentHashMap<Object, Set<Integer>>`, O(1) exact lookup, no range |
 | **Unique** | `UniqueIndex` | `Map<Object, Integer>`, 1:1 mapping, duplicates throw `IllegalStateException` |
+| **Bitmap** | `diesel.index.BitmapIndex` | In-house WAH (Word-Aligned Hybrid) compression, per-value bitsets + dedicated NULL bitmap, `CREATE BITMAP INDEX`; `BitmapScanExecutor` combines predicates with bitwise AND/OR/NOT; the CBO (`BitmapScanCostModel` + cardinality gate) selects bitmap vs B-tree and builds combined plans |
+| **GIN** | `diesel.jsonb.JsonbGinIndex`, `diesel.array.ArrayGinIndex` | Inverted index over JSONB documents and ARRAY columns |
+| **FTS** | `diesel.fts.FullTextIndex` | Inverted full-text index (`CREATE FTS INDEX`), boolean/phrase `MATCH`/`AGAINST`, BM25 scoring, `snippet()` |
 | **BloomFilter** | `BloomFilter` | Bloom filter optimization (used by `AvroBloomFilter` for storage) |
 
 For AVRO storage: `AvroPrimaryKeyIndex` (860 LoC) + `AvroSecondaryIndexManager`.
 
-The CBO chooses between `SeqScanPath` and `IndexScanPath` using collected statistics; `BitmapScanPath` cost modelling exists, the bitmap index itself is on the roadmap.
+The CBO chooses between `SeqScanPath`, `IndexScanPath` and `BitmapScanPath` using collected statistics; `IndexOnlyScanExecutor` materializes covered values with zero heap reads, backed by a per-table MVCC `VisibilityMap` fast path (`visibility.map.enabled`).
 
 ---
 
@@ -799,7 +907,7 @@ ALTER STATUS;
 
 ## WAL & ARIES Recovery
 
-### WAL subsystem (`diesel.wal`, 19 classes)
+### WAL subsystem (`diesel.wal`, 20 classes)
 
 - `WALManager` (899 LoC) — segment files `wal-NNNN.log` (4-digit zero-padded, 1-based), monotonic LSN allocator + checkpoint persistence
 - `WALSegment` (741 LoC) — single segment, header 24 bytes (v1) / 32 bytes (v2) + entries, CRC32C checksums
@@ -979,6 +1087,14 @@ CREATE SUBSCRIPTION my_sub TO PUBLICATION my_pub
 
 > 🚧 Auto-failover wired on top of Raft (Patroni-equivalent) is on the roadmap.
 
+### Sharding & distributed transactions
+
+`diesel.sharding` (14 classes) + `diesel.tx` (10 classes):
+
+- `CREATE SHARDED TABLE ... SHARD BY HASH (col) INTO N SHARDS` + `ShardMap`/`ShardRouter`/`ShardPlacement` — deterministic routing to remote nodes
+- `DistributedQueryPlanner` — WHERE push-down to shards, fan-out merge (`ResultMerger`), distributed aggregates (`SUM`/`COUNT`/`MIN`/`MAX`/`AVG`/`GROUP BY`), distributed/broadcast joins with co-location checks
+- `TwoPhaseCommitCoordinator` — `PREPARE`/`COMMIT PREPARED`/`ROLLBACK PREPARED` across shards with atomic all-or-nothing resolution, a persistent coordinator log (`CoordinatorLog`), startup recovery of in-doubt transactions, per-phase timeouts (`2pc.prepare.timeout.ms`/`2pc.commit.timeout.ms`), exponential-backoff retries and DBA heuristic resolution after `2pc.heuristic.after.ms`
+
 ### Point-in-time recovery (PITR)
 
 - `PointInTimeRecovery` + `PitrManager` + `PitrSink` + `PitrResult` (in `diesel.recovery`)
@@ -989,7 +1105,7 @@ CREATE SUBSCRIPTION my_sub TO PUBLICATION my_pub
 
 ## Security: RBAC, TLS, Audit
 
-### RBAC (`diesel.security`, 23 classes)
+### RBAC (`diesel.security`, 57 classes incl. RLS/column/TDE subpackages)
 
 | Entity | Class | Description |
 |---|---|---|
@@ -1048,11 +1164,50 @@ keytool -genkeypair -alias dieseldb -keyalg RSA -keysize 2048 \
   -dname "CN=localhost" -ext "SAN=dns:localhost,ip:127.0.0.1"
 ```
 
+### Row-Level Security (`diesel.security.rls`, 8 classes)
+
+```sql
+ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON orders USING (tenant_id = current_tenant());
+CREATE POLICY readonly_archive ON orders FOR SELECT RESTRICTIVE USING (archived = FALSE);
+DROP POLICY readonly_archive ON orders;
+```
+
+- Multiple policies per table: `PERMISSIVE` (OR-combined) + `RESTRICTIVE` (AND-combined), `FOR ALL` scope
+- `RlsApplier` rewrites the query pipeline; `RlsRowValidator` re-checks visibility on DML
+- `BYPASSRLS` role attribute, `current_tenant()` session function, `SET ROLE`
+
+### Column-level privileges + masking (`diesel.security.column`, 8 classes)
+
+```sql
+GRANT SELECT (id, name) ON users TO analyst;
+REVOKE SELECT (balance) ON users FROM analyst;
+CREATE MASKING POLICY hide_salary ON employees COLUMN salary
+  USING (case when current_user() = 'admin' then salary else '***' end);
+```
+
+`ColumnAccessChecker` enforces column grants in the query pipeline; `MaskingApplier` transparently masks values in result rows for non-privileged readers.
+
+### TDE at rest (`diesel.security.tde`, 17 classes)
+
+```properties
+tde.enabled = true
+tde.key.provider = file            # file | kms | vault
+tde.key.file = data/master.key
+tde.key.rotation.enabled = true    # background master-key rotation (90 days)
+```
+
+- AES-256-GCM page cipher with a sidecar IV/tag per page (`PageCipher`), buffer-pool cipher caching
+- Master-key providers: `FileMasterKeyProvider` (passphrase-protected key file), `KmsMasterKeyProvider` (AWS-KMS-compatible endpoint), `VaultMasterKeyProvider` (HashiCorp Vault KV v2)
+- `KeyRotationManager` + `RotatingTdeCipher` — background re-encryption with a `RotationJournal`
+- Per-tablespace encryption policies (`tablespace.default.encryption`, `CREATE TABLESPACE ... ENCRYPTION`)
+- `WalCipher` — AES-GCM-encrypted WAL segments (same master key)
+
 ---
 
 ## Backup & Restore
 
-### `diesel.backup` (13 classes)
+### `diesel.backup` (14 classes)
 
 | Class | Status | Description |
 |---|---|---|
@@ -1130,11 +1285,25 @@ metrics.host = 0.0.0.0
 
 Returns `200 OK` if healthy, `503 Service Unavailable` if not. Designed for K8s liveness/readiness probes — see `k8s/dieseldb-probes.yaml`.
 
+### Web admin UI (`admin-ui/` Next.js + `diesel.observability.AdminApi`)
+
+Opt-in JSON API on the metrics port (`admin-ui.enabled = true`; requires `metrics.enabled`):
+
+- `/api/metrics` (public: qps, p50/p99, active connections), `/api/login`/`/api/logout` (Bearer token), `/api/tables`, `/api/schema?table=...`, `/api/query`, `/api/explain`, `/api/history`, `/api/users`, `/api/backups`, `/api/replication`, `/api/bulk/status`
+- Next.js frontend: dashboard, schema viewer, SQL editor with keyword highlighting + autocomplete, EXPLAIN visualizer (`PlanNode` JSON tree), query history, user/backup/replication management, lightweight trace viewer (`TraceStore`)
+- Authenticated routes require a Bearer token and SELECT/ADMIN privileges, enforced by the engine (`AdminUiSupport`)
+
 ### JMX MBeans
 
 9 MBeans are available: `diesel:type=BufferPool`, `BufferPoolFlusher`, `CheckpointManager`, `RecoveryManager`, `QueryProfiler`, `WALWriter`, `AsyncWALWriter`, `GroupCommitCoordinator`, `VacuumManager` (plus Avro storage metrics).
 
 A Grafana dashboard template is provided in `dashboards/dieseldb.json`.
+
+### Benchmarks & performance tracking (`diesel.benchmarks`, 16 classes)
+
+- **TPC-C** (`diesel.benchmarks.tpcc`): 10 warehouses, the 5 standard transaction types, ACID anomaly checks + kill-9 durability test, tpmC metric
+- **TPC-H** (`diesel.benchmarks.tpch`): 22 canonical queries at SF=1 (streaming generator), results verified against an engine-independent Java oracle
+- **Weekly CI benchmark** (`.github/workflows/perf.yml`): persistent `analytics/perf_history.csv` metrics, a >10% regression gate (`scripts/check-perf-regression.sh`) with a deduplicated GitHub issue alert, and opt-in cross-engine comparison against PostgreSQL 16 / MySQL 8.0 / ClickHouse 24.3 (`-Ddiesel.runExternalBenchmarks=true`) writing `analytics/tpch-comparison.json` + public reports in `docs/benchmarks/`
 
 ---
 
@@ -1160,6 +1329,74 @@ compression.threshold.bytes = 4096
 max.result.rows = 1000000            # max rows per query result (use /* MAX_ROWS=N */ hint to override)
 max.inmemory.rows = 10000            # streaming/spill threshold
 max.hash_table.size.mb = 512         # hash-join budget (exceeds → partition + spill)
+```
+
+### Query execution (vectorized, parallel, cache)
+
+```properties
+# SELECT result cache (default on)
+cache.enabled = true
+cache.size = 256                     # LRU entries
+cache.ttl.seconds = 60
+
+# Vectorized batch execution (opt-in)
+executor.batch.size = 1024
+executor.vectorized.enabled = false  # simple SELECT filter/project path
+executor.mode = row                  # row | vectorized
+
+# Parallel scan/aggregation (opt-in)
+parallel_scan.enabled = false
+parallel_aggregation.enabled = false
+max_parallel_workers = 4             # SET max_parallel_workers = N at runtime
+parallel.adaptive.cardinality.threshold = 100000  # never parallelize smaller tables
+parallel_setup_cost = 1000.0         # CBO parallel cost model
+parallel_tuple_cost = 0.001
+
+# Adaptive runtime feedback
+adaptive.join.hash.threshold = 10000 # hash join -> nested loop at runtime
+runtime_stats.divergence.factor = 10 # actual/estimated >10x triggers auto-ANALYZE
+runtime_stats.auto_analyze.enabled = true
+plan_feedback.enabled = true         # persistent cardinality corrections (90-day decay)
+
+# Bitmap scan CBO integration
+bitmap.cardinality.threshold = 100
+bitmap.decode.cost = 0.01
+visibility.map.enabled = true        # MVCC fast path for index-only scans
+
+# Deadlock prevention: detection (default) | wait_die | wound_wait | no_wait
+lock.prevention.policy = detection
+```
+
+### Bulk loading
+
+```properties
+bulk.batch.size = 1000               # rows per autocommit commit batch
+bulk.on.error = stop                 # stop | continue
+bulk.disable.indexes = true          # one index rebuild after the load
+bulk.progress.enabled = false        # BULK STATUS + GET /api/bulk/status
+```
+
+### Client handler concurrency
+
+```properties
+concurrency.mode = platform          # platform | virtual | hybrid (Java 21 virtual threads)
+concurrency.max.virtual.threads = 100  # bounded cap for hybrid mode
+```
+
+### Sharding / 2PC
+
+```properties
+2pc.prepare.timeout.ms = 30000
+2pc.commit.timeout.ms = 30000
+2pc.max.retries = 3
+2pc.heuristic.after.ms = 3600000     # DBA resolution of in-doubt transactions
+```
+
+### Web admin UI
+
+```properties
+admin-ui.enabled = false             # opt-in JSON API on the metrics port
+backup.dir = data/backups            # backups started from the admin UI
 ```
 
 ### Transactions
@@ -1233,6 +1470,19 @@ tls.truststore.type = AUTO
 # tls.sni.<hostname>.keystore.path = ...
 # tls.sni.<hostname>.keystore.password = ...
 # tls.sni.<hostname>.keystore.type = PKCS12
+
+# TDE at rest (AES-256-GCM pages + WAL segments)
+tde.enabled = false
+tde.key.provider = file              # file | kms | vault
+tde.key.file = data/master.key
+tde.key.rotation.enabled = false     # background master-key rotation
+tde.key.rotation.interval.days = 90
+# AWS-KMS-compatible endpoint
+tde.kms.endpoint = https://kms.us-east-1.amazonaws.com
+tde.kms.region = us-east-1
+# HashiCorp Vault KV v2
+tde.vault.addr = http://127.0.0.1:8200
+tde.vault.path = secret/data/diesel/master-key
 ```
 
 ### Schema versioning
@@ -1269,18 +1519,18 @@ diesel.profile.slow.threshold.ms = 1000  # slow query threshold (0 = disable)
 ```bash
 mvn clean                # clean target/
 mvn compile              # compile main code
-mvn test                 # run default test group (smoke, query, index)
-mvn -Ptest test          # run full test suite (all test classes)
+mvn -Pfast test          # run the fast test group (smoke, query, index)
+mvn -Pall test           # run the aggregated test suite (all tag groups)
 mvn package              # build JAR
 mvn install              # install to local Maven repository
 ```
 
-### Test profiles (16 Surefire profiles)
+### Test profiles (14 Surefire profiles)
 
 | Profile | Memory | Threads | Groups |
 |---|---|---|---|
-| `fast` (default) | 512m | 4 | smoke, query, index |
-| `core` | 512m | 4 | query-full, storage |
+| `fast` (default) | 1g | 4 | smoke, query, index |
+| `core` | 2g | 4 | query-full, storage |
 | `concurrency` | 1g | 1 | concurrency |
 | `network` | 1g | 1 | network |
 | `perf` | 2g | 1 | perf |
@@ -1289,8 +1539,6 @@ mvn install              # install to local Maven repository
 | `flaky` | — | — | flaky |
 | `flaky-jsonl` | — | — | flaky-jsonl |
 | `timing-quick` | — | — | timing-quick |
-| `test` | 512m | 4 | all tests |
-| `ci` | 1g | 2 | CI groups |
 | `storage-csv` | 1g | 2 | storage-csv |
 | `storage-tsv` | 1g | 2 | storage-tsv |
 | `storage-jsonl` | 1g | 2 | storage-jsonl |
@@ -1309,9 +1557,18 @@ mvn -Pstorage-jsonl test        # JSONL storage tests
 
 ### Test coverage
 
-521 test classes covering:
+743 test classes covering:
 - SQL layer: CTE (NonRecursiveCteTest, RecursiveCteTest, CteInSubqueryTest, NotMaterializedTest), window functions (AggregateOverTest and friends), set operations (UnionTest, UnionAllTest, SetOperationOrderByTest), joins (LateralJoinTest, CrossApplyTest, OuterApplyTest, MultipleLateralTest), upsert/returning (UpsertBasicTest, InsertReturningTest, UpdateReturningTest, DeleteReturningTest, ReturningWireTest), constraints (FkBasicTest, CheckConstraintTest, CheckDdlTest, CompositeCheckTest), views (ViewSelectTest, UpdatableViewTest, DropViewTest), materialized views (CreateMvTest, ExplainShowsMvTest, MvWithIndexTest), triggers (BeforeInsertTriggerTest, AfterDmlTriggerTest, StatementTriggerTest, MultipleTriggersTest), savepoints (SavepointManagerTest)
-- Optimizer & partitioning: 15 optimizer test classes + 7 partition test classes
+- Extended types + functions: JSONB (JsonbContainmentTest, JsonbExtractTest, JsonbIndexTest, JsonbSetTest), ARRAY/ENUM/UUID/INTERVAL (UuidV7Test, EnumTest, IntervalArithmeticTest, ...), INET/BIT (InetTest, BitTest), stored functions (CreateFunctionTest, DropFunctionTest, CallFunctionTest, IndexOnFunctionTest)
+- Full-text search: TokenizerTest, StemmerTest, FtsIndexTest (1M documents), FtsDdlTest, MatchQueryTest, Bm25Test, HighlightTest
+- Sharding + 2PC: ShardCreateTest, ShardRoutingTest, DistributedSelectTest, DistributedSelectLargeTest, DistributedTxTest, TwoPcCommitTest, TwoPcAbortTest, TwoPcTimeoutTest, CoordinatorRecoveryTest
+- Security: RLS (RlsBasicTest, RlsPerCommandTest, RlsPersistenceTest, BypassRlsTest, CombinedWithRlsTest), column privileges + masking (ColumnGrantTest, MaskingTest), TDE (TdeTest, TdePerformanceTest, KmsProviderTest, VaultProviderTest)
+- Vectorized + parallel execution: VectorizedSelectTest, VectorizedAggregateTest, VectorizedGroupByTest, SimdTest, RangeSplitTest, ParallelScanTest, ParallelSumTest/CountTest/AvgTest/GroupByTest, AdaptiveTest, PartitionAwareTest, CostModelTest
+- Bitmap indexes + visibility map: BitmapCreateTest, WahCompressionTest, NullBitmapTest, BitwiseAndTest/OrTest, BitmapScanExecutorTest, CboBitmapChoiceTest, CombinedIndexTest, IncludeColumnsTest, VisibilityMapTest, VisibilityMapUpdateTest
+- Bulk load + COPY: BulkInsertTest, BulkInsertSqlTest, BulkFormatSupportTest, BulkLoadEquivalenceTest, CopyFromTest, CopyToTest, PsqlCopyTest
+- DDL: TruncateTableTest, DropIndexTest, CreateSequenceTest, DropSequenceTest, SequenceExpressionTest, AddColumnDefaultBackfillTest, DropColumnCascadeTest, CacheTest, CacheInvalidationTest
+- Deadlock prevention: WaitDieTest, WoundWaitTest, NoWaitTest, PolicyBenchmarkTest
+- Optimizer & partitioning: 25+ optimizer test classes (incl. AdaptiveJoinExecutorTest, RuntimeStatsTest, PlanFeedbackTest) + 7 partition test classes
 - Replication + Raft: 16 test classes (WalSender, WalReceiver, ReplicationSlot, StreamingReplTest, RaftQuorumTest, RaftElectionTest, ...)
 - Recovery (ARIES + PITR): 13 classes (RecoveryIntegration, RecoveryManager, RecoveryPerformance, Analysis, Redo, UndoPhase, Idempotency, PointInTimeRecovery, ...)
 - AVRO storage: 33 classes (AvroBackupManager, AvroBatchOperator, AvroBlockManager, AvroBloomFilter, AvroCompression, AvroIntegrityChecker, AvroPrimaryKeyIndex, AvroQueryExecutor, ...)
@@ -1322,8 +1579,9 @@ mvn -Pstorage-jsonl test        # JSONL storage tests
 - Online ALTER: AlterDualWrite, AlterLock, AlterProgress, AlterRollback, OnlineAlter, CopyAlgorithm, InplaceTest
 - Audit: 4 classes (Audit, AuditAsync, AuditRetention, AvroAuditLogger)
 - Page/Buffer: Page, PageManager, PageManagerCrash, PageManagerThroughput, EvictionUnderPinnedHead, BufferPool, BufferPoolFlusher, BufferPoolHitRate, BufferPoolStress, DirtyPageTrackingIsOD, CatalogLookupIsO1
-- Observability: 8 classes (MetricsRegistry, PrometheusExporter, MetricsHttpServer, HealthCheck, LivenessCheck, ReadinessCheck, ...)
-- Network/security: TlsConnection, Mtls, Sni, SniSelector, CipherAudit, SocketTimeout, ServerConnectionLimit, GracefulShutdown, LibpqHandshake, ScramSha256, Auth, Rbac, Grant, TenantDdl
+- Observability: 11 classes (MetricsRegistry, PrometheusExporter, MetricsHttpServer, HealthCheck, LivenessCheck, ReadinessCheck, AdminApi/Dashboard/SchemaViewer, SqlEditor, ExplainVisualizer)
+- Network/security: TlsConnection, Mtls, Sni, SniSelector, CipherAudit, SocketTimeout, ServerConnectionLimit, GracefulShutdown, LibpqHandshake, ScramSha256, Auth, Rbac, Grant, TenantDdl, VirtualThreadConcurrencyTest, VirtualThreadMemoryTest
+- Benchmarks: TpcCTest, AcidIsolationTest, DurabilityTest, TpcHCorrectnessTest, TpcHLatencyTest, DataGenTest (+ opt-in TpcExternalComparisonTest)
 - Checksum: 6 classes; Logging: 8 classes; Backup: 4 classes (PhysicalBackupRestore, IncrementalBackup, BackupScheduler, PitrManager)
 - Drivers: cross-driver integration tests (JdbcTest, HibernateTest, NodeTest, PythonTest, GoTest, RustTest, LibpqTestServer)
 
@@ -1333,13 +1591,13 @@ mvn -Pstorage-jsonl test        # JSONL storage tests
 
 ```
 dieseldb/
-├── diesel/                          # Main source root (609 classes)
+├── diesel/                          # Main source root (842 classes)
 │   ├── Database.java                # 3545 LoC — engine entry point
 │   ├── DieselDatabase.java          # public facade
 │   ├── DatabaseServer.java          # TCP server (port 3306)
 │   ├── DatabaseClient.java          # binary v2 client
 │   ├── CliRepl.java                 # interactive REPL
-│   ├── QueryParser.java             # SQL parser (25+ strategies, incl. CTE/windows/setops/ON CONFLICT/RETURNING)
+│   ├── QueryParser.java             # SQL parser (30+ strategies, incl. CTE/windows/setops/ON CONFLICT/RETURNING/MATCH/JSONB)
 │   ├── SqlLexer.java                # tokenizer
 │   ├── SqlKeywords.java             # keyword set
 │   ├── SelectQuery.java             # SELECT executor
@@ -1358,6 +1616,14 @@ dieseldb/
 │   ├── HashIndex.java
 │   ├── UniqueIndex.java
 │   ├── BloomFilter.java
+│   ├── BitmapIndexAdapter.java      # bitmap index bridge
+│   ├── CreateBitmapIndexQuery.java  # CREATE BITMAP INDEX
+│   ├── CreateFtsIndexQuery.java     # CREATE FTS INDEX
+│   ├── CreateGinIndexQuery.java     # GIN (JSONB/ARRAY)
+│   ├── TruncateTableQuery.java      # TRUNCATE TABLE
+│   ├── BulkInsertQuery.java / BulkLoader.java  # BULK INSERT FROM
+│   ├── CopyQuery.java               # COPY FROM/TO
+│   ├── CreateSequenceQuery.java / SequenceManager.java  # sequences
 │   ├── AlterTableCopyAlgorithm.java # online ALTER
 │   ├── DualWriteCoordinator.java    # write journal
 │   ├── LegacyProtocolAdapter.java   # deprecated port 5440
@@ -1365,19 +1631,32 @@ dieseldb/
 │   ├── CreateSubscriptionQuery.java # CREATE SUBSCRIPTION (logical CDC)
 │   ├── RecoveryManager.java         # ARIES entry point
 │   ├── VacuumManager.java           # dead-row GC (JMX)
-│   ├── optimizer/                   # 20 files — cost-based optimizer
+│   ├── optimizer/                   # 27 files — cost-based optimizer + adaptive feedback
+│   ├── executor/                    # 23 files — vectorized Batch/SIMD + parallel scan/aggregation
 │   ├── cte/                         # 5 files — CTE engine
 │   ├── window/                      # 15 files — window functions
 │   ├── setop/                       # 10 files — UNION/INTERSECT/EXCEPT
 │   ├── join/                        # 4 files — FULL OUTER / LATERAL / APPLY executors
-│   ├── constraint/                  # 20 files — FK / CHECK / NOT NULL / DEFAULT
+│   ├── constraint/                  # 22 files — FK / CHECK / NOT NULL / DEFAULT
 │   ├── view/                        # 14 files — views
 │   ├── materializedview/            # 10 files — materialized views
 │   ├── trigger/                     # 8 files — triggers
 │   ├── partition/                   # 8 files — partitioning
-│   ├── fts/                         # 5 files — full-text search foundation
-│   ├── expression/                  # 8 files — expression engine
-│   ├── storage/                     # 142 files
+│   ├── fts/                         # 13 files — full-text search (inverted index, BM25, snippet)
+│   ├── jsonb/                       # 5 files — JSONB operators + GIN
+│   ├── types/                       # 11 files — JSONB/ARRAY/ENUM/UUID/INTERVAL/INET/BIT
+│   ├── function/                    # 15 files — SQL stored functions
+│   ├── expression/                  # 15 files — expression engine
+│   ├── index/                       # 7 files — index contracts, bitmap executors, IndexOnlyScanExecutor
+│   ├── mvcc/                        # 1 file — VisibilityMap
+│   ├── sequence/                    # 3 files — sequences
+│   ├── sharding/                    # 14 files — ShardMap, distributed planner, distributed joins
+│   ├── tx/                          # 10 files — two-phase commit coordinator + recovery
+│   ├── bulk/                        # 13 files — BULK INSERT / COPY readers and executors
+│   ├── cache/                       # 4 files — SELECT result cache
+│   ├── array/                       # 2 files — SQL ARRAY operators + GIN
+│   ├── benchmarks/                  # 16 files — TPC-C + TPC-H + metrics/reports
+│   ├── storage/                     # 143 files
 │   │   ├── RowStorage.java          # interface
 │   │   ├── StorageFactory.java      # switch by type
 │   │   ├── avro/                    # 58 files (AvroPrimaryKeyIndex 860 LoC, AvroBackupManager 647 LoC, ...)
@@ -1385,16 +1664,17 @@ dieseldb/
 │   │   ├── json/                    # 15 files (library-neutral streaming + Jackson/Gson adapters)
 │   │   └── tablespace/              # 3 files (TablespaceRegistry in development)
 │   ├── net/                         # 12 + messages/ 37 + libpq/ 4
-│   ├── security/                    # 23 files (RBAC, Auth, Audit, Tenant)
-│   ├── wal/                         # 19 files
+│   ├── security/                    # 57 files (RBAC, Auth, Audit, Tenant; rls/ 8, column/ 8, tde/ 17)
+│   ├── wal/                         # 20 files
 │   ├── recovery/                    # 20 files (ARIES + checkpoints + PITR)
-│   ├── concurrency/                 # 13 files
+│   ├── concurrency/                 # 22 files (incl. deadlock-prevention policies)
 │   ├── replication/                 # 32 files (incl. raft/ 16 files — Raft consensus)
-│   ├── backup/                      # 13 files
-│   ├── observability/               # 11 files
+│   ├── backup/                      # 14 files
+│   ├── observability/               # 15 files (incl. AdminApi/AdminApiHandler/PlanNode/TraceStore)
 │   ├── checksum/                    # 3 files (CRC32C, ChecksummedPage, PageValidator)
 │   ├── schema/                      # 5 files
 │   └── logging/                     # 5 files
+├── admin-ui/                        # Next.js web admin UI (dashboard, SQL editor, EXPLAIN visualizer)
 ├── drivers/                         # external driver modules (separate Maven/Cargo/npm/PyPI packages)
 │   ├── jdbc/diesel-jdbc/            # JDBC driver (Hibernate-compatible DatabaseMetaData, libpq wire client)
 │   ├── python/diesel-python/        # psycopg2-compatible (asyncio + sync)
@@ -1412,20 +1692,7 @@ dieseldb/
 │   │   ├── avro/                    # AVRO schema source dir (output → diesel/storage/avro/generated)
 │   │   ├── native/                  # native sources for O_DIRECT I/O
 │   │   ├── resources/               # logback.xml, stopwords_en.txt, stopwords_ru.txt
-│   └── test/java/diesel/            # 521 test-classes
-│       ├── (root): 406 files
-│       ├── optimizer/: 15 files
-│       ├── replication/: 16 files (incl. raft)
-│       ├── recovery/: 13 files
-│       ├── storage/: 15 files
-│       ├── wal/: 9 files
-│       ├── logging/: 8 files
-│       ├── observability/: 8 files
-│       ├── net/: 7 files
-│       ├── security/: 7 files
-│       ├── partition/: 7 files
-│       ├── checksum/: 6 files
-│       └── backup/: 4 files
+│   └── test/java/diesel/            # 743 test-classes
 ├── pom.xml                          # Maven build config (Java 21)
 ├── config.properties                # default config
 ├── Makefile                         # make wrappers
@@ -1446,22 +1713,35 @@ dieseldb/
 
 ## Development Status
 
-DieselDB is in active development toward a v3.5.70 stable release. The core engine subsystems and the SQL layer are implemented and tested; the remaining work is concentrated on data types, distributed features and benchmarks.
+DieselDB is in active development toward a v4.0.0 stable release. The prompt4 production-readiness roadmap (159 prompts, R3-001..R3-045) is **fully implemented**: the core engine subsystems, the extended SQL layer (JSONB, FTS, stored functions, sharding/2PC, RLS, TDE) and the performance layer (vectorized/parallel execution, bitmap indexes, TPC benchmarks) are implemented and tested. Remaining work is concentrated on the remaining SQL-standard gaps (EXISTS/CASE/CAST parsing), additional data types and distributed-operations polish.
 
 ### ✅ Production-Implemented Subsystems
 
 | Subsystem | Status | Test Coverage |
 |---|---|---|
 | **Page-based storage** (`diesel.storage.page`, 32 classes) | ✅ Implemented | PageTest, PageManagerTest, PageManagerCrashTest, PageManagerThroughputTest, BufferPoolTest, BufferPoolFlusherTest, BufferPoolHitRateTest, BufferPoolStressTest, DefragTest, EvictionUnderPinnedHeadTest, DirtyPageTrackingIsODTest, CatalogLookupIsO1Test |
-| **WAL** (`diesel.wal`, 19 classes) | ✅ Implemented | 9+ test classes including throughput, backpressure, segment rotation, async writer, group commit, DML payload |
+| **WAL** (`diesel.wal`, 20 classes) | ✅ Implemented | 9+ test classes including throughput, backpressure, segment rotation, async writer, group commit, DML payload |
 | **ARIES Recovery + PITR** (`diesel.recovery`, 20 classes) | ✅ Implemented | RecoveryIntegrationTest, RecoveryManagerTest, RecoveryWithLongTransactionTest, RecoveryPerformanceTest, AnalysisTest, RedoTest, UndoPhaseTest, IdempotencyTest, CheckpointIntegrationTest, WALCrashRecoveryTest, PointInTimeRecoveryTest, PitrManagerTest |
-| **Concurrency** (`diesel.concurrency`, 13 classes) | ✅ Implemented | LockCompatibilityTest, LockManagerTest, LockReleaseTest, LockTimeoutTest, ChainDeadlockTest, DeadlockOverheadTest, WaitForGraphTest, SerializationConflictTest, SavepointManagerTest |
+| **Concurrency** (`diesel.concurrency`, 22 classes) | ✅ Implemented | LockCompatibilityTest, LockManagerTest, LockReleaseTest, LockTimeoutTest, ChainDeadlockTest, DeadlockOverheadTest, WaitForGraphTest, SerializationConflictTest, SavepointManagerTest, WaitDieTest, WoundWaitTest, NoWaitTest |
 | **Online ALTER** (`AlterTableCopyAlgorithm`, `DualWriteCoordinator`) | ✅ Implemented | AlterDualWriteTest, AlterLockTest, AlterProgressTest, AlterRollbackTest, OnlineAlterTest, CopyAlgorithmTest, InplaceTest |
 | **Network protocol v2 + libpq** (`diesel.net`, 53 classes) | ✅ Implemented | TlsConnectionTest, MtlsTest, SniTest, SniSelectorTest, CipherAuditTest, SocketTimeoutTest, ServerConnectionLimitTest, GracefulShutdownTest, LibpqHandshakeTest, ScramSha256Test |
-| **RBAC + Auth** (`diesel.security`, 23 classes) | ✅ Implemented | AuthTest, DefaultAdminTest, ResetAdminTest, UserStoreTest, RbacTest, RbacDdlTest, GrantTest, TenantDdlTest, PasswordHasherTest, AuthHandshakeTest |
+| **RBAC + Auth** (`diesel.security`, 57 classes incl. rls/column/tde) | ✅ Implemented | AuthTest, DefaultAdminTest, ResetAdminTest, UserStoreTest, RbacTest, RbacDdlTest, GrantTest, TenantDdlTest, PasswordHasherTest, AuthHandshakeTest, RlsPolicyTest, ColumnGrantTest, MaskingTest, TdeCipherTest |
 | **Audit log** (`diesel.security.AuditLogger`) | ✅ Implemented | AuditTest, AuditAsyncTest, AuditRetentionTest, AvroAuditLoggerTest |
 | **Schema versioning** (`diesel.schema`, 5 classes) | ✅ Implemented | SchemaVersionTest, SchemaEvolutionTest, SchemaConflictResolverTest |
-| **Adaptive + Cost-based optimizer** (`diesel.optimizer`, 20 classes) | ✅ Implemented | 15 test classes (CostEstimator, JoinCostModel, StatisticsCollector, PlanCache, PartitionPruner, ...) |
+| **Adaptive + Cost-based optimizer** (`diesel.optimizer`, 27 classes) | ✅ Implemented | 25+ test classes (CostEstimator, JoinCostModel, StatisticsCollector, PlanCache, PartitionPruner, AdaptiveJoinExecutorTest, RuntimeStatsTest, PlanFeedbackTest, ...) |
+| **Vectorized execution** (`diesel.executor`) | ✅ Implemented | VectorizedSelectTest, VectorizedAggregateTest, VectorizedGroupByTest, RowBatchAdapterTest, ModeSwitchTest, SimdTest |
+| **Parallel query execution** (`diesel.executor.parallel`) | ✅ Implemented | RangeSplitTest, GatherNodeTest, ParallelScanTest, ParallelSumTest, ParallelCountTest, ParallelAvgTest, ParallelGroupByTest, AdaptiveTest, PartitionAwareTest, CostModelTest |
+| **Bitmap indexes** (`diesel.index.bitmap` + CBO) | ✅ Implemented | BitmapCreateTest, WahCompressionTest, NullBitmapTest, BitwiseAndTest, BitwiseOrTest, BitmapScanExecutorTest, CboBitmapChoiceTest, CboBtreeChoiceTest, CombinedIndexTest |
+| **Full-text search** (`diesel.fts`, 13 classes) | ✅ Implemented (SQL integrated) | TokenizerTest, StemmerTest, StopWordsTest, TsVectorTest, FtsIndexTest (1M docs), FtsDdlTest, MatchQueryTest, Bm25Test, HighlightTest |
+| **JSONB** (`diesel.jsonb` + `diesel.types`) | ✅ Implemented | JsonbOperatorsTest, JsonbGinTest, JsonbSetTest |
+| **Extended types** (`diesel.types`, `diesel.array`) | ✅ Implemented | UuidV7Test, EnumTypeTest, IntervalTest, InetTest, BitTest, ArraySqlTest |
+| **Stored functions** (`diesel.function`) | ✅ Implemented | CreateFunctionTest, DropFunctionTest, CallFunctionTest, IndexOnFunctionTest, FunctionPersistenceTest |
+| **Sharding + 2PC** (`diesel.sharding` + `diesel.tx`) | ✅ Implemented | ShardCreateTest, ShardRoutingTest, DistributedSelectTest, DistributedTxTest, TwoPcCommitTest, TwoPcTimeoutTest, CoordinatorRecoveryTest |
+| **Row-Level Security + column privileges** (`diesel.security.rls`, `diesel.security.column`) | ✅ Implemented | RlsBasicTest, RlsPerCommandTest, RlsPersistenceTest, BypassRlsTest, ColumnGrantTest, MaskingTest |
+| **TDE at rest** (`diesel.security.tde`) | ✅ Implemented | TdeTest, TdePerformanceTest, KmsProviderTest, VaultProviderTest |
+| **Bulk load + COPY** (`diesel.bulk`) | ✅ Implemented | BulkInsertTest, BulkFormatSupportTest, BulkLoadEquivalenceTest, CopyFromTest, CopyToTest, PsqlCopyTest |
+| **Sequences** (`diesel.sequence`) | ✅ Implemented | CreateSequenceTest, DropSequenceTest, SequenceExpressionTest |
+| **Result cache** (`diesel.cache`) | ✅ Implemented | CacheTest, CacheInvalidationTest, ExplainShowsCacheTest |
 | **CTE** (`diesel.cte`) | ✅ Implemented | NonRecursiveCteTest, RecursiveCteTest, CteInSubqueryTest, NotMaterializedTest |
 | **Window functions** (`diesel.window`) | ✅ Implemented | AggregateOverTest, navigation/frame tests |
 | **Set operations** (`diesel.setop`) | ✅ Implemented | UnionTest, UnionAllTest, SetOperationOrderByTest |
@@ -1471,7 +1751,7 @@ DieselDB is in active development toward a v3.5.70 stable release. The core engi
 | **Materialized views** (`diesel.materializedview`) | ✅ Implemented | CreateMvTest, ExplainShowsMvTest, MvWithIndexTest |
 | **Triggers** (`diesel.trigger`) | ✅ Implemented | BeforeInsertTriggerTest, AfterDmlTriggerTest, StatementTriggerTest, MultipleTriggersTest |
 | **Partitioning** (`diesel.partition`) | ✅ Implemented | 7 test classes (pruning, exchange, subpartition) |
-| **6 index types** | ✅ Implemented | BTreeClusteredIndexBulkLoadTest, BTreeIndexBulkLoadTest, CompositeIndexTest, CoveringIndexTest, ParallelIndexScanTest |
+| **10 index types** | ✅ Implemented | BTreeClusteredIndexBulkLoadTest, BTreeIndexBulkLoadTest, CompositeIndexTest, CoveringIndexTest, ParallelIndexScanTest, IncludeColumnsTest, VisibilityMapTest, BitmapCreateTest, WahCompressionTest |
 | **MVCC** (`Transaction`, `TxStatusTracker`, `TupleVisibility`) | ✅ Implemented | MvccDeleteTest, MvccUpdateTest, TupleVisibilityTest, TxStatusTrackerTest, IsolationSemanticsTest, CopyOnWriteIsolationTest, SerializationConflictTest |
 | **Avro storage subsystem** (58 classes) | ✅ Implemented | 33 Avro-specific test classes |
 | **JSONL storage** (streaming + block + delta) | ✅ Implemented | 18 JSONL-specific test classes |
@@ -1479,8 +1759,8 @@ DieselDB is in active development toward a v3.5.70 stable release. The core engi
 | **PITR** (`PitrManager`, `PointInTimeRecovery`) | ✅ Implemented | PointInTimeRecoveryTest, PitrManagerTest |
 | **Incremental backup + scheduler** | ✅ Implemented | IncrementalBackupTest, BackupSchedulerTest |
 | **Checksummed pages** (`diesel.checksum`) | ✅ Implemented | ChecksummedPageTest, Crc32cTest, PageValidatorTest |
-| **Observability** (`diesel.observability`, 11 classes) | ✅ Implemented | MetricsRegistryTest, PrometheusExporterTest, MetricsHttpServerTest, HealthCheckTest, LivenessCheckTest, ReadinessCheckTest |
-| **Full-text search foundation** (`diesel.fts`) | ✅ Implemented (library-level) | TokenizerTest, StemmerTest, StopWordsTest, TsVectorTest |
+| **Observability** (`diesel.observability`, 15 classes) | ✅ Implemented | MetricsRegistryTest, PrometheusExporterTest, MetricsHttpServerTest, HealthCheckTest, LivenessCheckTest, ReadinessCheckTest, DashboardTest, SqlEditorTest |
+| **Full-text search foundation** (`diesel.fts`) | ✅ Implemented (SQL integrated — see FTS row above) | TokenizerTest, StemmerTest, StopWordsTest, TsVectorTest |
 | **Drivers** (5 modules in `drivers/`) | ✅ Implemented | JdbcTest, HibernateTest, NodeTest, PythonTest, GoTest, RustTest, LibpqTestServer |
 | **9 JMX MBeans** | ✅ Implemented | production-grade observability |
 
@@ -1488,10 +1768,6 @@ DieselDB is in active development toward a v3.5.70 stable release. The core engi
 
 | Area | Current State | Roadmap |
 |---|---|---|
-| **Full-text search SQL integration** | Library-level only (`Tokenizer`, `Stemmer`, `TsVector`); no `FullTextIndex`/`MATCH`/BM25 yet | [Phase 3](#roadmap) — prompts #104–105 |
-| **JSON column type** | Not implemented (JSONL is a storage backend, not a column type) | [Phase 3](#roadmap) |
-| **`TRUNCATE TABLE` statement** | WAL opcode exists (`TRUNCATE=6`), SQL parsing planned | [Phase 2](#roadmap) |
-| **`DROP INDEX` / standalone `CREATE SEQUENCE`** | `NEXTVAL(seq)` works, no DDL for sequences yet | [Phase 2](#roadmap) |
 | **`LogicalDump` / `LogicalRestore`** | Currently stubs (write only header / read file) | [Phase 1](#roadmap) |
 | **`TablespaceRegistry` multi-tablespace** | Currently stub | [Phase 1](#roadmap) |
 | **`PhysicalBackup.triggerCheckpoint()`** | Currently simplified (placeholder LSN) | [Phase 1](#roadmap) |
@@ -1499,14 +1775,12 @@ DieselDB is in active development toward a v3.5.70 stable release. The core engi
 | **Default isolation level** | Currently `READ_UNCOMMITTED` — change to `READ_COMMITTED` planned | [Phase 1](#roadmap) |
 | **`executeBatch` race condition** | Documented bug for parallel INSERTs to same table | [Phase 1](#roadmap) |
 | **`LegacyProtocolAdapter` (port 5440)** | Deprecated, scheduled for removal | [Phase 1](#roadmap) |
-| **Logical replication auto-failover** | Physical streaming + sync standby + slots + logical decoder + Raft consensus implemented; Patroni-equivalent auto-failover tool not yet wired | [Phase 4](#roadmap) |
-| **Connection pooling** | Not implemented (server-side PgBouncer-equivalent) | [Phase 6](#roadmap) |
-| **Parallel single-query execution** | Only index scan + ORDER BY (no parallel scan partitions) | [Phase 6](#roadmap) |
 | **`--password` in process list** | CLI password visible via `ps`; interactive prompt via `System.console().readPassword()` (no echo) is supported, but env/file/stdin inputs are not | [Phase 1](#roadmap) |
-| **BLOB / CLOB / TEXT / VARCHAR / DECIMAL(p,s) / TIMESTAMP / INTERVAL / ARRAY / MAP / ENUM / geo column types** | Not in `resolveColumnJavaType` switch (AVRO storage maps UUID/ARRAY/ENUM at storage level) | [Phase 3](#roadmap) |
-| **`EXISTS` / `ANY` / `ALL` / `SOME` / `BETWEEN` / `CASE` / `CAST` / regex operators** | Not parsed (verified against the live server) | [Phase 2](#roadmap) |
-| **Stored functions / procedures** | Not implemented | [Phase 2](#roadmap) |
-| **Sharding + 2PC / RLS / TDE / vectorized executor / bitmap indexes / TPC benchmarks / web admin UI** | Not implemented | [Phase 3+](#roadmap) |
+| **Logical replication auto-failover** | Physical streaming + sync standby + slots + logical decoder + Raft consensus + sharding/2PC implemented; Patroni-equivalent auto-failover tool not yet wired | [Phase 4](#roadmap) |
+| **Connection pooling** | Not implemented (server-side PgBouncer-equivalent) | [Phase 6](#roadmap) |
+| **Parallel single-query execution beyond scan/aggregation** | Parallel scan/aggregation + adaptive/partition-aware parallelism shipped; parallel joins and work-stealing not yet | [Phase 6](#roadmap) |
+| **BLOB / CLOB / BINARY / TEXT / VARCHAR / DECIMAL(p,s) / NUMERIC / TIMESTAMP / TIME / MAP / geo column types** | Not in `resolveColumnJavaType` switch (AVRO storage maps UUID/ARRAY/ENUM at storage level; JSONB/ARRAY/ENUM/UUID/INTERVAL/INET/BIT are SQL-level implemented) | [Phase 3](#roadmap) |
+| **`EXISTS` / `ANY` / `ALL` / `SOME` / `BETWEEN` / `CASE` / `CAST` / regex operators / `STDDEV` / `VARIANCE` / `GROUP_CONCAT` / `COUNT(DISTINCT x)`** | Not parsed (verified against the live server) | [Phase 2](#roadmap) |
 
 For a comprehensive list with workarounds for current limitations, see [`KNOWN_LIMITATIONS.md`](../KNOWN_LIMITATIONS.md).
 
@@ -1558,30 +1832,33 @@ The `examples/avro-examples.sql` file demonstrates SQL features planned for futu
 - [x] UPSERT (ON CONFLICT DO UPDATE / DO NOTHING) (3.5.x)
 - [x] Triggers (BEFORE/AFTER INSERT/UPDATE/DELETE, row + statement) — `diesel.trigger` (3.5.63–3.5.66)
 - [x] ADD CONSTRAINT NOT VALID + online validation (3.5.x)
+- [x] TRUNCATE TABLE (3.6.33), DROP INDEX (3.6.32), CREATE/DROP SEQUENCE (3.6.35–3.6.36)
+- [x] Stored functions (SQL-only bodies, volatility, TABLE-returning, named/default args) (3.5.79–3.5.82)
+- [x] ALTER TABLE ADD COLUMN DEFAULT backfill (3.6.29), DROP COLUMN CASCADE/RESTRICT (3.6.30)
 - [ ] HAVING with DISTINCT (COUNT(DISTINCT x))
 - [ ] STDDEV, VARIANCE, GROUP_CONCAT
 - [ ] EXISTS / ANY / ALL / SOME subqueries
 - [ ] BETWEEN
 - [ ] Regex operators (`~`, `REGEXP`)
 - [ ] CASE expression, CAST
-- [ ] TRUNCATE TABLE statement
-- [ ] DROP INDEX
 - [ ] RENAME TABLE / MODIFY COLUMN
 - [ ] ALTER TABLE ALGORITHM=INSTANT (instant ADD COLUMN)
-- [ ] Stored procedures / functions (SQL-only)
 - [ ] NIST SQL Test Suite compliance
 
 ### Phase 3: Data Types (2 months)
 
-- [ ] JSON column type (binary JSONB-like storage, indexed)
-- [ ] Full-text search steps 2–3: `FullTextIndex` (inverted index) + `MATCH`/`AGAINST`, BM25 scoring + highlighter — step 1 (tokenizer/stemmer/TsVector) done in 3.5.70
+- [x] JSON column type — `JSONB` with `->`/`->>`/`@>`/`?` operators, GIN index, `jsonb_set` (3.5.74)
+- [x] Full-text search: `FullTextIndex` (inverted index) + `MATCH`/`AGAINST` (3.5.71) + BM25 scoring + `snippet()` highlighter (3.5.73)
+- [x] UUID v4/v7 + ARRAY type with GIN index (3.5.76)
+- [x] ENUM type with CREATE TYPE persistence + INTERVAL literals/arithmetic (3.5.77)
+- [x] INET/CIDR + BIT types (3.5.78)
 - [ ] BLOB / CLOB / BINARY / VARBINARY / TEXT types
 - [ ] VARCHAR / NVARCHAR / DECIMAL(p,s) / NUMERIC
-- [ ] TIMESTAMP / TIMESTAMPTZ / TIME / INTERVAL
-- [ ] ARRAY / MAP / ENUM column types (SQL-level; AVRO storage-level support exists)
+- [ ] TIMESTAMP / TIMESTAMPTZ / TIME
+- [ ] MAP column type (SQL-level; AVRO storage-level support exists)
 - [ ] Composite/custom types
 - [ ] Geo / spatial (PostGIS-equivalent)
-- [ ] Vectorized batch execution engine (SIMD aggregates already shipped)
+- [x] Vectorized batch execution engine (columnar Batch + SIMD scan/filter/project/aggregate, 3.5.99–3.6.3)
 
 ### Phase 4: Replication & HA (6 months)
 
@@ -1591,9 +1868,10 @@ The `examples/avro-examples.sql` file demonstrates SQL features planned for futu
 - [x] Raft consensus layer — `diesel.replication.raft` (leader election, quorum, replicated log)
 - [x] PITR via SQL (RECOVERY_TARGET_TIME) — `PitrManager`/`PointInTimeRecovery` (Prompt4 #43)
 - [x] Replication slot / lag monitoring — `ReplicationSlotRegistry` (3.3.95)
+- [x] Sharding — `CREATE SHARDED TABLE` + `ShardMap` (3.5.83), distributed query planner (3.5.85)
+- [x] 2PC — coordinator + persistent log + startup recovery (3.5.86–3.5.87), timeouts/retries/heuristics (3.5.89)
 - [ ] Auto-failover tool on top of Raft (Patroni-equivalent)
 - [ ] Read replicas (read-only scale-out pool)
-- [ ] Sharding + distributed query planner + 2PC (prompt4 #113–118)
 
 ### Phase 5: JDBC & Ecosystem (2 months)
 
@@ -1610,13 +1888,18 @@ The `examples/avro-examples.sql` file demonstrates SQL features planned for futu
 
 - [x] Cost-based optimizer — `diesel.optimizer`: StatisticsCollector, CostEstimator, join cost model, access paths, PlanCache (3.5.x)
 - [x] Materialized views with CBO query rewrite (3.5.57–3.5.62)
-- [ ] Parallel single-query execution (parallel scan partitions, work-stealing)
+- [x] Bitmap indexes + combined bitmap/B-tree CBO plans (3.6.14–3.6.16)
+- [x] INCLUDE covering indexes + index-only scans + MVCC VisibilityMap (3.6.17)
+- [x] Adaptive runtime optimization: AdaptiveJoinExecutor, RuntimeStatisticsCollector + auto-ANALYZE, persistent PlanFeedback (3.6.5–3.6.7)
+- [x] Parallel single-query execution: parallel scan + parallel aggregation + adaptive/partition-aware parallelism with a CBO cost model (3.6.9–3.6.13)
+- [x] TPC-C + TPC-H benchmarks with weekly CI regression gate and cross-engine comparison (3.6.19–3.6.21)
+- [x] Web admin UI: Next.js dashboard, SQL editor + EXPLAIN visualizer, user/backup/replication admin (3.6.22–3.6.24)
+- [x] Row-Level Security (3.5.90–3.5.93), column-level privileges + masking (3.5.95), TDE at rest (3.5.96–3.5.98)
+- [ ] Parallel joins / work-stealing beyond scan + aggregation
 - [ ] Columnar storage option
 - [ ] Connection pooling (PgBouncer-equivalent protocol)
-- [ ] TPC-C / TPC-H benchmarks
-- [ ] Row-Level Security (prompt4 #119–122) and TDE at rest (prompt4 #123–125)
 
-The development plan follows `analytics/prompt4.md` (159 numbered implementation prompts; the current completion state is tracked in `PROMPT_STATUS.md`).
+The development plan followed `analytics/prompt4.md` (159 numbered implementation prompts, R3-001..R3-045) — **all prompts are complete**; per-prompt history is tracked in `PROMPT_STATUS.md`.
 
 ---
 
@@ -1646,10 +1929,10 @@ The development plan follows `analytics/prompt4.md` (159 numbered implementation
 ### Priority areas for contribution
 
 - **Critical**: complete stub implementations (LogicalDump, LogicalRestore, TablespaceRegistry, PhysicalBackup.triggerCheckpoint)
-- **High**: Full-text search SQL integration (`FullTextIndex` + `MATCH` + BM25), JSON column type, polish `TupleVisibility` semantics
-- **Medium**: EXISTS/BETWEEN/CASE/CAST parsing, stored functions, TRUNCATE TABLE / DROP INDEX DDL
-- **Performance**: Parallel single-query execution, connection pooling, vectorized executor
-- **Ecosystem**: jOOQ support, Docker image, K8s operator (probes already shipped), GUI client
+- **High**: `EXISTS`/`ANY`/`ALL`/`BETWEEN`/`CASE`/`CAST` parsing, remaining data types (BLOB/TEXT/VARCHAR/DECIMAL/TIMESTAMP), polish `TupleVisibility` semantics
+- **Medium**: geo/spatial types, stored-function improvements, RENAME TABLE / MODIFY COLUMN, regex operators
+- **Performance**: parallel joins + work-stealing, connection pooling, columnar storage
+- **Ecosystem**: jOOQ support, Docker image, K8s operator (probes + admin UI already shipped), GUI client, auto-failover tooling on top of Raft
 
 ### Sponsors
 
@@ -1660,15 +1943,29 @@ If DieselDB helps your production workloads, consider sponsoring:
 
 ## Releases
 
-> 🚧 First stable release (v3.2.0) is planned after Phase 0–1 completion. Current line is `3.5.x`.
+> 🚧 First tagged stable release (v4.0.0) is planned after Phase 1–2 completion. Current line is `3.6.x`.
 
-DieselDB is in active development (current version `3.5.70` in `pom.xml`). There are:
+DieselDB is in active development (current version `3.6.54` in `pom.xml`). There are:
 - Driver publish pipelines shipped for `diesel-jdbc` (Maven Central), `diesel-python` (PyPI), `diesel-node` (npm), `diesel-go` (pkg.go.dev), `diesel-rs` (crates.io) — the engine artifact itself is not yet published
-- 1000+ commits on `main` branch (current: `3.5.70 Prompt4 #103: FTS tokenizer, Snowball-style ru/en stemmer, stop-word lists and TsVector`)
-- Development follows the `analytics/prompt4.md` plan (159 prompts) with per-prompt status in `PROMPT_STATUS.md`
+- 1300+ commits on `main` branch (current: `3.6.54 Fix Release on Push tag creation via Git Data API; pass vector module option to javadoc via additionalOptions`)
+- The prompt4 plan (159 prompts) is fully complete; historical per-prompt status is in `PROMPT_STATUS.md`
 
-Recent release highlights (3.4.x → 3.5.70):
-- **3.5.70** — Full-text search foundation: tokenizer, Snowball-style ru/en stemmers, stop-word lists, `TsVector` (Prompt4 #103)
+Recent release highlights (3.5.70 → 3.6.54):
+- **3.6.41–3.6.42** — Virtual Threads for client handlers (`platform`/`virtual`/`hybrid`), record/pattern-matching code modernization
+- **3.6.37–3.6.40** — SELECT result cache (TTL/LRU + `FLUSH CACHE`), `BULK INSERT FROM` + `COPY FROM/TO` + psql `\copy`, batched/error-tolerant bulk loading with `BULK STATUS`
+- **3.6.29–3.6.36** — `ALTER TABLE ADD COLUMN DEFAULT` backfill, `DROP COLUMN CASCADE/RESTRICT`, `DROP INDEX`, `TRUNCATE TABLE`, `CREATE/DROP SEQUENCE`
+- **3.6.26–3.6.28** — Deadlock prevention policies: wait-die, wound-wait, no-wait + client retry, config-driven switch
+- **3.6.22–3.6.24** — Web admin UI: Next.js dashboard, SQL editor + EXPLAIN visualizer + query history, user/backup/replication admin + trace viewer
+- **3.6.19–3.6.21** — TPC-C workload (tpmC), TPC-H 22 queries at SF=1, weekly CI benchmark with regression gate + cross-engine comparison (PostgreSQL/MySQL/ClickHouse)
+- **3.6.14–3.6.18** — Bitmap indexes (WAH compression, `CREATE BITMAP INDEX`), bitwise AND/OR/NOT + `BitmapScanExecutor`, bitmap CBO cost model, `INCLUDE` covering indexes + index-only scans + MVCC `VisibilityMap`
+- **3.6.9–3.6.13** — Parallel query execution: parallel scan, parallel aggregation, adaptive/partition-aware parallelism + CBO parallel cost model (`SET max_parallel_workers`)
+- **3.6.5–3.6.8** — Adaptive join executor (hash ↔ nested-loop), `RuntimeStatisticsCollector` (actual vs estimated + auto-ANALYZE), persistent `PlanFeedback` with CBO correction
+- **3.5.99–3.6.4** — Vectorized execution: columnar `Batch`, SIMD filter/project/expressions, vectorized aggregate/group-by (`executor.mode`)
+- **3.5.90–3.5.98** — Security hardening: Row-Level Security (policies, `BYPASSRLS`, `current_tenant()`), column-level privileges + masking, TDE (AES-256-GCM pages, KMS/Vault keys, rotation, encrypted WAL segments)
+- **3.5.83–3.5.89** — Sharding: `CREATE SHARDED TABLE` + `ShardMap`, distributed query planner, 2PC coordinator with persistent log, recovery and heuristic resolution
+- **3.5.79–3.5.82** — Stored functions: `CREATE/DROP FUNCTION`, volatility + inlining, TABLE-returning functions, named/default arguments, `generate_series`
+- **3.5.74–3.5.78** — Data types: `JSONB` (operators + GIN + `jsonb_set`), UUID v4/v7 + `ARRAY` (+ GIN), `ENUM` + `INTERVAL`, `INET`/`CIDR` + `BIT`
+- **3.5.71–3.5.73** — Full-text search: inverted `FullTextIndex` + `CREATE FTS INDEX` + `MATCH`/`AGAINST`, BM25 scoring, `snippet()` highlighter
 - **3.5.67–3.5.69** — Views: `CREATE VIEW` / `OR REPLACE`, updatable views with DML rewrite, `WITH CHECK OPTION`, `DROP TABLE ... CASCADE` dependencies
 - **3.5.63–3.5.66** — Triggers: BEFORE/AFTER row triggers, statement-level triggers, priority ordering, `DROP TRIGGER`
 - **3.5.57–3.5.62** — Materialized views: `CREATE MATERIALIZED VIEW`, REFRESH (manual / ON COMMIT / EVERY + CONCURRENTLY), incremental delta journal, CBO query rewrite with `EXPLAIN` MV scan
@@ -1698,7 +1995,7 @@ Then in your `pom.xml` (local Maven repo only):
 <dependency>
   <groupId>com.dieseldb</groupId>
   <artifactId>dieseldb</artifactId>
-  <version>3.5.70</version>
+  <version>3.6.54</version>
 </dependency>
 ```
 
@@ -1761,7 +2058,7 @@ DieselDB is developed by:
 - **qwen-intl** — AI agent (Qwen International)
 - **openhands-agent** — AI agent (OpenHands)
 
-The project follows an **AI-driven development workflow** — each commit corresponds to a specific "prompt" given to an AI agent, visible in commit messages (e.g., `3.5.70 Prompt4 #103: FTS tokenizer, ...`).
+The project follows an **AI-driven development workflow** — each commit corresponds to a specific "prompt" given to an AI agent, visible in commit messages (e.g., `3.6.42 Prompt4 #159: record/record-pattern refactoring, pattern matching switch, code style guide`).
 
 ### Architectural inspiration
 
@@ -1798,4 +2095,4 @@ DieselDB implements patterns from:
 
 ---
 
-*DieselDB — production-grade Java database engine with ARIES recovery, WAL, page-based storage, online schema changes, SSI concurrency control, a cost-based optimizer, physical streaming replication with Raft consensus, and Prometheus-based observability. Under active development toward v4.0.0 stable release.*
+*DieselDB — production-grade Java database engine with ARIES recovery, WAL, page-based storage, online schema changes, SSI concurrency control, a cost-based optimizer, JSONB/full-text search/stored functions, Row-Level Security and TDE, sharding with 2PC, physical streaming replication with Raft consensus, vectorized + parallel execution, and Prometheus-based observability. Under active development toward v4.0.0 stable release.*

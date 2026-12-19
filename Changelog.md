@@ -1421,3 +1421,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.53 Fix CI 50263327527: message for unsupported COPY options in COPY parser; harden DelimitedIoPerfTest baseline (best-of-5, 0.25 ratio bound)
 
 3.6.54 Fix Release on Push tag creation via Git Data API; pass vector module option to javadoc via additionalOptions
+
+3.6.55 Update README.md and analytics/README.md: version 3.6.54, prompt4 roadmap complete (159/159), new subsystems (FTS/JSONB/stored functions/sharding+2PC/RLS/TDE/vectorized+parallel/bitmap indexes/admin UI), refreshed counts 842+743 classes
