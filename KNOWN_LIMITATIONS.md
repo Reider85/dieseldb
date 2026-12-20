@@ -5,6 +5,12 @@ database engine and the recommended workarounds for each of them.
 Configuration files are read from `config.properties` in the process working
 directory.
 
+> **Last verified against the source code at version 3.6.58 (2026-12-20).**
+> Prompt4 roadmap is complete (159/159). Sections marked **RESOLVED** describe
+> limitations that are fixed in the current code and are kept for historical
+> context. Sections 22+ document limitations introduced with the newer
+> subsystems (outer joins, LATERAL/APPLY, CTEs, backup, SQL surface gaps).
+
 ---
 
 ## 1. Maximum query result size
@@ -33,14 +39,24 @@ an intermediate result.
 
 ## 2. JOIN with an OR condition
 
-**Limitation.** A JOIN whose condition contains `OR` (for example
-`JOIN b ON a.id = b.id OR a.code = b.code`) can produce a very large result
-because the equalities inside `OR` are not decomposed into an efficient
-execution path. The engine logs
-`WARNING: JOIN with OR condition may produce large result set`.
+**Limitation (partially resolved).** A JOIN whose condition contains `OR`
+(for example `JOIN b ON a.id = b.id OR a.code = b.code`) no longer falls back
+to a naive cartesian path when the OR contains *column equalities*: since the
+hash-join work, `SelectQuery.canUseSpecializedHashJoinForOrConditions` routes
+such joins to the specialized hash join (one hash pass per equality branch),
+with a block-nested-loop fallback when the estimated build side approaches
+~70% of the hash budget (`max.hash.table.size.mb`). The engine still logs
+`WARNING: JOIN with OR condition may produce large result set` for every
+OR-join, including the optimized ones.
+
+What is still not optimized:
+- **non-equality ORs** (`ON a.id = b.id OR a.value > 100`) — executed by the
+  general nested-loop/cartesian path with no union decomposition;
+- no automatic `UNION` rewrite of the OR branches.
 
 **Workaround:**
-- rewrite `OR` as the union of two equality queries
+- keep OR-join conditions as *column equalities* so the hash path applies;
+- for non-equality ORs rewrite `OR` as the union of two equality queries
   (`SELECT ... WHERE cond1 UNION SELECT ... WHERE cond2`);
 - replace `OR` with an `IN` list where possible;
 - add an index on the join columns (see section 5);
@@ -64,6 +80,11 @@ type of operation:
 - configuration keys: `max.inmemory.rows` (streaming / spill threshold,
   default `10000`), `max.hash.table.size.mb` (hash-join budget; when
   exceeded the join is partitioned and spills, default `512`).
+- **outer joins have no spill** (see also section 22): `LEFT`/`RIGHT`/`FULL`
+  OUTER JOIN always materialize both sides fully in memory (the
+  `FullOuterJoinExecutor` path bypasses the partitioned hash join), because
+  unmatched-row tracking requires identity matching over the complete row
+  set. Streaming is disabled for outer joins.
 
 **Workaround:**
 - narrow the working set with `WHERE` and `LIMIT`;
@@ -129,14 +150,35 @@ rewrite, see `Table.saveToFileDebounced`).
 
 ## 7. Transactions and isolation level
 
-**Limitation.** The default isolation level is **SERIALIZABLE**
-(key `transaction.isolation.level`). This is the strictest level: under
-concurrent transactions conflicts are possible and retries may be needed.
+**Limitation.** Two different defaults apply depending on the source of the
+configuration:
 
-**Workaround:** if the workload does not need strict serializability, set a
-lower isolation level (`READ_UNCOMMITTED`, `READ_COMMITTED`,
-`REPEATABLE_READ`) in `config.properties` — in exchange for more concurrent
-readers.
+- the shipped `config.properties` sets
+  `transaction.isolation.level = SERIALIZABLE` — the effective default for
+  server/engine runs from the repo is the strictest level: under concurrent
+  transactions conflicts are possible and retries may be needed;
+- the **code fallback** (when `config.properties` is absent) is
+  `READ_UNCOMMITTED` (`Database.defaultIsolationLevel`,
+  `DatabaseServer`/`DieselDatabase` read the key with a
+  `READ_UNCOMMITTED` default) — embedded in-process users without a config
+  file get a much weaker level by accident.
+
+Additionally, the MVCC visibility semantics are currently simplified:
+`TupleVisibility` treats `READ_COMMITTED` and `SERIALIZABLE` the same as
+`REPEATABLE_READ` (BEGIN-time snapshot isolation; per-statement snapshots
+and serializable anomaly detection are not implemented separately — see the
+class javadoc). Four levels are accepted by the API, but two of them behave
+identically to `REPEATABLE_READ`.
+
+**Workaround:**
+- for concurrency-sensitive production keep `SERIALIZABLE` in
+  `config.properties` explicitly (do not rely on the code fallback);
+- if the workload does not need strict serializability, set a lower
+  isolation level (`READ_UNCOMMITTED`, `READ_COMMITTED`,
+  `REPEATABLE_READ`) in `config.properties` — in exchange for more
+  concurrent readers;
+- do not rely on `READ_COMMITTED`-only semantics (per-statement snapshots)
+  or SSI-level write-anomaly detection — they are not implemented yet.
 
 ---
 
@@ -260,24 +302,25 @@ development.
 
 ---
 
-## 13. Parallel executeBatch against a single table is not synchronized
+## 13. Parallel executeBatch against a single table — RESOLVED
 
-**Limitation.** `Database.executeBatch(...)` without a transaction
-distributes queries across a thread pool: table dependencies affect only
-batch *grouping*, not execution order — several INSERTs into the same table
-execute **concurrently** and on large batches fail with a race
-(`QuerySyntaxException: Index: N, Size: M`, duplicate key). Discovered while
-writing tests for Prompt 4 #29.
+**Status: fixed in 3.5.84.** `Database.executeBatch(...)` without a
+transaction no longer runs same-table queries concurrently. The dependency
+graph now marks any two queries that share at least one table as mutually
+dependent (`buildDependencyGraph`), `groupIntoBatches` packs only
+table-disjoint queries into one wave, and `executeBatchQueries` runs the
+**waves strictly sequentially** — only independent queries inside a wave
+execute in parallel (`Database.java:8219-8238`). Two INSERTs into the same
+table therefore always land in different waves and serialize; the historical
+race (`QuerySyntaxException: Index: N, Size: M`, duplicate key on large
+batches) is no longer reproducible.
 
-**Workaround:**
-- insert many rows into one table with a sequential `executeQuery(...)`
-  loop (as the #29 network tests do) or inside a transaction — there
-  `executeBatch` falls back to the sequential `executeBatchSequential`;
-- `BatchQueryTest` (2–3 queries) passes statistically but does not prove
-  the absence of a race on larger batches.
-
-**Status:** Candidate for a dedicated prompt — dependency-graph components
-should run sequentially, independent ones in parallel.
+Kept behavior notes:
+- inside an explicit transaction `executeBatch` still falls back to the
+  sequential `executeBatchSequential`;
+- parallelism is bounded by the widest wave (`availableProcessors` cap);
+- any query exception in the batch is re-thrown as `QuerySyntaxException`
+  after all submitted queries of the wave complete.
 
 ---
 
@@ -543,11 +586,15 @@ minutes) — lifetime of old versions.
   reload from a stale file can re-materialize the key — the set protects
   it until a re-`ADD COLUMN` of the same name (which clears it) or table
   close; the cost is one set-lookup per key in `SELECT *`.
-- **`.table` format v4** — the dropped-set is serialized as the last
-  field; v1–v3 files are still read (the field is absent → empty), but
-  new v4 files **cannot be read by older engine versions** (no forward
-  compat). Other files (CSV) are rewritten through the normal persist
-  path (`markAlterPersistDirty` + flusher).
+- **`.table` format chain (current: `CURRENT_FORMAT_VERSION = 11`)** —
+  versioned tail blocks are appended per feature: v4 dropped-columns set,
+  v5 collation map, v9 NOT NULL/DEFAULT defaults, v10 constraint-name
+  aliases (all written by `Table.writeObject`). Older files (v1–v8) are
+  still read (missing blocks deserialize as empty), but files written by a
+  newer engine **cannot be read by older engine versions** (no forward
+  compat; a downgrade falls back to an empty table via the
+  catch-loadFromFile path). Other files (CSV) are rewritten through the
+  normal persist path (`markAlterPersistDirty` + flusher).
 - **DROP COLUMN with an index** — INPLACE is not supported (the column is
   not rewritten, the index cannot be rebuilt) → fallback to
   `ALGORITHM=COPY` with a warning in the response and the log (WARNING);
@@ -645,4 +692,117 @@ case-blind, the pre-#49 behavior).
 **Migration path:**
 - **Phase 1 (done)** — Multi-page format implementation and testing;
 - **Phase 2 (done)** — Enable page-backed catalog by default in production (`Database()`/`Database(dataDir)` automatically create a PageManager and bind it to the catalog);
-- **Phase 3 (TODO)** — Complete schema version persistence and ALTER TABLE persistence (`Table.schemaVersions` and `alterAddedColumns` are still transient).
+- **Phase 3 (still TODO, verified 2026-12-20)** — Complete schema version persistence and ALTER TABLE persistence: `Table.schemaVersions` and `alterAddedColumns` are still `transient`. Only the *current* schema version number is restored from the catalog (recreated as a single entry); the full version history is not persisted, and after a restart an INSERT omitting an ALTER-added column throws `Missing value for column` until the column is re-ALTERed. The `.table` serialization itself is at format v11 (see §19).
+
+---
+
+## 22. Outer joins execute in memory only (no spill)
+
+**Limitation.** The partitioned (grace) hash join with spill-to-disk covers
+only the inner equi-join path (`max.inmemory.rows` /
+`max.hash.table.size.mb` thresholds in `SelectQuery`). `LEFT`, `RIGHT` and
+`FULL OUTER JOIN` are always executed by the in-memory outer-join executor:
+both sides are fully materialized via `getLiveRows()`, unmatched rows are
+tracked by identity, and there is no size check or partitioning. Streaming
+is disabled for outer joins.
+
+**Consequences:** a large outer join (e.g. 1M x 1M rows) can exceed the
+heap even though the equivalent inner join would spill successfully; peak
+memory is proportional to the sum of both tables' live rows.
+
+**Workaround:**
+- pre-filter both sides with `WHERE` before the outer join;
+- keep outer-join inputs within the heap budget (`-Xmx4g` for heavy joins);
+- if only matched rows are needed, use an inner join to regain the spill
+  path.
+
+## 23. LATERAL / APPLY: no LEFT/RIGHT LATERAL variants
+
+**Limitation.** Correlated subqueries in FROM are supported as
+`CROSS JOIN LATERAL`, `INNER JOIN LATERAL`, `CROSS APPLY` and `OUTER APPLY`
+(prompt4 #83/#84; OUTER APPLY retains one null-filled row for outer rows
+with zero inner rows). The **`LEFT LATERAL` / `RIGHT LATERAL` spellings are
+not implemented** — no join type carries them; streaming is disabled for
+all lateral/apply queries (the inner SQL is re-executed per outer row via a
+nested-loop rewrite).
+
+**Workaround:** use `CROSS APPLY` for "keep zero-match outer rows" instead
+of the missing `LEFT LATERAL`; explicit `OUTER APPLY` covers the
+null-fill case.
+
+## 24. Recursive CTE materialization and iteration cap
+
+**Limitation.** `WITH RECURSIVE` is evaluated by a pull-based iterator
+(`RecursiveCteIterator`), but the SQL execution path still **materializes
+the final virtual table fully in memory** (`CommonTableExpression.materializeRecursive`) —
+the bounded-heap guarantee applies to the iterator only when it is consumed
+directly. Iterations are capped at `cte.recursive.max.iterations`
+(default 1000); hitting the cap logs a warning and returns the rows
+collected so far (no error). `UNION` deduplicates, `UNION ALL` does not —
+an accidental cycle under `UNION ALL` terminates only on the cap.
+
+**Workaround:** raise `cte.recursive.max.iterations` for legitimately deep
+hierarchies; prefer `UNION` (deduplication) when cycles are possible; keep
+result sets bounded with `WHERE`/`LIMIT` on the consuming query.
+
+## 25. Backup/Restore: logical dump is a placeholder, physical checkpoint LSN is hardcoded
+
+**Limitation.** The backup subsystem has two stubs:
+
+- `diesel/backup/LogicalDump.execute()` writes only a header comment —
+  `-- This is a placeholder dump implementation / Full implementation will
+  be added later`. SQL-level dump/restore (LogicalRestore) does not export
+  schema or rows; the four `DumpFormat` values (SQL/CSV/JSONL/AVRO) are
+  accepted but not honored;
+- `diesel/backup/PhysicalBackup.triggerCheckpoint()` does not run a real
+  checkpoint — it requires a pre-existing `checkpoint.json` in the database
+  directory and returns the placeholder LSN `1000L`; backup/restore
+  coordinates are therefore approximate.
+
+**Workaround:** rely on the page-level physical backup (file copy with
+checksums/manifest) plus PITR (`diesel/recovery/PointInTimeRecovery`,
+`DieselRestore --pitr`) instead of `LogicalDump`; trigger a checkpoint
+explicitly before invoking `PhysicalBackup` so `checkpoint.json` exists.
+For logical export use `COPY TO` / client-side dumps.
+
+## 26. SQL surface gaps (not implemented)
+
+Verified against the code at 3.6.58. The following PostgreSQL-style
+constructs are accepted nowhere in the parser (no keyword, no executor):
+
+- **Stored procedures** — `CREATE FUNCTION` (stored functions, incl.
+  table-returning) exists in `diesel/function/`, but `CREATE PROCEDURE`
+  with OUT parameters and `CALL` does not;
+- **`MERGE INTO`** — not implemented; use `INSERT ... ON CONFLICT` (column
+  or named-constraint targets) or explicit UPDATE/DELETE;
+- **Quantified subqueries `ANY/ALL/SOME`** — not implemented; use
+  `EXISTS` / `IN` / scalar comparisons;
+- **Plain `JSON` type** — only `JSONB` (binary + GIN index) exists; there
+  is no text-preserving JSON column type;
+- **Aggregate functions** — only `COUNT/MIN/MAX/AVG/SUM` (plus window
+  variants and `COUNT(DISTINCT)`); no `STDDEV/VARIANCE/MEDIAN/STRING_AGG/
+  ARRAY_AGG/GROUP_CONCAT`;
+- **Vector search** — SIMD vectorized *execution* exists
+  (`diesel/executor/vectorized`, `parallel_scan`/`parallel_aggregation`),
+  but there is no embedding/HNSW vector index or `ORDER BY embedding <=>`
+  similarity search.
+
+**Workaround:** emulate aggregates client-side or via stored functions;
+express `MERGE` logic with `ON CONFLICT` UPSERTs; store JSONB for JSON
+workloads.
+
+## 27. SELECT result cache
+
+**Limitation.** `SELECT` results are cached with TTL/LRU (prompt4 #154;
+`FLUSH CACHE`, EXPLAIN counters). Invalidation is coarse-grained: per-table
+on DML and whole-cache on DDL/ANALYZE (`invalidateCaches`), plus a
+version-guarded invalidation on replication standby apply (3.6.51). There
+is no row-level invalidation, and data changed outside the engine (direct
+file reloads, external tools writing the CSV/JSONL files) does not
+invalidate the cache until the TTL expires. The cache is disabled in the
+perf benchmark profile to keep measurements clean.
+
+**Workaround:** after modifying table files externally (or reloading a
+table) run `FLUSH CACHE` or wait out the TTL; for strict read-after-write
+consistency across external mutations prefer engine-mediated DML, which
+invalidates the affected table automatically.

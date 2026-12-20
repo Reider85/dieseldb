@@ -4,6 +4,12 @@
 рекомендуемые обходные пути (workaround) для каждого из них. Файлы
 конфигурации читаются из `config.properties` в рабочем каталоге процесса.
 
+> **Проверено по исходному коду на версии 3.6.58 (2026-12-20).**
+> Roadmap prompt4 завершён (159/159). Секции с пометкой **РЕШЕНО** описывают
+> ограничения, исправленные в текущем коде, и оставлены для истории.
+> Секции 22+ документируют ограничения, добавленные вместе с новыми
+> подсистемами (outer joins, LATERAL/APPLY, CTE, backup, пробелы SQL-слоя).
+
 ---
 
 ## 1. Максимальный размер результата запроса
@@ -32,15 +38,27 @@
 
 ## 2. JOIN с условием OR
 
-**Ограничение.** JOIN, условие которого содержит `OR` (например
-`JOIN b ON a.id = b.id OR a.code = b.code`), может породить очень большой
-результат, поскольку равенства из `OR` не раскладываются на эффективный путь
-выполнения. Движок логирует
-`WARNING: JOIN with OR condition may produce large result set`.
+**Ограничение (частично решено).** JOIN, условие которого содержит `OR`
+(например `JOIN b ON a.id = b.id OR a.code = b.code`), больше не падает на
+наивный cartesian-путь, если OR состоит из *равенств колонок*: со времён
+работы по hash join `SelectQuery.canUseSpecializedHashJoinForOrConditions`
+направляет такие join'ы в специализированный hash join (один хэш-проход на
+каждую ветку равенства), с fallback на block nested loop, когда оценка
+build-стороны приближается к ~70% бюджета (`max.hash.table.size.mb`).
+Движок по-прежнему логирует
+`WARNING: JOIN with OR condition may produce large result set` для каждого
+OR-join, включая оптимизированные.
+
+Что всё ещё не оптимизировано:
+- **OR с не-равенствами** (`ON a.id = b.id OR a.value > 100`) — исполняется
+  общим nested-loop/cartesian-путём без разложения на union;
+- автоматического `UNION`-переписывания веток OR нет.
 
 **Workaround:**
-- перепишите `OR` как объединение двух запросов с равенствами
-  (`SELECT ... WHERE cond1 UNION SELECT ... WHERE cond2`);
+- оставляйте условия OR-join *равенствами колонок*, чтобы сработал
+  hash-путь;
+- для не-равенств перепишите `OR` как объединение двух запросов с
+  равенствами (`SELECT ... WHERE cond1 UNION SELECT ... WHERE cond2`);
 - замените `OR` на список `IN` там, где это возможно;
 - добавьте индекс на колонки соединения (см. раздел 5);
 - ограничьте результат `WHERE`/`LIMIT`.
@@ -64,6 +82,11 @@ page-based storage (`PageManager`, `BufferPool` с LRU eviction), но для
 - ключи конфигурации: `max.inmemory.rows` (порог потоковой обработки / spill,
   дефолт `10000`), `max.hash.table.size.mb` (бюджет hash-join, при превышении
   join разбивается на партиции и выполняет spill, дефолт `512`).
+- **у outer join spill нет** (см. также раздел 22): `LEFT`/`RIGHT`/`FULL`
+  OUTER JOIN всегда полностью материализуют обе стороны в памяти (путь
+  `FullOuterJoinExecutor` идёт мимо partitioned hash join), потому что
+  отслеживание несматчеванных строк требует identity-сравнения по полному
+  множеству строк. Streaming для outer join отключён.
 
 **Workaround:**
 - сузьте рабочее множество условиями `WHERE` и `LIMIT`;
@@ -127,15 +150,36 @@ backends: `csv`, `tsv`, `jsonl` (с опциональным сжатием `.zs
 
 ## 7. Транзакции и уровень изоляции
 
-**Ограничение.** Уровень изоляции по умолчанию — **SERIALIZABLE**
-(ключ `transaction.isolation.level`). Это самый строгий уровень: при
-конкурирующих транзакциях возможны конфликты и необходимость повторного
-выполнения.
+**Ограничение.** Применяются два разных дефолта в зависимости от источника
+конфигурации:
 
-**Workaround:** если рабочей нагрузке строгая сериализуемость не нужна,
-задайте более низкий уровень изоляции (`READ_UNCOMMITTED`, `READ_COMMITTED`,
-`REPEATABLE_READ`) в `config.properties` — в обмен на большее число
-конкурирующих читателей.
+- идущий в репозитории `config.properties` задаёт
+  `transaction.isolation.level = SERIALIZABLE` — фактический дефолт для
+  серверных/движковых запусков из репозитория — самый строгий уровень:
+  при конкурирующих транзакциях возможны конфликты и необходимость
+  повторного выполнения;
+- **fallback в коде** (когда `config.properties` отсутствует) —
+  `READ_UNCOMMITTED` (`Database.defaultIsolationLevel`;
+  `DatabaseServer`/`DieselDatabase` читают ключ с дефолтом
+  `READ_UNCOMMITTED`) — embedded-пользователи без конфиг-файла случайно
+  получают заметно более слабый уровень.
+
+Кроме того, семантика MVCC-видимости сейчас упрощена: `TupleVisibility`
+трактует `READ_COMMITTED` и `SERIALIZABLE` так же, как `REPEATABLE_READ`
+(snapshot на BEGIN; per-statement снапшоты и отдельная детекция
+serializable-аномалий не реализованы — см. javadoc класса). API принимает
+четыре уровня, но два из них ведут себя как `REPEATABLE_READ`.
+
+**Workaround:**
+- для продакшена с чувствительной конкурентностью явно держите
+  `SERIALIZABLE` в `config.properties` (не полагайтесь на кодовый fallback);
+- если рабочей нагрузке строгая сериализуемость не нужна, задайте более
+  низкий уровень изоляции (`READ_UNCOMMITTED`, `READ_COMMITTED`,
+  `REPEATABLE_READ`) в `config.properties` — в обмен на большее число
+  конкурирующих читателей;
+- не полагайтесь на семантику, специфичную для `READ_COMMITTED`
+  (per-statement снапшоты) или на SSI-детекцию write-аномалий — они ещё
+  не реализованы.
 
 ---
 
@@ -256,25 +300,28 @@ backends: `csv`, `tsv`, `jsonl` (с опциональным сжатием `.zs
 
 ---
 
-## 13. Параллельный executeBatch по одной таблице не синхронизирован
+## 13. Параллельный executeBatch по одной таблице — РЕШЕНО
 
-**Ограничение.** `Database.executeBatch(...)` без транзакции распределяет
-запросы по пулу потоков: зависимости по таблицам влияют только на
-*группировку* batch-ей, а не на порядок выполнения — несколько INSERT-ов в
-одну таблицу выполняются **конкурентно** и на больших партиях падают с
-гонкой (`QuerySyntaxException: Index: N, Size: M`, повторный ключ).
-Обнаружено при написании тестов Prompt 4 #29.
+**Статус: исправлено в 3.5.84.** `Database.executeBatch(...)` без транзакции
+больше не исполняет запросы по одной таблице конкурентно. Граф зависимостей
+помечает любые два запроса, разделяющие хотя бы одну таблицу, как взаимно
+зависимые (`buildDependencyGraph`), `groupIntoBatches` укладывает в одну
+волну только запросы с непересекающимися таблицами, а
+`executeBatchQueries` исполняет **волны строго последовательно** — внутри
+одной волны параллельно идут только независимые запросы
+(`Database.java:8219-8238`). Два INSERT-а в одну таблицу всегда попадают в
+разные волны и сериализуются; историческая гонка
+(`QuerySyntaxException: Index: N, Size: M`, дубликат ключа на больших
+партиях) больше не воспроизводится.
 
-**Workaround:**
-- вставляйте много строк в одну таблицу последовательным циклом
-  `executeQuery(...)` (так делают сетевые тесты #29) либо внутри
-  транзакции — там `executeBatch` уходит в последовательный
-  `executeBatchSequential`;
-- `BatchQueryTest` (2-3 запроса) проходит статистически, но не доказывает
-  отсутствие гонки на больших партиях.
-
-**Статус:** Кандидат на отдельный промпт — компоненты графа зависимостей
-должны выполняться последовательно, независимые — параллельно.
+Сохранённое поведение:
+- внутри явной транзакции `executeBatch` по-прежнему уходит в
+  последовательный `executeBatchSequential`;
+- параллелизм ограничен шириной самой широкой волны
+  (`availableProcessors`);
+- исключение любого запроса батча перебрасывается как
+  `QuerySyntaxException` после завершения всех отправленных запросов
+  волны.
 
 ---
 
@@ -523,10 +570,15 @@ none), tls.ca.path (server truststore для mTLS), tls.truststore.type
   pre-images и релоад из устаревшего файла могут ре-материализовать ключ —
   набор защищает до пере-`ADD COLUMN` того же имени (его и очищает) или
   закрытия таблицы; цена — один set-lookup на ключ в `SELECT *`.
-- **Формат `.table` v4** — dropped-set сериализуется последним полем; файлы
-  v1–v3 читаются (поле отсутствует → пусто), а новые v4-файлы **нечитаемы
-  старыми версиями движка** (forward compat отсутствует). Прочие файлы
-  (CSV) переписываются штатным persist-путём (`markAlterPersistDirty` +
+- **Цепочка форматов `.table` (текущий: `CURRENT_FORMAT_VERSION = 11`)** —
+  версионированные tail-блоки добавляются по фичам: v4 набор
+  dropped-колонок, v5 collation-мапа, v9 NOT NULL/DEFAULT, v10
+  constraint-name-алиасы (всё пишется в `Table.writeObject`). Старые файлы
+  (v1–v8) читаются (отсутствующие блоки десериализуются пустыми), но файлы,
+  записанные более новой версией движка, **нечитаемы старыми версиями**
+  (forward compat отсутствует; downgrade старой версией откатится на
+  пустую таблицу через catch-loadFromFile). Прочие файлы (CSV)
+  переписываются штатным persist-путём (`markAlterPersistDirty` +
   flusher).
 - **DROP COLUMN с индексом** — INPLACE не поддерживается (колонка не
   переписывается, индекс не перестроить) → fallback на `ALGORITHM=COPY` с
@@ -620,4 +672,120 @@ sysprop-first). С compat=true литералы упираются в UPPER на
 **Migration path:**
 - **Phase 1 (done)** — Multi-page format implementation and testing;
 - **Phase 2 (done)** — Enable page-backed catalog by default in production (`Database()`/`Database(dataDir)` автоматически создают PageManager и привязывают его к каталогу);
-- **Phase 3 (TODO)** — Complete schema version persistence and ALTER TABLE persistence (`Table.schemaVersions` и `alterAddedColumns` всё ещё transient).
+- **Phase 3 (всё ещё TODO, проверено 2026-12-20)** — Завершить персистентность версий схем и ALTER TABLE: `Table.schemaVersions` и `alterAddedColumns` всё ещё `transient`. Из каталога восстанавливается только *текущий* номер версии схемы (создаётся заново как единственная запись); полная история версий не персистится, а после рестарта INSERT, опускающий ALTER-добавленную колонку, бросает `Missing value for column`, пока колонку не пере-ALTER-ить. Сама сериализация `.table` — на формате v11 (см. §19).
+
+---
+
+## 22. Outer join исполняется только в памяти (без spill)
+
+**Ограничение.** Partitioned (grace) hash join со spill-to-disk покрывает
+только inner equi-join путь (пороги `max.inmemory.rows` /
+`max.hash.table.size.mb` в `SelectQuery`). `LEFT`, `RIGHT` и `FULL OUTER
+JOIN` всегда исполняются in-memory outer-join исполнителем: обе стороны
+полностью материализуются через `getLiveRows()`, несматчеванные строки
+отслеживаются по identity, проверка размера и партиционирование
+отсутствуют. Streaming для outer join отключён.
+
+**Следствие:** большой outer join (например, 1M x 1M строк) может
+переполнить heap, хотя эквивалентный inner join успешно spill-ил бы;
+пиковая память пропорциональна сумме живых строк обеих таблиц.
+
+**Workaround:**
+- предварительно фильтруйте обе стороны `WHERE`-ами до outer join;
+- держите входы outer join в рамках heap-бюджета (`-Xmx4g` для тяжёлых
+  join'ов);
+- если нужны только сматчеванные строки — используйте inner join и верните
+  spill-путь.
+
+## 23. LATERAL / APPLY: нет вариантов LEFT/RIGHT LATERAL
+
+**Ограничение.** Коррелированные подзапросы во FROM поддерживаются как
+`CROSS JOIN LATERAL`, `INNER JOIN LATERAL`, `CROSS APPLY` и `OUTER APPLY`
+(prompt4 #83/#84; OUTER APPLY сохраняет одну строку с NULL-заполнением для
+outer-строк без inner-строк). Синтаксис **`LEFT LATERAL` / `RIGHT LATERAL`
+не реализован** — ни один тип join его не несёт; streaming отключён для
+всех lateral/apply запросов (внутренний SQL исполняется заново на каждую
+outer-строку через nested-loop переписывание).
+
+**Workaround:** используйте `CROSS APPLY` для «оставлять outer-строки без
+совпадений» вместо отсутствующего `LEFT LATERAL`; явный `OUTER APPLY`
+покрывает случай NULL-заполнения.
+
+## 24. Рекурсивный CTE: материализация и лимит итераций
+
+**Ограничение.** `WITH RECURSIVE` вычисляется pull-based итератором
+(`RecursiveCteIterator`), но SQL-путь исполнения всё ещё **полностью
+материализует финальную виртуальную таблицу в памяти**
+(`CommonTableExpression.materializeRecursive`) — гарантия ограниченного
+heap действует для итератора только при его прямом потреблении. Итерации
+ограничены `cte.recursive.max.iterations` (дефолт 1000); при достижении
+лимита пишется warning и возвращаются собранные к этому моменту строки
+(без ошибки). `UNION` дедуплицирует, `UNION ALL` — нет; случайный цикл под
+`UNION ALL` завершится только на лимите.
+
+**Workaround:** поднимайте `cte.recursive.max.iterations` для легитимно
+глубоких иерархий; предпочитайте `UNION` (дедупликацию) при возможных
+циклах; ограничивайте выборку `WHERE`/`LIMIT` на потребляющем запросе.
+
+## 25. Backup/Restore: logical dump — заглушка, physical checkpoint LSN захардкожен
+
+**Ограничение.** В подсистеме резервного копирования две заглушки:
+
+- `diesel/backup/LogicalDump.execute()` пишет только заголовок-комментарий —
+  `-- This is a placeholder dump implementation / Full implementation will
+  be added later`. SQL-уровня dump/restore (LogicalRestore) не экспортирует
+  ни схему, ни строки; четыре значения `DumpFormat` (SQL/CSV/JSONL/AVRO)
+  принимаются, но не используются;
+- `diesel/backup/PhysicalBackup.triggerCheckpoint()` не выполняет
+  настоящий checkpoint — требует уже существующего `checkpoint.json` в
+  каталоге БД и возвращает захардкоженный placeholder LSN `1000L`;
+  координаты backup/restore поэтому приблизительны.
+
+**Workaround:** полагайтесь на page-level physical backup (копирование
+файлов с checksum/manifest) плюс PITR
+(`diesel/recovery/PointInTimeRecovery`, `DieselRestore --pitr`) вместо
+`LogicalDump`; запускайте checkpoint явно перед `PhysicalBackup`, чтобы
+`checkpoint.json` существовал. Для логического экспорта используйте
+`COPY TO` / дампами на стороне клиента.
+
+## 26. Пробелы SQL-слоя (не реализовано)
+
+Проверено по коду на 3.6.58. Следующие конструкции в стиле PostgreSQL
+парсером нигде не принимаются (нет ни ключевого слова, ни исполнителя):
+
+- **Stored procedures** — `CREATE FUNCTION` (stored-функции, включая
+  table-returning) существует в `diesel/function/`, но `CREATE PROCEDURE`
+  с OUT-параметрами и `CALL` — нет;
+- **`MERGE INTO`** — не реализован; используйте `INSERT ... ON CONFLICT`
+  (цель по колонкам или named-constraint) либо явные UPDATE/DELETE;
+- **Квантифицированные подзапросы `ANY/ALL/SOME`** — не реализованы;
+  используйте `EXISTS` / `IN` / скалярные сравнения;
+- **Plain `JSON` тип** — существует только `JSONB` (бинарный + GIN-индекс);
+  текст-сохраняющего JSON-типа колонок нет;
+- **Агрегатные функции** — только `COUNT/MIN/MAX/AVG/SUM` (плюс window-
+  варианты и `COUNT(DISTINCT)`); нет `STDDEV/VARIANCE/MEDIAN/STRING_AGG/
+  ARRAY_AGG/GROUP_CONCAT`;
+- **Vector search** — SIMD vectorized *execution* существует
+  (`diesel/executor/vectorized`, `parallel_scan`/`parallel_aggregation`),
+  но нет embedding/HNSW векторного индекса и similarity-поиска
+  `ORDER BY embedding <=>`.
+
+**Workaround:** эмулируйте агрегаты на клиенте или через stored-функции;
+выражайте логику MERGE через `ON CONFLICT`-UPSERT'ы; для JSON-нагрузок
+используйте JSONB.
+
+## 27. Кэш результатов SELECT
+
+**Ограничение.** Результаты `SELECT` кэшируются с TTL/LRU (prompt4 #154;
+`FLUSH CACHE`, счётчики в EXPLAIN). Инвалидация крупнозернистая: по таблице
+при DML и полная при DDL/ANALYZE (`invalidateCaches`), плюс
+version-guard-инвалидация при применении на replication standby (3.6.51).
+Строчной (row-level) инвалидации нет, а данные, изменённые вне движка
+(прямая перезапись файлов CSV/JSONL внешними инструментами), не
+инвалидируют кэш до истечения TTL. В perf-бенчмарк профиле кэш отключён,
+чтобы не искажать измерения.
+
+**Workaround:** после изменения файлов таблицы извне (или перезагрузки
+таблицы) выполняйте `FLUSH CACHE` или дождитесь TTL; для строгой
+read-after-write согласованности при внешних мутациях предпочитайте DML
+через движок — он инвалидирует затронутую таблицу автоматически.

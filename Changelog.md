@@ -1429,3 +1429,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.57 analytics: production readiness assessment v4 - docs+code cross-check audit at 3.6.55, score 30.2% -> 61.9%
 
 3.6.58 Populate cross-engine TPC benchmark reports with real PostgreSQL 16 / MySQL 8 / ClickHouse data; isolate PublicReportTest, fix external comparison harness, and auto-commit weekly reports in CI
+
+3.6.59 KNOWN_LIMITATIONS docs refresh: verify all 21 sections against code at 3.6.58, mark executeBatch race RESOLVED (3.5.84), update JOIN-OR hash path, isolation defaults (config SERIALIZABLE vs code fallback READ_UNCOMMITTED, RC=RR semantics), .table format v11, add new sections 22-27 (outer-join no-spill, LATERAL/APPLY gaps, recursive CTE materialization, backup placeholders, SQL surface gaps, SELECT result cache); sync Russian version
