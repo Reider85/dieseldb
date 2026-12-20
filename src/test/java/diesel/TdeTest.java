@@ -95,10 +95,10 @@ class TdeTest {
         manager.close();
         manager = null;
 
-        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(pageFile,
-                java.nio.file.StandardOpenOption.WRITE)) {
-            channel.write(java.nio.ByteBuffer.wrap(new byte[] { 0x7f }), 100L);
-        }
+        byte[] tampered = Files.readAllBytes(pageFile);
+        assertTrue(tampered.length > 100, "page file must contain the encrypted page");
+        tampered[100] ^= 0x7f;
+        Files.write(pageFile, tampered);
 
         PageCipher reopened = new PageCipher(pageFile, cipher);
         manager = PageManager.open(pageFile, 10, PAGE_SIZE, reopened);
