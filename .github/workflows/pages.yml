@@ -20,9 +20,6 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -36,7 +33,7 @@ jobs:
 
       - name: Build Javadoc
         run: |
-          bash ./scripts/mvn-retry.sh -B javadoc:javadoc -DskipTests --no-transfer-progress -Ddoclint=none
+          bash ./scripts/mvn-retry.sh -B javadoc:jar -DskipTests --no-transfer-progress -Ddoclint=none
         env:
           MAVEN_OPTS: -Xmx2g -XX:+UseG1GC
         continue-on-error: true
@@ -44,8 +41,8 @@ jobs:
       - name: Assemble site (landing + Javadoc)
         run: |
           mkdir -p site/apidocs
-          if [ -d target/site/apidocs ] && [ -n "$(ls -A target/site/apidocs 2>/dev/null)" ]; then
-            cp -r target/site/apidocs/* site/apidocs/
+          if [ -d target/apidocs ] && [ -n "$(ls -A target/apidocs 2>/dev/null)" ]; then
+            cp -r target/apidocs/* site/apidocs/
           else
             echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Javadoc build failed</title></head><body><p>Javadoc build failed this run. See CI logs.</p></body></html>' > site/apidocs/index.html
           fi
