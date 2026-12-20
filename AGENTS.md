@@ -21,7 +21,7 @@ Each prompt ends with a Changelog entry + commit + push. Remote: `github.com/Rei
    If `origin/main` is ahead — rebase **before** implementing, not at push time (avoids mid-release version collisions).
 
 1. Read `PROMPT_STATUS.md` → select next TODO with highest priority.
-2. Read the prompt source (`prompt3.md` / `prompt4.md` / `o2-prompts.md` — whichever owns the task) → find detailed description. For test-infrastructure prompts (`TESTS-N`), read `analytics/TESTS.md` (TESTS-1..TESTS-15) or `TESTS3.md` (TESTS-16..TESTS-22) at the repo root.
+2. Read the prompt source (`prompt3.md` / `prompt4.md` / `prompt5.md` / `o2-prompts.md` — whichever owns the task; `prompt5.md` lives at `analytics/prompt5.md` — production-gaps, Arrow storage, distribution, drivers, benchmarks, chaos; P5-001..P5-056) → find detailed description. For test-infrastructure prompts (`TESTS-N`), read `analytics/TESTS.md` (TESTS-1..TESTS-15) or `TESTS3.md` (TESTS-16..TESTS-22) at the repo root.
 3. Implement changes.
 4. **Choose test depth based on change type:**
 
