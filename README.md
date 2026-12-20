@@ -5,6 +5,7 @@
 **Production-grade database engine in pure Java 21 — ARIES recovery, MVCC/SSI, WAL, cost-based optimizer, JSONB + full-text search, stored functions, RLS + TDE, sharding with 2PC, vectorized + parallel execution, Raft replication. No JVM bloat excuses: this is a real DBMS, built like PostgreSQL, in Java.**
 
 [![CI](https://github.com/Reider85/dieseldb/actions/workflows/ci.yml/badge.svg)](https://github.com/Reider85/dieseldb/actions/workflows/ci.yml)
+[![Website](https://img.shields.io/website?url=https%3A%2F%2Freider85.github.io%2Fdieseldb%2F&label=website)](https://reider85.github.io/dieseldb/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Java](https://img.shields.io/badge/Java-21%20LTS-orange.svg)](https://openjdk.org/projects/jdk/21/)
 [![Stars](https://img.shields.io/github/stars/Reider85/dieseldb?style=social)](https://github.com/Reider85/dieseldb/stargazers)
@@ -53,6 +54,10 @@ diesel> SELECT name, RANK() OVER (ORDER BY price DESC) AS rnk FROM products;
 ```
 
 Embedded mode is one line: `Database db = new Database("/path/to/data");`
+
+## 🌐 Website
+
+A landing page with benchmarks, feature overview and quick-start guide: **[reider85.github.io/dieseldb](https://reider85.github.io/dieseldb/)**
 
 ## 📚 Full documentation
 

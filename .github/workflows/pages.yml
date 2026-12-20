@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'src/main/java/**'
+      - 'site/**'
   workflow_dispatch:
 
 permissions:
@@ -40,10 +41,19 @@ jobs:
           MAVEN_OPTS: -Xmx2g -XX:+UseG1GC
         continue-on-error: true
 
+      - name: Assemble site (landing + Javadoc)
+        run: |
+          mkdir -p site/apidocs
+          if [ -d target/site/apidocs ] && [ -n "$(ls -A target/site/apidocs 2>/dev/null)" ]; then
+            cp -r target/site/apidocs/* site/apidocs/
+          else
+            echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Javadoc build failed</title></head><body><p>Javadoc build failed this run. See CI logs.</p></body></html>' > site/apidocs/index.html
+          fi
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: target/site/apidocs
+          path: site
 
   deploy:
     environment:

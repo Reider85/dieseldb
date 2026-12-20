@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>DieselDB — a production-grade SQL database engine in pure Java 21</title>
+<meta name="description" content="DieselDB is an open-source SQL DBMS in pure Java 21: ARIES crash recovery, MVCC/SSI, WAL with group commit, cost-based optimizer, SIMD-vectorized execution, JSONB + full-text search, libpq wire protocol (connect psql), Raft replication, RLS + TDE. Apache-2.0."/>
+<meta name="keywords" content="Java database, SQL engine, MVCC, ARIES, WAL, libpq, psql, JDBC, Raft, open source DBMS"/>
+<link rel="canonical" href="https://reider85.github.io/dieseldb/"/>
+<meta property="og:type" content="website"/>
+<meta property="og:title" content="DieselDB — a real DBMS, built like PostgreSQL, in Java"/>
+<meta property="og:description" content="ARIES recovery, MVCC/SSI, cost-based optimizer, SIMD execution, libpq wire protocol, Raft replication. Pure Java 21, Apache-2.0."/>
+<meta property="og:url" content="https://reider85.github.io/dieseldb/"/>
+<meta property="og:image" content="https://reider85.github.io/dieseldb/assets/demo.gif"/>
+<meta name="twitter:card" content="summary_large_image"/>
+<meta name="twitter:title" content="DieselDB — a real DBMS, built like PostgreSQL, in Java"/>
+<meta name="twitter:description" content="ARIES recovery, MVCC/SSI, cost-based optimizer, SIMD execution, libpq wire protocol, Raft replication. Pure Java 21, Apache-2.0."/>
+<meta name="twitter:image" content="https://reider85.github.io/dieseldb/assets/demo.gif"/>
+<link rel="icon" type="image/svg+xml" href="favicon.svg"/>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "DieselDB",
+  "operatingSystem": "Cross-platform",
+  "applicationCategory": "DeveloperApplication",
+  "programmingLanguage": "Java",
+  "license": "https://opensource.org/licenses/Apache-2.0",
+  "description": "Production-grade SQL database engine in pure Java 21: ARIES recovery, MVCC/SSI, WAL, cost-based optimizer, SIMD-vectorized execution, libpq wire protocol, Raft replication.",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "codeRepository": "https://github.com/Reider85/dieseldb"
+}
+</script>
+<link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="#top"><img src="favicon.svg" alt="" width="22" height="22"/> DieselDB</a>
+  <nav>
+    <a href="#features">Features</a>
+    <a href="#benchmarks">Benchmarks</a>
+    <a href="#quickstart">Quick start</a>
+    <a href="#drivers">Drivers</a>
+    <a href="#roadmap">Roadmap</a>
+  </nav>
+  <a class="btn btn-star" href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">&#9733; Star on GitHub</a>
+</header>
+
+<main id="top">
+
+<!-- ============ HERO ============ -->
+<section class="hero">
+  <p class="hero-kicker">Open source &middot; Apache-2.0 &middot; pure Java 21, zero dependencies on native code</p>
+  <h1>A production-grade SQL database engine<br/><span class="grad">built like PostgreSQL</span>, in Java.</h1>
+  <p class="hero-sub">
+    ARIES crash recovery. MVCC with serializable snapshot isolation. Write-ahead logging with group commit.
+    A cost-based optimizer. SIMD-vectorized execution. libpq wire protocol &mdash; connect <code>psql</code> directly.
+    No JVM bloat excuses: this is a real DBMS.
+  </p>
+  <div class="hero-cta">
+    <a class="btn btn-primary" href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">&#9733; Star on GitHub</a>
+    <a class="btn btn-ghost" href="#quickstart">Quick start &rarr;</a>
+  </div>
+  <div class="stats">
+    <div><b>~276K</b><span>lines of Java</span></div>
+    <div><b>842</b><span>source classes</span></div>
+    <div><b>743</b><span>test classes</span></div>
+    <div><b>22</b><span>TPC-H queries run</span></div>
+    <div><b>21</b><span>Java LTS</span></div>
+  </div>
+  <img class="demo" src="assets/demo.gif" alt="DieselDB CLI demo: connect, create table, insert, select, window function, explain" loading="lazy"/>
+</section>
+
+<!-- ============ FEATURES ============ -->
+<section id="features" class="section">
+  <h2>What you get</h2>
+  <div class="grid">
+    <article class="card"><span class="ico">&#128452;</span><h3>Storage engine</h3><p>Page-based storage, buffer pool (LRU, O(1) eviction), slotted pages, CRC32C checksums, background scrubber.</p></article>
+    <article class="card"><span class="ico">&#128737;</span><h3>Durability</h3><p>ARIES crash recovery (Analysis &rarr; Redo &rarr; Undo), segmented WAL with group commit, PITR, physical + incremental backups.</p></article>
+    <article class="card"><span class="ico">&#9889;</span><h3>Concurrency</h3><p>MVCC with SSI for SERIALIZABLE, granular lock manager, deadlock detection + wait-die/wound-wait policies, savepoints, online ALTER TABLE.</p></article>
+    <article class="card"><span class="ico">&#129504;</span><h3>Optimizer</h3><p>Cost-based planner: statistics + histograms, join-order enumeration, predicate push-down, seq/index/bitmap/index-only access paths, plan cache, auto-ANALYZE.</p></article>
+    <article class="card"><span class="ico">&#128640;</span><h3>Execution</h3><p>SIMD-vectorized batch execution (<code>jdk.incubator.vector</code>), opt-in parallel scan/aggregation with a cost model, TPC-C / TPC-H verified with a weekly CI regression gate.</p></article>
+    <article class="card"><span class="ico">&#128221;</span><h3>SQL surface</h3><p>CTE + recursive CTE, window functions, UNION/INTERSECT/EXCEPT, LATERAL/OUTER APPLY, ON CONFLICT, RETURNING, FK/CHECK, views, materialized views, triggers, partitioning.</p></article>
+    <article class="card"><span class="ico">&#128300;</span><h3>JSONB + full-text</h3><p>JSONB with GIN-style indexing, full-text search with BM25 ranking and snippets, stored functions, sequences, TRUNCATE, BULK INSERT + COPY.</p></article>
+    <article class="card"><span class="ico">&#128268;</span><h3>Protocols</h3><p>Native binary protocol v2 (ZSTD compressed) <b>and</b> the libpq wire protocol with SCRAM-SHA-256 &mdash; connect <code>psql</code> directly, <code>\copy</code> included.</p></article>
+    <article class="card"><span class="ico">&#128225;</span><h3>High availability</h3><p>Physical streaming replication with slots and sync standby, logical CDC (publications / subscriptions), Raft consensus, sharding with a distributed planner and 2PC.</p></article>
+    <article class="card"><span class="ico">&#128269;</span><h3>Observability</h3><p>Prometheus <code>/metrics</code>, liveness/readiness probes, 9 JMX MBeans, slow query log, Grafana dashboard, web admin UI with an EXPLAIN visualizer.</p></article>
+    <article class="card"><span class="ico">&#128274;</span><h3>Security</h3><p>RBAC with column-level grants and masking, Row-Level Security policies, TLS 1.3 / mTLS / SNI multi-tenant, TDE at rest (AES-256-GCM, KMS/Vault), async audit log.</p></article>
+    <article class="card"><span class="ico">&#129520;</span><h3>Storage formats</h3><p>CSV, TSV, JSONL, AVRO (ZSTD compression) &mdash; and the default format is a self-describing file-persisted table format with atomic writes.</p></article>
+  </div>
+</section>
+
+<!-- ============ BENCHMARKS ============ -->
+<section id="benchmarks" class="section alt">
+  <h2>Benchmarks</h2>
+  <p class="section-sub">
+    TPC-H on the same deterministic miniature dataset as PostgreSQL 16, MySQL 8 and ClickHouse,
+    executed by a real weekly CI harness (no published third-party estimates). Latency per query, in milliseconds &mdash; lower is better.
+  </p>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>Query</th><th>DieselDB (ms)</th><th>PostgreSQL 16</th><th>MySQL 8</th><th>ClickHouse</th><th>DieselDB / PG</th></tr></thead>
+    <tbody>
+      <tr><td>Q1</td><td class="best">0.82</td><td>3.18</td><td>3.19</td><td>15.22</td><td>0.26&times;</td></tr>
+      <tr><td>Q2</td><td class="best">0.28</td><td>3.30</td><td>3.26</td><td>54.13</td><td>0.09&times;</td></tr>
+      <tr><td>Q3</td><td class="best">0.23</td><td>2.48</td><td>3.27</td><td>22.18</td><td>0.09&times;</td></tr>
+      <tr><td>Q4</td><td class="best">0.16</td><td>2.33</td><td>2.98</td><td>24.53</td><td>0.07&times;</td></tr>
+      <tr><td>Q5</td><td class="best">0.21</td><td>3.14</td><td>3.20</td><td>30.55</td><td>0.07&times;</td></tr>
+      <tr><td>Q6</td><td class="best">0.14</td><td>2.21</td><td>2.73</td><td>11.28</td><td>0.06&times;</td></tr>
+      <tr><td>Q7</td><td class="best">0.42</td><td>3.55</td><td>2.91</td><td>24.83</td><td>0.12&times;</td></tr>
+      <tr><td>Q8</td><td class="best">0.19</td><td>2.99</td><td>3.13</td><td>39.57</td><td>0.06&times;</td></tr>
+      <tr><td>Q9</td><td class="best">0.16</td><td>3.58</td><td>3.01</td><td>29.18</td><td>0.05&times;</td></tr>
+      <tr><td>Q10</td><td class="best">0.18</td><td>2.57</td><td>2.85</td><td>22.06</td><td>0.07&times;</td></tr>
+      <tr><td>Q11</td><td class="best">0.17</td><td>2.54</td><td>2.72</td><td>29.52</td><td>0.07&times;</td></tr>
+      <tr><td>Q12</td><td class="best">0.19</td><td>2.04</td><td>2.37</td><td>18.61</td><td>0.09&times;</td></tr>
+      <tr><td>Q13</td><td>24.05</td><td class="best">2.25</td><td>2.59</td><td>14.80</td><td>10.71&times;</td></tr>
+      <tr><td>Q14</td><td class="best">0.13</td><td>2.08</td><td>2.57</td><td>16.79</td><td>0.06&times;</td></tr>
+      <tr><td>Q15</td><td class="best">0.11</td><td>1.92</td><td>2.33</td><td>15.62</td><td>0.06&times;</td></tr>
+      <tr><td>Q16</td><td class="best">0.18</td><td>2.27</td><td>2.57</td><td>15.27</td><td>0.08&times;</td></tr>
+      <tr><td>Q17</td><td>49.11</td><td class="best">1.99</td><td>2.44</td><td>14.70</td><td>24.66&times;</td></tr>
+      <tr><td>Q18</td><td class="best">0.14</td><td>2.37</td><td>2.71</td><td>22.99</td><td>0.06&times;</td></tr>
+      <tr><td>Q19</td><td class="best">0.38</td><td>2.43</td><td>2.65</td><td>23.11</td><td>0.16&times;</td></tr>
+      <tr><td>Q20</td><td>50.25</td><td class="best">2.53</td><td>2.76</td><td>23.25</td><td>19.86&times;</td></tr>
+      <tr><td>Q21</td><td class="best">0.10</td><td>3.03</td><td>3.09</td><td>49.15</td><td>0.03&times;</td></tr>
+      <tr><td>Q22</td><td class="best">0.09</td><td>2.46</td><td>2.61</td><td>19.30</td><td>0.03&times;</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="caption">DieselDB wins 19 of 22 queries. Q13 / Q17 / Q20 are known weak spots (comma-join cross products) and are tracked in the roadmap.</p>
+  <div class="caveats">
+    <h3>Honest caveats</h3>
+    <ul>
+      <li>The comparison runs at a <b>miniature CI scale</b>, not full TPC-H SF&nbsp;1 &mdash; it exists to verify correctness and relative plan quality, not to crown an absolute winner. At these sizes PostgreSQL is dominated by per-query fixed costs, which favors an in-process engine.</li>
+      <li>ClickHouse is OLAP-only and does not execute OLTP transactions; TPC-C is skipped for it.</li>
+      <li><b>TPC-C tpmC:</b> PostgreSQL&nbsp;16 &mdash; 2941.95, MySQL&nbsp;8 &mdash; 878.94, DieselDB &mdash; 121.92. DieselDB's transactional throughput is the weakest area; the OLAP path is the fast one.</li>
+      <li>Every external query that fails correctness verification is reported as <code>n/a</code>, with the failure recorded in the CI report &mdash; nothing is silently dropped.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============ QUICK START ============ -->
+<section id="quickstart" class="section">
+  <h2>Quick start</h2>
+  <div class="qs-grid">
+    <div class="qs">
+      <h3>1 &middot; Run the server + CLI</h3>
+      <pre><code>git clone https://github.com/Reider85/dieseldb.git
+cd dieseldb
+mvn package                # build
+./start-server.sh          # server on :3306 (+ libpq :5432, metrics :9090)
+./start-client.sh          # SQL REPL: diesel&gt;</code></pre>
+    </div>
+    <div class="qs">
+      <h3>2 &middot; Try real SQL</h3>
+      <pre><code>diesel&gt; CREATE TABLE products (id LONG PRIMARY KEY,
+        name STRING, price LONG);
+diesel&gt; SELECT name, RANK() OVER (ORDER BY price DESC) AS rnk
+        FROM products;</code></pre>
+      <p class="qs-note">Window functions, recursive CTEs, ON CONFLICT, RETURNING, EXPLAIN &mdash; all from the REPL.</p>
+    </div>
+    <div class="qs">
+      <h3>3 &middot; Or embed it in one line</h3>
+      <pre><code>Database db = new Database("/path/to/data");
+db.execute("SELECT name, price FROM products WHERE price &gt; 100");</code></pre>
+      <p class="qs-note">No server, no install &mdash; just add the JAR. JDBC driver included.</p>
+    </div>
+    <div class="qs">
+      <h3>4 &middot; Or use psql</h3>
+      <pre><code>psql -h localhost -p 5432 -U diesel -d main
+# libpq wire protocol, SCRAM-SHA-256 auth, \copy works</code></pre>
+      <p class="qs-note">Any existing PostgreSQL tooling can talk to DieselDB out of the box.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ DRIVERS ============ -->
+<section id="drivers" class="section alt">
+  <h2>Connect from anywhere</h2>
+  <p class="section-sub">First-class drivers, plus a Next.js web admin UI with an EXPLAIN visualizer.</p>
+  <div class="drivers">
+    <a href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">JDBC</a>
+    <a href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">Python</a>
+    <a href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">Node.js</a>
+    <a href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">Go</a>
+    <a href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">Rust</a>
+    <a href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">libpq / psql</a>
+    <a href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">Admin UI</a>
+  </div>
+</section>
+
+<!-- ============ ROADMAP ============ -->
+<section id="roadmap" class="section">
+  <h2>Roadmap &amp; honest limitations</h2>
+  <div class="two-col">
+    <div>
+      <h3>Built to v3.6 so far</h3>
+      <ul class="ticks">
+        <li>159-prompt production roadmap complete, every step test-verified</li>
+        <li>Weekly CI benchmark regression gate (TPC-C / TPC-H)</li>
+        <li>Cross-engine comparison harness against PG / MySQL / ClickHouse</li>
+        <li>Production-readiness self-audit: docs + code cross-check</li>
+      </ul>
+      <h3>Next up</h3>
+      <ul class="ticks">
+        <li>Parquet storage engine (stage-1 roadmap)</li>
+        <li>Remaining data types: TEXT / VARCHAR / DECIMAL / TIMESTAMP</li>
+        <li>EXISTS / ANY / ALL / CASE / CAST parsing</li>
+        <li>Logical auto-failover on top of Raft</li>
+        <li>Closing the Q13 / Q17 / Q20 comma-join gap</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Known limitations</h3>
+      <p>DieselDB documents its weak spots openly &mdash; a 21-section
+        <a href="https://github.com/Reider85/dieseldb/blob/main/KNOWN_LIMITATIONS.md" target="_blank" rel="noopener">KNOWN_LIMITATIONS.md</a>
+        is kept in sync with the code at every release, including transactional throughput, the outer-join spill path and SQL surface gaps.</p>
+      <p>The full architecture deep-dive, SQL reference, storage engine guide, replication and configuration docs live in the
+        <a href="https://github.com/Reider85/dieseldb/blob/main/analytics/README.md" target="_blank" rel="noopener">extended README</a>.</p>
+      <p>API reference: <a href="apidocs/index.html">Javadoc</a>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FINAL CTA ============ -->
+<section class="section alt final">
+  <h2>Star DieselDB to follow the roadmap to v4.0</h2>
+  <p class="section-sub">It is an experiment in building a serious DBMS in Java, prompt by prompt, with a test gate at every step. If that sounds interesting &mdash; the star button is right here.</p>
+  <div class="hero-cta">
+    <a class="btn btn-primary" href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">&#9733; Star on GitHub</a>
+    <a class="btn btn-ghost" href="https://github.com/Reider85/dieseldb/issues" target="_blank" rel="noopener">Browse issues</a>
+    <a class="btn btn-ghost" href="https://github.com/Reider85/dieseldb/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contribute</a>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div>
+    <span>DieselDB &mdash; open-source SQL engine in pure Java 21</span> &middot;
+    <a href="https://github.com/Reider85/dieseldb" target="_blank" rel="noopener">GitHub</a> &middot;
+    <a href="https://github.com/Reider85/dieseldb/releases" target="_blank" rel="noopener">Releases</a> &middot;
+    <a href="https://github.com/Reider85/dieseldb/discussions" target="_blank" rel="noopener">Discussions</a> &middot;
+    <a href="apidocs/index.html">Javadoc</a> &middot;
+    <a href="https://github.com/Reider85/dieseldb/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0</a>
+  </div>
+  <div>&copy; Reider85 (Vasiliy Zhila) &middot; <a href="https://github.com/Reider85/dieseldb/stargazers" target="_blank" rel="noopener">&#9733; Stargazers</a></div>
+</footer>
+
+<script src="script.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://reider85.github.io/dieseldb/sitemap.xml
