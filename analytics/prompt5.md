@@ -1,9 +1,9 @@
 # prompt5.md — DieselDB Production-Gaps, Arrow Storage, Distribution & Ecosystem Prompts
 
 > **Документ:** prompt5.md
-> **Версия:** 1.0
+> **Версия:** 1.1
 > **Дата:** 2026-12-20
-> **Цель:** закрыть подтверждённые production-гэпы движка (DR/backup, изоляция, декларативные констрейнты, locking), добавить Apache Arrow как пятое хранилище, довести дистрибуцию до production (Maven Central/Docker/Linux/GraalVM), добавить AI-интеграцию (MCP/ACP), драйверы, промышленные бенчмарки и хаос-тестирование.
+> **Цель:** закрыть подтверждённые production-гэпы движка (DR/backup, изоляция, декларативные констрейнты, locking), добавить Apache Arrow как пятое хранилище и Apache Parquet как шестое (серия P5-065..074, Sprint 12), довести дистрибуцию до production (Maven Central/Docker/Linux/GraalVM), добавить AI-интеграцию (MCP/ACP), драйверы, промышленные бенчмарки и хаос-тестирование.
 > **Источники:**
 > - `KNOWN_LIMITATIONS.md` (§22–§27, verified 3.6.58) + аудит 2026-12-20 (legacy-порт RCE, failover wiring, outer-join spill, PageHeader checksum, лог-редакция, метрика длительности, secrets, k8s).
 > - Список фич от пользователя (2026-12-20): дистрибуция, TPC-C/TPC-H multi-dataset, MCP/ACP, Arrow, YCSB/sysbench/pgbench/LinkBench/DBT2, Jepsen/Chaos Mesh/линейность/soak, драйверы C++/C#/TS/Elixir/Hibernate/PHP, LogicalDump/Restore, PhysicalBackup LSN, executeBatch ре-аудит, READ_COMMITTED дефолт, декларативные констрейнты, statement-vs-transaction snapshot, SKIP LOCKED/NOWAIT, per-table storage через SQL.
@@ -14,64 +14,121 @@
 
 ## 0. Сводная таблица промптов по этапам и спринтам
 
-| # | ID | Промпт | Спринт | Приоритет |
-|---|-----|--------|--------|-----------|
-| 1 | P5-001 | LogicalDump: реальный SQL-дамп (схема + данные) | 1 | CRITICAL |
-| 2 | P5-002 | LogicalRestore: транзакционный импорт дампа | 1 | CRITICAL |
-| 3 | P5-003 | PhysicalBackup.triggerCheckpoint: реальный checkpoint LSN | 1 | CRITICAL |
-| 4 | P5-004 | Legacy-порт 5440: RCE-харднинг (дефолт off + auth) | 1 | CRITICAL |
-| 5 | P5-005 | READ_COMMITTED как дефолт изоляции (все три источника) | 2 | HIGH |
-| 6 | P5-006 | MvccReadContext: statement- vs transaction-snapshot | 2 | HIGH |
-| 7 | P5-007 | Декларативные констрейнты: именованные в CREATE TABLE | 2 | HIGH |
-| 8 | P5-008 | ALTER TABLE ADD/DROP CONSTRAINT (общая форма) | 2 | HIGH |
-| 9 | P5-009 | DEFERRABLE + SET CONSTRAINTS | 2 | HIGH |
-| 10 | P5-010 | EXCLUDE-констрейнт | 2 | MEDIUM |
-| 11 | P5-011 | SELECT FOR UPDATE + SKIP LOCKED / NOWAIT | 2 | HIGH |
-| 12 | P5-012 | OUTER JOIN spill (partitioned hash join) | 3 | HIGH |
-| 13 | P5-013 | PageHeader CRC32C-чекчум | 3 | HIGH |
-| 14 | P5-014 | Реализация DieselRedaction/SamplingTurboFilter | 3 | HIGH |
-| 15 | P5-015 | Метрика длительности запроса (DatabaseServer TODO) | 3 | HIGH |
-| 16 | P5-016 | executeBatch: полный ре-аудит конкурентности | 3 | HIGH |
-| 17 | P5-017 | Per-table storage через SQL | 3 | HIGH |
-| 18 | P5-018 | Replication failover wiring | 3 | HIGH |
-| 19 | P5-019 | Секреты + SHOW-индексы + честный O_DIRECT | 3 | MEDIUM |
-| 20 | P5-020 | Arrow storage: фундамент (зависимость + skeleton + gating) | 4 | HIGH |
-| 21 | P5-021 | Arrow: маппинг SQL-типов → Arrow Schema | 4 | HIGH |
-| 22 | P5-022 | Arrow: полная запись/загрузка IPC-файла (atomic write) | 4 | HIGH |
-| 23 | P5-023 | Arrow: дельта-записи (ArrowDeltaManager) | 4 | HIGH |
-| 24 | P5-024 | Arrow: ArrowIndexManager (inverse map + posting lists) | 4 | HIGH |
-| 25 | P5-025 | Arrow: pushdown + проекция + интероп vectorized | 5 | HIGH |
-| 26 | P5-026 | Arrow: компрессия (zstd/lz4/snappy) + замеры | 5 | HIGH |
-| 27 | P5-027 | Arrow: ArrowBulkReader для BULK INSERT / COPY | 5 | HIGH |
-| 28 | P5-028 | Arrow: StatisticsCollector + интеграция CBO | 5 | HIGH |
-| 29 | P5-029 | Arrow: storage-профили + кросс-формат конверсия | 5 | HIGH |
-| 30 | P5-030 | Maven Central: публикация артефактов | 6 | HIGH |
-| 31 | P5-031 | One-file инсталлятор | 6 | HIGH |
-| 32 | P5-032 | Linux-инсталлятор (deb/rpm + systemd) | 6 | HIGH |
-| 33 | P5-033 | Официальный Docker-образ + Docker Hub | 6 | HIGH |
-| 34 | P5-034 | Gradle: публикация + потребительская проверка | 6 | MEDIUM |
-| 35 | P5-035 | Spring Boot starter | 6 | HIGH |
-| 36 | P5-036 | GraalVM native image | 6 | HIGH |
-| 37 | P5-037 | MCP-сервер (Model Context Protocol) | 7 | HIGH |
-| 38 | P5-038 | ACP-сервер (Agent Communication Protocol) | 7 | MEDIUM |
-| 39 | P5-039 | Драйвер TypeScript | 7 | MEDIUM |
-| 40 | P5-040 | Драйвер C# | 8 | MEDIUM |
-| 41 | P5-041 | Драйвер C++ | 8 | MEDIUM |
-| 42 | P5-042 | Драйвер PHP | 8 | MEDIUM |
-| 43 | P5-043 | Драйвер Elixir | 8 | MEDIUM |
-| 44 | P5-044 | Hibernate dialect | 8 | HIGH |
-| 45 | P5-045 | TPC-C multi-dataset (масштабная матрица) | 9 | HIGH |
-| 46 | P5-046 | TPC-H multi-dataset (SF-варианты) | 9 | HIGH |
-| 47 | P5-047 | YCSB (workloads A–F) | 9 | HIGH |
-| 48 | P5-048 | pgbench | 9 | MEDIUM |
-| 49 | P5-049 | sysbench (Lua + PostgreSQL-драйвер) | 9 | MEDIUM |
-| 50 | P5-050 | LinkBench | 9 | MEDIUM |
-| 51 | P5-051 | DBT2 | 9 | MEDIUM |
-| 52 | P5-052 | Jepsen-обёртка (Clojure-клиент + nemesis) | 10 | HIGH |
-| 53 | P5-053 | Линейность (Porcupine/Knossos-подход) | 10 | HIGH |
-| 54 | P5-054 | Chaos Mesh / LitmusChaos сценарии | 10 | HIGH |
-| 55 | P5-055 | Long-run soak / aging test | 10 | HIGH |
-| 56 | P5-056 | k8s production-манифесты (StatefulSet/алерты) | 10 | HIGH |
+| # | ID | Промпт | Спринт | Приоритет | 80/20 |
+|---|-----|--------|--------|-----------|-------|
+| 1 | P5-001 | LogicalDump: реальный SQL-дамп (схема + данные) | 1 | CRITICAL | S |
+| 2 | P5-002 | LogicalRestore: транзакционный импорт дампа | 1 | CRITICAL | S |
+| 3 | P5-003 | PhysicalBackup.triggerCheckpoint: реальный checkpoint LSN | 1 | CRITICAL | S |
+| 4 | P5-004 | Legacy-порт 5440: RCE-харднинг (дефолт off + auth) | 1 | CRITICAL | S |
+| 5 | P5-005 | READ_COMMITTED как дефолт изоляции (все три источника) | 2 | HIGH | S |
+| 6 | P5-006 | MvccReadContext: statement- vs transaction-snapshot | 2 | HIGH | S |
+| 7 | P5-007 | Декларативные констрейнты: именованные в CREATE TABLE | 2 | HIGH | — |
+| 8 | P5-008 | ALTER TABLE ADD/DROP CONSTRAINT (общая форма) | 2 | HIGH | — |
+| 9 | P5-009 | DEFERRABLE + SET CONSTRAINTS | 2 | HIGH | — |
+| 10 | P5-010 | EXCLUDE-констрейнт | 2 | MEDIUM | — |
+| 11 | P5-011 | SELECT FOR UPDATE + SKIP LOCKED / NOWAIT | 2 | HIGH | S |
+| 12 | P5-012 | OUTER JOIN spill (partitioned hash join) | 3 | HIGH | S/B |
+| 13 | P5-013 | PageHeader CRC32C-чекчум | 3 | HIGH | S |
+| 14 | P5-014 | Реализация DieselRedaction/SamplingTurboFilter | 3 | HIGH | — |
+| 15 | P5-015 | Метрика длительности запроса (DatabaseServer TODO) | 3 | HIGH | B |
+| 16 | P5-016 | executeBatch: полный ре-аудит конкурентности | 3 | HIGH | S |
+| 17 | P5-017 | Per-table storage через SQL | 3 | HIGH | — |
+| 18 | P5-018 | Replication failover wiring | 3 | HIGH | S |
+| 19 | P5-019 | Секреты + SHOW-индексы + честный O_DIRECT | 3 | MEDIUM | — |
+| 20 | P5-020 | Arrow storage: фундамент (зависимость + skeleton + gating) | 4 | HIGH | — |
+| 21 | P5-021 | Arrow: маппинг SQL-типов → Arrow Schema | 4 | HIGH | — |
+| 22 | P5-022 | Arrow: полная запись/загрузка IPC-файла (atomic write) | 4 | HIGH | B |
+| 23 | P5-023 | Arrow: дельта-записи (ArrowDeltaManager) | 4 | HIGH | B |
+| 24 | P5-024 | Arrow: ArrowIndexManager (inverse map + posting lists) | 4 | HIGH | — |
+| 25 | P5-025 | Arrow: pushdown + проекция + интероп vectorized | 5 | HIGH | B |
+| 26 | P5-026 | Arrow: компрессия (zstd/lz4/snappy) + замеры | 5 | HIGH | B |
+| 27 | P5-027 | Arrow: ArrowBulkReader для BULK INSERT / COPY | 5 | HIGH | — |
+| 28 | P5-028 | Arrow: StatisticsCollector + интеграция CBO | 5 | HIGH | B |
+| 29 | P5-029 | Arrow: storage-профили + кросс-формат конверсия | 5 | HIGH | — |
+| 30 | P5-030 | Maven Central: публикация артефактов | 6 | HIGH | — |
+| 31 | P5-031 | One-file инсталлятор | 6 | HIGH | — |
+| 32 | P5-032 | Linux-инсталлятор (deb/rpm + systemd) | 6 | HIGH | — |
+| 33 | P5-033 | Официальный Docker-образ + Docker Hub | 6 | HIGH | — |
+| 34 | P5-034 | Gradle: публикация + потребительская проверка | 6 | MEDIUM | — |
+| 35 | P5-035 | Spring Boot starter | 6 | HIGH | — |
+| 36 | P5-036 | GraalVM native image | 6 | HIGH | — |
+| 37 | P5-037 | MCP-сервер (Model Context Protocol) | 7 | HIGH | — |
+| 38 | P5-038 | ACP-сервер (Agent Communication Protocol) | 7 | MEDIUM | — |
+| 39 | P5-039 | Драйвер TypeScript | 7 | MEDIUM | — |
+| 40 | P5-040 | Драйвер C# | 8 | MEDIUM | — |
+| 41 | P5-041 | Драйвер C++ | 8 | MEDIUM | — |
+| 42 | P5-042 | Драйвер PHP | 8 | MEDIUM | — |
+| 43 | P5-043 | Драйвер Elixir | 8 | MEDIUM | — |
+| 44 | P5-044 | Hibernate dialect | 8 | HIGH | — |
+| 45 | P5-045 | TPC-C multi-dataset (масштабная матрица) | 9 | HIGH | — |
+| 46 | P5-046 | TPC-H multi-dataset (SF-варианты) | 9 | HIGH | B |
+| 47 | P5-047 | YCSB (workloads A–F) | 9 | HIGH | B |
+| 48 | P5-048 | pgbench | 9 | MEDIUM | — |
+| 49 | P5-049 | sysbench (Lua + PostgreSQL-драйвер) | 9 | MEDIUM | — |
+| 50 | P5-050 | LinkBench | 9 | MEDIUM | — |
+| 51 | P5-051 | DBT2 | 9 | MEDIUM | — |
+| 52 | P5-052 | Jepsen-обёртка (Clojure-клиент + nemesis) | 10 | HIGH | — |
+| 53 | P5-053 | Линейность (Porcupine/Knossos-подход) | 10 | HIGH | S |
+| 54 | P5-054 | Chaos Mesh / LitmusChaos сценарии | 10 | HIGH | — |
+| 55 | P5-055 | Long-run soak / aging test | 10 | HIGH | S |
+| 56 | P5-056 | k8s production-манифесты (StatefulSet/алерты) | 10 | HIGH | — |
+| 57 | P5-057 | SQL-алиасы типов в CREATE TABLE (SMALLINT, TINYINT, NUMERIC, …) | 11 | HIGH | — |
+| 58 | P5-058 | VARCHAR(n)/CHAR(n): валидация длины | 11 | HIGH | — |
+| 59 | P5-059 | DECIMAL(p,s): enforce precision/scale | 11 | HIGH | — |
+| 60 | P5-060 | SERIAL/BIGSERIAL (сахар над SEQUENCE-колонками) | 11 | MEDIUM | — |
+| 61 | P5-061 | TIME / TIME(6) | 11 | HIGH | — |
+| 62 | P5-062 | TIMESTAMP WITH TIME ZONE | 11 | HIGH | — |
+| 63 | P5-063 | TIMESTAMP(6): дробная точность (мкс) | 11 | MEDIUM | — |
+| 64 | P5-064 | BINARY/VARBINARY/BYTEA/BLOB (SQL-имя для byte[]) | 11 | HIGH | — |
+| 65 | P5-065 | Parquet storage: фундамент (зависимость + skeleton + gating) | 12 | HIGH | — |
+| 66 | P5-066 | Parquet: маппинг SQL-типов → Parquet Schema | 12 | HIGH | — |
+| 67 | P5-067 | Parquet: полная запись/чтение row groups (atomic write) | 12 | HIGH | — |
+| 68 | P5-068 | Parquet: дельта-записи (ParquetDeltaManager) | 12 | HIGH | — |
+| 69 | P5-069 | Parquet: ParquetIndexManager (inverse map + posting lists) | 12 | HIGH | — |
+| 70 | P5-070 | Parquet: row-group pruning + projection pushdown | 12 | HIGH | — |
+| 71 | P5-071 | Parquet: компрессия + dictionary encoding + замеры | 12 | HIGH | — |
+| 72 | P5-072 | Parquet: ParquetBulkReader для BULK INSERT / COPY | 12 | HIGH | — |
+| 73 | P5-073 | Parquet: Statistics + интеграция CBO | 12 | HIGH | — |
+| 74 | P5-074 | Parquet: storage-профили + кросс-формат конверсия | 12 | HIGH | — |
+
+---
+
+## 0а. 80/20 приоритизация (правило исполнения)
+
+> Pareto-отбор: 13 промптов (~20% бэклога) дают ~80% эффекта стабильности, 9 промптов — ~80% эффекта скорости. Колонка `80/20` таблицы: `S` = стабильность, `B` = скорость, `S/B` = двойное вхождение, `—` = вне списков.
+
+**Правило исполнения:** список **«Стабильность»** выполняется первым (в порядке возрастания ID; P5-015 — вместе с группой P5-053/055 как минимальный анлок метрик soak), после него список **«Скорость»**, затем остальное — по спринтовому порядку таблицы. Нумерация промптов не меняется; правило только переупорядочивает исполнение.
+
+### Стабильность (13 промптов)
+
+| ID | Вклад в стабильность |
+|---|---|
+| P5-001, 002, 003 | Работающий логический дамп/restore + честный backup LSN — сегодня SQL-level DR — заглушки, DR-цепочка с дырой в WAL |
+| P5-004 | RCE-харднинг порта 5440 — де-факто открытая дыра в дефолте (deserialization без аутентификации) |
+| P5-005, 006 | Единый READ_COMMITTED + statement/transaction-снапшоты — 3 из 4 уровней изоляции сейчас не по стандарту |
+| P5-011 | FOR UPDATE + SKIP LOCKED / NOWAIT — конкурентные паттерны без гонок |
+| P5-012 | OUTER JOIN spill — устранение OOM на больших LEFT/RIGHT/FULL JOIN (главный источник падений под нагрузкой) |
+| P5-013 | PageHeader CRC32C — детект тихого повреждения страниц вместо мусора на чтении |
+| P5-016 | executeBatch ре-аудит — §13, гонки на этом пути уже фиксировались |
+| P5-018 | Failover wiring — сценарий «primary умер» перестаёт быть мёртвым кодом |
+| P5-053, 055 | Линейность-чекер + long soak — детекторы семантической и временно́й деградации, которых нет |
+
+Следующие по важности (сверх 20%): P5-058, P5-059 — целостность данных на границе записи (VARCHAR(n)/DECIMAL(p,s)).
+
+### Скорость (9 промптов)
+
+| ID | Вклад в скорость |
+|---|---|
+| P5-022 | Полная Arrow IPC запись/чтение — фундамент любого speed-выигрыша колоночного пути |
+| P5-023 | Дельта-записи — убирает O(N) rewrite базового файла на каждый INSERT |
+| P5-025 | Projection+predicate pushdown + zero-copy интероп с vectorized — главный рычаг (SELECT 3 из 42 колонок ≥2×) |
+| P5-026 | zstd — меньше I/O на сканах |
+| P5-028 | Статистика + CBO — правильный план (scan vs index по селективности) |
+| P5-012 | Двойное вхождение: без spill большой outer join не «медленный», а падающий |
+| P5-015 | Метрика длительности запроса — p99≠0; без неё регрессии скорости невидимы |
+| P5-046, 047 | TPC-H SF-матрица + YCSB — доказательство эффекта и регресс-гейт скорости |
+
+Parquet-серия (P5-065..074) сознательно не входит в 80/20-списки: это новая формат-серия после Arrow (Sprint 12); переоценка возможна после замеров P5-070/071.
 
 ---
 
@@ -1601,6 +1658,522 @@
 
 ---
 
+## Этап 11 — SQL-типы: совместимость и время/бинарники (Sprint 11, из TYPES.md P0/P1)
+
+> Источник: `TYPES.md` (аудит типов данных 2026-12-20, дорожная карта P0/P1).
+> Цель — совместимость DDL с ANSI/вендорскими диалектами (алиасы, длина,
+> precision, SERIAL) и закрытие двух главных функциональных пробелов типов:
+> время (`TIME`, TZ) и бинарники (SQL-имя для `byte[]`).
+> Гейт: алиасы/валидация — запрос-путь (`make test` + `timing-quick`);
+> P5-061..064 — новые типы: `make test` + `all-tests-all-storages`
+> (сериализация через Avro/WAL) + чек-лист «добавить новый тип» из TYPES.md §4.
+
+### 57. SQL-алиасы типов в CREATE TABLE
+
+**ID:** P5-057
+**Категория:** D. SQL surface / types
+**Приоритет:** HIGH
+**Спринт:** 11
+**Зависимости:** — (независим; P5-058/059/061..064 выигрывают от алиасов, но не требуют его)
+**Источники:** `TYPES.md` P0-1; аудит: `TEXT`/`VARCHAR`/`INT`/`BIGINT` распознаются только в сигнатурах функций (`QueryParser.java:4142-4150`), в `CREATE TABLE` — ошибка «Unsupported column type».
+
+**Проблема.** DDL из PG/MySQL/MSSQL/Oracle/ClickHouse падает на парсинге типов: `SMALLINT`, `TINYINT`, `NUMERIC`, `REAL`, `DOUBLE PRECISION`, `TIMESTAMP`, `BOOL`, `DATETIME2` не распознаются в `resolveColumnJavaType` (`QueryParser.java:4895-4925`).
+
+**Задачи.**
+1. Маппинг алиасов (все case-insensitive, с отбрасыванием `(...)`): `TINYINT`→BYTE, `SMALLINT`→SHORT, `INT`→INTEGER, `BIGINT`→LONG, `NUMERIC`→DECIMAL, `REAL`→FLOAT, `DOUBLE PRECISION`→DOUBLE, `TEXT`/`VARCHAR`→STRING, `TIMESTAMP`→DATETIME, `DATETIME2`→DATETIME, `BOOL`→BOOLEAN. Константы — в `SqlKeywords`.
+2. Обратный маппинг для `SHOW CREATE TABLE` (канонические имена, как сейчас: `ShowCreateTableQuery.java:174,189`) и для `AdminUiSupport.sqlType`.
+3. `CAST(x AS <алиас>)` — те же имена принимаются в существующем CAST-механизме (`QueryParser.java:6909-6911, 8203-8230`).
+4. Sequence-колонки: алиасы комбинируются с `SEQUENCE`/`*_SEQUENCE`-суффиксом (`parseSequenceColumn`, `QueryParser.java:4871`).
+5. Тесты: матрица «CREATE TABLE с каждым алиасом → INSERT → SELECT → SHOW CREATE TABLE каноническое имя»; restart сохраняет таблицу; BULK INSERT/COPY с алиасами; ошибки по-прежнему внятные для неизвестных типов.
+
+**Файловые изменения.**
+- `diesel/SqlKeywords.java`, `diesel/QueryParser.java` (`resolveColumnJavaType`, `resolveFunctionType` — унифицировать), `diesel/ShowCreateTableQuery.java`, `diesel/AdminUiSupport.java`, тесты.
+
+**Критерии готовности.**
+- [ ] Все 11 алиасов работают в CREATE TABLE/CAST/sequence-колонках (матричный тест).
+- [ ] `SHOW CREATE TABLE` выводит канонические имена (обратная совместимость дампов).
+- [ ] `make test` + `make timing-quick` green (алиасы — запрос-путь; сравнение через timing).
+
+---
+
+### 58. VARCHAR(n)/CHAR(n): валидация длины
+
+**ID:** P5-058
+**Категория:** D. SQL surface / types
+**Приоритет:** HIGH
+**Спринт:** 11
+**Зависимости:** P5-057 (алиасы; самостоятельная работа возможна — модификаторы уже отбрасываются в `parseColumnDefinition`)
+**Источники:** `TYPES.md` P0-2; аудит: `VARCHAR(n)` сейчас работает только потому, что `(n)` отбрасывается (`QueryParser.java:4672-4675`) — длина НЕ проверяется; `CHAR` — это `Character` (1 символ), а не фиксированная длина.
+
+**Проблема.** Строковые колонки не ограничивают длину: `VARCHAR(5)` примет 10MB-строку; данные переполняют ожидаемую схему, совместимость с вендорскими схемами фиктивная.
+
+**Задачи.**
+1. Парсинг: `VARCHAR(n)`/`CHARACTER VARYING(n)`/`CHAR(n)`/`CHARACTER(n)` — регистрация ширины по образцу `BIT_WIDTH`→`Table.registerBitWidth` (`QueryParser.java:4665-4668`): `Table.registerStringLength(tableName, column, n)` (CHAR(n) — тоже переменная длина до n, но с каноническим семантическим комментарием; превращать CHAR(n) в pad-до-n не требуется — документировать как VARCHAR-эквивалент).
+2. Валидация на INSERT/UPDATE/ALTER ADD COLUMN: длина строки (в code points, не chars — мультибайт) > n → ошибка `value too long for type VARCHAR(n)` (PG-style текст). Проверка в coercion-пути (`QueryParser.java:8150-8320`) + `InsertQuery`/`UpdateQuery`.
+3. Метаданные: v12-добавочный блок (add-блок по правилам §3 «Правила и риски»), `SHOW CREATE TABLE` печатает `(n)`, DependencyChecker не ломается на DROP COLUMN.
+4. Взаимодействие: индексы и hash-ключи не меняются (строка та же); CAST в VARCHAR(n) — обрезка или ошибка (решение: ошибка, документировать).
+5. Тесты: граница n/символ; мультибайт-строка (em-dash/кириллица); NULL проходит; `SHOW CREATE TABLE` с `(n)`; restart; ALTER ADD COLUMN VARCHAR(n); обратная совместимость старых `.table` без блока длины (молчаливое отсутствие ограничения).
+
+**Файловые изменения.**
+- `diesel/QueryParser.java`, `diesel/Table.java` (метаданные ширины + v12-блок), coercions, `diesel/ShowCreateTableQuery.java`, тесты.
+
+**Критерии готовности.**
+- [ ] `VARCHAR(5)` отклоняет 6-символьную строку с PG-подобной ошибкой; `VARCHAR(5)` принимает NULL и ровно 5 символов.
+- [ ] Мультибайт: 5 code points принимаются, 6 отклоняются независимо от длины в байтах.
+- [ ] Restart + старые файлы без length-блока читаются (v12 add-блок, тест обратной совместимости).
+- [ ] `make test` green.
+
+---
+
+### 59. DECIMAL(p,s): enforce precision/scale
+
+**ID:** P5-059
+**Категория:** D. SQL surface / types
+**Приоритет:** HIGH
+**Спринт:** 11
+**Зависимости:** P5-058 (общий механизм регистрации модификаторов колонок — переиспользовать)
+**Источники:** `TYPES.md` P0-3; аудит: `p,s` отбрасываются в `parseColumnDefinition` (`QueryParser.java:4672-4675`); precision учитывается только в decimal→long (`QueryParser.java:6419`); Avro жёстко пишет decimal(38,18) (`AvroTypeMapper.java:85-86`).
+
+**Проблема.** `DECIMAL(2,2)` принимает `999.99`, `DECIMAL(10,2)` принимает произвольную scale — деньги/суммы не защищены от потери точности и переполнения; Avro-маппинг фиксированной (38,18) расходится с заявленным p,s.
+
+**Задачи.**
+1. Парсинг: извлечение `(p[,s])` (по умолчанию s=0; bare `DECIMAL` = PG default 38,? — документировать выбор: bare → без ограничения, как сейчас). Регистрация в метаданных таблицы (общий модификатор-механизм из P5-058).
+2. Валидация на INSERT/UPDATE/CAST: scale > s → ошибка «numeric field overflow» (или rounding по режиму — решение: ошибка для INSERT, `ROUND(x, s)` для явного CAST, документировать); integer-part digits > (p−s) → overflow-ошибка. Проверки в coercion-пути + `InsertQuery` (BIGDECIMAL-блок `InsertQuery.java:590`).
+3. Avro: `toAvroSchema` использует заявленные p,s колонки (сигнатура расширена метаданными или lookup по tableName.column — по решению; логicalTypes.decimal(p, s)); совместимость: старые схемы (38,18) читаются.
+4. Арифметика/агрегаты: SUM/AVG по DECIMAL — result scale по правилам (документировать; enforce только на границе записи, не в вычислениях).
+5. Тесты: матрица p/s-нарушений; CAST с rounding; Avro round-trip с decimal(10,2); restart; обратная совместимость старых файлов.
+
+**Файловые изменения.**
+- `diesel/QueryParser.java`, `diesel/Table.java`, `diesel/InsertQuery.java`, `diesel/storage/avro/AvroTypeMapper.java` (+ `SchemaEvolutionManager` для совместимости), тесты.
+
+**Критерии готовности.**
+- [ ] `DECIMAL(4,2)` отклоняет `123.45` (overflow) и принимает `12.34`; scale-нарушение даёт внятную ошибку; CAST округляет.
+- [ ] Avro-файл для decimal(10,2) несёт logicalTypes.decimal(10,2); чтение старых (38,18) не сломалось.
+- [ ] `make test` green; `make all-tests-all-storages` green (Avro-сериализация).
+
+---
+
+### 60. SERIAL/BIGSERIAL (сахар над SEQUENCE-колонками)
+
+**ID:** P5-060
+**Категория:** D. SQL surface / types
+**Приоритет:** MEDIUM
+**Спринт:** 11
+**Зависимости:** P5-057 (алиасы INT/BIGINT; механика SEQUENCE уже есть)
+**Источники:** `TYPES.md` P0-4; аудит: есть нестандартный `LONG SEQUENCE`/`INTEGER SEQUENCE`-синтаксис (`QueryParser.java:4871-4893`), SERIAL-имена отсутствуют.
+
+**Проблема.** DDL из PG (`SERIAL`, `BIGSERIAL`) и MySQL (`AUTO_INCREMENT`) не парсится; автогенерация PK есть только в нестандартном синтаксисе — миграция схем из других СУБД требует ручного редактирования.
+
+**Задачи.**
+1. Синтаксис: `col SERIAL` → INTEGER + sequence(start=1, increment=1), `col BIGSERIAL` → LONG + sequence; MySQL-вариант `col BIGINT AUTO_INCREMENT` — тот же sugar (алиас на SERIAL).
+2. Имплементация: переписывание в существующий sequence-механизм на этапе парсинга (имя sequence генерируется `table_col_seq`), включая ImplicitNotNull (SERIAL подразумевает NOT NULL — PG-семантика).
+3. `SHOW CREATE TABLE` — печатает канонический внутренний синтаксис (документировать: дамп не потеряет автогенерацию).
+4. Тесты: SERIAL/BIGSERIAL/AUTO_INCREMENT в CREATE TABLE → INSERT без значения → инкремент; явное значение не ломает sequence; restart продолжает с последнего значения (существующее поведение SequenceManager); SHOW CREATE TABLE сохраняет генерацию.
+
+**Файловые изменения.**
+- `diesel/QueryParser.java` (`parseColumnDefinition`/`parseSequenceColumn`), `diesel/ShowCreateTableQuery.java`, тесты.
+
+**Критерии готовности.**
+- [ ] `CREATE TABLE t (id BIGSERIAL PRIMARY KEY, …)` + INSERT без id — работает, значения возрастают, restart продолжается.
+- [ ] `AUTO_INCREMENT` (MySQL-синтаксис) — тот же результат.
+- [ ] `make test` green.
+
+---
+
+### 61. TIME / TIME(6)
+
+**ID:** P5-061
+**Категория:** D. SQL surface / types
+**Приоритет:** HIGH
+**Спринт:** 11
+**Зависимости:** P5-057 (алиасы); чек-лист нового типа из TYPES.md §4 обязателен
+**Источники:** `TYPES.md` P1-1; аудит: единственные темпоральные типы — DATE/DATETIME/DATETIME_MS (`SqlKeywords.java:270-272`); `LocalTime` нигде не используется.
+
+**Проблема.** Нет `TIME` — время-без-даты (расписания, смены, слоты) хранится строкой или DATETIME с фиктивной датой; литерал `TIME '10:30:00'` не парсится.
+
+**Задачи.**
+1. Тип: `TIME` → `java.time.LocalTime`; `TIME(n)` — дробная точность до n цифр (по умолчанию 6, PG-семантика; enforce по образцу P5-059 — округление/ошибка на границе записи).
+2. Литералы/литеральный парсер: `TIME 'HH:MM:SS[.ffffff]'` в constant-fold пути (образец TIMESTAMP-литералов `QueryParser.java:5646`); coercion из строки в `QueryParser` coercions (8150-8320).
+3. Сериализация (чек-лист TYPES.md §4): `DmlPayload` — новый тег (LocalTime как nano-of-day long); `QueryResultMessage` — новый тег; `AvroTypeMapper` — LocalTime → LONG (time-micros logical type); WAL round-trip; legacy-протокол `LegacyProtocolAdapter` — строка ISO.
+4. Операции: сравнение (порядок LocalTime), CAST TIME↔STRING, TIME+INTERVAL (по образцу существующей INTERVAL-арифметики), EXTRACT-функции для полей времени.
+5. Тесты: CREATE/INSERT/SELECT/ORDER BY/WHERE; литералы; CAST; restart; Avro/WAL round-trip; all-tests-all-storages.
+
+**Файловые изменения.**
+- `diesel/SqlKeywords.java`, `diesel/QueryParser.java` (тип, coercions, литералы), `diesel/wal/DmlPayload.java`, `diesel/net/messages/QueryResultMessage.java`, `diesel/storage/avro/AvroTypeMapper.java`, `diesel/function/FunctionTypes.java`, `diesel/AlterTableAddColumnQuery.java` (валидация), `diesel/ShowCreateTableQuery.java`, `scripts/tia-mapping.txt`, тесты.
+
+**Критерии готовности.**
+- [ ] `CREATE TABLE t (start_time TIME)`; INSERT `TIME '10:30:00.123456'`; SELECT/WHERE/ORDER BY корректны.
+- [ ] WAL + Avro round-trip без потери мкс; restart сохраняет значения.
+- [ ] `make test` + `make all-tests-all-storages` green.
+
+---
+
+### 62. TIMESTAMP WITH TIME ZONE
+
+**ID:** P5-062
+**Категория:** D. SQL surface / types
+**Приоритет:** HIGH
+**Спринт:** 11
+**Зависимости:** P5-057; рекомендуется после P5-061 (общая инфраструктура нового типа)
+**Источники:** `TYPES.md` P1-2, открытый вопрос §5 (OffsetDateTime vs Instant — решение в этом промпте); аудит: DATETIME хранит `LocalDateTime` без зоны.
+
+**Проблема.** Нет timestamptz-аналога: мульти-таймзонные приложения (мировые события, аудит) хранят время в UTC строки без типов; `TIMESTAMP WITH TIME ZONE` из PG не парсится.
+
+**Задачи.**
+1. Тип: `TIMESTAMP WITH TIME ZONE`/`TIMESTAMPTZ` → `java.time.OffsetDateTime` (решение зафиксировать в TYPES.md §5: OffsetDateTime — JDBC-нативный; хранить как instant + offset или только instant — выбрать только instant + нормализация при выводе, как PG). `TIMESTAMP WITHOUT TIME ZONE` — алиас DATETIME.
+2. Литералы: `TIMESTAMPTZ '2026-12-20 10:00:00+03'` (и `Z`); coercion из строки; сравнение/сортировка по instant (нормализованно).
+3. Сериализация (чек-лист §4): `DmlPayload`/`QueryResultMessage` — новые теги (epoch-nanos + offset-seconds); Avro — instant-подход (LONG + timestamp-millis/micros, offset в метаданных); SET-конфиг таймзоны сервера для отображения (`SHOW TIME ZONE` — опционально, документировать).
+4. Арифметика: +/− INTERVAL — по существующей константной fold-инфраструктуре (`QueryParser.java:5646`); CURRENT_TIMESTAMP с TZ-вариантом.
+5. Тесты: литералы в разных зонах; сравнение `+03` vs `Z` (равные instants равны); ORDER BY; DST-переход (Europe/Berlin 2026-03-29); WAL/Avro round-trip; restart.
+
+**Файловые изменения.**
+- Как P5-061 (`SqlKeywords`, `QueryParser`, `DmlPayload`, `QueryResultMessage`, `AvroTypeMapper`, coercions, `ShowCreateTableQuery`), `scripts/tia-mapping.txt`, тесты.
+
+**Критерии готовности.**
+- [ ] `'2026-01-01 10:00+03'` и `'2026-01-01 07:00Z'` — равные instant'ы (равенство и индекс).
+- [ ] DST-литералы корректны; ORDER BY по instant.
+- [ ] WAL + Avro round-trip; `make test` + `make all-tests-all-storages` green.
+
+---
+
+### 63. TIMESTAMP(6): дробная точность (мкс)
+
+**ID:** P5-063
+**Категория:** D. SQL surface / types
+**Приоритет:** MEDIUM
+**Спринт:** 11
+**Зависимости:** P5-059 (механизм модификаторов); отмечен риск изменения page/Avro layout
+**Источники:** `TYPES.md` P1-3 + открытый вопрос §5; аудит: DATETIME/DATETIME_MS → `LocalDateTime`, хранение миллисекунды (`DATETIME_MS`), Avro `timestamp-millis` (`AvroTypeMapper.java:89-90`).
+
+**Проблема.** Максимальная точность времени — мс; микросекунды (PG default 6, метки порядка событий, трейсинг) теряются при записи.
+
+**Задачи.**
+1. Парсинг: `DATETIME(6)`/`TIMESTAMP(6)` — модификатор точности (0..9; default 6 — документировать отличие от текущего мс-поведения: без модификатора поведение не меняем для обратной совместимости).
+2. Хранение: для точности >3 — переход на наносекунды хранения (page-format add-блок v12 по правилам §3: старые блоки читаются, новые пишутся с нс; downgrade не гарантируется — задокументировать).
+3. Сериализация: Avro `timestamp-micros`/`timestamp-nanos` logical type (совместимость чтения старых millis-файлов через `SchemaEvolutionManager`); WAL — и так хранит значение, проверить loss-путь; `QueryResultMessage` — nanos-представление.
+4. Взаимодействие: DATETIME_MS остаётся как алиас/каноническое имя для мс-хранения; сравнение дат разной точности — по хронологии.
+5. Тесты: round-trip мкс; старый page/Avro читается; mixed-точность в одной таблице (мс-колонка + нс-колонка); restart; все 4 формата storage.
+
+**Файловые изменения.**
+- `diesel/QueryParser.java`, `diesel/Table.java` (модификатор), page-storage сериализация (по месту DATETIME), `diesel/storage/avro/AvroTypeMapper.java` + `SchemaEvolutionManager.java`, тесты.
+
+**Критерии готовности.**
+- [ ] `TIMESTAMP(6)` сохраняет и возвращает мкс точно; `TIMESTAMP(3)`/bare — поведение прежнее.
+- [ ] Старые page/Avro-файлы читаются (обратная совместимость, тест).
+- [ ] `make all-tests-all-storages` green; page-format изменение задокументировано (v12 add-блок).
+
+---
+
+### 64. BINARY/VARBINARY/BYTEA/BLOB (SQL-имя для byte[])
+
+**ID:** P5-064
+**Категория:** D. SQL surface / types
+**Приоритет:** HIGH
+**Спринт:** 11
+**Зависимости:** P5-057; рекомендуется после P5-061 (инфраструктура нового типа; сериализация уже поддерживает byte[] частично)
+**Источники:** `TYPES.md` P1-4 + §1 (byte[] без SQL-имени); аудит: `byte[]` принимается только в `ALTER TABLE ADD COLUMN` (`AlterTableAddColumnQuery.java:200`), в `CREATE TABLE` тип недостижим.
+
+**Проблема.** Бинарные данные (хэши, сертификаты, сжатые блобы) нельзя создать через `CREATE TABLE` — тип без SQL-имени; литеральный формат отсутствует.
+
+**Задачи.**
+1. Типы: `BINARY(n)` (фиксированная, pad до n) и `VARBINARY(n)`/`BYTEA`/`BLOB` (переменная, опциональный лимит) → `byte[]`. BLOB/CLOB-имена оставить для P3-алиасов, здесь — минимум PG/MSSQL-набора.
+2. Литералы: `X'1A2B'` (hex), `0x1A2B` (MSSQL), `'\x1A2B'::bytea` — hex-канонический; coercion из STRING (hex-decode, ошибка на не-hex).
+3. Сериализация (чек-лист §4): `DmlPayload`/`QueryResultMessage` — тег byte[] (length-prefixed); Avro — BYTES; сравнение/индексы — по байтам лексикографически (BTREE/HASH поддерживают byte[]-ключи — проверить `BTreeIndex`/`HashIndex`).
+4. Валидация длины: overflow `BINARY(n)`/`VARBINARY(n)` → ошибка (механизм P5-058/059).
+5. Тесты: CREATE/INSERT/SELECT/WHERE по равенству; hex-литералы; CAST VARBINARY↔STRING; round-trip WAL/Avro; all-tests-all-storages; restart; индекс по VARBINARY (равенство).
+
+**Файловые изменения.**
+- `diesel/SqlKeywords.java`, `diesel/QueryParser.java` (тип, coercions, литералы), `diesel/wal/DmlPayload.java`, `diesel/net/messages/QueryResultMessage.java`, `diesel/storage/avro/AvroTypeMapper.java`, `diesel/ShowCreateTableQuery.java`, `scripts/tia-mapping.txt`, тесты.
+
+**Критерии готовности.**
+- [ ] `CREATE TABLE t (h VARBINARY(32))`; INSERT `X'deadbeef'`; SELECT/равенство корректны.
+- [ ] Длина enforcement: VARBINARY(2) отклоняет 3 байта.
+- [ ] WAL + Avro round-trip побайтово; `make test` + `make all-tests-all-storages` green.
+
+---
+
+## Этап 12 — Apache Parquet storage (Sprint 12, HIGH; серия из 10 промптов по образцу серии Arrow P5-020..029)
+
+> **Решение (2026-12-20):** полная серия `storage.type = parquet` вместо interop-only варианта. Parquet дополняет Arrow там, где Arrow слаб: экосистема interchange (Spark/DuckDB/Hive/Trino/пretty much любой аналитический стек) и встроенные row-group статистики в footer (P5-070/073). Вариант 3 из `Roadmap_Parquet_Stage1.md` (`WITH (storage_format='PARQUET')`) закрывается P5-074.
+> **Конвенции серии:** новый `storage.type = parquet`; расширение `.parquet` (`data/parquet/<NAME>.parquet` + sidecar-файлы по образцу AVRO/Arrow); гейт тестов через `@StorageType("parquet")`/`StorageTypeCondition`; профиль `make test-storage-parquet`; каждый промпт серии не ломает другие 5 форматов (все существующие storage-тесты green).
+> **Ключевой риск (фиксируется в P5-065):** зависимость parquet-hadoop тянет Hadoop-стек — минимизировать транзитивы (писать против `OutputFile`/`InputFile` API, без hadoop-конфигов), следить за fat-jar (P5-031) и GraalVM native (P5-036 — hadoop-классы под вопросом, ограничение задокументировать). Запись Parquet дороже Arrow IPC — писать только на flush/compaction, OLTP-мутации через дельты (P5-068).
+
+### 65. Parquet storage: фундамент (зависимость + skeleton + gating)
+
+**ID:** P5-065
+**Категория:** R. Parquet storage
+**Приоритет:** HIGH
+**Спринт:** 12
+**Зависимости:** — (базовый серии)
+**Источники:** `Roadmap_Parquet_Stage1.md` (варианты 1/3, устарели структурно — таблицы `tables/<name>/data.parquet` не совпадают с текущей архитектурой; переработать под `data/parquet/`); образец внедрения: Arrow-серия (P5-020..029), AVRO (`diesel/storage/avro/`).
+
+**Проблема.** Шестой формат хранения (колоночный Apache Parquet) отсутствует: нет interchange с аналитической экосистемой (Spark/DuckDB/Hive) и встроенных column-статистик; векторизованный исполнитель и колоночный Arrow-путь не имеют Parquet-партнёра для обмена данными с внешними инструментами.
+
+**Задачи.**
+1. Зависимости Maven: `org.apache.parquet:parquet-common`/`parquet-column` (+ `parquet-hadoop` для `ParquetFileWriter`/`ParquetFileReader`); минимизировать транзитивы hadoop-common через exclusions — писать против `OutputFile`/`InputFile` (API parquet ≥1.11), без `Configuration`/`Path` hadoop. Jackson — уже есть/добавить для метаданных. Scope — по решению (main, если размер jar приемлем; иначе optional-классификатор, как обсуждалось в P5-030).
+2. Skeleton по образцу Arrow/AVRO: `diesel/storage/parquet/{ParquetRowStorage, ParquetSchemaManager, ParquetQueryExecutor}.java`; `storage.type = parquet` принимается в `ConfigLoader`/`StorageTypeCondition`; файлы `data/parquet/<NAME>.parquet` + `data/parquet/<NAME>.schema.json` (sidecar-метаданные каталога по образцу AVRO/Arrow).
+3. Gating: `@StorageType("parquet")` на новых тест-классах; `StorageTypeCondition` принимает "parquet"; maven-профиль `storage-parquet` (`diesel.storage.type=parquet`).
+4. Минимальный lifecycle: create table (parquet) → insert 10 строк → restart → select — на in-memory модели (persist — P5-067; здесь — путь кода + registry).
+5. Риски — зафиксировать в `docs/storage/parquet.md`: (а) fat-jar P5-031 — hadoop-транзитивы (проверить размер и exclusions); (б) GraalVM native P5-036 — hadoop-классы в native под вопросом (задокументировать ограничение «parquet-формат в native — по факту проверки»); (в) запись Parquet дороже Arrow IPC — write-path только на flush/compaction, дельты — P5-068.
+6. Тесты: `ParquetStorageSmokeTest` (@StorageType("parquet")) — lifecycle выше; негатив: неизвестный `storage.type` → внятная ошибка.
+
+**Файловые изменения.**
+- `pom.xml`, `diesel/storage/parquet/*` (новые), `ConfigLoader.java`, `diesel/StorageType.java`/`StorageTypeCondition.java`, `diesel/Table.java` (routing), тесты `ParquetStorageSmokeTest`.
+
+**Критерии готовности.**
+- [ ] `-Ddiesel.storage.type=parquet` поднимает движок; smoke-тест 10 строк round-trip.
+- [ ] Другие 5 форматов не затронуты (`make test` fast green).
+- [ ] Документ рисков (hadoop-транзитивы, native, write-стоимость) создан.
+
+---
+
+### 66. Parquet: маппинг SQL-типов → Parquet Schema
+
+**ID:** P5-066
+**Категория:** R. Parquet storage
+**Приоритет:** HIGH
+**Спринт:** 12
+**Зависимости:** Часть 2 от P5-065
+**Источники:** Образец: `ArrowSchemaManager` (P5-021), `AvroTypeMapper` (DECIMAL-фикс из P5-059).
+
+**Проблема.** Без формальной схемы-маппинга каждый следующий промпт серии изобретает свои конверсии; Parquet-типы (logical types, repetition) надо зафиксировать сразу.
+
+**Задачи.**
+1. Матрица маппинга SQL→Parquet: VARCHAR→BINARY+UTF8, BOOLEAN→BOOLEAN, INT/SMALLINT/BYTE→INT32, BIGINT→INT64, FLOAT/DOUBLE→FLOAT/DOUBLE, DECIMAL→DECIMAL(p,s) logical type (p,s из заявленных модификаторов колонки — синергия с P5-059; bare DECIMAL → без logical type, документировать), DATE→INT32+DATE, TIMESTAMP→INT64+TIMESTAMP(millis/micros, UTC), UUID→FIXED_LEN_BYTE_ARRAY(16), BINARY/VARBINARY→BINARY. Repetition: OPTIONAL/REQUIRED = NULL-флаг столбца (NOT NULL → REQUIRED).
+2. Не-маппируемые типы: внятная ошибка на CREATE TABLE с parquet-форматом (перечень в `docs/storage/parquet-types.md`); JSONB→BINARY+UTF8 (текст) — задокументировать.
+3. Схема-файл: `.schema.json` sidecar — источник истины при загрузке (по образцу AVRO/Arrow); рассинхрон parquet-schema vs SQL-каталога → ошибка загрузки с описанием.
+4. Тесты: все SQL-типы × insert/select round-trip; NOT NULL → REQUIRED; рестарт по sidecar-схеме; Avro-параллель — decimal(10,2) round-trip.
+
+**Файловые изменения.**
+- `diesel/storage/parquet/ParquetSchemaManager.java` (реализация), `docs/storage/parquet-types.md`, тесты `ParquetSchemaMappingTest`.
+
+**Критерии готовности.**
+- [ ] Round-trip всех маппируемых типов green (матрица-тест).
+- [ ] Non-маппируемый тип → ошибка CREATE, не молчаливое искажение.
+- [ ] DECIMAL(p,s) пишется с заявленной точностью (не фиксированная (38,18), как старый Avro-гэп).
+
+---
+
+### 67. Parquet: полная запись/чтение row groups (atomic write)
+
+**ID:** P5-067
+**Категория:** R. Parquet storage
+**Приоритет:** HIGH
+**Спринт:** 12
+**Зависимости:** Часть 3 от P5-065/066
+**Источники:** Образец: `ArrowRowStorage` IPC-запись (P5-022), `AtomicFileWriteTest` (delimited).
+
+**Проблема.** Persist-путь: без whole-file записи через `AtomicFileWriter`-паттерн crash во время записи оставит невалидный `.parquet`-файл; без row-group батчинга запись будет построчной (медленно).
+
+**Задачи.**
+1. Write: таблица → column-batches → `ParquetFileWriter` (row-group по `parquet.row.group.rows` строк, default 128k, конфигурируемо; footer) → временный файл → atomic rename (по образцу существующего atomic-писателя); coalesced-persist (flusher `diesel-persist-flusher`) поддерживает parquet-таблицы.
+2. Load: `ParquetFileReader` (валидация magic/footer/схемы vs sidecar) → rows в `Table.rows` (in-memory модель неизменна на этом этапе; column-pruning на чтении — P5-070).
+3. Crash-consistency: kill-симуляция в середине записи → старый файл валиден (rename-атомарность); повреждённый footer → внятная ошибка загрузки.
+4. Массовые тесты: 100k строк write/load — время в бенчмарк-лог (не гейт), память bounded (row-group батчинг, без полной материализации).
+5. Тесты: `ParquetAtomicWriteTest`, `ParquetCrashRecoveryTest`, интеграция с persist-flusher (burst INSERT → один rewrite).
+
+**Файловые изменения.**
+- `diesel/storage/parquet/ParquetRowStorage.java` (write/load), интеграция в `Table.saveToFileDebounced`-путь, тесты.
+
+**Критерии готовности.**
+- [ ] Crash в середине записи не ломает загрузку (регресс-тест).
+- [ ] 100k строк load < разумного бюджета (зафиксировать в docs, не в гейтах).
+- [ ] `make test` green.
+
+---
+
+### 68. Parquet: дельта-записи (ParquetDeltaManager)
+
+**ID:** P5-068
+**Категория:** R. Parquet storage
+**Приоритет:** HIGH
+**Спринт:** 12
+**Зависимости:** Часть 4 от P5-067
+**Источники:** Образец: `ArrowDeltaManager` (P5-023), `JsonlDeltaManager` (o2_prompts JSONL-5..7).
+
+**Проблема.** Whole-file rewrite Parquet на каждую мутацию — O(N) на INSERT (и дороже, чем у Arrow из-за footer/encoding); без delta-пути parquet-формат неприменим к OLTP-паттерну.
+
+**Задачи.**
+1. `ParquetDeltaManager`: append-журнал мутаций (`data/parquet/<NAME>.parquetdelta`) с записями INSERT(rowId,row)/UPDATE/DELETE(rowId), CRC на запись; IdentityHashMap-строка→базовый rowId (JSONL-5 образец) для O(1) удаления.
+2. Apply при load: базовый `.parquet` + replay delta (вставки по rowId, tombstone на delete); compaction-политика: при `deltaCount > N` или `deltaSize > M` — merge в новый `.parquet` (two-pointer compaction, JSONL-7 образец), фоновый job по образцу compact().
+3. Взаимодействие: transactional rollback — delta-записи отката (undo-marker по образцу BulkLoader), restart по всем кейсам (коммит/роллбек/неполная запись delta — tail CRC отбрасывает).
+4. Тесты: 10k INSERT → один файл-rewrite максимум (счётчик compaction); DELETE O(1) (регресс по JSONL-6 образцу); crash в delta-записи; compaction идемпотентен.
+
+**Файловые изменения.**
+- `diesel/storage/parquet/ParquetDeltaManager.java` (новый), `ParquetRowStorage.java` (routing write path), тесты `ParquetDeltaTest`.
+
+**Критерии готовности.**
+- [ ] INSERT-паттерн не переписывает базовый файл каждую мутацию (доказано счётчиком).
+- [ ] Crash в delta → корректный load (tail-cut).
+- [ ] `make test` + storage-parquet профиль green.
+
+---
+
+### 69. Parquet: ParquetIndexManager (inverse map + posting lists)
+
+**ID:** P5-069
+**Категория:** R. Parquet storage
+**Приоритет:** HIGH
+**Спринт:** 12
+**Зависимости:** Часть 5 от P5-068
+**Источники:** Образец: `ArrowIndexManager` (P5-024), `JsonlIndexManager` (o2_prompts JSONL-2..4).
+
+**Проблема.** Без индекс-менеджера parquet-таблицы не поддерживают CREATE INDEX/JOIN-по-индексу наравне с другими форматами (фича-паритет обязательный критерий нового хранилища).
+
+**Задачи.**
+1. `ParquetIndexManager`: по образцу JSONL/Arrow — inverse `rowId→position` map (O(log n) update вместо O(n) shift), `LinkedHashSet<Long>` posting lists (O(1) remove), `beginBulkUpdate()/endBulkUpdate()` для BULK/COPY (отложенная переиндексация). Если общий base с JsonlIndexManager не извлечён в P5-024 — извлечь здесь.
+2. Персистентность индексов: sidecar-файлы по образцу существующих (`<NAME>.idx`), восстановление при load; unique-индексы — enforcement через тот же путь, что и у JSONL/Arrow.
+3. Тесты: паритет-тест «CREATE INDEX на parquet-таблице» — SELECT по индексу = результат по scan (multiset); 10k INSERT с индексом — время O(n log n) (микробенчмарк-критерий, не гейт); DELETE O(1)-регресс; unique violation; restart.
+
+**Файловые изменения.**
+- `diesel/storage/parquet/ParquetIndexManager.java` (новый; общий base с Jsonl/ArrowIndexManager при возможности), `Table.java` (routing), тесты `ParquetIndexTest`.
+
+**Критерии готовности.**
+- [ ] CREATE INDEX/SELECT/UNIQUE на parquet = тот же контракт, что у csv/jsonl/arrow (паритет-тесты green).
+- [ ] Нет O(n) shift-путей (регресс-тесты из o2_prompts JSONL-2..4).
+- [ ] `make test-storage-parquet` green.
+
+---
+
+### 70. Parquet: row-group pruning + projection pushdown
+
+**ID:** P5-070
+**Категория:** R. Parquet storage
+**Приоритет:** HIGH
+**Спринт:** 12
+**Зависимости:** Часть 6 от P5-065..069
+**Источники:** Образец: Arrow pushdown (P5-025), Avro-предикатный pushdown (`AvroQueryExecutor`); встроенные column statistics Parquet footer.
+
+**Проблема.** Главное преимущество Parquet не использовано: footer содержит min/max/null_count каждой row group — без row-group pruning и projection pushdown parquet-таблицы читают всё и платят полную материализацию rows.
+
+**Задачи.**
+1. Row-group pruning: WHERE-предикаты (равенства, диапазоны, IN, NULL-check) сверяются со статистикой каждой row group (min/max/null_count) — целые группы отбрасываются без чтения; открытые вопросы (unbounded-предикаты, NaN) — консервативно (не отбрасывать).
+2. Projection pushdown: читаются только запрошенные колонки (column-pruning через `ParquetFileReader` + requested schema); `SELECT 3 из 42` — не материализует остальные.
+3. Интероп: строки выдаются в row-путь (vectorized-интероп Parquet — вне серии, как Arrow P5-025 — задокументировать); CI-колонки: bypass pushdown по образцу Avro §20 — тест.
+4. Метрики/EXPLAIN: `EXPLAIN VERBOSE` показывает «Parquet scan: rowgroups=2/9 pruned, projected=3/42»; счётчики — в MetricsRegistry (опционально).
+5. Тесты: pruning на синтетике (10k строк, 10 row groups, селективность 10% → читается ≤2 группы — assert по счётчику); проекция wide-row ≥2× (образец §10-критерия P5-025); предикатный pushdown = parity со scan-фильтрацией (multiset); CI-колонка bypass.
+
+**Файловые изменения.**
+- `diesel/storage/parquet/ParquetQueryExecutor.java`, `SelectQuery.java` (маршрутизация), тесты `ParquetPushdownTest`.
+
+**Критерии готовности.**
+- [ ] Row-group pruning доказан счётчиком прочитанных групп (тест).
+- [ ] Проекция wide-row ≥2× (регресс-тест).
+- [ ] Pushdown-parity green (10k строк × набор предикатов).
+
+---
+
+### 71. Parquet: компрессия + dictionary encoding + замеры
+
+**ID:** P5-071
+**Категория:** R. Parquet storage
+**Приоритет:** HIGH
+**Спринт:** 12
+**Зависимости:** Часть 7 от P5-067..070
+**Источники:** Образец: JSONL-компрессия (`jsonl.compression.codec`), Arrow-компрессия (P5-026); существующие кодеки zstd/lz4/snappy в проекте.
+
+**Проблема.** Parquet без компрессии/dictionary encoding теряет своё главное практическое преимущество (сжатие 4–10× на аналитических данных); без замеров нельзя обосновать выбор формата.
+
+**Задачи.**
+1. Компрессия: `parquet.compression.codec = none|snappy|zstd|gzip|lz4` (default zstd), `parquet.compression.level` (zstd 1–22, default 3); совместимость чтения старых no-компрессия файлов — autodetect по footer-метаданным.
+2. Dictionary encoding: ON по умолчанию (Parquet built-in для низкардинальных колонок; порог `parquet.dictionary.threshold` по образцу P5-021 — только на запись; использование на чтение — materialization при первом использовании).
+3. Замеры (обязательные, образец §10/§11): файл-размер/сжатие, save/load на 500×2 строках и 5000 строках; сравнение с Arrow (P5-026-замеры) и CSV; результат — таблица в `docs/storage/parquet.md` (и `KNOWN_LIMITATIONS.md` §28b).
+4. Дельта-файлы (P5-068) компрессируются тем же кодеком (frame-friendly append: если codec ≠ none — delta-файл тоже целиком rewrite при compaction, append только для none; политика = политика JSONL/Arrow).
+5. Тесты: round-trip каждого кодека; autodetect legacy-файла; замер-тест (ratio ≥2× на синтетике повторяющихся строк — гейт, скорость — отчёт).
+
+**Файловые изменения.**
+- `diesel/storage/parquet/ParquetCompressionManager.java`, `ConfigLoader.java` (ключи), `docs/storage/parquet.md`, `KNOWN_LIMITATIONS.md`, тесты `ParquetCompressionTest`.
+
+**Критерии готовности.**
+- [ ] Матрица кодеков (none/snappy/zstd/gzip/lz4) round-trip green.
+- [ ] Ratio ≥2× на повторяющихся данных (zstd); таблица замеров опубликована.
+- [ ] Обратное чтение no-compression файла — autodetect тест green.
+
+---
+
+### 72. Parquet: ParquetBulkReader для BULK INSERT / COPY
+
+**ID:** P5-072
+**Категория:** R. Parquet storage
+**Приоритет:** HIGH
+**Спринт:** 12
+**Зависимости:** Часть 8 от P5-065..071; интерфейсно зависит от P5-017
+**Источники:** Образец: `ArrowBulkReader` (P5-027), `diesel/bulk/{BulkFileReader, CsvBulkReader, JsonlBulkReader, AvroBulkReader}` (#155/#156).
+
+**Проблема.** BULK INSERT FROM и COPY FROM/TO поддерживают csv/tsv/jsonl/avro/arrow; без parquet-ридера/врайтера массовая загрузка и interchange-сценарий («выгрузил .parquet → открыл в Spark/DuckDB») невозможны.
+
+**Задачи.**
+1. `ParquetBulkReader` (реализация `BulkFileReader`): потоковое чтение (row group by row group, без полной материализации), инференс формата по расширению `.parquet` (+ `.parquet.zst` — компрессированный, через существующий кодек-путь).
+2. Схема-сверка: file-schema vs table-schema (имена/типы — ошибка с диф-флёном; порядок колонок при совпадении имён — переупорядочивание по образцу CSV-ридера).
+3. COPY TO в parquet-формат (`COPY t TO 'f.parquet'`) — writer-сторона через `ParquetFileWriter`; `WITH (FORMAT parquet)` — если целевой формат не совпадает с расширением, приоритет WITH.
+4. Batch-интеграция: реальный путь через `BulkLoadContext`/`BulkBatchCommitter` (#157) — работает ON ERROR = stop/continue, DISABLE INDEXES, прогресс.
+5. Тесты: BULK INSERT FROM '.parquet' (10k строк) = parity с csv-загрузкой; COPY TO → COPY FROM round-trip; внешняя валидация: файл открывается parquet-tools/DuckDB (док-замер, не гейт CI); ON ERROR continue (битые строки); schema mismatch ошибки.
+
+**Файловые изменения.**
+- `diesel/storage/parquet/ParquetBulkReader.java`, `diesel/bulk/*` (регистрация формата), `QueryParser`/`CopyOptions` (FORMAT parquet), тесты `ParquetBulkTest`.
+
+**Критерии готовности.**
+- [ ] BULK/COPY round-trip parquet↔parquet и csv↔parquet green (parity).
+- [ ] ON ERROR/батчинг/индексы-отложенно работают (интеграционные тесты #157-образца).
+- [ ] `.parquet` открывается внешним инструментом (Spark/DuckDB/parquet-tools — проверка вручную/док).
+
+---
+
+### 73. Parquet: Statistics + интеграция CBO
+
+**ID:** P5-073
+**Категория:** R. Parquet storage
+**Приоритет:** HIGH
+**Спринт:** 12
+**Зависимости:** Часть 9 от P5-065..072
+**Источники:** Образец: `ArrowStatistics` (P5-028), `AvroStatistics` (o2 Avro-3), `StatisticsCollector` (#66), CostEstimator (#67).
+
+**Проблема.** CBO строит планы по статистике; без parquet-статистики планировщик недооценивает parquet-таблицы и не выбирает pushdown/индекс-пути.
+
+**Задачи.**
+1. `ParquetStatistics`: rowCount/NDV/min/max/null-count — из footer-статистик при load/compaction (O(1) чтение footer, без прохода по строкам — преимущество перед Arrow P5-028); хранение в sidecar `<NAME>.stats.json` (обновление на compaction/flush, по образцу AVRO/Arrow).
+2. Интеграция: `StatisticsCollector` берёт parquet-статистику как источник; CostEstimator получает реальные rowCounts/NDV для parquet-таблиц; выбор «scan vs index vs rowgroup-pruned-scan» на parquet — тест планов.
+3. EXPLAIN: parquet-метаданные в EXPLAIN VERBOSE (rows, NDV, row groups, compressed size).
+4. Тесты: после ANALYZE parquet-таблицы план меняется корректно (index-выбор при селективности <10%); NDV = фактическая кардинальность; рестарт — статистика загружается.
+
+**Файловые изменения.**
+- `diesel/storage/parquet/ParquetStatistics.java`, `diesel/StatisticsCollector.java`/`CostEstimator.java` (интеграция), тесты `ParquetStatisticsTest`.
+
+**Критерии готовности.**
+- [ ] ANALYZE на parquet-таблице даёт NDV/min/max/nulls, совпадающие с фактическими (тест).
+- [ ] План-выбор (scan vs index) на parquet определяется селективностью (тест планов).
+- [ ] `make test` green.
+
+---
+
+### 74. Parquet: storage-профили + кросс-формат конверсия
+
+**ID:** P5-074
+**Категория:** R. Parquet storage
+**Приоритет:** HIGH
+**Спринт:** 12
+**Зависимости:** Часть 10 от P5-065..073 + P5-017
+**Источники:** TESTS-16/19 конвенции (`make all-tests-all-storages`, `assert-tests-ran.sh` со storage-типом), P5-017 (per-table storage), `Roadmap_Parquet_Stage1.md` Вариант 3.
+
+**Проблема.** Новый формат без вписывания в тест-инфраструктуру невидим для гейтов: `all-tests-all-storages` не прогонит parquet-классы, а per-table-конверсия не проверена кросс-форматом.
+
+**Задачи.**
+1. Профили: maven-профиль `storage-parquet` (`diesel.storage.type=parquet`), `make test-storage-parquet` (Makefile + make.ps1), добавление `parquet` в `all-tests-all-storages` (6-я итерация) и в flaky-exclude аудит (`check-flaky-jsonl-compat.sh`-аналог); `assert-tests-ran.sh` принимает "parquet" как ожидаемый тип.
+2. Кросс-форматы: тесты `@StorageType({"parquet","csv","jsonl","avro","tsv","arrow"})` — конверсия через `ALTER TABLE SET STORAGE_FORMAT` (P5-017): csv→parquet→arrow→jsonl round-trip без потерь; mixed-БД DML/JOIN/restart. Закрывает Вариант 3 `Roadmap_Parquet_Stage1.md`.
+3. CI: ядро-гейт (fast/core) остаётся без parquet-специфики; perf-задача в `analytics/perf_history.csv` — строка загрузки 1M строк parquet vs arrow vs csv vs jsonl — opt-in, не гейт; замер-решение по Parquet-vs-Arrow (если parquet ≥1.5× меньше при сопоставимой скорости чтения — рассмотреть дефолт-смену, отдельное решение).
+4. Документация: `docs/storage/parquet.md` (формат, ключи конфига, ограничения/риски из P5-065, замеры §28b), обновление README-матрицы форматов, TIA-маппинг новых файлов.
+5. Тесты-акцептанс: полный `make all-tests-all-storages` (6 типов) green — критерий закрытия серии Parquet.
+
+**Файловые изменения.**
+- `Makefile`, `scripts/make.ps1`, `scripts/assert-tests-ran.sh`, `pom.xml` (профили), `scripts/check-flaky-jsonl-compat.sh` (обобщение), `scripts/tia-mapping.txt`, `docs/storage/parquet.md`, `README.md`, `KNOWN_LIMITATIONS.md` §28b, тесты-кросс-форматы.
+
+**Критерии готовности.**
+- [ ] `make all-tests-all-storages` включает parquet (6 итераций, каждая проверяет storage-отчёты).
+- [ ] Конверсия csv↔parquet↔arrow↔jsonl без потерь (round-trip-тесты green).
+- [ ] Документация опубликована; TIA-дрейф-чекер exit 0.
+
+---
+
 ## План спринтов (сводка)
 
 ### Sprint 1 (P5-001..004): DR + security — критический минимум
@@ -1634,14 +2207,23 @@
 ### Sprint 10 (P5-052..056): корректность + ops
 - Jepsen → линейность → Chaos Mesh/Litmus → soak/aging → k8s production-манифесты
 
+### Sprint 11 (P5-057..064): SQL-типы (TYPES.md P0/P1)
+- Алиасы → VARCHAR(n) → DECIMAL(p,s) → SERIAL/BIGSERIAL
+- TIME → TIMESTAMP WITH TIME ZONE → TIMESTAMP(6) → BINARY/VARBINARY/BYTEA/BLOB
+
+### Sprint 12 (P5-065..074): Apache Parquet storage (серия из 10)
+- Фундамент → схема → row-group запись → дельты → индексы → pruning/pushdown → компрессия → bulk → статистика/CBO → профили + конверсия
+
+**Порядок исполнения (80/20, §0а):** сначала список «Стабильность» (P5-001..004 → 005/006 → 011 → 012 → 013 → 015/016 → 018 → 053/055 — по возрастанию ID), затем список «Скорость» (015/022/023/025/026/028/046/047), затем спринты 2..12 по порядку таблицы.
+
 ---
 
 ## Правила и риски
 
-1. **Порядок.** Sprint 1 — безусловный первый (DR/security); дальше спринты можно смешивать, но внутри серии Arrow держать порядок 20→29 (каждый — зависимость предыдущего).
+1. **Порядок.** Sprint 1 — безусловный первый (DR/security); дальше действует правило 80/20 (§0а): список «Стабильность» → список «Скорость» → остальное по спринтам. Внутри серий держать порядок: Arrow 20→29, Parquet 65→74 (каждый — зависимость предыдущего).
 2. **Гейты по AGENTS.md.** Каждый промпт: `make compile` → профиль по таблице (запрос/движок — `make test` + `timing-quick`; storage-формат — `test-storage-*`/`all-tests-all-storages`; WAL/MVCC/recovery — timing skip; тест-инфраструктура — compile+test-incr). Промпты 12/45/46 — обязательный `check-profile`/timing (JOIN/performance-текст в описании).
 3. **Обратная совместимость.** Изменения формата `.table` (v12) — только add-блоки по образцу v4/v5/v10; старые файлы читаются; downgrade не гарантируется (задокументировать в каждом промпте).
-4. **Storage-нейтральность.** Вся серия Arrow не должна ломать другие 4 формата — каждый промпт серии прогоняет существующие storage-тесты (fast green).
+4. **Storage-нейтральность.** Серии Arrow (P5-020..029) и Parquet (P5-065..074) не должны ломать другие форматы — каждый промпт серий прогоняет существующие storage-тесты (fast green).
 5. **Opt-in бенчмарки.** Ничего из этапа 6 не попадает в обязательный гейт; регресс-детекция — только в perf-CI/nightly.
 6. **Хаос/soak — opt-in.** Этап 7 — nightly/manual; деградация-детекторы проверяются на синтетике (не на машинном шуме).
 7. **Секреты.** Ни один промпт не вводит plaintext-секрет в config.properties без флага небезопасности и env/file-альтернативы (P5-019 — референс).
@@ -1652,11 +2234,13 @@
 ## Зависимости между этапами (карта)
 
 - Arrow-серия (20..29) зависит от P5-017 (per-table storage) только для промпта 29 (кросс-конверсия); остальное независимо.
-- P5-029 требует P5-020..028 и расширяет `all-tests-all-storages` на 5-й формат.
+- Parquet-серия (65..74) — по образцу Arrow-серии; зависит от P5-017 (промпт 74, кросс-конверсия) и от P5-059 (промпт 66, DECIMAL(p,s) из заявленных модификаторов); порядок внутри серии 65→74 обязателен.
+- P5-029 требует P5-020..028 и расширяет `all-tests-all-storages` на 5-й формат; P5-074 требует P5-065..073 и расширяет на 6-й.
 - P5-033 (Docker) — база для P5-054 (chaos) и P5-056 (k8s).
 - P5-011 (SKIP LOCKED) переиспользуется в P5-038 (ACP task claim).
 - P5-018 (failover) требуется для Jepsen/chaos/k8s HA-сценариев (52, 54, 56).
 - P5-013/015 усиливают P5-054/055 (CRC для disk-pressure, метрики для soak) — не блокируют.
+- Sprint 11 (P5-057..064, SQL-типы из TYPES.md) независим от остальных этапов; P5-058/059 — общий механизм модификаторов (n)/(p,s); P5-061..064 — новые типы по чек-листу TYPES.md §4; P5-062/063/064 выигрывают от P5-061 (инфраструктура типа), но могут идти параллельно; P5-063 затрагивает page-format (v12 add-блок, см. правило §3).
 
 ---
 
@@ -1666,6 +2250,9 @@
 - Gradle Plugin Portal-плагин — только consumer-проверка (решение задокументировать в `docs/distribution.md`).
 - Streaming/SSE в ACP — вторая очередь после базового REST-контракта.
 - Vector index / HNSW — вне prompt5 (остаётся в KNOWN_LIMITATIONS §26).
+- Bloom-фильтры и page-level индексы Parquet — вторая очередь (после замеров P5-070/071; встроенного row-group pruning достаточно для первой очереди).
+- Parquet-серия в 80/20-списках (§0а) — новая серия оценивается после Sprint 12; переоценка приоритетов — после замеров P5-070/071.
+- Vectorized-интероп Parquet (аналог P5-025 для Arrow) — вне серии: Parquet-путь сначала в row-исполнителе; решение — по замерам Sprint 12.
 
 
 

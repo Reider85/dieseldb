@@ -1437,3 +1437,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.61 Add analytics/prompt5.md backlog: 56 prompts P5-001..P5-056 (production gaps: backup/DR, legacy-port RCE, isolation semantics, declarative constraints, SKIP LOCKED/NOWAIT, outer-join spill, failover wiring; Apache Arrow storage series; distribution: Maven Central/Docker/Linux/GraalVM/Spring Boot; MCP/ACP servers; drivers; TPC-C/TPC-H/YCSB/pgbench/sysbench/LinkBench/DBT2; Jepsen/chaos/soak); document as prompt source in AGENTS.md
 
 3.6.62 Fix CI: TdeTest tamper test must actually modify ciphertext byte (flaky 1/256)
+
+3.6.63 analytics/prompt5.md v1.1: add full Apache Parquet storage series P5-065..P5-074 (Sprint 12, by analogy with Arrow series) and 80/20 prioritization section: stability list first (13 prompts: P5-001..004, 005, 006, 011, 012, 013, 016, 018, 053, 055), then speed list (9 prompts: P5-022, 023, 025, 026, 028, 012, 015, 046, 047); summary table +S/B column, Sprint 12 plan, dependency map, Not-included updates
