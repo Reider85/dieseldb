@@ -1,0 +1,8 @@
+  sha analytics/prompt5.md: OK
+  sha tmp-merge/p6-block-1.md: OK
+  sha tmp-merge/p6-block-2.md: OK
+  sha tmp-merge/p6-rows.md: OK
+  sha tmp-merge/sprint-add.md: OK
+  sha tmp-merge/dep-add.md: OK
+  sha tmp-merge/notincl-line.md: OK
+written analytics/prompt5.md: 209065 chars, sha256 OK
