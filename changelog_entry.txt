@@ -1,1 +1,1 @@
-3.6.65 Fix nightly CI: cache query metric handles and measure production recorder in overhead test; harden StreamingRepl throughput/lag measurement
+3.6.66 Fix Release on Push tag 422: pin release SHA before build steps, verify commit on remote; remove tracked compile.log

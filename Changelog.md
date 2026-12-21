@@ -1443,3 +1443,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.64 analytics/prompt5.md v1.3: move production-readiness series (ex-P6) before Parquet, unify numbering P5-001..103, restore P5-102/103 roadmap closure, delete prompt6.md
 
 3.6.65 Fix nightly CI: cache query metric handles and measure production recorder in overhead test; harden StreamingRepl throughput/lag measurement
+
+3.6.66 Fix Release on Push tag 422: pin release SHA before build steps, verify commit on remote; remove tracked compile.log

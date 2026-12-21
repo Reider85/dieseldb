@@ -4,6 +4,8 @@ analytics/sonar-prompt.md
 
 # Build output
 target/
+compile.log
+build.log
 
 # Runtime data
 data/
