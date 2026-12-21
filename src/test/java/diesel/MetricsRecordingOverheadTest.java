@@ -1,8 +1,5 @@
 package diesel;
 
-import diesel.observability.Counter;
-import diesel.observability.Histogram;
-import diesel.observability.MetricsRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -19,21 +16,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * query throughput ("Latency overhead metrics &lt; 1% throughput, verified via
  * benchmark").
  *
- * <p>Method: the recording path is measured in isolation with exactly the
- * calls {@link Database#recordQueryMetrics} performs (counter lookup by
- * name+labels + increment, histogram lookup + recordNanos), then compared
- * against the wall time of a representative cached SELECT going through the
- * real {@code executeQuery} pipeline. The query figure includes its own
- * metric recording (recording is unconditionally on the hot path), so the
+ * <p>Method: {@link Database#recordQueryMetrics} itself (cached counter /
+ * histogram handle lookup + increment + recordNanos) is measured in isolation
+ * on the real {@link Database} instance, then compared against the wall time
+ * of a representative SELECT going through the real {@code executeQuery}
+ * pipeline. The query figure includes its own metric recording, so the
  * measured ratio is a faithful upper bound of what recording costs on
  * throughput.
  *
- * <p>Both measurements take the minimum of several rounds: the minimum is the
- * least noisy statistic on a shared machine (precedent: min-of-3 microbench
- * style used by the WAL readAll benchmark), and the perf profile already runs
- * forked and sequential. Numbers are printed so a red run is diagnosable
- * without a re-run. The assertion uses a 1.5% ceiling (target remains 1%) to
- * absorb runner jitter while still catching a real recording-cost regression.
+ * <p>Both workloads are timed in interleaved rounds and the best per-side
+ * result is kept (precedent: TdePerformanceTest 3.6.31, WAL readAll min-of-N):
+ * pauses can only add time, so the minima are noise-free, and alternating the
+ * order stops one workload always running second on the shared runner. Numbers
+ * are printed so a red run is diagnosable without a re-run. The assertion
+ * uses a 1.5% ceiling (target remains 1%) to absorb runner jitter while still
+ * catching a real recording-cost regression.
  */
 @Tag("perf")
 @ResourceLock("cache.enabled")
@@ -85,8 +82,9 @@ public class MetricsRecordingOverheadTest {
     void metricRecordingCostIsBelowOnePercentOfQueryCost() {
         warmUp();
 
-        double metricsNanosPerOp = bestOfRounds(ROUNDS, METRICS_OPS, this::recordMetricsOnce);
-        double queryNanosPerOp = bestOfRounds(ROUNDS, QUERY_OPS, this::runQueryOnce);
+        double[] best = measureBestPair();
+        double metricsNanosPerOp = best[0];
+        double queryNanosPerOp = best[1];
 
         double ratio = metricsNanosPerOp / queryNanosPerOp;
         System.out.printf(java.util.Locale.ROOT,
@@ -103,15 +101,9 @@ public class MetricsRecordingOverheadTest {
 
     // ─── Workload ───────────────────────────────────────────────────
 
-    /** Mirrors {@code Database.recordQueryMetrics}: label building, CHM lookup, increment, record. */
+    /** Calls the production recorder so any regression in it is measured directly. */
     private void recordMetricsOnce() {
-        MetricsRegistry registry = MetricsRegistry.getInstance();
-        Counter counter = registry.counter(
-                MetricsRegistry.QUERIES_TOTAL, "type", "SELECT", "status", "ok");
-        counter.increment();
-        Histogram histogram = registry.histogram(
-                MetricsRegistry.QUERY_DURATION_SECONDS, "type", "SELECT");
-        histogram.recordNanos(12_345L);
+        database.recordQueryMetrics("SELECT", true, 12_345L);
     }
 
     private void runQueryOnce() {
@@ -128,25 +120,36 @@ public class MetricsRecordingOverheadTest {
     }
 
     /**
-     * Runs {@code rounds} rounds of {@code ops} iterations of {@code workload},
-     * warming the JIT with one unrecorded round first, and returns the best
-     * (lowest) nanoseconds-per-operation across recorded rounds.
+     * Warms the JIT with one unrecorded round of each workload, then times
+     * {@code ROUNDS} interleaved rounds, alternating which workload runs first,
+     * and returns the best (lowest) ns/op for metrics and query respectively.
      */
-    private static double bestOfRounds(int rounds, int ops, Runnable workload) {
+    private double[] measureBestPair() {
+        runRound(METRICS_OPS, this::recordMetricsOnce);
+        runRound(QUERY_OPS, this::runQueryOnce);
+        double bestMetrics = Double.MAX_VALUE;
+        double bestQuery = Double.MAX_VALUE;
+        for (int round = 0; round < ROUNDS; round++) {
+            double metrics;
+            double query;
+            if ((round & 1) == 0) {
+                metrics = runRound(METRICS_OPS, this::recordMetricsOnce);
+                query = runRound(QUERY_OPS, this::runQueryOnce);
+            } else {
+                query = runRound(QUERY_OPS, this::runQueryOnce);
+                metrics = runRound(METRICS_OPS, this::recordMetricsOnce);
+            }
+            bestMetrics = Math.min(bestMetrics, metrics);
+            bestQuery = Math.min(bestQuery, query);
+        }
+        return new double[]{bestMetrics, bestQuery};
+    }
+
+    private static double runRound(int ops, Runnable workload) {
+        long start = System.nanoTime();
         for (int i = 0; i < ops; i++) {
             workload.run();
         }
-        double best = Double.MAX_VALUE;
-        for (int round = 0; round < rounds; round++) {
-            long start = System.nanoTime();
-            for (int i = 0; i < ops; i++) {
-                workload.run();
-            }
-            double perOp = (System.nanoTime() - start) / (double) ops;
-            if (perOp < best) {
-                best = perOp;
-            }
-        }
-        return best;
+        return (System.nanoTime() - start) / (double) ops;
     }
 }

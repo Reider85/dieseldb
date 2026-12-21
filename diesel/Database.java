@@ -170,6 +170,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.util.stream.IntStream;
 import diesel.concurrency.Savepoint;
+import diesel.observability.Counter;
+import diesel.observability.Histogram;
 import diesel.observability.MetricsRegistry;
 import diesel.storage.page.CatalogTable;
 import diesel.storage.page.CatalogSchema;
@@ -241,6 +243,24 @@ public class Database {
     private final PlanCache planCache = new PlanCache();
     private final QueryResultCache queryResultCache = new QueryResultCache();
     private final Map<UUID, Transaction> activeTransactions = new ConcurrentHashMap<>();
+    // Prompt4 #44: hot-path query metric handles are resolved once per type and
+    // cached (label rendering + CHM lookup must not run on every query).
+    private static final String[] QUERY_METRIC_TYPES =
+            {"SELECT", "INSERT", "UPDATE", "DELETE", "DDL", "OTHER"};
+    private volatile QueryMetricHandles[] queryMetricHandles;
+
+    /** Cached counter/histogram handles for one query type label. */
+    private static final class QueryMetricHandles {
+        private final Counter okCounter;
+        private final Counter errorCounter;
+        private final Histogram histogram;
+
+        private QueryMetricHandles(Counter okCounter, Counter errorCounter, Histogram histogram) {
+            this.okCounter = okCounter;
+            this.errorCounter = errorCounter;
+            this.histogram = histogram;
+        }
+    }
     private final SequenceManager sequenceManager = new SequenceManager(this);
     // prompt4 #58: hot-standby replica — reads allowed, writes rejected by
     // HotStandbyHandler before parsing. The replication apply pipeline does
@@ -2776,10 +2796,48 @@ catalog.createTableSchema(
      * Records one finished query into the standard metrics (prompt4 #44):
      * a counter by type/status and a latency histogram by type.
      */
-    private void recordQueryMetrics(String type, boolean ok, long execNanos) {
+    void recordQueryMetrics(String type, boolean ok, long execNanos) {
+        QueryMetricHandles[] handles = queryMetricHandles;
+        if (handles == null) {
+            handles = initQueryMetricHandles();
+        }
+        int index = queryMetricIndex(type);
+        if (index < 0) {
+            MetricsRegistry registry = MetricsRegistry.getInstance();
+            registry.counter(MetricsRegistry.QUERIES_TOTAL, "type", type,
+                    "status", ok ? "ok" : "error").increment();
+            registry.histogram(MetricsRegistry.QUERY_DURATION_SECONDS, "type", type).recordNanos(execNanos);
+            return;
+        }
+        QueryMetricHandles metricHandles = handles[index];
+        (ok ? metricHandles.okCounter : metricHandles.errorCounter).increment();
+        metricHandles.histogram.recordNanos(execNanos);
+    }
+
+    private QueryMetricHandles[] initQueryMetricHandles() {
         MetricsRegistry registry = MetricsRegistry.getInstance();
-        registry.counter(MetricsRegistry.QUERIES_TOTAL, "type", type, "status", ok ? "ok" : "error").increment();
-        registry.histogram(MetricsRegistry.QUERY_DURATION_SECONDS, "type", type).recordNanos(execNanos);
+        QueryMetricHandles[] handles = new QueryMetricHandles[QUERY_METRIC_TYPES.length];
+        for (int i = 0; i < QUERY_METRIC_TYPES.length; i++) {
+            String type = QUERY_METRIC_TYPES[i];
+            handles[i] = new QueryMetricHandles(
+                    registry.counter(MetricsRegistry.QUERIES_TOTAL, "type", type, "status", "ok"),
+                    registry.counter(MetricsRegistry.QUERIES_TOTAL, "type", type, "status", "error"),
+                    registry.histogram(MetricsRegistry.QUERY_DURATION_SECONDS, "type", type));
+        }
+        queryMetricHandles = handles;
+        return handles;
+    }
+
+    private static int queryMetricIndex(String type) {
+        return switch (type) {
+            case "SELECT" -> 0;
+            case "INSERT" -> 1;
+            case "UPDATE" -> 2;
+            case "DELETE" -> 3;
+            case "DDL" -> 4;
+            case "OTHER" -> 5;
+            default -> -1;
+        };
     }
 
     private static boolean isMaterializedViewStatement(String query) {

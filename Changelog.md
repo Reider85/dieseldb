@@ -1441,3 +1441,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.63 analytics/prompt5.md v1.1: add full Apache Parquet storage series P5-065..P5-074 (Sprint 12, by analogy with Arrow series) and 80/20 prioritization section: stability list first (13 prompts: P5-001..004, 005, 006, 011, 012, 013, 016, 018, 053, 055), then speed list (9 prompts: P5-022, 023, 025, 026, 028, 012, 015, 046, 047); summary table +S/B column, Sprint 12 plan, dependency map, Not-included updates
 
 3.6.64 analytics/prompt5.md v1.3: move production-readiness series (ex-P6) before Parquet, unify numbering P5-001..103, restore P5-102/103 roadmap closure, delete prompt6.md
+
+3.6.65 Fix nightly CI: cache query metric handles and measure production recorder in overhead test; harden StreamingRepl throughput/lag measurement
