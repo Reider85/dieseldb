@@ -1,0 +1,1 @@
+- Из `Roadmap_Parquet_Stage1.md` вне бэклога осознанно: QueryCache (Вариант 2), bitmap-индексы (Вариант 5) и Materialized Views («Следующий этап») — уже реализованы в коде (`diesel/cache/QueryResultCache.java` + TtlExpiryTest/CacheHitTest, `diesel/index/bitmap/` + `BitmapIndexAdapter`, `diesel/materializedview/`), отдельные промпты не требуются.
