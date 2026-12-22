@@ -1455,3 +1455,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.70 Fix SonarQube S1845: rename private fields clashing with uppercase constants (3 issues)
 
 3.6.71 Fix SonarQube S3516: remove invariant returns
+
+3.6.72 Fix SonarQube S2189: explicit end condition in libpq decodeMessages loop

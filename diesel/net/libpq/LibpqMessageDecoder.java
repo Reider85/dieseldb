@@ -1,6 +1,7 @@
 package diesel.net.libpq;
 
 import java.io.DataInput;
+import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -37,19 +38,26 @@ public class LibpqMessageDecoder {
      */
     public static List<LibpqMessage> decodeMessages(DataInput in) throws IOException {
         List<LibpqMessage> messages = new ArrayList<>();
-        
-        try {
-            while (true) {
-                LibpqMessage message = decodeMessage(in);
-                messages.add(message);
+        boolean endOfInput = false;
+
+        while (!endOfInput) {
+            try {
+                messages.add(decodeMessage(in));
+            } catch (IOException e) {
+                // DataInputStream signals a clean EOF with EOFException (usually with a null message);
+                // some other DataInput implementations report EOF in the exception message.
+                if (e instanceof EOFException || isEndOfInputMessage(e)) {
+                    endOfInput = true;
+                } else {
+                    throw e;
+                }
             }
-        } catch (IOException e) {
-            // EOF or error, return what we have
-            if (e.getMessage() != null && e.getMessage().contains("EOF")) {
-                return messages;
-            }
-            throw e;
         }
+        return messages;
+    }
+
+    private static boolean isEndOfInputMessage(IOException e) {
+        return e.getMessage() != null && e.getMessage().contains("EOF");
     }
     
     /**
