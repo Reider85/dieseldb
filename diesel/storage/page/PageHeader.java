@@ -55,7 +55,7 @@ public final class PageHeader {
     private static final int OFFSET_RESERVED = 60;
 
     // Fields
-    private final int magic;
+    private final int magicValue;
     private final short formatVersion;
     private final byte pageType;
     private final byte flags;
@@ -118,7 +118,7 @@ public final class PageHeader {
             throw new IllegalArgumentException("Invalid page size: " + pageSize);
         }
         
-        this.magic = MAGIC;
+        this.magicValue = MAGIC;
         this.formatVersion = FORMAT_VERSION;
         this.pageType = pageType;
         this.flags = 0;
@@ -219,7 +219,7 @@ public final class PageHeader {
         ByteBuffer bb = ByteBuffer.wrap(data);
         bb.order(java.nio.ByteOrder.BIG_ENDIAN);
         
-        bb.putInt(magic);
+        bb.putInt(magicValue);
         bb.putShort(formatVersion);
         bb.put(pageType);
         bb.put(flags);
@@ -236,7 +236,7 @@ public final class PageHeader {
     }
 
     // Getters
-    public int getMagic() { return magic; }
+    public int getMagic() { return magicValue; }
     public short getFormatVersion() { return formatVersion; }
     public byte getPageType() { return pageType; }
     public byte getFlags() { return flags; }
@@ -380,7 +380,7 @@ public final class PageHeader {
      * Returns true if this header represents a valid page.
      */
     public boolean isValid() {
-        return magic == MAGIC && 
+        return magicValue == MAGIC && 
                formatVersion == FORMAT_VERSION &&
                slotCount >= 0 && slotCount <= getMaxSlots() &&
                freeSpaceStart >= HEADER_SIZE && freeSpaceStart <= pageSize &&

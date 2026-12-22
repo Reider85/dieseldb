@@ -99,7 +99,7 @@ public final class VectorizedAggregate {
         final Spec spec;
         private Class<?> valueType;
         private boolean floating;
-        private long count;
+        private long valueCount;
         private long longTotal;
         private double doubleTotal;
         private Comparable<Object> minimum;
@@ -120,14 +120,14 @@ public final class VectorizedAggregate {
 
         Object result() {
             if (spec.function.equals(COUNT)) {
-                return count;
+                return valueCount;
             }
-            if (count == 0) {
+            if (valueCount == 0) {
                 return null;
             }
             return switch (spec.function) {
                 case SUM -> floating ? Double.valueOf(doubleTotal) : Long.valueOf(longTotal);
-                case AVG -> Double.valueOf(floating ? doubleTotal / count : (double) longTotal / count);
+                case AVG -> Double.valueOf(floating ? doubleTotal / valueCount : (double) longTotal / valueCount);
                 case MIN -> minimum;
                 case MAX -> maximum;
                 default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
@@ -135,23 +135,23 @@ public final class VectorizedAggregate {
         }
 
         BigDecimal sumAsDecimal() {
-            if (count == 0) {
+            if (valueCount == 0) {
                 return null;
             }
             return BigDecimal.valueOf(floating ? doubleTotal : longTotal);
         }
 
         BigDecimal avgAsDecimal() {
-            if (count == 0) {
+            if (valueCount == 0) {
                 return null;
             }
-            return BigDecimal.valueOf(floating ? doubleTotal / count : (double) longTotal / count);
+            return BigDecimal.valueOf(floating ? doubleTotal / valueCount : (double) longTotal / valueCount);
         }
 
         void consume(Batch batch) {
             if (spec.column == null) {
                 if (spec.function.equals(COUNT)) {
-                    count += batch.rowCount();
+                    valueCount += batch.rowCount();
                 }
                 return;
             }
@@ -167,10 +167,10 @@ public final class VectorizedAggregate {
                 remember(int.class, n);
                 if (n > 0) {
                     switch (spec.function) {
-                        case COUNT -> count += n;
+                        case COUNT -> valueCount += n;
                         case SUM, AVG -> {
                             longTotal += SimdAccelerator.sumInt(gathered, n);
-                            count += n;
+                            valueCount += n;
                         }
                         case MIN -> updateMin(SimdAccelerator.minInt(gathered, n));
                         case MAX -> updateMax(SimdAccelerator.maxInt(gathered, n));
@@ -188,10 +188,10 @@ public final class VectorizedAggregate {
                 remember(long.class, n);
                 if (n > 0) {
                     switch (spec.function) {
-                        case COUNT -> count += n;
+                        case COUNT -> valueCount += n;
                         case SUM, AVG -> {
                             longTotal += SimdAccelerator.sumLong(gathered, n);
-                            count += n;
+                            valueCount += n;
                         }
                         case MIN -> updateMin(SimdAccelerator.minLong(gathered, n));
                         case MAX -> updateMax(SimdAccelerator.maxLong(gathered, n));
@@ -210,10 +210,10 @@ public final class VectorizedAggregate {
                 if (n > 0) {
                     floating = true;
                     switch (spec.function) {
-                        case COUNT -> count += n;
+                        case COUNT -> valueCount += n;
                         case SUM, AVG -> {
                             doubleTotal += SimdAccelerator.sumDouble(gathered, n);
-                            count += n;
+                            valueCount += n;
                         }
                         case MIN -> updateMin(SimdAccelerator.minDouble(gathered, n));
                         case MAX -> updateMax(SimdAccelerator.maxDouble(gathered, n));
@@ -230,7 +230,7 @@ public final class VectorizedAggregate {
         void consumeRow(Batch batch, int row) {
             if (spec.column == null) {
                 if (spec.function.equals(COUNT)) {
-                    count++;
+                    valueCount++;
                 }
                 return;
             }
@@ -243,14 +243,14 @@ public final class VectorizedAggregate {
                         : number instanceof Long ? long.class : int.class;
                 remember(numericType, 1);
                 switch (spec.function) {
-                    case COUNT -> count++;
+                    case COUNT -> valueCount++;
                     case SUM, AVG -> {
                         if (floating) {
                             doubleTotal += number.doubleValue();
                         } else {
                             longTotal += number.longValue();
                         }
-                        count++;
+                        valueCount++;
                     }
                     case MIN -> updateMin(number);
                     case MAX -> updateMax(number);
@@ -266,7 +266,7 @@ public final class VectorizedAggregate {
                     updateMax(candidate);
                 }
             } else if (spec.function.equals(COUNT)) {
-                count++;
+                valueCount++;
             }
         }
 
@@ -283,7 +283,7 @@ public final class VectorizedAggregate {
             if (minimum == null || compare(value, minimum) < 0) {
                 minimum = value;
             }
-            count++;
+            valueCount++;
         }
 
         private void updateMax(Object candidate) {
@@ -292,7 +292,7 @@ public final class VectorizedAggregate {
             if (maximum == null || compare(value, maximum) > 0) {
                 maximum = value;
             }
-            count++;
+            valueCount++;
         }
 
         private static int compare(Comparable<Object> left, Comparable<Object> right) {

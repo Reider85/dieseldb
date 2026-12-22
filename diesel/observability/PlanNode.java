@@ -22,14 +22,14 @@ public final class PlanNode {
 
     private final String type;
     private final String label;
-    private final Long cardinality;
+    private final Long estimatedRows;
     private final Double cost;
     private final List<PlanNode> children = new ArrayList<>();
 
-    private PlanNode(String type, String label, Long cardinality, Double cost) {
+    private PlanNode(String type, String label, Long estimatedRows, Double cost) {
         this.type = type;
         this.label = label;
-        this.cardinality = cardinality;
+        this.estimatedRows = estimatedRows;
         this.cost = cost;
     }
 
@@ -73,8 +73,8 @@ public final class PlanNode {
         JsonObject body = new JsonObject();
         body.addProperty("type", type);
         body.addProperty("label", label);
-        if (cardinality != null) {
-            body.addProperty("cardinality", cardinality);
+        if (estimatedRows != null) {
+            body.addProperty("cardinality", estimatedRows);
         }
         if (cost != null) {
             body.addProperty("cost", cost);
