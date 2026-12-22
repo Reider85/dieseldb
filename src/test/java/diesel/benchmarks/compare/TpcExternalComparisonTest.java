@@ -174,7 +174,7 @@ class TpcExternalComparisonTest {
                              List<Map<String, Object>> comparison) throws SQLException, IOException {
         for (int query = 1; query <= 22; query++) {
             String sql = ExternalQueryVariants.sql(engine.engine(), query);
-            long bestMicros = Long.MAX_VALUE;
+            double bestMicros = Double.POSITIVE_INFINITY;
             int rows = 0;
             boolean matches = true;
             String error = "";
@@ -187,23 +187,22 @@ class TpcExternalComparisonTest {
                     }
                     long start = System.nanoTime();
                     engine.query(sql);
-                    bestMicros = Math.min(bestMicros, (System.nanoTime() - start) / 1_000L);
+                    bestMicros = Math.min(bestMicros, (System.nanoTime() - start) / 1_000.0);
                 } catch (RuntimeException | SQLException | AssertionError e) {
                     matches = false;
                     error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                     break;
                 }
             }
-            if (!Double.isFinite(bestMicros)) {
-                bestMicros = 0;
+            double millis = matches && Double.isFinite(bestMicros) ? bestMicros / 1_000.0 : 0.0;
+            if (matches) {
+                BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(
+                        BenchmarkMetrics.now(), "tpch", scenario, "latency.q" + query + ".ms", millis,
+                        "ms", engine.engine(), commit, "rows=" + rows));
+                BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(
+                        BenchmarkMetrics.now(), "tpch", scenario, "throughput.q" + query + ".qps",
+                        millis > 0 ? 1_000.0 / millis : 0, "qps", engine.engine(), commit, ""));
             }
-            double millis = bestMicros / 1_000.0;
-            BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(
-                    BenchmarkMetrics.now(), "tpch", scenario, "latency.q" + query + ".ms", millis,
-                    "ms", engine.engine(), commit, "rows=" + rows));
-            BenchmarkMetrics.append(HISTORY, new BenchmarkMetrics.Entry(
-                    BenchmarkMetrics.now(), "tpch", scenario, "throughput.q" + query + ".qps",
-                    millis > 0 ? 1_000.0 / millis : 0, "qps", engine.engine(), commit, ""));
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("engine", engine.engine());
             row.put("query", query);

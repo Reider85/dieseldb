@@ -1445,3 +1445,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.65 Fix nightly CI: cache query metric handles and measure production recorder in overhead test; harden StreamingRepl throughput/lag measurement
 
 3.6.66 Fix Release on Push tag 422: pin release SHA before build steps, verify commit on remote; remove tracked compile.log
+
+3.6.67 Fix weekly TPC regression check: compare only latest metrics, drop sentinel history rows, decorrelate ClickHouse correlated queries
