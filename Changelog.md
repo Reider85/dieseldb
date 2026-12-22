@@ -1447,3 +1447,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.66 Fix Release on Push tag 422: pin release SHA before build steps, verify commit on remote; remove tracked compile.log
 
 3.6.67 Fix weekly TPC regression check: compare only latest metrics, drop sentinel history rows, decorrelate ClickHouse correlated queries
+
+3.6.68 Add SonarQube sonar9 full analysis (3258 issues, 155 rules), sonaranalytics9 Pareto report and sonar-prompt9 (164 fix prompts)
