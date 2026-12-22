@@ -126,25 +126,16 @@ public final class ChecksummedPage {
     /**
      * Recovers a corrupted page by attempting to restore from WAL redo.
      * 
+     * <p>WAL redo integration is not yet implemented (Prompt4 #53), so recovery
+     * never succeeds and the page remains corrupted.
+     * 
      * @param page the corrupted page
      * @param walLsn the LSN to recover from (0 if no WAL available)
      * @return true if recovery succeeded, false if page is still corrupted
      * @throws PageCorruptedException if recovery fails
      */
     public static boolean recoverFromWal(Page page, long walLsn) throws PageCorruptedException {
-        // This would integrate with WAL recovery logic (Prompt4 #53)
-        // For now, we just mark that recovery would be attempted
-        if (walLsn > 0) {
-            // In a full implementation, this would:
-            // 1. Find the WAL entry at the given LSN
-            // 2. Apply the redo operation to restore the page
-            // 3. Re-compute and verify the checksum
-            // 4. Return true if checksum is now valid
-            
-            // Placeholder implementation - just return false for now
-            // Real implementation depends on WAL integration (Prompt4 #53)
-            return false;
-        }
+        // Placeholder until WAL redo integration (Prompt4 #53): no redo is applied.
         return false;
     }
 }

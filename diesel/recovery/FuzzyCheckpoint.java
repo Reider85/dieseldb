@@ -20,7 +20,13 @@ import java.util.function.Predicate;
  * Uses WAL-before-page rule: only flush pages with LSN <= last flushed WAL LSN.
  */
 public final class FuzzyCheckpoint implements CheckpointStrategy {
-    
+
+    /**
+     * Safe WAL-flush watermark when the actual flushed LSN is not exposed by
+     * BufferPoolFlusher: only pages with LSN <= 0 (including LSN 0) are flushed.
+     */
+    private static final long WAL_FLUSH_LSN_UNKNOWN = 0L;
+
     private final WALManager walManager;
     private final BufferPoolFlusher flusher;
     private final BufferPool bufferPool;
@@ -93,8 +99,7 @@ public final class FuzzyCheckpoint implements CheckpointStrategy {
             // Skip pinned pages (page.isDirty() && !page.isPinned() - but no isPinned method)
             // Instead: we only flush pages that are eligible based on LSN
             long pageLsn = page.getLsn();
-            long watermark = getLastWalFlushLsn();
-            return page.isDirty() && (pageLsn == 0 || pageLsn <= watermark);
+            return page.isDirty() && pageLsn <= WAL_FLUSH_LSN_UNKNOWN;
         };
         
         try {
@@ -106,21 +111,5 @@ public final class FuzzyCheckpoint implements CheckpointStrategy {
             System.err.println("FuzzyCheckpoint: fallback flush failed: " + e.getMessage());
             throw e;
         }
-    }
-    
-    /**
-     * Gets the last flushed WAL LSN for the WAL-before-page rule.
-     * Returns Long.MAX_VALUE if WAL is not available.
-     */
-    private long getLastWalFlushLsn() {
-        // Try to get LSN from flusher first (if available)
-        if (flusher != null) {
-            // BufferPoolFlusher doesn't expose lastWalFlushLsn directly,
-            // but we can use a supplier pattern if needed. For now, use 0 as safe default.
-            return 0L; // Will include all normal pages (LSN=0)
-        }
-        
-        // Fallback: return 0 to include all normal pages
-        return 0L;
     }
 }
