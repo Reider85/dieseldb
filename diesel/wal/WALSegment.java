@@ -105,14 +105,33 @@ public final class WALSegment implements AutoCloseable {
     private static WALSegment openInternal(Path filePath, int segmentNumber, boolean readOnly,
                                            long createdAtEpochMs, RotatingTdeCipher cipher) throws IOException {
         WALSegment segment = new WALSegment(segmentNumber, filePath, readOnly, createdAtEpochMs);
-        segment.channel = readOnly
-                ? FileChannel.open(filePath, StandardOpenOption.READ)
-                : FileChannel.open(filePath, StandardOpenOption.READ, StandardOpenOption.WRITE,
-                        StandardOpenOption.CREATE);
-        segment.walCipher = cipher == null ? null : new WalCipher(segment.channel, filePath, cipher);
-        segment.writePosition = segment.channel.size();
-        segment.readHeader();
-        return segment;
+        try {
+            segment.channel = readOnly
+                    ? FileChannel.open(filePath, StandardOpenOption.READ)
+                    : FileChannel.open(filePath, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                            StandardOpenOption.CREATE);
+            segment.walCipher = cipher == null ? null : new WalCipher(segment.channel, filePath, cipher);
+            segment.writePosition = segment.channel.size();
+            segment.readHeader();
+            return segment;
+        } catch (IOException | RuntimeException | Error e) {
+            try {
+                if (segment.walCipher != null) {
+                    segment.walCipher.close();
+                }
+            } catch (IOException closeEx) {
+                e.addSuppressed(closeEx);
+            } finally {
+                try {
+                    if (segment.channel != null) {
+                        segment.channel.close();
+                    }
+                } catch (IOException closeEx) {
+                    e.addSuppressed(closeEx);
+                }
+            }
+            throw e;
+        }
     }
 
     private int readAt(ByteBuffer buffer, long position) throws IOException {

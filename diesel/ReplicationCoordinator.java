@@ -74,10 +74,10 @@ public final class ReplicationCoordinator implements AutoCloseable {
      * @throws IOException if the port cannot be bound or WAL is unavailable
      */
     public static ReplicationCoordinator startMaster(Database database, int port) throws IOException {
-        ReplicationCoordinator coordinator = new ReplicationCoordinator(database);
         if (!database.isWALEnabled() || database.getWalManager() == null) {
             throw new IOException("Physical replication requires wal.enabled=true on the master");
         }
+        ReplicationCoordinator coordinator = new ReplicationCoordinator(database);
         coordinator.sender = new WalSender(new DatabaseWalSource(database), database.getSyncReplicationCoordinator(), port);
         return coordinator;
     }

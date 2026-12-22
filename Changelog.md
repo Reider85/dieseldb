@@ -1449,3 +1449,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.67 Fix weekly TPC regression check: compare only latest metrics, drop sentinel history rows, decorrelate ClickHouse correlated queries
 
 3.6.68 Add SonarQube sonar9 full analysis (3258 issues, 155 rules), sonaranalytics9 Pareto report and sonar-prompt9 (164 fix prompts)
+
+3.6.69 Fix SonarQube S2095: close resources on all error paths (5 issues)

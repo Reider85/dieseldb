@@ -64,8 +64,12 @@ public final class RotationJournal implements AutoCloseable {
                         StandardOpenOption.CREATE));
         try {
             journal.readExisting();
-        } catch (IOException e) {
-            journal.channel.close();
+        } catch (IOException | RuntimeException | Error e) {
+            try {
+                journal.close();
+            } catch (IOException closeEx) {
+                e.addSuppressed(closeEx);
+            }
             throw e;
         }
         return journal;

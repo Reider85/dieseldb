@@ -200,8 +200,8 @@ public class PhysicalRestore {
         }
         
         // Check if there are any data files
-        try {
-            return Files.walk(backupDir)
+        try (Stream<Path> paths = Files.walk(backupDir)) {
+            return paths
                     .filter(path -> path.getFileName().toString().endsWith(".table") ||
                                    path.getFileName().toString().endsWith(".csv") ||
                                    path.getFileName().toString().endsWith(".log"))

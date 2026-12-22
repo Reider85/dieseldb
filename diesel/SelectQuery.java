@@ -1616,34 +1616,41 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     private StreamingResultIterator createMainScanIterator(Table table, List<QueryParser.Condition> conditions, 
             Map<String, Class<?>> combinedColumnTypes) throws IOException {
         StreamingResultIterator iterator = new StreamingResultIterator(maxInMemoryRows);
-        
-        if (table.getStorage() instanceof AvroRowStorage avroStorage) {
-            // Use in-memory scan for small tables or tables with pending changes
-            int threshold = Integer.parseInt(System.getProperty("avro.pushdown.min.rows", "1000"));
-            if (table.getDeletedCount() > 0 || table.hasPendingPersist() || table.getLiveRowCount() < threshold
-                    || table.isPersistSaving()) {
-                // Tombstoned rows or small/dirty tables: scan in memory
+        boolean success = false;
+        try {
+            if (table.getStorage() instanceof AvroRowStorage avroStorage) {
+                // Use in-memory scan for small tables or tables with pending changes
+                int threshold = Integer.parseInt(System.getProperty("avro.pushdown.min.rows", "1000"));
+                if (table.getDeletedCount() > 0 || table.hasPendingPersist() || table.getLiveRowCount() < threshold
+                        || table.isPersistSaving()) {
+                    // Tombstoned rows or small/dirty tables: scan in memory
+                    // (shared-map fast path, no per-row materialization).
+                    for (Map<String, Object> row : table.getLiveRows()) {
+                        iterator.add(row);
+                    }
+                } else {
+                    // Clean, large table: use Avro pushdown for better performance
+                    List<Map<String, Object>> pushdownRows = executeAvroPushdown(avroStorage, table, conditions, combinedColumnTypes);
+                    for (Map<String, Object> row : pushdownRows) {
+                        iterator.add(row);
+                    }
+                }
+            } else {
+                // Non-Avro tables: scan in memory with tombstone and MVCC filtering
                 // (shared-map fast path, no per-row materialization).
                 for (Map<String, Object> row : table.getLiveRows()) {
                     iterator.add(row);
                 }
-            } else {
-                // Clean, large table: use Avro pushdown for better performance
-                List<Map<String, Object>> pushdownRows = executeAvroPushdown(avroStorage, table, conditions, combinedColumnTypes);
-                for (Map<String, Object> row : pushdownRows) {
-                    iterator.add(row);
-                }
             }
-        } else {
-            // Non-Avro tables: scan in memory with tombstone and MVCC filtering
-            // (shared-map fast path, no per-row materialization).
-            for (Map<String, Object> row : table.getLiveRows()) {
-                iterator.add(row);
+
+            iterator.finishWriting();
+            success = true;
+            return iterator;
+        } finally {
+            if (!success) {
+                iterator.close();
             }
         }
-        
-        iterator.finishWriting();
-        return iterator;
     }
 
     private Iterator<Map<String, Object>> applyJoinsStreaming(Iterator<Map<String, Object>> mainScanIterator,
