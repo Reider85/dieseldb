@@ -1,13 +1,14 @@
 # prompt5.md — DieselDB Production-Gaps, Arrow Storage, Parquet Storage, Distribution & Ecosystem Prompts
 
 > **Документ:** prompt5.md
-> **Версия:** 1.3
-> **Дата:** 2026-12-21 (v1.3: серия production-readiness перенесена перед Parquet-серией и перенумерована в единый namespace P5-001..103; восстановлены P5-102/P5-103 — закрытие Roadmap_Parquet_Stage1.md)
-> **Цель:** закрыть подтверждённые production-гэпы движка (DR/backup, изоляция, декларативные констрейнты, locking), добавить production-readiness/надежность/скорость (P5-065..090, Sprint 13–18), Apache Arrow как пятое хранилище и Apache Parquet как шестое (серия P5-091..100, Sprint 12) + закрытие непокрытых пунктов `Roadmap_Parquet_Stage1.md` (P5-101..103), довести дистрибуцию до production (Maven Central/Docker/Linux/GraalVM/Spring Boot), добавить AI-интеграцию (MCP/ACP), драйверы, промышленные бенчмарки и хаос-тестирование.
+> **Версия:** 1.4
+> **Дата:** 2026-12-22 (v1.4: добавлены промпты P5-104..P5-130 — Этапы 14–17, спринты 19–22: семантика оптимизатора, SQL-surface, security/DR в глубину, reliability-инженерия; v1.3: серия production-readiness перенесена перед Parquet-серией и перенумерована в единый namespace P5-001..103; восстановлены P5-102/P5-103 — закрытие Roadmap_Parquet_Stage1.md)
+> **Цель:** закрыть подтверждённые production-гэпы движка (DR/backup, изоляция, декларативные констрейнты, locking), добавить production-readiness/надежность/скорость (P5-065..090, Sprint 13–18), Apache Arrow как пятое хранилище и Apache Parquet как шестое (серия P5-091..100, Sprint 12) + закрытие непокрытых пунктов `Roadmap_Parquet_Stage1.md` (P5-101..103), довести дистрибуцию до production (Maven Central/Docker/Linux/GraalVM/Spring Boot), добавить AI-интеграцию (MCP/ACP), драйверы, промышленные бенчмарки и хаос-тестирование. v1.4 закрывает остаточные гэпы продуктивной готовности (`KNOWN_LIMITATIONS.md` §2/§5/§15/§18/§20/§23/§24/§26/§27, `TYPES.md`, `PROMPT_STATUS.md`) серией P5-104..130: семантика оптимизатора, SQL-surface, security/DR в глубину, reliability-инженерия.
 > **Источники:**
 > - `KNOWN_LIMITATIONS.md` (§1–§27, verified 3.6.58) + аудит 2026-12-20 (legacy-порт RCE, failover wiring, outer-join spill, PageHeader checksum, лог-редакция, метрика длительности, secrets, k8s).
 > - Список фич от пользователя (2026-12-20): дистрибуция, TPC-C/TPC-H multi-dataset, MCP/ACP, Arrow, YCSB/sysbench/pgbench/LinkBench/DBT2, Jepsen/Chaos Mesh/линейность/soak, драйверы C++/C#/TS/Elixir/Hibernate/PHP, LogicalDump/Restore, PhysicalBackup LSN, executeBatch ре-аудит, READ_COMMITTED дефолт, декларативные констрейнты, statement-vs-transaction snapshot, SKIP LOCKED/NOWAIT, per-table storage через SQL.
-> **Организация:** сквозная нумерация 1..103 (единый ID-неймспейс `P5-xxx`). Один промпт = один PR/коммит. Внутри серий Arrow/Parquet каждый следующий промпт зависит от предыдущего.
+> - v1.4-дополнение (2026-12-22): `KNOWN_LIMITATIONS.md` §2/§5/§15/§18/§20/§23/§24/§26/§27 (verified 3.6.58), `TYPES.md` (P2+ алиасы и открытые вопросы §5), `PROMPT_STATUS.md` (архитектура на 2026-12-20: Raft-репликация + FailoverManager, TDE/KMS/Vault, libpq-wire, COPY/BULK, CBO, result cache, virtual threads).
+> **Организация:** сквозная нумерация 1..130 (единый ID-неймспейс `P5-xxx`). Один промпт = один PR/коммит. Внутри серий Arrow/Parquet каждый следующий промпт зависит от предыдущего.
 > - `Roadmap_Parquet_Stage1.md` (Варианты 1–5 + миграционный план): непокрытые пункты закрыты P5-101..103 (пакетная миграция, bitmap-индексы на Parquet-пути, result cache на Parquet-сканах).
 > - История flaky-инцидентов CI 3.6.50/3.6.53/3.6.56/3.6.62 — источник P5-090.
 > **Связь с AGENTS.md:** приоритет решения — по порядку документа/спринтов (серия production-readiness P5-065..090 идёт перед Parquet-серией P5-091..100); для каждого промпта действует стандартный гейт (`make compile` → `make test`/`test-incr` → acceptance по таблице из AGENTS.md → `make release`).
@@ -121,6 +122,33 @@
 | 101 | P5-101 | ParquetMigrationTool: пакетная миграция CSV/JSONL → Parquet | 12 | HIGH | S |
 | 102 | P5-102 | Bitmap-индексы на Parquet-пути (low-cardinality AND/OR) | 12 | HIGH | B |
 | 103 | P5-103 | SELECT result cache на Parquet-сканах (дельты/компакции) | 12 | HIGH | B |
+| 104 | P5-104 | OR-join: декомпозиция non-equality OR (union-rewrite) + гигиена WARN | 19 | HIGH | B |
+| 105 | P5-105 | Auto-join-index: переиспользование вместо rebuild на каждый запрос | 19 | MEDIUM | B |
+| 106 | P5-106 | COLLATE CASE_INSENSITIVE: полная семантика (ORDER BY/LIKE/GROUP BY) + CI-индексы | 19 | HIGH | — |
+| 107 | P5-107 | LEFT/RIGHT LATERAL-синтаксис (паритет CROSS/INNER LATERAL) | 19 | LOW | — |
+| 108 | P5-108 | Recursive CTE: spill/streaming в исполнитель + cycle-защита | 19 | MEDIUM | S |
+| 109 | P5-109 | Агрегаты: STDDEV/VARIANCE/MEDIAN/STRING_AGG/ARRAY_AGG/GROUP_CONCAT + FILTER (WHERE) | 20 | HIGH | B |
+| 110 | P5-110 | Quantified subqueries: ANY/ALL/SOME + row-value сравнения | 20 | MEDIUM | — |
+| 111 | P5-111 | MERGE INTO | 20 | MEDIUM | — |
+| 112 | P5-112 | CREATE PROCEDURE + CALL (транзакционная семантика) | 20 | MEDIUM | — |
+| 113 | P5-113 | Текстовый JSON-тип (text-preserving поверх JSONB-хранилища) | 20 | LOW | — |
+| 114 | P5-114 | Generated columns: GENERATED ALWAYS AS (expr) STORED/VIRTUAL | 20 | MEDIUM | — |
+| 115 | P5-115 | FTS SQL-surface: TSVECTOR/TSQUERY типы, @@ оператор, ранкинг | 20 | MEDIUM | B |
+| 116 | P5-116 | Network ACL (pg_hba-style: ip/user/db allowlist, SSL-обязательность) + аудит-атрибуция legacy-порта | 21 | HIGH | S |
+| 117 | P5-117 | Гигиена credentials: env/file-based пароли, исключение `--password` из process list | 21 | MEDIUM | S |
+| 118 | P5-118 | TLS hot-reload (ротация keystore/SNI-сертификатов без рестарта) + метрики истечения | 21 | MEDIUM | — |
+| 119 | P5-119 | Шифрование бэкапов (envelope, KMS-wrapped DEK) + BackupTarget: S3/GCS/Azure | 21 | HIGH | S |
+| 120 | P5-120 | Инкрементальный физический бэкап (changed-page tracking по LSN) | 21 | HIGH | S |
+| 121 | P5-121 | Deadlock-детектор (wait-for graph, жертва) + lock_wait_timeout | 22 | HIGH | S |
+| 122 | P5-122 | Background scrubber: фоновая проверка CRC страниц + карантин | 22 | MEDIUM | S |
+| 123 | P5-123 | CHECKDB: кросс-валидация catalog ↔ data ↔ index, repair-отчёт | 22 | HIGH | S |
+| 124 | P5-124 | SQL-фаззинг + дифференциальное тестирование против PostgreSQL (nightly) | 22 | HIGH | S |
+| 125 | P5-125 | Supply-chain: CodeQL/SpotBugs/OWASP dependency-check + SBOM в релизах | 22 | MEDIUM | S |
+| 126 | P5-126 | Logical replication slots / CDC (logical decoding WAL, row-level stream) | 22 | HIGH | — |
+| 127 | P5-127 | Per-principal governance: квоты памяти/конкурентности/стоимости на пользователя | 22 | MEDIUM | S |
+| 128 | P5-128 | Static data masking: профили маскирования для дампов (non-prod clones) | 22 | MEDIUM | — |
+| 129 | P5-129 | Result cache: инвалидация по mtime/epoch для внешних изменений файлов | 22 | LOW | — |
+| 130 | P5-130 | removeRow: харднинг физической конкурентности (известный lack of locks, §18) | 22 | HIGH | S |
 
 ---
 
@@ -162,6 +190,23 @@
 Parquet-серия (P5-091..100) сознательно не входит в 80/20-списки: это новая формат-серия после Arrow (Sprint 12); переоценка возможна после замеров P5-096/097.
 
 Production-readiness серия (P5-065..090, спринты 13–18) и Parquet-roadmap (P5-101..103) также вне списков §0а — у production-серии собственный 80/20-сплит (см. вводную Этапа 12).
+
+### Дополнение v1.4 — новые кандидаты 80/20
+
+> Pareto-дополнение к §0а из v1.4: исходные списки выше не пересчитываются; новые кандидаты учитываются при исполнении спринтов 19–22.
+
+| Список | ID | Вклад |
+|---|---|---|
+| Стабильность | P5-121 | Deadlock-детектор — без него P5-011 создаёт риск взаимных блокировок в production |
+| Стабильность | P5-123 | CHECKDB — кросс-валидация catalog ↔ data ↔ index, repair-отчёт |
+| Стабильность | P5-124 | SQL-фаззинг — детектор крашей семантики парсера/исполнителя |
+| Стабильность | P5-119, 120 | DR-глубина: шифрование бэкапов + инкрементальные бэкапы |
+| Стабильность | P5-116 | Network ACL (pg_hba-style) + аудит-атрибуция legacy-порта |
+| Скорость | P5-104 | OR-join декомпозиция non-equality OR (union-rewrite) |
+| Скорость | P5-109 | Расширенные агрегаты + FILTER (WHERE) |
+| Скорость | P5-115 | FTS SQL-surface: TSVECTOR/TSQUERY, @@, ранкинг |
+
+Остальные промпты P5-104..P5-130 — по порядку спринтов 19–22 после существующих серий.
 
 ---
 
@@ -2837,9 +2882,721 @@ Production-readiness серия (P5-065..090, спринты 13–18) и Parquet
 
 ---
 
+## Этап 14 — Оптимизатор и семантика: закрытие KNOWN_LIMITATIONS §2/§5/§20/§23/§24 (Sprint 19)
+
+### 104. OR-join: декомпозиция non-equality OR (union-rewrite) + гигиена WARN
+
+**ID:** P5-104
+**Категория:** S. Optimizer
+**Приоритет:** HIGH
+**Спринт:** 19
+**Зависимости:** — (независим; усиливается P5-109-подобными трансформациями, но не требует)
+**Источники:** KNOWN_LIMITATIONS.md §2 (verified 3.6.58): non-equality OR (`ON a.id = b.id OR a.value > 100`) исполняется nested-loop/cartesian-путём без union-декомпозиции; WARN `JOIN with OR condition may produce large result set` пишется даже для OR-joinов, ушедших в optimized hash-путь.
+
+**Проблема.** Равенство-ORы маршрутизируются в specialized hash join, но non-equality ORы падают в общий nested-loop/cartesian путь — на больших таблицах это O(N×M) и практический источник OOM/зависаний. Дополнительно WARN засоряет лог для уже оптимизированных запросов, обучая операторов игнорировать WARN.
+
+**Задачи.**
+1. Оптимизаторная трансформация: OR из DNF-ветвей (каждая ветвь — конъюнкция предикатов) с равенствами по join-колонкам переписывается в `UNION` (ALL, если ветви непересекающиеся по типу предиката / DISTINCT иначе) с последующим исполнением ветвей хаш-путём и слиянием; fallback на существующий путь при >4 ветвях или немаршрутизируемых предикатах (порог в конфиге `optimizer.or_join.union.max_branches`, дефолт 4).
+2. Снять WARN для OR-joinов, ушедших в hash/union-путь (WARN только для реального nested-loop/cartesian исполнения).
+3. EXPLAIN: строка `OR-join decomposition: N branches -> UNION [ALL]` в VERBOSE.
+4. Тесты: `ON a.id=b.id OR a.code=b.code` (hash, без WARN); `ON a.id=b.id OR a.value>100` (union-decomposition, результат равен nested-loop эталону на фикстурах с пересечениями ветвей — multiset-parity); ветвей 5+ → legacy fallback; REGRESSION-бенч: декомпозиция ≥5× быстрее cartesian на 10k×10k.
+
+**Файловые изменения.**
+- `diesel/SelectQuery.java` (трансформация + маршрутизация), `diesel/optimizer/*` (новый `OrJoinDecomposer` по образцу `SubqueryUnnester`), `diesel/ConfigKeys.java`, тесты `OrJoinDecompositionTest`.
+
+**Критерии готовности.**
+- [ ] Non-equality OR-join на 10k×10k ≥5× быстрее legacy-пути (замер в тесте), результат идентичен эталону.
+- [ ] WARN пишется только для реального nested-loop/cartesian исполнения (тест на лог-Appender по образцу MaxResultRowsTest).
+- [ ] `make timing-quick` green (JOIN-путь затронут).
+
+---
+
+### 105. Auto-join-index: переиспользование вместо rebuild на каждый запрос
+
+**ID:** P5-105
+**Категория:** S. Optimizer
+**Приоритет:** MEDIUM
+**Спринт:** 19
+**Зависимости:** — (независим; связан с P5-028-статистикой для выбора)
+**Источники:** KNOWN_LIMITATIONS.md §5: auto-созданный на JOIN in-memory B-tree ребилдится на каждый запрос + лог `Consider creating index on TABLE.COLUMN for faster JOIN`.
+
+**Проблема.** Каждый повторный JOIN по неиндексированной колонке платит полный rebuild auto-индекса. На повторяющихся ad-hoc запросах (BI-паттерн) это доминирующая стоимость, хотя индекс меняется только при DML таблицы.
+
+**Задачи.**
+1. Auto-index кэш: `Table`-scoped (или `Database`-scoped) хранилище auto-индексов с инвалидацией по версии строк (rows-epoch, аналог storage-epoch из P5-103) — DML таблицы сбрасывает её auto-индексы; rebuild только при промахе.
+2. TTL + лимит: `auto.index.ttl.min` (дефолт 10), `auto.index.max.per.table` (дефолт 8) LRU; при эвикции — FINE-лог.
+3. Подсказка с downgrade: если auto-индекс был использован ≥K раз (K=3), один раз писать `Consider creating persistent index...` вместо спама на каждый запрос.
+4. Тесты: повторный JOIN не ребилдит (счётчик построений = 1 на N запросов до DML); DML инвалидирует; LRU-эвикция при превышении лимита; CBO-план не ломается (AccessPathTest green).
+
+**Файловые изменения.**
+- `diesel/SelectQuery.java` (auto-index точка), `diesel/Table.java` (rows-epoch счётчик, если отсутствует), `diesel/ConfigKeys.java`, тесты `AutoJoinIndexCacheTest`.
+
+**Критерии готовности.**
+- [ ] 10 повторных JOIN подряд = 1 построение auto-индекса (тест-счётчик), после INSERT — rebuild ровно один раз.
+- [ ] Эвикция по TTL/лимиту не ломает результаты запросов (parity-тест).
+- [ ] `make timing-quick` green.
+
+---
+
+### 106. COLLATE CASE_INSENSITIVE: полная семантика + CI-индексы
+
+**ID:** P5-106
+**Категория:** C. Semantics
+**Приоритет:** HIGH
+**Спринт:** 19
+**Зависимости:** — (независим; пересекается с P5-109 по GROUP BY-путям)
+**Источники:** KNOWN_LIMITATIONS.md §20: COLLATE CI покрывает только `=`/`!=`/`IN`; `<,>,<=,>=`, ORDER BY, GROUP BY, HAVING, LIKE — case-sensitive; индексы на CI-колонках запрещены; Avro pushdown обходит CI-таблицы.
+
+**Проблема.** Приложение с CI-семантикой (имена пользователей, email) молча получает case-sensitive сортировку/группировку и не может ускорить CI-lookups индексом — каждый CI-поиск = seq scan. Это одновременно семантический риск (невидимая рассинхронизация сортировок) и скорость.
+
+**Задачи.**
+1. Единая точка сравнения: `CollationKey`-подобный компаратор (нормализация case + trim по образцу Unicode `CASE_FOLD`? — дефолт `toUpperCase(Locale.ROOT)`, конфиг `collation.ci.fold`) в `diesel/types/`, применяемый в ORDER BY/GROUP BY/HAVING/range-предикатах для CI-колонок.
+2. CI-индексы: разрешить `CREATE INDEX` на CI-колонках с нормализованным ключом (ключ = folded value + ссылка на оригинал); уникальный CI-индекс → запрет дублей по CI-эквивалентности (явная семантика в доке); авто-индекс §5/P5-105 CI-aware.
+3. LIKE CI: `ILIKE` как явный синтаксис + опциональное CI-поведение LIKE на CI-колонках (флаг `collation.ci.like.applies=true`, дефолт false — обратная совместимость).
+4. Avro/Arrow/Parquet pushdown: прокидывать флаг CI в бинарный предикат; при отсутствии поддержки — текущий bypass (без регресса).
+5. Миграция: v12 add-блок — collation map уже v5; дополнительные метаданные CI-индексов в `.table` add-блоке.
+6. Тесты: ORDER BY/GROUP BY на CI-колонке = ожиданиям CI-семантики; уникальный CI-индекс ловит 'Aa' vs 'aA'; range-предикаты CI; обратная совместимость `.table` v1–v11.
+
+**Файловые изменения.**
+- `diesel/types/` (новый компаратор-утилита), `diesel/SelectQuery.java` (sort/aggregate paths), `diesel/CreateIndexQueryBase.java` + `diesel/BTreeIndex.java` (нормализованные ключи), `diesel/QueryParser.java` (ILIKE), `diesel/ConfigKeys.java`, `KNOWN_LIMITATIONS.md` §20 (→ RESOLVED), тесты `CollationFullSemanticsTest`, `CiIndexTest`.
+
+**Критерии готовности.**
+- [ ] ORDER BY/GROUP BY/range на CI-колонках следуют CI-семантике (контрактные тесты), LIKE-совместимость не меняется при дефолтном флаге.
+- [ ] CI-индекс ускоряет CI-поиск ≥10× на 1M строк (замер в тесте); уникальный CI-индекс ловит CI-дубли.
+- [ ] Старые `.table`-файлы (v1–v11) читаются без ошибок (регресс PersistenceTest).
+
+---
+
+### 107. LEFT/RIGHT LATERAL-синтаксис (паритет CROSS/INNER LATERAL)
+
+**ID:** P5-107
+**Категория:** C. Semantics
+**Приоритет:** LOW
+**Спринт:** 19
+**Зависимости:** —
+**Источники:** KNOWN_LIMITATIONS.md §23: `LEFT LATERAL`/`RIGHT LATERAL` не распознаются парсером (есть CROSS/INNER JOIN LATERAL, CROSS APPLY, OUTER APPLY).
+
+**Проблема.** Паритет синтаксиса с PG: `LEFT JOIN LATERAL` = семантике OUTER APPLY, `RIGHT JOIN LATERAL` — зеркально. Отсутствие заставляет переписывать запросы, мигрирующие с PG.
+
+**Задачи.**
+1. Парсер: `LEFT [OUTER] JOIN LATERAL` → OUTER APPLY-путь (null-fill), `RIGHT [OUTER] JOIN LATERAL` → зеркальная перестановка сторон + OUTER APPLY; ошибка ясная при попытке FULL LATERAL.
+2. EXPLAIN: печать нормализованной формы (показать APPLY-переписывание в VERBOSE).
+3. Тесты: LEFT LATERAL = OUTER APPLY по результатам (включая zero-match null-fill); RIGHT LATERAL зеркален; ошибка для FULL LATERAL.
+
+**Файловые изменения.**
+- `diesel/QueryParser.java` (LATERAL-стратегия), `diesel/SqlKeywords.java`, тесты `LateralSyntaxTest`.
+
+**Критерии готовности.**
+- [ ] `LEFT JOIN LATERAL` byte-эквивалентен `OUTER APPLY` по результатам на фикстурах с zero-match строками.
+- [ ] `make test` green.
+
+---
+
+### 108. Recursive CTE: spill/streaming в исполнитель + cycle-защита
+
+**ID:** P5-108
+**Категория:** E. Executor
+**Приоритет:** MEDIUM
+**Спринт:** 19
+**Зависимости:** Усиливается P5-065 (spill framework); не блокируется им (можно ввести собственный bounded-iterator)
+**Источники:** KNOWN_LIMITATIONS.md §24: `CommonTableExpression.materializeRecursive` материализует финальную виртуальную таблицу полностью в heap; bounded-heap гарантия действует только при прямом потреблении итератора; cap итераций (1000) молча возвращает частичный результат с WARN.
+
+**Проблема.** Рекурсивные обходы графов (иерархии, bill-of-materials) растут экспоненциально с глубиной — материализация целиком делает движок уязвимым к OOM именно на рекурсивных запросах, где контроль объёма сложнее всего. Молчаливый частичный результат под cap — риск незаметной порчи данных в отчётах.
+
+**Задачи.**
+1. Убрать полную материализацию: потребляющий путь (`SelectQuery` в CTE-скопе) читает `RecursiveCteIterator` потоково; если потребитель требует материализации (JOIN/агрегация) — применять bounded-spill по образцу P5-065-механики (off-heap файл итераций, дефолт-лимит `cte.recursive.spill.mb=256`).
+2. Cap-семантика: `cte.recursive.max.iterations` при достижении → конфигурируемая политика `cte.recursive.cap.policy=warn|error` (дефолт warn для обратной совместимости; в документации рекомендован error для production).
+3. Cycle-защита: при `UNION ALL` + рекурсии предупреждать в EXPLAIN VERBOSE о риске циклов (статический анализ рекурсивной ссылки: нет монотонно-убывающего предиката) — advisory, не блокирует.
+4. Тесты: глубокая рекурсия (100k строк результат) не OOM при -Xmx512m при потоковом потреблении с LIMIT; cap.policy=error бросает DieselException с явным сообщением; spill-parity результатов.
+
+**Файловые изменения.**
+- `diesel/CommonTableExpression.java` (materializeRecursive → streaming/spill), `diesel/SelectQuery.java` (CTE-scope потребление), `diesel/ConfigKeys.java`, `KNOWN_LIMITATIONS.md` §24, тесты `RecursiveCteSpillTest`.
+
+**Критерии готовности.**
+- [ ] 100k-строковая рекурсия с LIMIT 100 не растёт по heap сверх буфера (тест с -Xmx512m).
+- [ ] cap.policy=error → явная ошибка, не частичный результат (контрактный тест).
+- [ ] Результаты идентичны эталону материализованного исполнения (parity на 5 фикстурах).
+
+---
+
+## Этап 15 — SQL-surface: закрытие KNOWN_LIMITATIONS §26 + FTS + generated columns (Sprint 20)
+
+### 109. Агрегаты: STDDEV/VARIANCE/MEDIAN/STRING_AGG/ARRAY_AGG/GROUP_CONCAT + FILTER (WHERE)
+
+**ID:** P5-109
+**Категория:** F. SQL surface
+**Приоритет:** HIGH
+**Спринт:** 20
+**Зависимости:** — (ARRAY_AGG опирается на существующий ArrayType)
+**Источники:** KNOWN_LIMITATIONS.md §26: только COUNT/MIN/MAX/AVG/SUM + window-варианты и COUNT(DISTINCT); статистические/текстовые агрегаты отсутствуют — workaround «эмитировать клиентски или через stored functions».
+
+**Проблема.** Минимальный аналитический SQL-поверхности нет: стандартная отчётность (стандартное отклонение, медиана, конкатенация группы) требует выгрузки данных на клиента. FILTER (WHERE) — стандартный способ условной агрегации без CASE-обёрток.
+
+**Задачи.**
+1. `STDDEV_SAMP/STDDEV_POP/VAR_SAMP/VAR_POP` — варианты формул в одном проходе (Welford для стабильности); `MEDIAN` — для even-count — среднее двух центральных (документировать).
+2. `STRING_AGG(expr, delim [ORDER BY ...])` и `GROUP_CONCAT` (MySQL-алиас, `SEPARATOR`-синтаксис) с опциональным ORDER BY внутри агрегата (если парсер-грамматика позволяет — иначе фаза 2, задокументировать); `ARRAY_AGG` → ArrayType.
+3. `FILTER (WHERE cond)` на любой агрегат (включая существующие) — парсер-суффикс + пропуск строк в агрегатном конвейере.
+4. Window-варианты новых агрегатов: повторное использование существующего window-пути (OVER-поддержка по образцу COUNT/MIN/MAX).
+5. GROUP BY-интеграция: распределённая агрегация/vectorized-aggregation (`parallel_aggregation`) должны принимать новые агрегаты без деградации — регресс-тесты на оба пути.
+6. Тесты: математическая корректность против эталонных значений (PostgreSQL-значения в комментариях теста); NULL-семантика; FILTER в GROUP BY и в window; DISTINCT-комбинации.
+
+**Файловые изменения.**
+- `diesel/QueryParser.java` (агрегат-реестр + FILTER), `diesel/SelectQuery.java`/`diesel/executor/vectorized/*` (агрегатные реализации), `diesel/types/ArrayType.java` (ARRAY_AGG продюсер), тесты `ExtendedAggregatesTest`, `AggregateFilterTest`.
+
+**Критерии готовности.**
+- [ ] Все 6 семейств агрегатов green против PG-эталонов (точность DOUBLE: 1e-10; MEDIAN even/odd).
+- [ ] FILTER (WHERE) работает на старых и новых агрегатах, в GROUP BY и с OVER (тесты).
+- [ ] Vectorized-агрегация не деградирует (существующие тесты parallel_aggregation green).
+
+---
+
+### 110. Quantified subqueries: ANY/ALL/SOME + row-value сравнения
+
+**ID:** P5-110
+**Категория:** F. SQL surface
+**Приоритет:** MEDIUM
+**Спринт:** 20
+**Зависимости:** —
+**Источники:** KNOWN_LIMITATIONS.md §26: `ANY/ALL/SOME` не реализованы; workaround EXISTS/IN/скалярные сравнения.
+
+**Задачи.**
+1. Парсер: `<скаляр> <оп> ANY|ALL|SOME (subquery)` и row-value форма `(a,b) <оп> (subquery)` (равенство/неравенство).
+2. Исполнение: ANY → EXISTS с переписыванием (полуструктурный путь по образцу `SubqueryUnnester`); ALL → NOT EXISTS (NOT (a <op> ANY)); EMPTY-subquery семантика: ANY=false, ALL=true (контрактные тесты!).
+3. Ошибка при скалярном subquery с >1 колонкой; коррелированные версии — через существующий correlate-путь.
+4. Тесты: EMPTY-подзапрос, NULL-семантика (3VL: `1 = ANY(∅)` = false, `1 <> ALL(∅)` = true, NULL внутри набора), коррелированность, row-value (a,b)=(x,y).
+
+**Файловые изменения.**
+- `diesel/QueryParser.java`, `diesel/SubqueryParser.java` (или текущий путь подзапросов), `diesel/SelectQuery.java` (eval), тесты `QuantifiedSubqueryTest`.
+
+**Критерии готовности.**
+- [ ] EMPTY/NULL-семантика совпадает с PG (таблица истинности в тесте).
+- [ ] Коррелированные ANY/ALL не ре-исполняют внутренний запрос per-row там, где unnesting возможен (тест-счётчик исполнений).
+
+---
+
+### 111. MERGE INTO
+
+**ID:** P5-111
+**Категория:** F. SQL surface
+**Приоритет:** MEDIUM
+**Спринт:** 20
+**Зависимости:** Выигрывает от P5-112 (процедуры не нужны); ON CONFLICT-механика (UPSERT) уже есть
+**Источники:** KNOWN_LIMITATIONS.md §26: MERGE INTO не реализован (workaround ON CONFLICT / ручной UPDATE+DELETE).
+
+**Задачи.**
+1. Синтаксис PG/SQL-стандарта: `MERGE INTO t USING <src> ON <cond> WHEN MATCHED [AND ...] THEN UPDATE SET ... / DELETE / DO NOTHING WHEN NOT MATCHED [AND ...] THEN INSERT ... / DO NOTHING` (несколько WHEN-ветвей, ветвь DELETE).
+2. Исполнение: single-pass hash-join по ON-условию над target+source с потоковым применением ветвей; семантика «exactly-one-branch fires per row», порядок оценки WHEN top-down; UNDO/WAL через существующие UpdateQuery/DeleteQuery/InsertQuery-пути (MVCC/статистики/триггеры бесплатно).
+3. Конфликт с триггерами/RLS/CHECK — естественным образом через те же пути; affected-rows = сумма ветвей по типам (тег в ответе `MERGE N`, разбивка по ветвям в VERBOSE).
+4. Тесты: matched/not-matched/AND-фильтры/DELETE-ветвь/множественные ветви; атомарность при ошибке в середине (statement-rollback); конкурентный MERGE (два MERGE одной таблицы — нет lost update благодаря row locks из P5-011, тест без P5-011 — best-effort).
+
+**Файловые изменения.**
+- `diesel/MergeQuery.java` (новый), `diesel/QueryParser.java`, `diesel/Database.java` (dispatch), тесты `MergeIntoTest`.
+
+**Критерии готовности.**
+- [ ] Полная матрица ветвей green (MATCHED×{UPDATE,DELETE,DO NOTHING} × NOT MATCHED×{INSERT,DO NOTHING}).
+- [ ] Атомарность: ошибка в строке 500/1000 откатывает все 499 (тест).
+- [ ] Affected-rows корректен по ветвям; `make test` green.
+
+---
+
+### 112. CREATE PROCEDURE + CALL (транзакционная семантика)
+
+**ID:** P5-112
+**Категория:** F. SQL surface
+**Приоритет:** MEDIUM
+**Спринт:** 20
+**Зависимости:** —
+**Источники:** KNOWN_LIMITATIONS.md §26: `CREATE FUNCTION` (вкл. table-returning) есть в `diesel/function/`; `CREATE PROCEDURE` с OUT-параметрами и `CALL` — нет.
+
+**Задачи.**
+1. `CREATE PROCEDURE name(params) [LANGUAGE sql] AS $$ body $$` — тело из нескольких SQL-стейтментов (разделитель `;`, доллар-квотирование по образцу function-парсера); хранение в catalog (системная таблица `DIESEL_PROCEDURES` по образцу function-хранения); `DROP PROCEDURE`.
+2. `CALL name(args)`: исполнение тел в одной сессионной области; транзакционная семантика — процедура выполняется в транзакции вызывающего (без неявного COMMIT внутри; явные BEGIN/COMMIT в теле — syntax error с ясным сообщением, PG-совместимо по духу).
+3. OUT/INOUT-параметры: именованные OUT-параметры возвращаются как result-set строка (по образцу PG `CALL` с OUT).
+4. Привилегии: EXECUTE-привилегия на процедуру (интеграция с Authorizer); AUDIT логирует CALL с аргументами (redaction по P5-014 применяется).
+5. Тесты: multi-statement тело, OUT-параметры, рекурсивный CALL (глубина-лимит 32, защита от бесконечной рекурсии), привилегии (нет EXECUTE → ошибка), catalog round-trip после рестарта.
+
+**Файловые изменения.**
+- `diesel/procedure/` (новый пакет: `ProcedureRegistry`, `CallQuery`), `diesel/QueryParser.java`, `diesel/Database.java`, `diesel/security/Authorizer.java` (EXECUTE), тесты `ProcedureTest`, `CallSemanticsTest`.
+
+**Критерии готовности.**
+- [ ] Multi-statement тело исполняется атомарно в транзакции вызывающего; ошибка в стейтменте 2/3 откатывает стейтмент 1 (тест).
+- [ ] OUT-параметры возвращаются result-set'ом; рестарту устойчивость catalog (тест).
+- [ ] EXECUTE-привилегия enforced (тест с непривилегированным пользователем).
+
+---
+
+### 113. Текстовый JSON-тип (text-preserving поверх JSONB-хранилища)
+
+**ID:** P5-113
+**Категория:** F. SQL surface
+**Приоритет:** LOW
+**Спринт:** 20
+**Зависимости:** —
+**Источники:** KNOWN_LIMITATIONS.md §26 + TYPES.md §1 (JSONB есть; текстового JSON нет) и §2-PG (нет `JSON`).
+
+**Проблема.** Клиенты, завязанные на PG-совместимость (ORM, миграционные скрипты), используют `JSON` в DDL; сейчас это syntax error. Семантика PG-json: хранит текст как есть (ключи/пробелы сохраняются), читает как JSON.
+
+**Задачи.**
+1. `JSON` тип → `JsonbType`-хранилище + sidecar исходного текста (или хранить canonical+raw; решение: raw-каноничная пара, как AVRO-образец схема+данные); литералы принимают как текст, так и jsonb-форму.
+2. Операторы: `->/->>/#>#>>/@>/&&` работают на парсед-представлении; текстовая идентичность: `SELECT col FROM t` возвращает исходный текст (PG-совместимо), а `col::text` — canonical.
+3. Сериализация: DmlPayload/QueryResultMessage/AvroTypeMapper маппинг (string + json logical type — по образцу UUID).
+4. Тесты: key-order/whitespace сохранение на SELECT; операторы на json-тексте; round-trip CSV/JSONL/AVRO/Arrow; SHOW CREATE TABLE печатает `JSON`.
+
+**Файловые изменения.**
+- `diesel/types/JsonType.java` (новый), `diesel/QueryParser.java` (resolveColumnJavaType + литералы), `diesel/wal/DmlPayload.java`, `diesel/net/messages/QueryResultMessage.java`, `diesel/storage/avro/AvroTypeMapper.java`, тесты `JsonTextTypeTest` (по чек-листу TYPES.md §4).
+
+**Критерии готовности.**
+- [ ] Текстовая идентичность: вставленный с пробелами/порядком ключей JSON возвращается байт-в-байт (тест).
+- [ ] Все JSONB-операторы работают на JSON-колонке (parity-тесты).
+- [ ] Чек-лист TYPES.md §4 пройден (сериализация всех путей).
+
+---
+
+### 114. Generated columns: GENERATED ALWAYS AS (expr) STORED/VIRTUAL
+
+**ID:** P5-114
+**Категория:** C. Semantics
+**Приоритет:** MEDIUM
+**Спринт:** 20
+**Зависимости:** Выигрывает от P5-109 (агрегаты в выражениях не нужны — только скалярные выражения)
+**Источники:** Зазор PG-паритета: в TYPES.md/KNOWN_LIMITATIONS не зафиксирован, но затрагивает тот же `CREATE TABLE`-путь (`parseColumnDefinition`); движок имеет `DefaultExpressionEvaluator` (TYPES.md §4 п.3) — готовая база для вычисления.
+
+**Задачи.**
+1. Синтаксис: `<col> <type> GENERATED ALWAYS AS (<expr>) [STORED|VIRTUAL]` (STORED — дефолт); IMMUTABLE-ограничение выражения (только колонки той же таблицы + детерминированные функции; запрет subquery/SEQUENCE/недетерминированных функций — явные ошибки).
+2. INSERT/UPDATE: явная попытка записать в generated-колонку → error (`GENERATED ALWAYS`); `GENERATED BY DEFAULT` — опционально фаза 2.
+3. Хранение STORED: значение материализуется в строке на INSERT/UPDATE (через тот же evaluator-путь, что DEFAULT, но от других колонок текущей строки); VIRTUAL: вычисляется на чтении (проекция).
+4. Метаданные: v12 add-блок (generated-спека: expr-текст, режим); `SHOW CREATE TABLE` печатает определение; ALTER ADD/DROP generated — отдельный follow-up, в этом промпте — запрет с ясной ошибкой.
+5. Индексы на generated (STORED) — разрешены (колонка физически в строке); UNIQUE — работает как обычно.
+6. Тесты: вычисление на INSERT/UPDATE (включая обновление при изменении зависимой колонки), error при явной записи, restart-стабильность, индекс на generated-колонке, round-trip dump/restore (P5-001-совместимость).
+
+**Файловые изменения.**
+- `diesel/QueryParser.java` (parseColumnDefinition), `diesel/Table.java` (генерация на write + проекция VIRTUAL), `diesel/InsertQuery.java`/`diesel/UpdateQuery.java` (запрет записи), `diesel/ShowCreateTableQuery.java`, тесты `GeneratedColumnsTest`.
+
+**Критерии готовности.**
+- [ ] STORED generated пересчитывается на INSERT и на UPDATE зависимой колонки; VIRTUAL — корректно читается (тесты оба).
+- [ ] Явная запись в GENERATED ALWAYS → ошибка; restart не теряет спеку (тест).
+- [ ] Уникальный индекс на generated ловит дубли (тест).
+
+---
+
+### 115. FTS SQL-surface: TSVECTOR/TSQUERY типы, @@ оператор, ранкинг
+
+**ID:** P5-115
+**Категория:** F. SQL surface
+**Приоритет:** MEDIUM
+**Спринт:** 20
+**Зависимости:** — (требуется верификация наличия FTS-индексов: TYPES.md §4-P4 утверждает «FTS-индексы уже есть» — если нет, первой задачей ввести inverted index по токенам по образцу ArrayGinIndex)
+**Источники:** TYPES.md §2 (PG: нет `TSVECTOR/TSQUERY` — «FTS-индексы есть, но типов нет») и §4-P4.
+
+**Задачи.**
+1. `TSVECTOR` тип: хранение разобранного вектора (токен → позиции), литерал `'a:1 b:2'`, функции `to_tsvector([cfg], text)` (встроенная конфигурация `simple`/`english`: lower-case, стоп-слова english, стемминг — минимальный snowball-подобный; конфиг-плагин — out of scope), `length()`.
+2. `TSQUERY` тип: `'a & b | !c'` с операторами `& | ! ()` + `:*` prefix; `to_tsquery`, `plainto_tsquery`.
+3. Оператор `@@` (tsvector MATCH tsquery / text @@ text через implicit to_tsvector) — интеграция в парсер предикатов и pushdown-валидацию по образцу JSONB-предикатов.
+4. Ранкинг: `ts_rank/ts_rank_cd` (покрытие/позиционные веса) + `setweight` — минимальная корректная формула, документированная.
+5. Индекс: `CREATE INDEX ... USING GIN (col)` для FTS-колонок (или расширение существующего gin-пути) — lookup `@@` идёт через индекс (EXPLAIN `Index:` строка).
+6. Тесты: парсинг/матчинг матрица (& | ! :*), ранкинг-порядок соответствует ожиданиям, индексное ускорение ≥10× на 100k документах (замер), языковая конфигурация по умолчанию simple.
+
+**Файловые изменения.**
+- `diesel/types/{TsVectorType,TsQueryType}.java` (новые), `diesel/fts/` (tokenizer/ranker — новый пакет), `diesel/QueryParser.java`, `diesel/CreateIndexQueryBase.java` (USING GIN), тесты `FtsSurfaceTest`, `FtsRankTest`.
+
+**Критерии готовности.**
+- [ ] `@@` матчинг полной булевой семантикой green (матрица тестов); text-форма работает.
+- [ ] Индексный путь выбирается и даёт ≥10× на 100k документов (замер в тесте).
+- [ ] `ts_rank` упорядочивает осмысленно (контрактный тест с фиксированными ожиданиями).
+
+---
+
+## Этап 16 — Security и DR в глубину (Sprint 21)
+
+### 116. Network ACL (pg_hba-style) + аудит-атрибуция legacy-порта
+
+**ID:** P5-116
+**Категория:** B. Security
+**Приоритет:** HIGH
+**Спринт:** 21
+**Зависимости:** После P5-004 (legacy-порт дефолт-off — ACL не маскирует открытый порт)
+**Источники:** Пробел против §14/§15: нет host-based правил (кто с каких IP/подсетей, каким пользователям, с/без TLS может коннектиться); legacy-порт аудируется как `embedded` без user/IP (KNOWN_LIMITATIONS §15).
+
+**Задачи.**
+1. `pg_hba`-аналог: конфиг `hba.rules` (файл `data/pg_hba.conf`-стиля, строки `type database user address [auth-options]`, first-match) + системная таблица `DIESEL_HBA` (SQL-управление: `CREATE HBA RULE ...`, приоритет строки). Решения: `allow`/`reject`/`require-tls`/`require-mtls`.
+2. Enforcement на accept-точках обоих портов (3306 и legacy): до аутентификации — allow/reject по адресу; `require-tls` гейтит downgrade (tls.enabled=false + правило require-tls → отказ соединения с ясным сообщением).
+3. Аудит-атрибуция legacy: минимальный session-context в v1-адаптере ( synthesized session id, source IP = socket peer, user = `legacy` либо из первого AUTH-хендшейка P5-004-п.2, если реализован) — AUDIT USER_NAME/SOURCE_IP перестают быть `embedded`.
+4. Интеграция с brute-force (P5-083): reject-правила ускоряют бан; `require-mtls` — отдельный счётчик метрики.
+5. Тесты: матрица allow/reject/require-tls/require-mtls; first-match побеждает; legacy-соединение в audit с реальным IP; reload правил без рестарта (file-watch или `SELECT reload_hba()`).
+
+**Файловые изменения.**
+- `diesel/security/HbaRules.java` + `HbaRule.java` (новые), `diesel/DatabaseServer.java`, `diesel/legacy/LegacyProtocolAdapter.java`, `diesel/security/AuditLogger.java` (IP-проброс), `config.properties` (образец), тесты `HbaRulesTest` (network).
+
+**Критерии готовности.**
+- [ ] Матрица правил green (allow/reject/tls/mtls × порты); first-match детерминирован (тест).
+- [ ] Audit legacy-порта содержит реальный source IP (тест на appender/audit-таблицу).
+- [ ] Fail-close: битое правило/файл = start refusal (fail-fast по образцу TLS-keystore).
+
+---
+
+### 117. Гигиена credentials: env/file-based пароли, исключение `--password` из process list
+
+**ID:** P5-117
+**Категория:** B. Security
+**Приоритет:** MEDIUM
+**Спринт:** 21
+**Зависимости:** —
+**Источники:** KNOWN_LIMITATIONS.md §14: `--password` виден в OS process list; workaround «env vars or protected environment» — но CLI-флаг остаётся ловушкой.
+
+**Задачи.**
+1. Клиент: `--password` deprecated (WARN) в пользу `--password-env VAR` (дефолт `DIESEL_PASSWORD`), `--password-file <path>` (права 0600 проверяются, иначе отказ); интерактивный prompt при отсутствии всех источников (echo off по образцу существующего prompt-ввода, если есть; иначе добавить).
+2. Сервер bootstrap-admin: `security.auth.bootstrap-admin` поток создаёт админа с паролем из env/file (тот же механизм), никогда не из CLI.
+3. Документация: `docs/security.md` раздел credential hygiene; KNOWN_LIMITATIONS §14 обновить (флаг deprecated, а не workaround).
+4. Тесты: env/file варианты коннекта green; `--password` печатает WARN но работает (обратная совместимость); файл с правами 0644 → отказ; отсутствие пароля → интерактивный prompt (мок-ввод).
+
+**Файловые изменения.**
+- CLI-классы клиента (`DatabaseClient` main-обёртка), `diesel/DatabaseServer.java` (bootstrap), `docs/security.md`, `KNOWN_LIMITATIONS.md` §14, тесты `CredentialHygieneTest` (network).
+
+**Критерии готовности.**
+- [ ] ps-видимость пароля исключена для env/file-путей; `--password` с WARN (тест на аргумент-парсинг).
+- [ ] bootstrap-admin работает с env/file-паролем (тест).
+- [ ] Файл-пароль с неверными правами → отказ с ясной ошибкой (тест).
+
+---
+
+### 118. TLS hot-reload (ротация keystore/SNI-сертификатов без рестарта) + метрики истечения
+
+**ID:** P5-118
+**Категория:** B. Security / Ops
+**Приоритет:** MEDIUM
+**Спринт:** 21
+**Зависимости:** —
+**Источники:** KNOWN_LIMITATIONS.md §16: `DIESEL_TENANTS` читается один раз при старте (restart to apply changes); нет автоматизированного теста на истечение.
+
+**Задачи.**
+1. File-watch на `tls.keystore.path` и SNI-keystore путях (java.nio WatchService, дебаунс 2s): перечитывание keystore + tenant-таблицы атомарно (double-buffer SSLSocketFactory-контекста; в-flight хендшейки не ломаются).
+2. SQL `RELOAD TLS` — явная альтернатива file-watch (для сетапов без watch-сервиса).
+3. Мониторинг: метрики `tls_cert_expiry_days{alias,host}` (парсинг X509 из keystore, обновление при reload) + WARN-лог при <30/<7 днях; Admin API `/api/tls/status` (aliases, expiry, активная фабрика версия).
+4. Тесты: замена keystore-файла на лету → новые хендшейки с новым сертификатом (реальный SSLSocket-клиент), старые сессии живы; RELOAD TLS эквивалентен; expiry-метрика корректна для самоподписанного фикстурного серта.
+
+**Файловые изменения.**
+- `diesel/net/TlsContextManager.java` (новый/рефакторинг существующего TLS-пути), `diesel/DatabaseServer.java`, `diesel/AdminApi.java`, `diesel/ConfigKeys.java`, тесты `TlsReloadTest` (network).
+
+**Критерии готовности.**
+- [ ] Ротация сертификата без рестарта: новый хендшейк видит новый серт, существующая сессия не разрывается (тест).
+- [ ] `tls_cert_expiry_days` присутствует и обновляется при reload (тест).
+- [ ] Битый новый keystore → сохраняется старый контекст + ERROR (fail-safe, не fail-open).
+
+---
+
+### 119. Шифрование бэкапов (envelope, KMS-wrapped DEK) + BackupTarget: S3/GCS/Azure
+
+**ID:** P5-119
+**Категория:** A. Backup / DR
+**Приоритет:** HIGH
+**Спринт:** 21
+**Зависимости:** После P5-003 (реальный checkpoint LSN в манифесте); переиспользует KMS/Vault-провайдеры TDE (PROMPT_STATUS: `KmsProvider`/`VaultProvider`)
+**Источники:** Гэп DR-цепочки: TDE шифрует страницы в покое, но LogicalDump/PhysicalBackup-потоки уходят на диск/стор открытыми; off-site DR требует передачи бэкапов наружу — сейчас только ручное копирование файлов.
+
+**Задачи.**
+1. Envelope-шифрование бэкапов: per-backup DEK (AES-256-GCM), DEK оборачивается master-ключом через существующий KMS/Vault-провайдер; формат манифеста v2 (alg, dek-wrap, iv, размеры, checksums — совместимо-расширяемо); восстановление требует доступа к KMS (флаг `--skip-decrypt` для открытых бэкапов — default off).
+2. Pluggable `BackupTarget` интерфейс: `LocalTarget` (дефолт), `S3Target` (минимальный AWS SDK v2 или s3 REST-подпись — решение по размеру зависимостей, с учётом риска fat-jar P5-031: вынести в optional-модуль `dieseldb-backup-s3`), `GcsTarget`/`AzureTarget` — интерфейс готов, реализации фаза 2 (задокументировать).
+3. Потоковая заливка: multipart-upload для больших бэкапов (часть = N MB), resume/verify по манифесту; retention-метки (tags) на объектах.
+4. Restore-обратный путь: скачивание + verify (manifest checksum) + decrypt перед restore; интеграция с restore-drill P5-004→P5-074: drill может тянуть бэкап с S3 напрямую.
+5. Секреты: access-key/secret — только env/file (правило P5-019/P5-117), не config.properties plaintext.
+6. Тесты: round-trip encrypted backup через KMS-mock; restore без KMS-доступа → ясная ошибка; S3Target через localstack/testcontainers или HTTP-стаб (если недоступно — contract-тест интерфейса + ручной замер в docs); манифест v1 читается (обратная совместимость).
+
+**Файловые изменения.**
+- `diesel/backup/{BackupEncryption,BackupTarget,S3BackupTarget}.java`, `diesel/backup/PhysicalBackup.java` (манифест v2 + потоки), `pom.xml` (optional-модуль), `docs/backup.md`, `KNOWN_LIMITATIONS.md` §25 (апдейт), тесты `BackupEncryptionTest`, `S3BackupTargetContractTest`.
+
+**Критерии готовности.**
+- [ ] Зашифрованный бэкап: дамп снаружи не читается без KMS; restore с KMS идентичен исходным данным (round-trip тест).
+- [ ] S3Target: multipart-заливка + verify green на стабе/эмуляторе; интерфейс позволяет GCS/Azure без изменений ядра (тест на вторую in-memory реализацию).
+- [ ] Манифест v1-бэкапы restore'ятся без изменений (регресс).
+
+---
+
+### 120. Инкрементальный физический бэкап (changed-page tracking по LSN)
+
+**ID:** P5-120
+**Категория:** A. Backup / DR
+**Приоритет:** HIGH
+**Спринт:** 21
+**Зависимости:** После P5-003; усиливается P5-013 (CRC-страниц — верификация дельт)
+**Источники:** Полный физический бэкап каждый раз = полная копия dataDir; для 100+ GB баз (в перспективе роста) это неподъёмно по окну/каналу — промежуточный уровень DR между full и PITR отсутствует.
+
+**Задачи.**
+1. Changed-page tracking: страница несёт pageLSN (проверить наличие; если нет — ввести v12 add-блок метаданных страницы, не ломая layout); Bitmap/Filer-индекс «грязных» страниц с последнего full/delta (persist в `data/incr/`).
+2. `DieselBackup --incremental`: копирует только страницы с pageLSN > prevLSN + WAL-сегменты окна + delta-манифест (base-backup-id, LSN-диапазон, список страниц, CRC); merge-проверка целостности (restore chain: full + N дельт).
+3. Merge/verify-утилита: `DieselBackup --merge full + deltas → materialized full` (в т.ч. в памяти/на лету при restore); restore из цепочки = автоматический merge во временный каталог + стандартный restore.
+4. Retention: политика `backup.retention.full.days` / `incremental.days` — автоочистка цепочек (с защитой: нельзя удалить full, на который ссылаются живые дельты).
+5. Тесты: full → N дней дельт (мутируемое подмножество страниц) → crash → restore chain идентичен эталону; обрыв цепочки (удалена средняя дельта) → ясная ошибка; retention не рвёт живые цепочки; объём дельты ≪ full (замер: дельта после 5% изменений <20% размера full).
+
+**Файловые изменения.**
+- `diesel/backup/{IncrementalBackup,DeltaManifest,BackupChain}.java`, `diesel/storage/page/` (pageLSN гейт, если отсутствует), CLI/Admin API, `docs/backup.md`, тесты `IncrementalBackupTest`.
+
+**Критерии готовности.**
+- [ ] Цепочка full+дельты восстанавливает состояние побайтово-эквивалентно полному бэкапу на контрольной точке (тест 3 итерации).
+- [ ] Разрыв цепочки → явная ошибка «backup chain incomplete at delta X» (тест).
+- [ ] Дельта после 5% мутаций <20% размера full (замер в тесте).
+
+---
+
+## Этап 17 — Reliability engineering (Sprint 22)
+
+### 121. Deadlock-детектор (wait-for graph, жертва) + lock_wait_timeout
+
+**ID:** P5-121
+**Категория:** G. Concurrency
+**Приоритет:** HIGH
+**Спринт:** 22
+**Зависимости:** Прямо после P5-011 (FOR UPDATE row locks) — детектор поверх того же lock manager
+**Источники:** Пробел, порождённый P5-011: row-level блокировки без wait-for анализа гарантированно дают взаимные блокировки под конкурентным UPDATE-паттерном; NOWAIT — обходной путь для приложений, а не защита движка.
+
+**Задачи.**
+1. Wait-for graph в lock manager: при блокировке потока на row lock — ребро (holder → waiter); детектор — фоновый проход каждые `lock.deadlock.check.ms` (дефолт 100) + on-wait точечная проверка; цикл → выбор жертвы (минимум работы: младший xid, затем минимум удерживаемых lock'ов), `DieselException DEADLOCK` у жертвы с разблокировкой.
+2. `lock_wait_timeout` (config, дефолт 5s, 0=∞): истёкшее ожидание → error независимо от deadlock-статуса (PG-совместимая семантика).
+3. Метрики: `diesel_deadlocks_total`, `diesel_lock_waits_total{table}`, histogram ожидания; событие в slow-query log v2 (P5-081-интеграция при наличии).
+4. Интеграция SHOW LOCKS (P5-077): колонка WAITING/GRANTED + wait-for цепочки.
+5. Тесты: детерминированный deadlock 2 и 3 сессий (latch-координированный) → ровно одна жертва, вторая транзакция завершается; lock_wait_timeout без deadlock; граф очищается при release (нет утечки рёбер — тест на размер структуры).
+
+**Файловые изменения.**
+- `diesel/lock/` (новый пакет manager+detector, либо расширение существующего lock-пути P5-011), `diesel/ConfigKeys.java`, метрики, `diesel/ShowLocksQuery`-интеграция (P5-077), тесты `DeadlockDetectorTest`, `LockWaitTimeoutTest` (concurrency).
+
+**Критерии готовности.**
+- [ ] Детерминированный 2-сессионный deadlock: одна сессия получает DEADLOCK, другая коммитит (тест с latch).
+- [ ] lock_wait_timeout срабатывает без deadlock с ясным error (тест).
+- [ ] `diesel_deadlocks_total` инкрементируется; wait-for graph пуст после завершения всех сессий (утечка-контроль).
+
+---
+
+### 122. Background scrubber: фоновая проверка CRC страниц + карантин
+
+**ID:** P5-122
+**Категория:** H. Storage reliability
+**Приоритет:** MEDIUM
+**Спринт:** 22
+**Зависимости:** После P5-013 (CRC32C на PageHeader)
+**Источники:** P5-013 детектит повреждение при чтении — но чтение случайно: страницы, к которым не обращаются, могут гнить молча до момента restore. Scrubber — стандартная практика (ZFS/pg_amcheck-аналог).
+
+**Задачи.**
+1. Демон `diesel-scrubber`: проход по всем страницам dataDir (pages.db + sidecar-файлы) с verify CRC (rate-limit `scrub.rate.mb.sec`, дефолт 50, приоритет ниже пользовательского I/O); расписание `scrub.interval.hours` (дефолт 24) + ручной `SCRUB START/STATUS` SQL и Admin API.
+2. Обнаруженная битая страница: карантин (копия во `data/quarantine/` с метаданными), попытка восстановления из реплики (если standby-attach жив — P5-018-интеграция; иначе mark-corrupt + WARN), метрика `diesel_scrub_corruptions_total{file,page}` + алерт-кандидат для P5-056.
+3. Отчёт: последний проход `{pages, corrupted, repaired, durationMs}` в системной таблице `DIESEL_SCRUB_STATUS`; fail-open по дизайну (scrub не блокирует запросы).
+4. Тесты: инжекция бита страницы (flip byte) между проходами → детект, карантин, репорт; rate-limit соблюдается (замер окон); restart-стойкость статуса.
+
+**Файловые изменения.**
+- `diesel/storage/page/PageScrubber.java` (новый), `diesel/Database.java` (диспетчер демона), `diesel/ConfigKeys.java`, метрики, тесты `PageScrubberTest`.
+
+**Критерии готовности.**
+- [ ] Инжектированная порча детектится следующим проходом, страница карантинится, отчёт корректен (тест).
+- [ ] Пользовательские запросы не деградируют сверх rate-limit-бюджета (тест-замер).
+- [ ] `DIESEL_SCRUB_STATUS` round-trip через restart (тест).
+
+---
+
+### 123. CHECKDB: кросс-валидация catalog ↔ data ↔ index, repair-отчёт
+
+**ID:** P5-123
+**Категория:** H. Storage reliability
+**Приоритет:** HIGH
+**Спринт:** 22
+**Зависимости:** После P5-013; усиливается P5-086 (catalog-полнота)
+**Источники:** Операционный пробел: у эксплуатанта нет способа ответить «здорова ли база» без полного restore-drill (P5-074 — тяжёлый путь). CHECKDB — стандартный инструмент SQL Server-подобной дисциплины эксплуатации.
+
+**Задачи.**
+1. `CHECKDB [TABLE t] [MODE quick|full]`: quick — CRC всех страниц/файлов + валидность catalog-записей (все таблицы имеют data-файлы, формат `.table` парсится); full — дополнительно heap↔index cross-check (для каждого индекса: все ключи индекса указывают на живые строки, все строки попадают в индексы) + constraints revalidation (PK/UNIQUE/FK/CHECK выборочно) + WAL-chain целостность (segment sequence, LSN-монотонность).
+2. Repair-отвёт: структурированный отчёт `{level, object, issue, suggested_action}` (REBUILD INDEX / RESTORE FROM BACKUP / DROP ORPHAN); авто-repair — только rebuild индексов флагом `WITH REPAIR INDEXES` (остальное — advisory).
+3. Интеграция: Admin API `/api/checkdb`, CLI `DieselCheckdb`, опциональный post-restore авто-чек (флаг конфига `checkdb.on.restore=true`, дефолт false).
+4. Тесты: инжекции — порча CRC, расхождение index/heap (удалённая строка в индексе), разрыв WAL-цепочки, orphan catalog entry; каждая находится с корректным suggested_action; rebuild чинит индексное расхождение.
+
+**Файловые изменения.**
+- `diesel/maintenance/CheckdbTool.java` + валидаторы (новый пакет), `diesel/AdminApi.java`, CLI, `docs/maintenance.md`, тесты `CheckdbTest` (storage/core).
+
+**Критерии готовности.**
+- [ ] Все 4 класса инжекций детектятся с корректным уровнем и suggested_action (тесты).
+- [ ] `WITH REPAIR INDEXES` восстанавливает индексное расхождение; данные не теряются (тест).
+- [ ] full-проход на тестовой базе завершается ≤ заданного бюджета (порог в тесте, не гейт timing).
+
+---
+
+### 124. SQL-фаззинг + дифференциальное тестирование против PostgreSQL (nightly)
+
+**ID:** P5-124
+**Категория:** T. Test infrastructure
+**Приоритет:** HIGH
+**Спринт:** 22
+**Зависимости:** После P5-090 (детерминизированный CI — фаззеру нужен стабильный фундамент)
+**Источники:** Хаос/линейность (P5-052..055) проверяют инфраструктурную отказоустойчивость, но не семантику SQL: парсер/планировщик/исполнитель никогда не прогоняются случайными запросами; краши семантики (неверный результат без exception) невидимы.
+
+**Задачи.**
+1. Грамматический фаззер: генератор случайных валидных SQL-запросов по грамматике DieselDB (SELECT/JOIN/UNION/subquery/CTE/window/агрегаты — включая новые P5-109..115 при их готовности), встраиваемый в CI-nightly (job `nightly-fuzz`, cron): crash-fuzz (каталог не должен падать/зависать; assertion-фреймворк движка остаётся включённым).
+2. Differential-раннер: тот же генератор → исполнение на DieselDB и PostgreSQL (testcontainers) с сравнением результатов (multiset-parity с нормализацией типов/порядка); расхождения — артефакт-корпус `target/fuzz-findings/` (SQL + планы) в upload-артефакты job'а; seed-корпус в репо `src/test/resources/fuzz-corpus/`.
+3. Metamorphic-проверки без PG: детерминированность (один запрос → один результат N раз), idempotence VIEW материализации, эквивалентности переписываний (DISTINCT-UNION vs UNION ALL дедуп и т.п.).
+4. Минимизация находок: редьюсер (ddmin-подобный) уменьшает SQL до минимального воспроизводящего (opt-in, `-Dfuzz.minimize=true`).
+5. Тесты: self-check фаззера (генерация валидна — парсится без syntax error в 100% случаев на smoke-выборке), differential на 5k сидах nightly green по построению.
+
+**Файловые изменения.**
+- `src/test/java/diesel/fuzz/` (генератор, раннер, дифф-нормализатор, минимайзер — test-only), `.github/workflows/fuzz-nightly.yml` (новый workflow), `src/test/resources/fuzz-corpus/`, `docs/testing.md`, `analytics/TESTS4.md`-запись (TESTS-23).
+
+**Критерии готовности.**
+- [ ] Nightly job green: 50k сгенерированных запросов без краша/зависания движка (crash-fuzz).
+- [ ] Differential-модуль сравнивает против PG на ≥5k сидах, находка = корпус-артефакт (self-check тест).
+- [ ] Находки не блокируют CI (отдельный nightly, как flaky-nightly), но пишут `fuzz-findings` summary в job summary.
+
+---
+
+### 125. Supply-chain: CodeQL/SpotBugs/OWASP dependency-check + SBOM в релизах
+
+**ID:** P5-125
+**Категория:** U. Distribution / Security
+**Приоритет:** MEDIUM
+**Спринт:** 22
+**Зависимости:** Параллельно P5-030 (Maven Central) — артефакты должны быть чистыми до публикации; CI-инфраструктура существует
+**Источники:** Пробел supply-chain готовности: публикация в Central (P5-030) и Docker Hub (P5-033) без SAST/CVE-сканирования и SBOM — риск публикации уязвимых транзитивов (релевантно: fat-jar P5-031 с hadoop-транзитивами Parquet P5-091+).
+
+**Задачи.**
+1. CodeQL (Java) — workflow на PR/push (`.github/workflows/codeql.yml`), блокирующий на severity high+ (после начального прогона и разбора находок; первый прогон может быть advisory — зафиксировать baseline).
+2. SpotBugs (профиль `sast`, exclude-фильтр для известных ложных) — advisory в CI, блокирующий только новые high-паттерны (baseline-файл).
+3. OWASP dependency-check (`dependency-check-maven`, профиль `sast`, suppression-файл под контролем версий) — блокирующий на CVSS ≥7; скан каждого релиза.
+4. SBOM: CycloneDX-maven-plugin (`make release` артефакт `target/bom.json`), прикрепление к GitHub Release (workflow `release` обновление); Docker-образ — SBOM-лабель/артефакт (buildx `--sbom`).
+5. Тесты/проверки: workflow-файлы валидны (YAML-линт), dependency-check проходит на текущем дереве (или suppression с обоснованием), SBOM генерируется и содержит все артефакты (`bom.json` sanity-check в CI).
+
+**Файловые изменения.**
+- `.github/workflows/codeql.yml`, `.github/workflows/sast.yml`, `pom.xml` (профили spotbugs/dependency-check/cyclonedx), `scripts/spotbugs-excludes.xml`, `scripts/owasp-suppressions.xml`, `docs/distribution.md` (раздел supply-chain), `analytics/TESTS4.md`-запись.
+
+**Критерии готовности.**
+- [ ] CodeQL + dependency-check блокируют PR с high-находками (тестовый PR с инжектированной уязвимостью — валидация workflow в fork/ветке).
+- [ ] `bom.json` генерируется `make release`-пайплайном и прикрепляется к релизу (проверка workflow).
+- [ ] Текущее дерево: 0 неподавленных high CVE в транзитивах (отчёт прикладывается к промпту).
+
+---
+
+### 126. Logical replication slots / CDC (logical decoding WAL, row-level stream)
+
+**ID:** P5-126
+**Категория:** V. Replication / Integration
+**Приоритет:** HIGH
+**Спринт:** 22
+**Зависимости:** После P5-018 (failover wiring) и P5-120 (LSN-инфраструктура бэкапов); WAL-формат стабилен
+**Источники:** Интеграционный пробел экосистемы: streaming-replication (hot standby) есть, но внешние системы (кэши, витрины, ETL, Debezium-паттерн) могут получать изменения только polling'ом — нет row-level change stream.
+
+**Задачи.**
+1. Logical decoding: ретроспективное чтение WAL (DmlPayload уже типизирован — TYPES.md §4 п.5) в поток row-level событий `{lsn, txid, op, table, old, new}`; snapshot-экспорт для инициализации consumer'а (consistent point = checkpoint LSN из P5-003).
+2. Slots: `CREATE_REPLICATION_SLOT name [TEMPORARY]`, `DROP_REPLICATION_SLOT`, `pg_catalog`-подобные представления (DIESEL_REPLICATION_SLOTS: name, confirmed_lsn, active, created_at); задержка подтверждения → retention WAL-сегментов (не удалять сегменты старше min(confirmed_lsn) активных слотов — интеграция с WAL-архиватором; при переполнении — explicit error создания слота).
+3. Delivery: встроенный CDC-endpoint (Admin API SSE/WebSocket или отдельный порт с простым framed-протоколом — решение по образцу libpq-сервера) + at-least-once семантика (consumer подтверждает LSN; replay после reconnect по confirmed_lsn).
+4. Schema evolution: изменение схемы таблицы с активным слотом — событие `schema_change` в потоке (consumer сам решает); DROP таблицы — `truncate/drop` события.
+5. Тесты: insert/update/delete → события в порядке LSN; транзакционная гранулярность (commit-order, rollback не публикуется); reconnect с replay с confirmed_lsn; slot без подтверждения удерживает WAL (тест на retention) + ошибка при исчерпании лимита удержания.
+
+**Файловые изменения.**
+- `diesel/replication/logical/` (новый пакет: `LogicalDecoder`, `ReplicationSlotManager`, `CdcStreamEndpoint`), `diesel/recovery/` (WAL-read интеграция), `diesel/QueryParser.java` (slot SQL), тесты `LogicalReplicationTest` (network/concurrency).
+
+**Критерии готовности.**
+- [ ] Insert+update+delete публикуются в commit-order; rollback не виден (контрактный тест).
+- [ ] Consumer reconnect по confirmed_lsn → at-least-once без дублей выше подтверждённого LSN (тест).
+- [ ] Активный слот удерживает WAL-сегменты; удаление слота освобождает retention (тест).
+
+---
+
+### 127. Per-principal governance: квоты памяти/конкурентности/стоимости на пользователя
+
+**ID:** P5-127
+**Категория:** W. Governance
+**Приоритет:** MEDIUM
+**Спринт:** 22
+**Зависимости:** Усиливается P5-078 (global memory guard) и P5-068 (idle-менеджер); CBO-стоимость из существующего CostEstimator
+**Источники:** Пробел multi-tenant готовности: глобальные guard'ы защищают движок, но один «тяжёлый» пользователь может вытеснить остальных (fairness-пробел); нет per-user лимитов.
+
+**Задачи.**
+1. Per-user лимиты (системная таблица `DIESEL_USER_QUOTAS` + defaults в конфиге): `max_concurrent_queries`, `query_memory_budget.mb` (hard cap на исполнение запроса сессии), `max_rows_returned` (переопределение max.result.rows), `cost_ceiling` (оценка CostEstimator > потолка → отказ до исполнения).
+2. Enforcement: admission-control на вход запроса (concurrent-счётчик сессии), memory-budget — учёт peak-аллокаций исполнителя (интеграция с spill-фреймворком P5-065: превышение → принудительный spill или abort по политике), cost-ceiling — pre-check планом.
+3. Наблюдаемость: метрики `diesel_quota_rejected_total{user,reason}`, отражение в slow-query log; `SHOW MY QUOTAS` / админ-просмотр всех.
+4. Тесты: пользователь с budget=64mb на join 600×600 получает abort/spill-политику, соседний пользователь не затронут; concurrent-лимит (3-й одновременный запрос → wait/отказ по политике); cost-ceiling отсекает известный тяжёлый план до старта.
+
+**Файловые изменения.**
+- `diesel/governance/` (новый пакет: `QuotaManager`, `UserQuotas`), `diesel/Database.java` (admission точка), `diesel/ConfigKeys.java`, метрики, тесты `UserQuotasTest` (concurrency).
+
+**Критерии готовности.**
+- [ ] Превышение memory-budget не влияет на сессии других пользователей (изоляционный тест).
+- [ ] Cost-ceiling отказывает до начала исполнения (тест на план-оценку).
+- [ ] Метрики rejected по причинам инкрементируются; `SHOW MY QUOTAS` корректно (тесты).
+
+---
+
+### 128. Static data masking: профили маскирования для дампов (non-prod clones)
+
+**ID:** P5-128
+**Категория:** A. Backup / Compliance
+**Приоритет:** MEDIUM
+**Спринт:** 22
+**Зависимости:** После P5-001 (LogicalDump-поток)
+**Источники:** Пробел compliance-готовности: P5-014 redaction закрывает логи, но дампы для тестовых контуров содержат production-PII без штатного способа обезличить (ручной SQL после restore — типичная дыра процесса).
+
+**Задачи.**
+1. Профили маскирования: системная таблица `DIESEL_MASKING_RULES` (table, column, strategy, params): `null | constant | shuffle | hash | format_preserving (regex-shape) | fake (faker-подобная генерация: email/name/phone — встроенные генераторы без внешних зависимостей)`; режимы `deterministic` (стабильно по значению — joinability в клоне) / `random`.
+2. Интеграция с LogicalDump: `DUMP ... WITH MASKING PROFILE <name>` — правила применяются в потоке дампа (P5-001-стриминг сохраняется); метаданные: профиль в заголовке дампа (для аудита: «дамп обезличен»).
+3. Проверки: masking не ломает типы/constraints (unique-столбцы получают уникальные маскированные значения — strategy-контракт), FK-совместимость shuffle в пределах таблицы.
+4. Тесты: round-trip masked-dump → restore — значения замаскированы по стратегии, формат сохранён (email остаётся email), детерминизм (одно значение → одна маска), unique-индексы не нарушены; audit-запись о применении профиля.
+
+**Файловые изменения.**
+- `diesel/masking/` (новый пакет: `MaskingRule`, `MaskingEngine` + генераторы), `diesel/backup/LogicalDump.java` (опция), `diesel/QueryParser.java` (WITH MASKING), тесты `StaticMaskingTest`.
+
+**Критерии готовности.**
+- [ ] Каждая стратегия маскирует согласно контракту (значение+формат), детерминизм-режим стабилен (тесты матрицы).
+- [ ] Masked dump round-trip green; UNIQUE/PK constraints не нарушены (тест).
+- [ ] Применение профиля записано в audit (тест).
+
+---
+
+### 129. Result cache: инвалидация по mtime/epoch для внешних изменений файлов
+
+**ID:** P5-129
+**Категория:** K. Cache correctness
+**Приоритет:** LOW
+**Спринт:** 22
+**Зависимости:** —
+**Источники:** KNOWN_LIMITATIONS.md §27: изменения файлов вне движка (внешние записи в CSV/JSONL) не инвалидируют result cache до TTL — stale-результаты для reload-паттернов.
+
+**Задачи.**
+1. Storage-epoch per table: mtime+size data-файла (и sidecar-файлов) на load; детектор на access (дешёвая проверка mtime при cache-lookup) + file-watch (WatchService, опционально `cache.filewatch=true`).
+2. Интеграция с CacheKey: epoch входит в ключ (по образцу P5-103 parquet-epoch) — внешняя мутация мгновенно делает старые записи недостижимыми; TTL остаётся вторым рубежом.
+3. `FLUSH CACHE`-семантика не меняется; документация §27 → RESOLVED с оговоркой про сетевые ФС (mtime-гранулярность).
+4. Тесты: внешняя запись в CSV → SELECT без FLUSH CACHE видит новые данные (cache-hit на старое невозможен); engine-DML путь не деградирует (epoch-инкремент по DML — тест на counters); file-watch детектит touch+append.
+
+**Файловые изменения.**
+- `diesel/cache/CacheKey.java` (epoch-компонент), `diesel/Table.java` (epoch/mtime-инфо), `diesel/cache/` (watch-детектор опционально), `KNOWN_LIMITATIONS.md` §27, тесты `ResultCacheExternalInvalidationTest`.
+
+**Критерии готовности.**
+- [ ] Внешнее изменение файла инвалидирует кэш до TTL (контрактный тест без FLUSH CACHE).
+- [ ] Engine-DML инвалидация не дублируется лишней работой (counters-тест); `make test` green.
+
+---
+
+### 130. removeRow: харднинг физической конкурентности (известный lack of locks, §18)
+
+**ID:** P5-130
+**Категория:** G. Concurrency
+**Приоритет:** HIGH
+**Спринт:** 22
+**Зависимости:** До масштабного внедрения P5-085 (ALTER hardening) желательно; пересекается с P5-121 (lock manager — removeRow берёт те же примитивы)
+**Источники:** KNOWN_LIMITATIONS.md §18: «Physical `removeRow` during copy is supported (REMOVE event), but its concurrency with other removeRow is not synchronized — a pre-existing lack of locks in `removeRow`» — зафиксированная незащищённая гонка в движке.
+
+**Проблема.** Два конкурентных физических удаления (например, два DELETE с условием, пересекающимся на строках, или DELETE параллельно copy-on-write публикации) могут сдвигать индексы одновременно — классический индекс-shift race: потерянные удаления, дубли индексных записей, повреждение covering-индексов.
+
+**Задачи.**
+1. Защита removeRow теми же примитивами, что и addRow/updateRowInPlace (table write lock или striped row-locks при миграции на P5-121-примитивы): per-table lock вокруг index-shift секции; readers не блокируются дольше существующего пути.
+2. Реестр физических операций: валидация, что REMOVE/добавление во время активного copy-on-write публикации идут через журнал (§18-механизм), а не напрямую — assert-путь в тестах.
+3. Регрессионные тесты: N потоков DELETE с пересекающимися WHERE на 100k строк — итоговое количество строк и индексные структуры корректны (count + index-scan parity); DELETE, пересекающийся с TRUNCATE/ALTER COPY (barrier-корректность); deadlock-free проверка (lock ordering документирован).
+4. Perf-контроль: DELETE- throughput не деградирует >10% на single-thread пути (timing-замер в тесте, не гейт).
+
+**Файловые изменения.**
+- `diesel/Table.java` (removeRow lock-секция), `diesel/Database.java` (call-site аудит: все физические удаления через одну точку), тесты `ConcurrentRemoveRowTest` (concurrency).
+
+**Критерии готовности.**
+- [ ] N-поточный DELETE с пересечениями: итоговый count и индекс-parity корректны (стресс-тест, ранее воспроизводил гонку).
+- [ ] Lock-ordering документирован (addRow < removeRow < swap-публикация), нет deadlock в mixed-workload тесте.
+- [ ] Single-thread DELETE не деградировал >10% (замер).
+
+---
+
 ## План спринтов (сводка)
 
-> Порядок разделов отражает порядок документа: сначала production-readiness (P5-065..090, спринты 13–18), затем Apache Parquet (P5-091..100, спринт 12) и закрытие Parquet-roadmap (P5-101..103).
+> Порядок разделов отражает порядок документа: сначала production-readiness (P5-065..090, спринты 13–18), затем Apache Parquet (P5-091..100, спринт 12) и закрытие Parquet-roadmap (P5-101..103), затем v1.4-серия (P5-104..130, спринты 19–22).
 
 ### Sprint 1 (P5-001..004): DR + security — критический минимум
 - LogicalDump (реальный дамп) → LogicalRestore (атомарный импорт) → PhysicalBackup LSN
@@ -2900,7 +3657,19 @@ Production-readiness серия (P5-065..090, спринты 13–18) и Parquet
 ### Sprint 12b (P5-101..103): закрытие Roadmap_Parquet_Stage1.md
 - ParquetMigrationTool (пакетная миграция CSV→Parquet) → bitmap-индексы на Parquet-пути → result cache на Parquet-сканах
 
-**Порядок исполнения (80/20, §0а):** сначала список «Стабильность» (P5-001..004 → 005/006 → 011 → 012 → 013 → 015/016 → 018 → 053/055 — по возрастанию ID), затем список «Скорость» (015/022/023/025/026/028/046/047), затем спринты 2..11 по порядку таблицы; далее серия production-readiness P5-065..090 — сначала её список «Стабильность» (P5-070/072/074/073/078/067/075/076), затем «Скорость» (P5-065/066/087/088/089/071), затем остальные по порядку (наблюдаемость → безопасность/схема → CI); затем Parquet-серия P5-091..100 (по порядку) и закрытие Parquet-roadmap P5-101..103.
+### Sprint 19 (P5-104..108): оптимизатор и семантика — закрытие остатков KNOWN_LIMITATIONS
+- OR-join декомпозиция (non-equality OR → UNION) → auto-join-index reuse → COLLATE полная семантика + CI-индексы → LEFT/RIGHT LATERAL → Recursive CTE spill/streaming
+
+### Sprint 20 (P5-109..115): SQL-surface (§26 + паритет)
+- Расширенные агрегаты + FILTER → ANY/ALL/SOME → MERGE INTO → CREATE PROCEDURE/CALL → текстовый JSON → generated columns → FTS SQL-surface
+
+### Sprint 21 (P5-116..120): security и DR в глубину
+- Network ACL + legacy-аудит → credential hygiene → TLS hot-reload → шифрование бэкапов + S3/GCS → инкрементальный бэкап
+
+### Sprint 22 (P5-121..130): reliability engineering
+- Deadlock-детектор → scrubber → CHECKDB → SQL-фаззинг → supply-chain (SAST/SBOM) → CDC/слоты → per-user governance → static masking → result-cache инвалидация → removeRow харднинг
+
+**Порядок исполнения (80/20, §0а):** сначала список «Стабильность» (P5-001..004 → 005/006 → 011 → 012 → 013 → 015/016 → 018 → 053/055 — по возрастанию ID), затем список «Скорость» (015/022/023/025/026/028/046/047), затем спринты 2..11 по порядку таблицы; далее серия production-readiness P5-065..090 — сначала её список «Стабильность» (P5-070/072/074/073/078/067/075/076), затем «Скорость» (P5-065/066/087/088/089/071), затем остальные по порядку (наблюдаемость → безопасность/схема → CI); затем Parquet-серия P5-091..100 (по порядку) и закрытие Parquet-roadmap P5-101..103. Далее v1.4-серия: спринты 19–22 после существующего бэклога (или параллельно по мере освобождения спринтов); внутри Sprint 22 первым — P5-121 (unlocks безопасную эксплуатацию P5-011), далее стабильностная тройка P5-123/124/130, затем P5-119/120 (DR-глубина), остальное по ID; P5-116 — после P5-004.
 
 ---
 
@@ -2914,6 +3683,9 @@ Production-readiness серия (P5-065..090, спринты 13–18) и Parquet
 6. **Хаос/soak — opt-in.** Этап 7 — nightly/manual; деградация-детекторы проверяются на синтетике (не на машинном шуме).
 7. **Секреты.** Ни один промпт не вводит plaintext-секрет в config.properties без флага небезопасности и env/file-альтернативы (P5-019 — референс).
 8. **Dead-code правило.** P5-018 закрывает вопрос мёртвого consensus-кода: рабочий wiring или удаление, «заглушечные» классы не живут в main.
+9. **Fail-close для security-пromptов (P5-116..118).** Как и в P5-004: битая конфигурация правил/keystore = отказ старта, никогда — silent downgrade.
+10. **CDC и слоты — не блокируют основной путь.** Logical decoding (P5-126) читает WAL ретроспективно; доставка — opt-in endpoint; retention-взаимодействие с WAL-архиватором покрыто тестами на удаление слота.
+11. **Фаззинг не входит в обязательный гейт** (правило 5/6 по аналогии): nightly-only, находки — артефакты, не красный CI.
 
 ---
 
@@ -2929,6 +3701,10 @@ Production-readiness серия (P5-065..090, спринты 13–18) и Parquet
 - P5-101 (ParquetMigrationTool) зависит от P5-093 + P5-100 + P5-017; закрывает Вариант 1 п.4 и «Миграционный план» `Roadmap_Parquet_Stage1.md`. P5-102 (bitmap-индексы) зависит от P5-095 + P5-096 + P5-099; P5-103 (result cache) — от P5-094 + P5-099 (+ опционально P5-078).
 - Серия production-readiness (P5-065..090): внутри серии P5-076 (cancel) — база для P5-075/070/085; P5-065 (spill) — база для P5-066/067/078/087; P5-072 → P5-074; P5-073 → P5-071; P5-088 → P5-089 (schema-version инвалидация). Внешние связи: P5-065 после P5-012 (обобщение spill-механики); P5-081/082 расширяют P5-015; P5-079 дополняет P5-056; P5-074 опирается на P5-001/002; P5-072 не конфликтует с P5-013.
 - Sprint 11 (P5-057..064, SQL-типы из TYPES.md) независим от остальных этапов; P5-058/059 — общий механизм модификаторов (n)/(p,s); P5-061..064 — новые типы по чек-листу TYPES.md §4; P5-062/063/064 выигрывают от P5-061 (инфраструктура типа), но могут идти параллельно; P5-063 затрагивает page-format (v12 add-блок, см. правило §3).
+- P5-104..108 независимы от существующих серий; P5-106 CI-индексы усиливаются P5-105 (auto-index cache).
+- P5-109..115 — поверх существующего parser/executor; P5-114 (generated) переиспользует `DefaultExpressionEvaluator`; P5-115 требует верификации FTS-индексов (TYPES.md §4-P4).
+- P5-116 после P5-004; P5-117 независим; P5-118 — TLS-путь; P5-119 после P5-003 + KMS/Vault-провайдеры TDE; P5-120 после P5-003 (+P5-013 для верификации дельт).
+- P5-121 после P5-011 (и взаимодействует с P5-130 по lock-примитивам); P5-122 после P5-013; P5-123 после P5-013/P5-086; P5-124 после P5-090; P5-125 параллельно P5-030; P5-126 после P5-018 (+P5-120 LSN-инфраструктура); P5-127 усиливается P5-065/078; P5-128 после P5-001; P5-129 независим; P5-130 — до P5-085, синергия с P5-121.
 
 ---
 
@@ -2942,6 +3718,12 @@ Production-readiness серия (P5-065..090, спринты 13–18) и Parquet
 - Parquet-серия в 80/20-списках (§0а) — новая серия оценивается после Sprint 12; переоценка приоритетов — после замеров P5-096/097.
 - Vectorized-интероп Parquet (аналог P5-025 для Arrow) — вне серии: Parquet-путь сначала в row-исполнителе; решение — по замерам Sprint 12.
 - Из `Roadmap_Parquet_Stage1.md` вне бэклога осознанно: Materialized Views («Следующий этап») — уже реализованы в коде (`diesel/materializedview/`), отдельный промпт не требуется; QueryCache (Вариант 2) и bitmap-индексы (Вариант 5) закрыты P5-102/P5-103 с учётом существующей row-store реализации (`diesel/cache/QueryResultCache.java`, `diesel/index/bitmap/` + `BitmapIndexAdapter`).
+- Векторный индекс/HNSW и `ORDER BY embedding <=>` — прежнее решение сохраняется (KNOWN_LIMITATIONS §26).
+- Геометрия/география, MAP/STRUCT/Tuple, unsigned/128-256-битные целые, CREATE DOMAIN/composite types — TYPES.md P4, вне данного бэклога.
+- k8s Operator (управляемый контроллер поверх P5-056 StatefulSet) — отдельное решение после готовности манифестов и CDC (P5-126 — типичный триггер для operator-паттернов).
+- PgBouncer-аналог (внешний пулер соединений) — virtual threads (PROMPT_STATUS) закрывают основной сценарий; внешний пулер не требуется.
+- Sampling-based ANALYZE для таблиц, превышающих heap — ограничение in-memory дизайна (KNOWN_LIMITATIONS §3); решается сериями Arrow/Parquet (P5-020..029/091..100).
+- Scan/join spill для row-store «в лоб» — дизайн-решение (rows в heap); P5-012/065 закрывают практические точки (outer join, sort/agg), полная спилл-семантика row-store — отдельное архитектурное решение после замеров P5-065/066/067.
 
 
 
