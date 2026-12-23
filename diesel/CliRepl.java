@@ -46,6 +46,11 @@ public class CliRepl {
     private static final String PROMPT = "diesel> ";
     private static final String ERROR_PREFIX = "Error: ";
 
+    private static final String DEFAULT_HOST = "localhost";
+    private static final String NO_DB_CONNECTION_ERROR = "Error: No database connection available";
+    private static final String ARG_SPLIT_PATTERN = "\\s+";
+    private static final String SINGLE_QUOTE = "'";
+
     private final DatabaseClient client;
     private final Database database;
     private final PrintWriter out;
@@ -87,11 +92,11 @@ public class CliRepl {
 record NetworkConfig(String host, int port, String user, String password, boolean tls, 
                      String tlsCa, String tlsCert, String tlsKey) {
     static NetworkConfig defaults() {
-        return new NetworkConfig("localhost", 3306, null, null, false, null, null, null);
+        return new NetworkConfig(DEFAULT_HOST, 3306, null, null, false, null, null, null);
     }
     
     static class Builder {
-        private String host = "localhost";
+        private String host = DEFAULT_HOST;
         private int port = 3306;
         private String user;
         private String password;
@@ -164,7 +169,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
      * Builder for creating CliArgs instances with better readability.
      */
     static class Builder {
-        private String host = "localhost";
+        private String host = DEFAULT_HOST;
         private int port = 3306;
         private String dataDir = "data";
         private boolean local = false;
@@ -353,7 +358,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
         try {
             cli = parseArgs(args);
         } catch (IllegalArgumentException e) {
-            System.err.println("Error: " + e.getMessage());
+            System.err.println(ERROR_PREFIX + e.getMessage());
             return;
         }
         if (cli.resetAdmin()) {
@@ -566,7 +571,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
                     out().println("Passwords do not match.");
                     continue;
                 }
-                client.executeQuery("ALTER USER " + userName + " PASSWORD '" + first + "'");
+                client.executeQuery("ALTER USER " + userName + " PASSWORD '" + first + SINGLE_QUOTE);
                 out().println("Password changed.");
                 return true;
             } catch (IOException e) {
@@ -790,7 +795,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
     private void executeDump(String args) {
         try {
             // Parse arguments
-            String[] parts = args.split("\\s+");
+            String[] parts = args.split(ARG_SPLIT_PATTERN);
             if (parts.length == 0 || parts[0].isEmpty()) {
                 out.println("Error: Path is required");
                 out.println("Usage: DUMP <path> [FORMAT sql|csv|jsonl|avro] [SCHEMA] [INDEXES] [BATCH-SIZE N]");
@@ -803,7 +808,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             // Get database instance
             Database db = database;
             if (db == null) {
-                out.println("Error: No database connection available");
+                out.println(NO_DB_CONNECTION_ERROR);
                 return;
             }
             // Execute dump
@@ -812,7 +817,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             dump.execute();
             out.println("Dump completed successfully to: " + options.outputPath);
         } catch (Exception e) {
-            out.println("Error: " + e.getMessage());
+            out.println(ERROR_PREFIX + e.getMessage());
         }
     }
 
@@ -845,7 +850,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
         if (part.equals("BATCH-SIZE") && i + 1 < parts.length) {
             return parseBatchSize(parts, i, options) ? i + 1 : -1;
         }
-        out.println("Error: Unknown option '" + parts[i] + "'");
+        out.println("Error: Unknown option '" + parts[i] + SINGLE_QUOTE);
         out.println("Usage: DUMP <path> [FORMAT sql|csv|jsonl|avro] [SCHEMA] [INDEXES] [BATCH-SIZE N]");
         return -1;
     }
@@ -853,7 +858,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
     private void executeBackup(String args) {
         try {
             // Parse arguments
-            String[] parts = args.split("\\s+");
+            String[] parts = args.split(ARG_SPLIT_PATTERN);
             if (parts.length == 0 || parts[0].isEmpty()) {
                 out.println("Error: Backup directory path is required");
                 out.println("Usage: BACKUP <backup-dir>");
@@ -865,7 +870,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             // Get database instance
             Database db = database;
             if (db == null) {
-                out.println("Error: No database connection available");
+                out.println(NO_DB_CONNECTION_ERROR);
                 return;
             }
             
@@ -875,14 +880,14 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             out.println("Physical backup completed successfully to: " + backupDir);
             
         } catch (Exception e) {
-            out.println("Error: " + e.getMessage());
+            out.println(ERROR_PREFIX + e.getMessage());
         }
     }
 
     private void executePhysicalRestore(String args) {
         try {
             // Parse arguments
-            String[] parts = args.split("\\s+");
+            String[] parts = args.split(ARG_SPLIT_PATTERN);
             if (parts.length < 2) {
                 out.println("Error: Backup directory and target directory are required");
                 out.println("Usage: PHYSICAL-RESTORE <backup-dir> <target-dir>");
@@ -895,7 +900,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             // Get database instance (for data dir reference)
             Database db = database;
             if (db == null) {
-                out.println("Error: No database connection available");
+                out.println(NO_DB_CONNECTION_ERROR);
                 return;
             }
             
@@ -905,7 +910,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             out.println("Physical restore completed successfully from: " + backupDir + " to: " + targetDir);
             
         } catch (Exception e) {
-            out.println("Error: " + e.getMessage());
+            out.println(ERROR_PREFIX + e.getMessage());
         }
     }
 
@@ -919,7 +924,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
     private void executeRestore(String args) {
         try {
             // Parse arguments
-            String[] parts = args.split("\\s+");
+            String[] parts = args.split(ARG_SPLIT_PATTERN);
             if (parts.length == 0 || parts[0].isEmpty()) {
                 out.println("Error: Path is required");
                 out.println("Usage: RESTORE <path> [FORMAT sql|csv|jsonl|avro] [ON-CONFLICT error|replace|skip] [CREATE-TABLES] [BATCH-SIZE N] [VALIDATE]");
@@ -932,7 +937,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             // Get database instance
             Database db = database;
             if (db == null) {
-                out.println("Error: No database connection available");
+                out.println(NO_DB_CONNECTION_ERROR);
                 return;
             }
             // Execute restore
@@ -941,7 +946,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             restore.execute();
             out.println("Restore completed successfully from: " + options.inputPath);
         } catch (Exception e) {
-            out.println("Error: " + e.getMessage());
+            out.println(ERROR_PREFIX + e.getMessage());
         }
     }
 
@@ -972,7 +977,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             options.validateData = true;
             return i;
         }
-        out.println("Error: Unknown option '" + parts[i] + "'");
+        out.println("Error: Unknown option '" + parts[i] + SINGLE_QUOTE);
         out.println("Usage: RESTORE <path> [FORMAT sql|csv|jsonl|avro] [ON-CONFLICT error|replace|skip] [CREATE-TABLES] [BATCH-SIZE N] [VALIDATE]");
         return -1;
     }
@@ -1022,7 +1027,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             options.batchSize = batchSize;
             return true;
         } catch (NumberFormatException e) {
-            out.println("Error: Invalid batch size '" + parts[i + 1] + "'");
+            out.println("Error: Invalid batch size '" + parts[i + 1] + SINGLE_QUOTE);
             return false;
         }
     }

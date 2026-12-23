@@ -11,12 +11,15 @@ public final class ArraySql {
     private static final String IDENT = "[\\w.\"]+";
     private static final String LITERAL = "'(?:''|\\\\.|[^'])*'";
 
+    private static final String ARRAY_OP_PREFIX = "(?i)(?<![\\w.\"])(";
+    private static final String ARRAY_OP_CLOSE = ")";
+
     public static final Pattern OVERLAP_CONDITION = Pattern.compile(
-            "(?i)(?<![\\w.\"])(" + IDENT + ")\\s*&&\\s*(" + LITERAL + ")");
+            ARRAY_OP_PREFIX + IDENT + ")\\s*&&\\s*(" + LITERAL + ARRAY_OP_CLOSE);
     public static final Pattern CONTAINS_CONDITION = Pattern.compile(
-            "(?i)(?<![\\w.\"])(" + IDENT + ")\\s*@>\\s*(" + LITERAL + ")");
+            ARRAY_OP_PREFIX + IDENT + ")\\s*@>\\s*(" + LITERAL + ARRAY_OP_CLOSE);
     public static final Pattern CONTAINED_BY_CONDITION = Pattern.compile(
-            "(?i)(?<![\\w.\"])(" + IDENT + ")\\s*<@\\s*(" + LITERAL + ")");
+            ARRAY_OP_PREFIX + IDENT + ")\\s*<@\\s*(" + LITERAL + ARRAY_OP_CLOSE);
     public static final Pattern CONCAT_ITEM = Pattern.compile(
             "(?i)^\\s*(" + IDENT + ")\\s*\\|\\|\\s*(" + LITERAL + ")\\s*(?:AS\\s+(" + IDENT + "))?\\s*$");
 

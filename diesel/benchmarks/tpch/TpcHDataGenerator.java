@@ -19,6 +19,8 @@ public final class TpcHDataGenerator {
 
     private static final String[] REGIONS = {"AFRICA", "AMERICA", "ASIA", "EUROPE", "MIDDLE EAST"};
 
+    private static final String TABLE_NATION = "NATION";
+
     private static final String[] NATIONS = {
             "ALGERIA", "ARGENTINA", "BRAZIL", "CANADA", "EGYPT",
             "ETHIOPIA", "FRANCE", "GERMANY", "INDIA", "INDONESIA",
@@ -88,7 +90,7 @@ public final class TpcHDataGenerator {
     /** Streams all eight tables in fixed order without retaining rows in memory. */
     public static void stream(TpcHConfig config, BiConsumer<String, Map<String, Object>> consumer) {
         Random rnd = new Random(config.seed());
-        int nationCount = (int) config.expectedRows("NATION");
+        int nationCount = (int) config.expectedRows(TABLE_NATION);
         int regionCount = (int) config.expectedRows("REGION");
         int partCount = (int) config.expectedRows("PART");
         int supplierCount = (int) config.expectedRows("SUPPLIER");
@@ -98,7 +100,7 @@ public final class TpcHDataGenerator {
         int partsuppCount = partCount * 4;
 
         emit("REGION", regions(rnd, regionCount), consumer);
-        emit("NATION", nations(rnd, nationCount), consumer);
+        emit(TABLE_NATION, nations(rnd, nationCount), consumer);
         emit("PART", parts(rnd, partCount), consumer);
         emit("SUPPLIER", suppliers(rnd, supplierCount), consumer);
         partsupp(rnd, partCount, supplierCount, consumer);
@@ -172,7 +174,7 @@ public final class TpcHDataGenerator {
             int region = i < NATIONS.length ? NATION_REGIONS[i] : i % REGIONS.length;
             rows.add(row(
                     "N_NATIONKEY", (long) i,
-                    "N_NAME", i < NATIONS.length ? NATIONS[i] : "NATION" + i,
+                    "N_NAME", i < NATIONS.length ? NATIONS[i] : TABLE_NATION + i,
                     "N_REGIONKEY", (long) region,
                     "N_COMMENT", "nation-" + i));
         }

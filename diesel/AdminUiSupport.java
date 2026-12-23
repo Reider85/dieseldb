@@ -38,6 +38,18 @@ import java.util.regex.Pattern;
 public final class AdminUiSupport implements AdminApi {
 
     private static final int HISTORY_LIMIT = 100;
+
+    private static final String AUTH_REQUIRED = "Authentication required";
+    private static final String KEY_STATUS = "status";
+    private static final String KEY_ROW_COUNT = "rowCount";
+    private static final String KEY_COLUMNS = "columns";
+    private static final String KEY_ERROR = "error";
+    private static final String KEY_ROLES = "roles";
+    private static final String KEY_DURATION_MS = "durationMs";
+    private static final String KEY_NAME = "name";
+    private static final String KEY_ROWS = "rows";
+    private static final String KEY_OK = "ok";
+    private static final String EMPTY_TEXT = "";
     private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Map<Class<?>, String> SQL_TYPES = Map.ofEntries(
             Map.entry(String.class, "STRING"),
@@ -101,7 +113,7 @@ public final class AdminUiSupport implements AdminApi {
                 roles.add(role.getName());
             }
         }
-        body.add("roles", roles);
+        body.add(KEY_ROLES, roles);
         return body;
     }
 
@@ -109,7 +121,7 @@ public final class AdminUiSupport implements AdminApi {
     public Access check(String token, String tableName) {
         UUID tokenId;
         try {
-            tokenId = UUID.fromString(token == null ? "" : token);
+            tokenId = UUID.fromString(token == null ? EMPTY_TEXT : token);
         } catch (IllegalArgumentException e) {
             return Access.UNAUTHENTICATED;
         }
@@ -122,7 +134,7 @@ public final class AdminUiSupport implements AdminApi {
         }
         try {
             authorizer.checkAny(session, EnumSet.of(Privilege.Action.SELECT, Privilege.Action.ADMIN),
-                    tableName == null ? "" : tableName);
+                    tableName == null ? EMPTY_TEXT : tableName);
         } catch (AccessDeniedException e) {
             return Access.FORBIDDEN;
         }
@@ -153,7 +165,7 @@ public final class AdminUiSupport implements AdminApi {
         }
         JsonObject body = new JsonObject();
         body.addProperty("table", table.getName());
-        body.add("columns", schemaColumns(table));
+        body.add(KEY_COLUMNS, schemaColumns(table));
         body.add("indexes", schemaIndexes(table));
         body.add("foreignKeys", schemaForeignKeys(table));
         return body;
@@ -164,7 +176,7 @@ public final class AdminUiSupport implements AdminApi {
         Set<String> notNull = table.getNotNullColumns();
         for (String column : table.getColumns()) {
             JsonObject entry = new JsonObject();
-            entry.addProperty("name", column);
+            entry.addProperty(KEY_NAME, column);
             entry.addProperty("type", sqlType(table.getColumnTypes().get(column)));
             entry.addProperty("primaryKey", column.equals(table.getPrimaryKeyColumn()));
             entry.addProperty("nullable", !notNull.contains(column));
@@ -178,9 +190,9 @@ public final class AdminUiSupport implements AdminApi {
         Map<String, String> definitions = table.getIndexDefinitions();
         for (Map.Entry<String, String> definition : definitions.entrySet()) {
             JsonObject entry = new JsonObject();
-            entry.addProperty("name", definition.getKey());
+            entry.addProperty(KEY_NAME, definition.getKey());
             entry.addProperty("type", definition.getValue());
-            entry.add("columns", schemaIndexColumns(table, definition.getKey()));
+            entry.add(KEY_COLUMNS, schemaIndexColumns(table, definition.getKey()));
             entry.addProperty("unique", definition.getValue().contains("UNIQUE"));
             indexes.add(entry);
         }
@@ -208,7 +220,7 @@ public final class AdminUiSupport implements AdminApi {
         if (constraints != null) {
             for (ForeignKeyConstraint constraint : constraints) {
                 JsonObject entry = new JsonObject();
-                entry.addProperty("name", constraint.getName());
+                entry.addProperty(KEY_NAME, constraint.getName());
                 entry.addProperty("column", constraint.getChildColumn());
                 entry.addProperty("parentTable", constraint.getParentTable());
                 entry.addProperty("parentColumn", constraint.getParentColumn());
@@ -224,7 +236,7 @@ public final class AdminUiSupport implements AdminApi {
     public JsonObject query(String token, String sql) {
         Session session = authenticated(token);
         if (session == null || session.isMustChangePassword()) {
-            return error("Authentication required");
+            return error(AUTH_REQUIRED);
         }
         if (sql == null || sql.isBlank()) {
             return error("Missing sql parameter");
@@ -232,9 +244,9 @@ public final class AdminUiSupport implements AdminApi {
         long start = System.nanoTime();
         JsonObject body = runQuery(sql, session);
         double durationMs = (System.nanoTime() - start) / 1_000_000.0;
-        body.addProperty("durationMs", durationMs);
-        record("query", sql, body.has("error") ? "error" : body.get("status").getAsString(),
-                body.has("rowCount") ? body.get("rowCount").getAsInt() : 0, durationMs);
+        body.addProperty(KEY_DURATION_MS, durationMs);
+        record("query", sql, body.has(KEY_ERROR) ? KEY_ERROR : body.get(KEY_STATUS).getAsString(),
+                body.has(KEY_ROW_COUNT) ? body.get(KEY_ROW_COUNT).getAsInt() : 0, durationMs);
         return body;
     }
 
@@ -254,7 +266,7 @@ public final class AdminUiSupport implements AdminApi {
     public JsonObject explain(String token, String sql) {
         Session session = authenticated(token);
         if (session == null || session.isMustChangePassword()) {
-            return error("Authentication required");
+            return error(AUTH_REQUIRED);
         }
         if (sql == null || sql.isBlank()) {
             return error("Missing sql parameter");
@@ -279,8 +291,8 @@ public final class AdminUiSupport implements AdminApi {
         body.add("tree", tree.toJson());
         body.addProperty("text", text);
         body.addProperty("nodeCount", tree.nodeCount());
-        body.addProperty("durationMs", durationMs);
-        record("explain", sql, "ok", tree.nodeCount(), durationMs);
+        body.addProperty(KEY_DURATION_MS, durationMs);
+        record("explain", sql, KEY_OK, tree.nodeCount(), durationMs);
         return body;
     }
 
@@ -288,7 +300,7 @@ public final class AdminUiSupport implements AdminApi {
     public JsonObject history(String token) {
         Session session = authenticated(token);
         if (session == null || session.isMustChangePassword()) {
-            return error("Authentication required");
+            return error(AUTH_REQUIRED);
         }
         JsonArray entries = new JsonArray();
         synchronized (queryHistory) {
@@ -308,24 +320,24 @@ public final class AdminUiSupport implements AdminApi {
         JsonArray users = new JsonArray();
         for (User user : database.getUserStore().allUsers()) {
             JsonObject entry = new JsonObject();
-            entry.addProperty("name", user.getName());
+            entry.addProperty(KEY_NAME, user.getName());
             entry.addProperty("createdAt", String.valueOf(user.getCreatedAt()));
             JsonArray roles = new JsonArray();
             for (Role role : database.getUserStore().rolesOfUser(user.getName())) {
                 roles.add(role.getName());
             }
-            entry.add("roles", roles);
+            entry.add(KEY_ROLES, roles);
             users.add(entry);
         }
         body.add("users", users);
         JsonArray roles = new JsonArray();
         for (Role role : database.getUserStore().allRoles()) {
             JsonObject entry = new JsonObject();
-            entry.addProperty("name", role.getName());
+            entry.addProperty(KEY_NAME, role.getName());
             entry.addProperty("bypassRls", role.isBypassRls());
             roles.add(entry);
         }
-        body.add("roles", roles);
+        body.add(KEY_ROLES, roles);
         return body;
     }
 
@@ -333,7 +345,7 @@ public final class AdminUiSupport implements AdminApi {
     public JsonObject createUser(String token, String userName, String password, String roles) {
         Session session = adminSession(token);
         if (session == null) {
-            return error("Authentication required");
+            return error(AUTH_REQUIRED);
         }
         if (!safeName(userName) || password == null || password.isBlank() || password.contains("'")) {
             return error("Invalid user name or password");
@@ -347,7 +359,7 @@ public final class AdminUiSupport implements AdminApi {
         } catch (RuntimeException e) {
             return error(e.getMessage() == null ? "User creation failed" : e.getMessage());
         }
-        return ok("name", userName);
+        return ok(KEY_NAME, userName);
     }
 
     private JsonObject grantRoles(String userName, String roles, Session session) {
@@ -368,7 +380,7 @@ public final class AdminUiSupport implements AdminApi {
     public JsonObject deleteUser(String token, String userName) {
         Session session = adminSession(token);
         if (session == null) {
-            return error("Authentication required");
+            return error(AUTH_REQUIRED);
         }
         if (!safeName(userName)) {
             return error("Invalid user name");
@@ -378,14 +390,14 @@ public final class AdminUiSupport implements AdminApi {
         } catch (RuntimeException e) {
             return error(e.getMessage() == null ? "User deletion failed" : e.getMessage());
         }
-        return ok("name", userName);
+        return ok(KEY_NAME, userName);
     }
 
     @Override
     public JsonObject createRole(String token, String roleName) {
         Session session = adminSession(token);
         if (session == null) {
-            return error("Authentication required");
+            return error(AUTH_REQUIRED);
         }
         if (!safeName(roleName)) {
             return error("Invalid role name");
@@ -395,14 +407,14 @@ public final class AdminUiSupport implements AdminApi {
         } catch (RuntimeException e) {
             return error(e.getMessage() == null ? "Role creation failed" : e.getMessage());
         }
-        return ok("name", roleName);
+        return ok(KEY_NAME, roleName);
     }
 
     @Override
     public JsonObject deleteRole(String token, String roleName) {
         Session session = adminSession(token);
         if (session == null) {
-            return error("Authentication required");
+            return error(AUTH_REQUIRED);
         }
         if (!safeName(roleName)) {
             return error("Invalid role name");
@@ -412,13 +424,13 @@ public final class AdminUiSupport implements AdminApi {
         } catch (RuntimeException e) {
             return error(e.getMessage() == null ? "Role deletion failed" : e.getMessage());
         }
-        return ok("name", roleName);
+        return ok(KEY_NAME, roleName);
     }
 
     @Override
     public JsonObject backupStart(String token, String backupDir) {
         if (adminSession(token) == null) {
-            return error("Authentication required");
+            return error(AUTH_REQUIRED);
         }
         String target = backupDir == null || backupDir.isBlank()
                 ? ConfigLoader.getString("backup.dir", "data/backups") : backupDir;
@@ -431,13 +443,13 @@ public final class AdminUiSupport implements AdminApi {
     @Override
     public JsonObject backupStatus(String token) {
         JsonObject body = new JsonObject();
-        body.addProperty("status", backupJob.status().name());
+        body.addProperty(KEY_STATUS, backupJob.status().name());
         body.addProperty("progress", backupJob.progress());
         body.addProperty("backupDir", backupJob.backupDir());
         body.addProperty("startedAt", String.valueOf(backupJob.startedAt()));
         body.addProperty("finishedAt", String.valueOf(backupJob.finishedAt()));
         if (backupJob.error() != null) {
-            body.addProperty("error", backupJob.error());
+            body.addProperty(KEY_ERROR, backupJob.error());
         }
         JsonArray steps = new JsonArray();
         for (String step : backupJob.steps()) {
@@ -510,7 +522,7 @@ public final class AdminUiSupport implements AdminApi {
             return null;
         }
         try {
-            authorizer.check(session, Privilege.Action.ADMIN, "");
+            authorizer.check(session, Privilege.Action.ADMIN, EMPTY_TEXT);
         } catch (AccessDeniedException e) {
             return null;
         }
@@ -530,7 +542,7 @@ public final class AdminUiSupport implements AdminApi {
 
     private static JsonObject ok(String field, String value) {
         JsonObject body = new JsonObject();
-        body.addProperty("ok", true);
+        body.addProperty(KEY_OK, true);
         body.addProperty(field, value);
         return body;
     }
@@ -538,7 +550,7 @@ public final class AdminUiSupport implements AdminApi {
     private Session authenticated(String token) {
         UUID tokenId;
         try {
-            tokenId = UUID.fromString(token == null ? "" : token);
+            tokenId = UUID.fromString(token == null ? EMPTY_TEXT : token);
         } catch (IllegalArgumentException e) {
             return null;
         }
@@ -549,9 +561,9 @@ public final class AdminUiSupport implements AdminApi {
         JsonObject entry = new JsonObject();
         entry.addProperty("type", type);
         entry.addProperty("sql", sql);
-        entry.addProperty("status", status);
-        entry.addProperty("rowCount", rows);
-        entry.addProperty("durationMs", durationMs);
+        entry.addProperty(KEY_STATUS, status);
+        entry.addProperty(KEY_ROW_COUNT, rows);
+        entry.addProperty(KEY_DURATION_MS, durationMs);
         entry.addProperty("timestamp", Instant.now().toString());
         synchronized (queryHistory) {
             if (queryHistory.size() >= HISTORY_LIMIT) {
@@ -563,7 +575,7 @@ public final class AdminUiSupport implements AdminApi {
 
     private static JsonObject error(String message) {
         JsonObject body = new JsonObject();
-        body.addProperty("error", message);
+        body.addProperty(KEY_ERROR, message);
         return body;
     }
 
@@ -572,25 +584,25 @@ public final class AdminUiSupport implements AdminApi {
         JsonArray columns = new JsonArray();
         JsonArray rows = new JsonArray();
         if (result == null) {
-            body.addProperty("status", "ok");
-            body.add("columns", columns);
-            body.add("rows", rows);
-            body.addProperty("rowCount", 0);
+            body.addProperty(KEY_STATUS, KEY_OK);
+            body.add(KEY_COLUMNS, columns);
+            body.add(KEY_ROWS, rows);
+            body.addProperty(KEY_ROW_COUNT, 0);
             return body;
         }
         if (result instanceof List<?> list) {
-            body.addProperty("status", "rows");
+            body.addProperty(KEY_STATUS, KEY_ROWS);
             shapeRows(list, columns, rows);
         } else if (result instanceof Map<?, ?> map) {
-            body.addProperty("status", "rows");
+            body.addProperty(KEY_STATUS, KEY_ROWS);
             shapeMap(map, columns, rows);
         } else {
-            body.addProperty("status", "scalar");
+            body.addProperty(KEY_STATUS, "scalar");
             shapeScalar(result, columns, rows);
         }
-        body.add("columns", columns);
-        body.add("rows", rows);
-        body.addProperty("rowCount", rows.size());
+        body.add(KEY_COLUMNS, columns);
+        body.add(KEY_ROWS, rows);
+        body.addProperty(KEY_ROW_COUNT, rows.size());
         return body;
     }
 

@@ -25,6 +25,9 @@ public final class TpcCAcidChecker {
 
     private static final String TABLE = "TPCC_ACID_VAL";
 
+    private static final String SQL_INSERT_INTO = "INSERT INTO ";
+    private static final String SQL_SELECT_COUNT_FROM = "SELECT COUNT(*) FROM ";
+
     private TpcCAcidChecker() {
     }
 
@@ -42,12 +45,12 @@ public final class TpcCAcidChecker {
     }
 
     private static boolean dirtyReadPrevented(Database db, IsolationLevel isolation) {
-        db.executeQuery("INSERT INTO " + TABLE + " (ID, VAL) VALUES (1, 'baseline')", null);
+        db.executeQuery(SQL_INSERT_INTO + TABLE + " (ID, VAL) VALUES (1, 'baseline')", null);
         UUID writer = begin(db, isolation);
         UUID reader = begin(db, isolation);
         try {
-            db.executeQuery("INSERT INTO " + TABLE + " (ID, VAL) VALUES (2, 'dirty')", writer);
-            Object count = scalar(db, "SELECT COUNT(*) FROM " + TABLE + " WHERE VAL = 'dirty'", reader);
+            db.executeQuery(SQL_INSERT_INTO + TABLE + " (ID, VAL) VALUES (2, 'dirty')", writer);
+            Object count = scalar(db, SQL_SELECT_COUNT_FROM + TABLE + " WHERE VAL = 'dirty'", reader);
             return ((Number) count).longValue() == 0;
         } finally {
             rollback(db, writer);
@@ -57,7 +60,7 @@ public final class TpcCAcidChecker {
     }
 
     private static boolean nonRepeatableReadPrevented(Database db, IsolationLevel isolation) {
-        db.executeQuery("INSERT INTO " + TABLE + " (ID, VAL) VALUES (1, 'original')", null);
+        db.executeQuery(SQL_INSERT_INTO + TABLE + " (ID, VAL) VALUES (1, 'original')", null);
         UUID reader = begin(db, isolation);
         try {
             Object before = scalar(db, "SELECT VAL FROM " + TABLE + " WHERE ID = 1", reader);
@@ -79,22 +82,22 @@ public final class TpcCAcidChecker {
     }
 
     private static boolean phantomPrevented(Database db, IsolationLevel isolation) {
-        db.executeQuery("INSERT INTO " + TABLE + " (ID, VAL) VALUES (1, 'a')", null);
-        db.executeQuery("INSERT INTO " + TABLE + " (ID, VAL) VALUES (2, 'b')", null);
+        db.executeQuery(SQL_INSERT_INTO + TABLE + " (ID, VAL) VALUES (1, 'a')", null);
+        db.executeQuery(SQL_INSERT_INTO + TABLE + " (ID, VAL) VALUES (2, 'b')", null);
         UUID reader = begin(db, isolation);
         try {
-            long before = ((Number) scalar(db, "SELECT COUNT(*) FROM " + TABLE
+            long before = ((Number) scalar(db, SQL_SELECT_COUNT_FROM + TABLE
                     + " WHERE ID > 0", reader)).longValue();
             UUID writer = begin(db, IsolationLevel.READ_COMMITTED);
             try {
-                db.executeQuery("INSERT INTO " + TABLE + " (ID, VAL) VALUES (3, 'c')", writer);
+                db.executeQuery(SQL_INSERT_INTO + TABLE + " (ID, VAL) VALUES (3, 'c')", writer);
                 commit(db, writer);
             } catch (SerializationFailureException e) {
                 // SSI aborted the conflicting writer — no phantom can appear.
             } finally {
                 rollback(db, writer);
             }
-            long after = ((Number) scalar(db, "SELECT COUNT(*) FROM " + TABLE
+            long after = ((Number) scalar(db, SQL_SELECT_COUNT_FROM + TABLE
                     + " WHERE ID > 0", reader)).longValue();
             return before == after;
         } finally {

@@ -1467,3 +1467,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.76 CI: stabilize InsertDeleteBulkIsOLogNTest tail-insert ratio (best-of-3, 4ms denominator floor, scoped warmup)
 
 3.6.77 Fix SonarQube S3776 part 4/4: reduce cognitive complexity in 83 methods across 41 files
+
+3.6.78 Fix SonarQube S1192 part 1/3: extract duplicated string literals in 9 files (91 issues)

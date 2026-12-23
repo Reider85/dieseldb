@@ -15,6 +15,9 @@ import diesel.SerializationFailureException;
  */
 public final class ConflictDetector {
 
+    private static final String TX_PREFIX = "Transaction ";
+    private static final String ROW_SUFFIX = " row ";
+
     /**
      * Reference to a row in a table for conflict tracking.
      * Records table name and row index — sufficient for read/write set intersection.
@@ -93,7 +96,7 @@ public final class ConflictDetector {
      */
     public void beginTracking(long txid, long snapshotCsn) {
         if (activeTxns.putIfAbsent(txid, new TxnTracking(txid, snapshotCsn)) != null) {
-            throw new IllegalStateException("Transaction " + txid + " already being tracked");
+            throw new IllegalStateException(TX_PREFIX + txid + " already being tracked");
         }
     }
 
@@ -104,7 +107,7 @@ public final class ConflictDetector {
     public void noteRead(long txid, String table, int rowIndex) {
         TxnTracking tracking = activeTxns.get(txid);
         if (tracking == null) {
-            throw new IllegalStateException("Transaction " + txid + " not being tracked");
+            throw new IllegalStateException(TX_PREFIX + txid + " not being tracked");
         }
         RowRef ref = new RowRef(table, rowIndex);
         tracking.addRead(ref);
@@ -118,7 +121,7 @@ public final class ConflictDetector {
     public void noteWrite(long txid, String table, int rowIndex) {
         TxnTracking tracking = activeTxns.get(txid);
         if (tracking == null) {
-            throw new IllegalStateException("Transaction " + txid + " not being tracked");
+            throw new IllegalStateException(TX_PREFIX + txid + " not being tracked");
         }
         tracking.addWrite(table, rowIndex);
     }
@@ -147,13 +150,13 @@ public final class ConflictDetector {
                 return;
             }
             throw new SerializationFailureException(
-                    "Serialization failure: transaction " + pendingOwnerTxid + " has an uncommitted change on table " + table + " row " + rowIndex);
+                    "Serialization failure: transaction " + pendingOwnerTxid + " has an uncommitted change on table " + table + ROW_SUFFIX + rowIndex);
         }
 
         // Condition 2: Stale snapshot (row committed after our snapshot)
         if (lastCommittedCsn > snapshotCsn) {
             throw new SerializationFailureException(
-                    "Serialization failure: row committed at CSN " + lastCommittedCsn + " after the writer's snapshot " + snapshotCsn + " on table " + table + " row " + rowIndex);
+                    "Serialization failure: row committed at CSN " + lastCommittedCsn + " after the writer's snapshot " + snapshotCsn + " on table " + table + ROW_SUFFIX + rowIndex);
         }
     }
 
@@ -187,7 +190,7 @@ public final class ConflictDetector {
     public void noteCommit(long txid, long commitCsn, java.util.Map<String, java.util.Set<Integer>> writeSet) {
         TxnTracking thisTxn = activeTxns.get(txid);
         if (thisTxn == null) {
-            throw new IllegalStateException("Transaction " + txid + " not being tracked during commit");
+            throw new IllegalStateException(TX_PREFIX + txid + " not being tracked during commit");
         }
 
         Set<RowRef> writes = collectWriteRefs(thisTxn, writeSet);
@@ -230,7 +233,7 @@ public final class ConflictDetector {
         }
         // Victim policy: writer detection loser — this transaction (committer) loses
         throw new SerializationFailureException(
-                "Serialization failure: rw-conflict detected at commit. Transaction " + readerTxid + " read table " + writeRef.table() + " row " + writeRef.rowIndex() + " before this transaction's commit. Committing transaction is the victim.");
+                "Serialization failure: rw-conflict detected at commit. Transaction " + readerTxid + " read table " + writeRef.table() + ROW_SUFFIX + writeRef.rowIndex() + " before this transaction's commit. Committing transaction is the victim.");
     }
 
 /**
@@ -240,7 +243,7 @@ public final class ConflictDetector {
     public void noteRollback(long txid) {
         TxnTracking removed = activeTxns.remove(txid);
         if (removed == null) {
-            throw new IllegalStateException("Transaction " + txid + " not being tracked during rollback");
+            throw new IllegalStateException(TX_PREFIX + txid + " not being tracked during rollback");
         }
         cleanupReaderEntries(removed);
     }
@@ -252,7 +255,7 @@ public final class ConflictDetector {
     public void noteEnd(long txid) {
         TxnTracking removed = activeTxns.remove(txid);
         if (removed == null) {
-            throw new IllegalStateException("Transaction " + txid + " not being tracked during end");
+            throw new IllegalStateException(TX_PREFIX + txid + " not being tracked during end");
         }
         cleanupReaderEntries(removed);
     }

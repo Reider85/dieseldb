@@ -13,6 +13,8 @@ import java.util.Properties;
  */
 public class ConfigLoader {
 
+    private static final String EXECUTOR_MODE_VECTORIZED = "vectorized";
+
     public ConfigLoader() {
     }
 
@@ -34,12 +36,12 @@ public class ConfigLoader {
         }
         
         // Also check system properties (for testing)
-        String syncCommit = System.getProperty("synchronous_commit");
+        String syncCommit = System.getProperty(SYNCHRONOUS_COMMIT);
         if (syncCommit != null) {
             props.setProperty(SYNCHRONOUS_COMMIT, syncCommit);
         }
         
-        String syncStandbyNames = System.getProperty("synchronous_standby_names");
+        String syncStandbyNames = System.getProperty(SYNCHRONOUS_STANDBY_NAMES);
         if (syncStandbyNames != null) {
             props.setProperty(SYNCHRONOUS_STANDBY_NAMES, syncStandbyNames);
         }
@@ -449,7 +451,7 @@ public class ConfigLoader {
         }
         String legacyProperty = System.getProperty(EXECUTOR_VECTORIZED_ENABLED);
         if (legacyProperty != null && !legacyProperty.isBlank()) {
-            return Boolean.parseBoolean(legacyProperty.trim()) ? "vectorized" : DEFAULT_EXECUTOR_MODE;
+            return Boolean.parseBoolean(legacyProperty.trim()) ? EXECUTOR_MODE_VECTORIZED : DEFAULT_EXECUTOR_MODE;
         }
         String fileValue = executorModeFileValue;
         if (fileValue == null) {
@@ -459,7 +461,7 @@ public class ConfigLoader {
         if (!fileValue.isEmpty()) {
             return fileValue;
         }
-        return getExecutorVectorizedEnabled() ? "vectorized" : DEFAULT_EXECUTOR_MODE;
+        return getExecutorVectorizedEnabled() ? EXECUTOR_MODE_VECTORIZED : DEFAULT_EXECUTOR_MODE;
     }
 
     private static String normalizeExecutorMode(String value) {
@@ -467,7 +469,7 @@ public class ConfigLoader {
             return "";
         }
         String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
-        return normalized.equals("vectorized") ? "vectorized" : DEFAULT_EXECUTOR_MODE;
+        return normalized.equals(EXECUTOR_MODE_VECTORIZED) ? EXECUTOR_MODE_VECTORIZED : DEFAULT_EXECUTOR_MODE;
     }
 
     // ─── Adaptive join runtime cardinality (prompt4 #129, R3-039) ───
@@ -729,7 +731,7 @@ public class ConfigLoader {
         String normalized = value.trim().toLowerCase(java.util.Locale.ROOT)
                 .replace('-', '_').replace(' ', '_');
         return switch (normalized) {
-            case "wait_die", "wound_wait", "no_wait", "detection" -> normalized;
+            case "wait_die", "wound_wait", "no_wait", DEFAULT_LOCK_PREVENTION_POLICY -> normalized;
             default -> DEFAULT_LOCK_PREVENTION_POLICY;
         };
     }
@@ -759,7 +761,7 @@ public class ConfigLoader {
         }
         String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
         return switch (normalized) {
-            case "platform", "virtual", "hybrid" -> normalized;
+            case DEFAULT_CONCURRENCY_MODE, "virtual", "hybrid" -> normalized;
             default -> DEFAULT_CONCURRENCY_MODE;
         };
     }

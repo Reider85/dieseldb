@@ -243,10 +243,46 @@ public class Database {
     private final PlanCache planCache = new PlanCache();
     private final QueryResultCache queryResultCache = new QueryResultCache();
     private final Map<UUID, Transaction> activeTransactions = new ConcurrentHashMap<>();
+    private static final String ALREADY_EXISTS_SUFFIX = " already exists";
+    private static final String DOES_NOT_EXIST_SUFFIX = " does not exist";
+    private static final String SKIP_DROP_SUFFIX = "' does not exist, skipping DROP";
+    private static final String IF_EXISTS_ANY_PATTERN = "(?i)^IF\\s+EXISTS\\b.*";
+    private static final String IF_EXISTS_PREFIX_PATTERN = "(?i)^IF\\s+EXISTS\\s+";
+    private static final String USE_CASCADE_SUFFIX = "; use CASCADE";
+    private static final String BROADCAST_MODE = "BROADCAST";
+    private static final String CATALOG_BYPASSRLS = "BYPASSRLS";
+    private static final String CATALOG_COLUMNS = "COLUMNS";
+    private static final String COL_COLUMNS_SQL = "COLUMNS_SQL";
+    private static final String COL_CONFIRMED_FLUSH_LSN = "CONFIRMED_FLUSH_LSN";
+    private static final String SQL_COPY_PREFIX = "COPY ";
+    private static final String COL_CREATED_AT = "CREATED_AT";
+    private static final String QUERY_TYPE_DELETE = "DELETE";
+    private static final String QUERY_TYPE_INSERT = "INSERT";
+    private static final String INDEX_NAME_PREFIX = "Index '";
+    private static final String COL_NODE_ID = "NODE_ID";
+    private static final String COL_NODE_SPEC = "NODE_SPEC";
+    private static final String NO_ROW_WITH_ID_PREFIX = "No row with ID ";
+    private static final String QUERY_TYPE_OTHER = "OTHER";
+    private static final String CATALOG_PHYSICAL_TABLE = "PHYSICAL_TABLE";
+    private static final String COL_PUBLICATION_NAME = "PUBLICATION_NAME";
+    private static final String COL_RESTART_LSN = "RESTART_LSN";
+    private static final String QUERY_TYPE_SELECT = "SELECT";
+    private static final String COL_SHARD_COUNT = "SHARD_COUNT";
+    private static final String COL_SHARD_ID = "SHARD_ID";
+    private static final String COL_SHARD_KEY = "SHARD_KEY";
+    private static final String COL_SLOT_NAME = "SLOT_NAME";
+    private static final String SEQUENCE_NAME_PREFIX = "Sequence '";
+    private static final String COL_TABLE_NAME = "TABLE_NAME";
+    private static final String COL_TABLE_PREFIX = "TABLE_PREFIX";
+    private static final String QUERY_TYPE_UPDATE = "UPDATE";
+    private static final String REPLICATION_REGISTRY_TABLE = "diesel_replication_registry";
+    private static final String REPLICATION_SLOTS_TABLE = "diesel_replication_slots";
+    private static final String COL_STATUS = "status";
+    private static final String UNCHECKED_MODE = "unchecked";
     // Prompt4 #44: hot-path query metric handles are resolved once per type and
     // cached (label rendering + CHM lookup must not run on every query).
     private static final String[] QUERY_METRIC_TYPES =
-            {"SELECT", "INSERT", "UPDATE", "DELETE", "DDL", "OTHER"};
+            {QUERY_TYPE_SELECT, QUERY_TYPE_INSERT, QUERY_TYPE_UPDATE, QUERY_TYPE_DELETE, "DDL", QUERY_TYPE_OTHER};
     private volatile QueryMetricHandles[] queryMetricHandles;
 
     /** Cached counter/histogram handles for one query type label. */
@@ -1111,7 +1147,7 @@ public class Database {
     public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
                             String primaryKeyColumn, Map<String, String> columnCollations) {
         if (tables.containsKey(tableName)) {
-            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + " already exists");
+            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + ALREADY_EXISTS_SUFFIX);
         }
         
         // Create table
@@ -1228,7 +1264,7 @@ public class Database {
                             Map<String, String> notNullConstraintNames,
                             Map<String, String> defaultConstraintNames, String tablespaceName) {
         if (tables.containsKey(tableName)) {
-            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + " already exists");
+            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + ALREADY_EXISTS_SUFFIX);
         }
 
         if (tablespaceName != null && tablespaceRegistry != null) {
@@ -1931,7 +1967,7 @@ public class Database {
                 return null;
             }
             cacheHit = true;
-            recordQueryMetrics("SELECT", true, 0L);
+            recordQueryMetrics(QUERY_TYPE_SELECT, true, 0L);
             QueryProfiler.getInstance().record(cleanQuery, 0L, 0L, 0L, 0L, 0, 0);
             return MaskingApplier.apply(cleanQuery, cachedRows, maskingPolicyRegistry,
                     CurrentUserContext.currentUser());
@@ -3086,17 +3122,17 @@ public class Database {
     private static String queryTypeOfText(String sql) {
         String upper = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(sql.trim())).orElse("");
-        if (upper.startsWith("SELECT")) return "SELECT";
-        if (upper.startsWith("INSERT") || upper.startsWith("BULK")) return "INSERT";
+        if (upper.startsWith(QUERY_TYPE_SELECT)) return QUERY_TYPE_SELECT;
+        if (upper.startsWith(QUERY_TYPE_INSERT) || upper.startsWith("BULK")) return QUERY_TYPE_INSERT;
         if (upper.startsWith("COPY")) {
-            return upper.contains(" FROM ") ? "INSERT" : "SELECT";
+            return upper.contains(" FROM ") ? QUERY_TYPE_INSERT : QUERY_TYPE_SELECT;
         }
-        if (upper.startsWith("UPDATE")) return "UPDATE";
-        if (upper.startsWith("DELETE")) return "DELETE";
+        if (upper.startsWith(QUERY_TYPE_UPDATE)) return QUERY_TYPE_UPDATE;
+        if (upper.startsWith(QUERY_TYPE_DELETE)) return QUERY_TYPE_DELETE;
         if (upper.startsWith("CREATE") || upper.startsWith("DROP") || upper.startsWith("ALTER")
                 || upper.startsWith("VALIDATE") || upper.startsWith("REFRESH")
                 || upper.startsWith("TRUNCATE")) return "DDL";
-        return "OTHER";
+        return QUERY_TYPE_OTHER;
     }
 
     /**
@@ -3112,7 +3148,7 @@ public class Database {
         if (index < 0) {
             MetricsRegistry registry = MetricsRegistry.getInstance();
             registry.counter(MetricsRegistry.QUERIES_TOTAL, "type", type,
-                    "status", ok ? "ok" : "error").increment();
+                    COL_STATUS, ok ? "ok" : "error").increment();
             registry.histogram(MetricsRegistry.QUERY_DURATION_SECONDS, "type", type).recordNanos(execNanos);
             return;
         }
@@ -3127,8 +3163,8 @@ public class Database {
         for (int i = 0; i < QUERY_METRIC_TYPES.length; i++) {
             String type = QUERY_METRIC_TYPES[i];
             handles[i] = new QueryMetricHandles(
-                    registry.counter(MetricsRegistry.QUERIES_TOTAL, "type", type, "status", "ok"),
-                    registry.counter(MetricsRegistry.QUERIES_TOTAL, "type", type, "status", "error"),
+                    registry.counter(MetricsRegistry.QUERIES_TOTAL, "type", type, COL_STATUS, "ok"),
+                    registry.counter(MetricsRegistry.QUERIES_TOTAL, "type", type, COL_STATUS, "error"),
                     registry.histogram(MetricsRegistry.QUERY_DURATION_SECONDS, "type", type));
         }
         queryMetricHandles = handles;
@@ -3137,12 +3173,12 @@ public class Database {
 
     private static int queryMetricIndex(String type) {
         return switch (type) {
-            case "SELECT" -> 0;
-            case "INSERT" -> 1;
-            case "UPDATE" -> 2;
-            case "DELETE" -> 3;
+            case QUERY_TYPE_SELECT -> 0;
+            case QUERY_TYPE_INSERT -> 1;
+            case QUERY_TYPE_UPDATE -> 2;
+            case QUERY_TYPE_DELETE -> 3;
             case "DDL" -> 4;
-            case "OTHER" -> 5;
+            case QUERY_TYPE_OTHER -> 5;
             default -> -1;
         };
     }
@@ -3169,12 +3205,12 @@ public class Database {
     private Query<?> parse(String query) {
         String upperForRewrite = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
-        boolean sequenceSelect = upperForRewrite.startsWith("SELECT")
+        boolean sequenceSelect = upperForRewrite.startsWith(QUERY_TYPE_SELECT)
                 && SEQUENCE_FUNCTION_SQL.matcher(query).find();
         if (sequenceSelect && SCALAR_SEQUENCE_SELECT.matcher(query).matches()) {
             return parseRewritten(query);
         }
-        if ((upperForRewrite.startsWith("SELECT") || upperForRewrite.startsWith("WITH"))
+        if ((upperForRewrite.startsWith(QUERY_TYPE_SELECT) || upperForRewrite.startsWith("WITH"))
                 && (BenchmarkSupport.isCanonicalRewriteEnabled() || sequenceSelect)) {
             diesel.expression.sql.SqlMarkerContext.begin();
             try {
@@ -3685,7 +3721,7 @@ public class Database {
      */
     private Object executeCopy(CopyQuery copy, Transaction currentTransaction) {
         if (copy.getTarget() != CopyQuery.Target.FILE) {
-            throw new DieselException("COPY " + (copy.isFrom() ? "FROM STDIN" : "TO STDOUT")
+            throw new DieselException(SQL_COPY_PREFIX + (copy.isFrom() ? "FROM STDIN" : "TO STDOUT")
                     + " requires a libpq client; embedded execution only supports file paths");
         }
         String tableName = copy.getTableName();
@@ -3699,7 +3735,7 @@ public class Database {
         }
         try {
             long count = CopyToExecutor.export(table, file, copy.getOptions());
-            return "COPY " + count;
+            return SQL_COPY_PREFIX + count;
         } catch (IOException e) {
             throw new DieselException("COPY TO failed: " + e.getMessage(), e);
         }
@@ -3730,7 +3766,7 @@ public class Database {
                 }
             }
         });
-        return "COPY " + count;
+        return SQL_COPY_PREFIX + count;
     }
 
     /**
@@ -3766,7 +3802,7 @@ public class Database {
                 }
             }
         });
-        return "COPY " + count;
+        return SQL_COPY_PREFIX + count;
     }
 
     /**
@@ -3783,7 +3819,7 @@ public class Database {
                     + ErrorMessages.DOES_NOT_EXIST);
         }
         try {
-            return "COPY " + CopyToExecutor.exportStream(table, copy.getOptions(), lines);
+            return SQL_COPY_PREFIX + CopyToExecutor.exportStream(table, copy.getOptions(), lines);
         } catch (IOException e) {
             throw new DieselException("COPY TO STDOUT failed: " + e.getMessage(), e);
         }
@@ -4416,7 +4452,7 @@ public class Database {
     public Object createMaterializedView(CreateMaterializedViewQuery query) {
         String viewName = query.getViewName();
         if (tables.containsKey(viewName)) {
-            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + viewName + " already exists");
+            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + viewName + ALREADY_EXISTS_SUFFIX);
         }
         MaterializedViewDefinition definition = new MaterializedViewDefinition(
                 viewName, query.getSelectSql(), query.getPolicy(), query.getRefreshInterval());
@@ -4452,12 +4488,12 @@ public class Database {
         String key = ViewDefinition.key(viewName);
         for (String existing : tables.keySet()) {
             if (existing.equalsIgnoreCase(viewName)) {
-                throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + viewName + " already exists");
+                throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + viewName + ALREADY_EXISTS_SUFFIX);
             }
         }
         ViewDefinition definition = new ViewDefinition(viewName, query.getSelectSql());
         if (viewRegistry.isView(viewName) && !query.isOrReplace()) {
-            throw new IllegalArgumentException("View " + viewName + " already exists");
+            throw new IllegalArgumentException("View " + viewName + ALREADY_EXISTS_SUFFIX);
         }
         for (String source : definition.getSourceTables()) {
             if (source.equals(key) || viewDependsOn(source, key, new HashSet<>())) {
@@ -4476,7 +4512,7 @@ public class Database {
             if (query.isIfExists()) {
                 return "View does not exist: " + query.getViewName();
             }
-            throw new ViewNotFoundException("View " + query.getViewName() + " does not exist");
+            throw new ViewNotFoundException("View " + query.getViewName() + DOES_NOT_EXIST_SUFFIX);
         }
         viewRegistry.remove(key);
         persistViews();
@@ -4616,18 +4652,18 @@ public class Database {
     // stay table-wide instead of being silently dropped on save.
     private void ensurePrivilegeColumnsColumn() {
         Table table = tables.get(UserStoreBackend.PRIVILEGES);
-        if (table == null || table.getColumns().contains("COLUMNS")) {
+        if (table == null || table.getColumns().contains(CATALOG_COLUMNS)) {
             return;
         }
         List<String> newColumns = new ArrayList<>(table.getColumns());
-        newColumns.add("COLUMNS");
+        newColumns.add(CATALOG_COLUMNS);
         Map<String, Class<?>> newTypes = new HashMap<>(table.getColumnTypes());
-        newTypes.put("COLUMNS", String.class);
+        newTypes.put(CATALOG_COLUMNS, String.class);
         table.applySchemaChange(newColumns, newTypes, "ADD COLUMN COLUMNS STRING");
         List<Map<String, Object>> current = table.getRows();
         for (int i = 0; i < current.size(); i++) {
             Map<String, Object> row = new HashMap<>(current.get(i));
-            row.put("COLUMNS", "");
+            row.put(CATALOG_COLUMNS, "");
             table.updateRowInPlace(i, row);
         }
         table.saveToFile(UserStoreBackend.PRIVILEGES);
@@ -4637,16 +4673,16 @@ public class Database {
     // DIESEL_ROLES table; add the attribute in place so role rows stay readable.
     private void ensureRoleBypassRlsColumn() {
         Table table = tables.get(UserStoreBackend.ROLES);
-        if (table == null || table.getColumns().contains("BYPASSRLS")) {
+        if (table == null || table.getColumns().contains(CATALOG_BYPASSRLS)) {
             return;
         }
         List<String> newColumns = new ArrayList<>(table.getColumns());
-        newColumns.add("BYPASSRLS");
+        newColumns.add(CATALOG_BYPASSRLS);
         Map<String, Class<?>> newTypes = new HashMap<>(table.getColumnTypes());
-        newTypes.put("BYPASSRLS", String.class);
+        newTypes.put(CATALOG_BYPASSRLS, String.class);
         table.applySchemaChange(newColumns, newTypes, "ADD COLUMN BYPASSRLS BOOLEAN");
         for (Map<String, Object> row : table.getRows()) {
-            row.put("BYPASSRLS", "0");
+            row.put(CATALOG_BYPASSRLS, "0");
         }
         table.saveToFile(UserStoreBackend.ROLES);
     }
@@ -4920,7 +4956,7 @@ public class Database {
     public Object createShardedTable(CreateShardedTableQuery query) {
         String name = query.getTableName();
         if (tables.containsKey(name)) {
-            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + name + " already exists");
+            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + name + ALREADY_EXISTS_SUFFIX);
         }
         CreateTableQuery base = query.getBase();
         createTable(name, base.getColumns(), base.getColumnTypes(), base.getPrimaryKeyColumn(),
@@ -4955,7 +4991,7 @@ public class Database {
 
     public Object dropShardedTable(String tableName) {
         if (!shardMap.isSharded(tableName)) {
-            throw new IllegalArgumentException("Sharded table " + tableName + " does not exist");
+            throw new IllegalArgumentException("Sharded table " + tableName + DOES_NOT_EXIST_SUFFIX);
         }
         List<ShardPlacement> placements = shardMap.get(tableName).getPlacements();
         getShardManager().dropShardedTable(tableName);
@@ -5086,36 +5122,36 @@ public class Database {
 
     private void persistShards() {
         Table definitions = ensureShardSystemTable(ShardMap.DEFINITIONS_TABLE,
-                List.of("TABLE_NAME", "SHARD_KEY", "SHARD_COUNT", "TABLE_PREFIX", "COLUMNS_SQL", "NODE_SPEC",
-                        "BROADCAST"),
-                "TABLE_NAME");
+                List.of(COL_TABLE_NAME, COL_SHARD_KEY, COL_SHARD_COUNT, COL_TABLE_PREFIX, COL_COLUMNS_SQL, COL_NODE_SPEC,
+                        BROADCAST_MODE),
+                COL_TABLE_NAME);
         List<Map<String, Object>> definitionRows = new ArrayList<>();
         List<Map<String, Object>> placementRows = new ArrayList<>();
         for (ShardedTableDefinition definition : shardMap.all()) {
             Map<String, Object> row = new HashMap<>();
-            row.put("TABLE_NAME", definition.getTableName());
-            row.put("SHARD_KEY", definition.getShardKey());
-            row.put("SHARD_COUNT", String.valueOf(definition.getShardCount()));
-            row.put("TABLE_PREFIX", definition.getTablePrefix());
-            row.put("COLUMNS_SQL", definition.getColumnsSql());
-            row.put("NODE_SPEC", definition.getNodeSpec());
-            row.put("BROADCAST", definition.isBroadcast() ? "true" : "false");
+            row.put(COL_TABLE_NAME, definition.getTableName());
+            row.put(COL_SHARD_KEY, definition.getShardKey());
+            row.put(COL_SHARD_COUNT, String.valueOf(definition.getShardCount()));
+            row.put(COL_TABLE_PREFIX, definition.getTablePrefix());
+            row.put(COL_COLUMNS_SQL, definition.getColumnsSql());
+            row.put(COL_NODE_SPEC, definition.getNodeSpec());
+            row.put(BROADCAST_MODE, definition.isBroadcast() ? "true" : "false");
             definitionRows.add(row);
             for (ShardPlacement placement : definition.getPlacements()) {
                 Map<String, Object> placementRow = new HashMap<>();
-                placementRow.put("TABLE_NAME", definition.getTableName());
-                placementRow.put("SHARD_ID", String.valueOf(placement.getShardId()));
-                placementRow.put("NODE_ID", placement.getNodeId());
+                placementRow.put(COL_TABLE_NAME, definition.getTableName());
+                placementRow.put(COL_SHARD_ID, String.valueOf(placement.getShardId()));
+                placementRow.put(COL_NODE_ID, placement.getNodeId());
                 placementRow.put("HOST", placement.getHost());
                 placementRow.put("PORT", String.valueOf(placement.getPort()));
-                placementRow.put("PHYSICAL_TABLE", placement.getPhysicalTable());
+                placementRow.put(CATALOG_PHYSICAL_TABLE, placement.getPhysicalTable());
                 placementRows.add(placementRow);
             }
         }
         definitions.replaceRowsAtomically(definitionRows);
         definitions.saveToFile(ShardMap.DEFINITIONS_TABLE);
         Table placements = ensureShardSystemTable(ShardMap.PLACEMENTS_TABLE,
-                List.of("TABLE_NAME", "SHARD_ID", "NODE_ID", "HOST", "PORT", "PHYSICAL_TABLE"), "PHYSICAL_TABLE");
+                List.of(COL_TABLE_NAME, COL_SHARD_ID, COL_NODE_ID, "HOST", "PORT", CATALOG_PHYSICAL_TABLE), CATALOG_PHYSICAL_TABLE);
         placements.replaceRowsAtomically(placementRows);
         placements.saveToFile(ShardMap.PLACEMENTS_TABLE);
     }
@@ -5153,20 +5189,20 @@ public class Database {
 
     private void loadShardDefinitions(Table definitions, Map<String, ShardedTableDefinition> loaded) {
         for (Map<String, Object> row : definitions.getLiveRows()) {
-            Object nameValue = row.get("TABLE_NAME");
-            Object keyValue = row.get("SHARD_KEY");
-            Object countValue = row.get("SHARD_COUNT");
-            Object columnsValue = row.get("COLUMNS_SQL");
+            Object nameValue = row.get(COL_TABLE_NAME);
+            Object keyValue = row.get(COL_SHARD_KEY);
+            Object countValue = row.get(COL_SHARD_COUNT);
+            Object columnsValue = row.get(COL_COLUMNS_SQL);
             if (!(nameValue instanceof String name) || !(keyValue instanceof String key)
                     || !(countValue instanceof String countText) || !(columnsValue instanceof String columnsSql)) {
                 continue;
             }
             try {
                 int count = Integer.parseInt(countText);
-                boolean broadcast = Boolean.parseBoolean(String.valueOf(row.getOrDefault("BROADCAST", "false")));
+                boolean broadcast = Boolean.parseBoolean(String.valueOf(row.getOrDefault(BROADCAST_MODE, "false")));
                 loaded.put(name.toUpperCase(Locale.ROOT), new ShardedTableDefinition(name, key, count,
-                        String.valueOf(row.get("TABLE_PREFIX")), columnsSql,
-                        String.valueOf(row.getOrDefault("NODE_SPEC", "")), broadcast));
+                        String.valueOf(row.get(COL_TABLE_PREFIX)), columnsSql,
+                        String.valueOf(row.getOrDefault(COL_NODE_SPEC, "")), broadcast));
             } catch (NumberFormatException e) {
                 LOGGER.warn("Skipping invalid sharded table definition for {}: {}", name, e.getMessage());
             }
@@ -5175,7 +5211,7 @@ public class Database {
 
     private void loadShardPlacements(Table placements, Map<String, ShardedTableDefinition> loaded) {
         for (Map<String, Object> row : placements.getLiveRows()) {
-            Object nameValue = row.get("TABLE_NAME");
+            Object nameValue = row.get(COL_TABLE_NAME);
             if (!(nameValue instanceof String name)) {
                 continue;
             }
@@ -5185,11 +5221,11 @@ public class Database {
             }
             try {
                 definition.addPlacement(new ShardPlacement(
-                        Integer.parseInt(String.valueOf(row.get("SHARD_ID"))),
-                        String.valueOf(row.get("NODE_ID")),
+                        Integer.parseInt(String.valueOf(row.get(COL_SHARD_ID))),
+                        String.valueOf(row.get(COL_NODE_ID)),
                         String.valueOf(row.get("HOST")),
                         Integer.parseInt(String.valueOf(row.get("PORT"))),
-                        String.valueOf(row.get("PHYSICAL_TABLE"))));
+                        String.valueOf(row.get(CATALOG_PHYSICAL_TABLE))));
             } catch (NumberFormatException e) {
                 LOGGER.warn("Skipping invalid shard placement for {}: {}", name, e.getMessage());
             }
@@ -5475,7 +5511,7 @@ public class Database {
             }
             Map<String, Object> before = beforeRows.get(rowIndex);
             materializedViewDeltaJournal.append(csn, tableName,
-                    before == null ? "INSERT" : "UPDATE", rowKey(table, rowIndex, after), before, after);
+                    before == null ? QUERY_TYPE_INSERT : QUERY_TYPE_UPDATE, rowKey(table, rowIndex, after), before, after);
         }
     }
 
@@ -5494,7 +5530,7 @@ public class Database {
             if (before == null) {
                 continue;
             }
-            materializedViewDeltaJournal.append(csn, tableName, "DELETE",
+            materializedViewDeltaJournal.append(csn, tableName, QUERY_TYPE_DELETE,
                     rowKey(table, rowIndex, before), before, null);
         }
     }
@@ -5523,7 +5559,7 @@ public class Database {
         for (int i = oldSize; i < rows.size(); i++) {
             Map<String, Object> row = rows.get(i);
             if (row != null) {
-                materializedViewDeltaJournal.append(0, tableName, "INSERT",
+                materializedViewDeltaJournal.append(0, tableName, QUERY_TYPE_INSERT,
                         rowKey(table, i, row), null, row);
             }
         }
@@ -5756,7 +5792,7 @@ public class Database {
                 throw new ConstraintDependencyException("Cannot drop constraint "
                         + constraint.getName() + " on table " + table.getName()
                         + ": dependent foreign key(s) " + DependencyChecker.describe(dependents)
-                        + "; use CASCADE");
+                        + USE_CASCADE_SUFFIX);
             }
             removeDependentForeignKeys(table, dependents);
             cancelConstraintValidation(table.getName(), constraint.getName());
@@ -5995,7 +6031,7 @@ public class Database {
         if (!dependents.isEmpty() && !query.isCascade()) {
             throw new ConstraintDependencyException("Cannot drop column " + column + " on table "
                     + tableName + ": dependent objects "
-                    + ColumnDependencyChecker.describe(dependents) + "; use CASCADE");
+                    + ColumnDependencyChecker.describe(dependents) + USE_CASCADE_SUFFIX);
         }
         if (!dependents.isEmpty()) {
             dropColumnDependents(table, dependents);
@@ -6540,14 +6576,14 @@ public class Database {
 
     private void ensureSystemTables() {
         ensureSystemTable(UserStoreBackend.USERS,
-                List.of("ID", "NAME", "PASSWORD_HASH", "CREATED_AT"), "ID");
+                List.of("ID", "NAME", "PASSWORD_HASH", COL_CREATED_AT), "ID");
         ensureSystemTable(UserStoreBackend.ROLES,
-                List.of("ID", "NAME", "CREATED_AT", "BYPASSRLS"), "ID");
+                List.of("ID", "NAME", COL_CREATED_AT, CATALOG_BYPASSRLS), "ID");
         ensureRoleBypassRlsColumn();
         ensureSystemTable(UserStoreBackend.USER_ROLES,
                 List.of("ID", "USER_ID", "ROLE_ID"), "ID");
         ensureSystemTable(UserStoreBackend.PRIVILEGES,
-                List.of("ID", "ROLE_ID", "ACTION", "TABLE_NAME", "COLUMNS"), "ID");
+                List.of("ID", "ROLE_ID", "ACTION", COL_TABLE_NAME, CATALOG_COLUMNS), "ID");
     }
 
     private void ensureSystemTable(String name, List<String> columns, String primaryKey) {
@@ -6576,7 +6612,7 @@ public class Database {
             if (tenantStore == null) {
                 ensureSystemTable(TenantStoreBackend.TENANTS,
                         List.of("ID", "NAME", "SNI_HOSTNAME", "KEYSTORE_PATH",
-                                "KEYSTORE_PASSWORD", "CREATED_AT"), "ID");
+                                "KEYSTORE_PASSWORD", COL_CREATED_AT), "ID");
                 tenantStore = new TenantStore(new TenantTableBackend());
             }
             return tenantStore;
@@ -6587,8 +6623,8 @@ public class Database {
     private ReplicationSlotRegistry getReplicationSlotRegistry() {
         synchronized (this) {
             if (replicationSlotRegistry == null) {
-                ensureSystemTable("diesel_replication_slots",
-                        List.of("ID", "SLOT_NAME", "CONFIRMED_FLUSH_LSN", "RESTART_LSN", "CREATED_AT"), "ID");
+                ensureSystemTable(REPLICATION_SLOTS_TABLE,
+                        List.of("ID", COL_SLOT_NAME, COL_CONFIRMED_FLUSH_LSN, COL_RESTART_LSN, COL_CREATED_AT), "ID");
                 replicationSlotRegistry = new ReplicationSlotRegistry();
                 // Load existing slots from the system table
                 loadReplicationSlots();
@@ -6600,8 +6636,8 @@ public class Database {
     public ReplicationRegistry getReplicationRegistry() {
         synchronized (this) {
             if (replicationRegistry == null) {
-                ensureSystemTable("diesel_replication_registry",
-                        List.of("ID", "TYPE", "NAME", "PUBLICATION_NAME", "MASTER_HOST", "MASTER_PORT", "CONFLICT_RESOLUTION", "ENABLED", "CREATED_AT"), "ID");
+                ensureSystemTable(REPLICATION_REGISTRY_TABLE,
+                        List.of("ID", "TYPE", "NAME", COL_PUBLICATION_NAME, "MASTER_HOST", "MASTER_PORT", "CONFLICT_RESOLUTION", "ENABLED", COL_CREATED_AT), "ID");
                 replicationRegistry = new ReplicationRegistry();
                 // Load existing publications and subscriptions from the system table
                 loadReplicationRegistry();
@@ -6612,13 +6648,13 @@ public class Database {
 
     /** Load existing replication slots from the system table (prompt4 #59). */
     private void loadReplicationSlots() {
-        Table slotsTable = getTable("diesel_replication_slots");
+        Table slotsTable = getTable(REPLICATION_SLOTS_TABLE);
         if (slotsTable != null) {
             System.out.println("DEBUG: Loading " + slotsTable.getRows().size() + " replication slots from table");
             for (Map<String, Object> row : slotsTable.getRows()) {
-                String slotName = (String) row.get("SLOT_NAME");
-                String confirmedFlushLsnStr = (String) row.get("CONFIRMED_FLUSH_LSN");
-                String restartLsnStr = (String) row.get("RESTART_LSN");
+                String slotName = (String) row.get(COL_SLOT_NAME);
+                String confirmedFlushLsnStr = (String) row.get(COL_CONFIRMED_FLUSH_LSN);
+                String restartLsnStr = (String) row.get(COL_RESTART_LSN);
                 System.out.println("DEBUG: Loading slot " + slotName + " with confirmedFlushLsn=" + confirmedFlushLsnStr + ", restartLsn=" + restartLsnStr);
                 
                 long confirmedFlushLsn = Long.parseLong(confirmedFlushLsnStr);
@@ -6635,7 +6671,7 @@ public class Database {
 
     /** Load existing publications and subscriptions from the system table (prompt4 #61). */
     private void loadReplicationRegistry() {
-        Table registryTable = getTable("diesel_replication_registry");
+        Table registryTable = getTable(REPLICATION_REGISTRY_TABLE);
         if (registryTable != null) {
             System.out.println("DEBUG: Loading " + registryTable.getRows().size() + " replication registry entries from table");
             for (Map<String, Object> row : registryTable.getRows()) {
@@ -6655,7 +6691,7 @@ public class Database {
         System.out.println("DEBUG: Loading replication registry entry: type=" + type + ", name=" + name
                 + ", conflictResolution=" + conflictResolution + ", enabled=" + enabled);
         if ("PUBLICATION".equals(type)) {
-            loadPublicationRegistryEntry(name, conflictResolution, (String) row.get("PUBLICATION_NAME"));
+            loadPublicationRegistryEntry(name, conflictResolution, (String) row.get(COL_PUBLICATION_NAME));
         } else if ("SUBSCRIPTION".equals(type)) {
             loadSubscriptionRegistryEntry(name, conflictResolution, enabled, row);
         }
@@ -6682,7 +6718,7 @@ public class Database {
 
     private void loadSubscriptionRegistryEntry(String subscriptionName, String conflictResolution,
                                                Boolean enabled, Map<String, Object> row) {
-        String publicationName = (String) row.get("PUBLICATION_NAME");
+        String publicationName = (String) row.get(COL_PUBLICATION_NAME);
         String masterHost = (String) row.get("MASTER_HOST");
         int masterPort = Integer.parseInt((String) row.get("MASTER_PORT"));
         Subscription.ConflictResolutionStrategy strategy =
@@ -6755,13 +6791,13 @@ public class Database {
         registry.createSlot(query.getSlotName(), currentLsn);
         
         // Persist the slot to the system table
-        Table slotsTable = getTable("diesel_replication_slots");
+        Table slotsTable = getTable(REPLICATION_SLOTS_TABLE);
         if (slotsTable != null) {
             Map<String, Object> slotRow = new HashMap<>();
-            slotRow.put("SLOT_NAME", query.getSlotName());
-            slotRow.put("CONFIRMED_FLUSH_LSN", currentLsn);
-            slotRow.put("RESTART_LSN", currentLsn);
-            slotRow.put("CREATED_AT", System.currentTimeMillis());
+            slotRow.put(COL_SLOT_NAME, query.getSlotName());
+            slotRow.put(COL_CONFIRMED_FLUSH_LSN, currentLsn);
+            slotRow.put(COL_RESTART_LSN, currentLsn);
+            slotRow.put(COL_CREATED_AT, System.currentTimeMillis());
             slotsTable.addRow(slotRow);
         }
         
@@ -6775,13 +6811,13 @@ public class Database {
         
         if (dropped) {
             // Remove from the system table
-            Table slotsTable = getTable("diesel_replication_slots");
+            Table slotsTable = getTable(REPLICATION_SLOTS_TABLE);
             if (slotsTable != null) {
                 List<Map<String, Object>> current = slotsTable.getRows();
                 for (int i = 0; i < current.size(); i++) {
-                    if (Objects.equals(query.getSlotName(), current.get(i).get("SLOT_NAME"))) {
+                    if (Objects.equals(query.getSlotName(), current.get(i).get(COL_SLOT_NAME))) {
                         slotsTable.removeRow(i);
-                        slotsTable.saveToFile("diesel_replication_slots");
+                        slotsTable.saveToFile(REPLICATION_SLOTS_TABLE);
                         return "Replication slot dropped: " + query.getSlotName();
                     }
                 }
@@ -6986,7 +7022,7 @@ public class Database {
                     return;
                 }
             }
-            throw new IllegalStateException("No row with ID " + id + " in " + tableName);
+            throw new IllegalStateException(NO_ROW_WITH_ID_PREFIX + id + " in " + tableName);
         }
 
         @Override
@@ -7000,7 +7036,7 @@ public class Database {
                     return;
                 }
             }
-            throw new IllegalStateException("No row with ID " + id + " in " + tableName);
+            throw new IllegalStateException(NO_ROW_WITH_ID_PREFIX + id + " in " + tableName);
         }
     }
 
@@ -7029,7 +7065,7 @@ public class Database {
                     return;
                 }
             }
-            throw new IllegalStateException("No row with ID " + id + " in " + TENANTS);
+            throw new IllegalStateException(NO_ROW_WITH_ID_PREFIX + id + " in " + TENANTS);
         }
     }
 
@@ -7056,7 +7092,7 @@ public class Database {
         if (tableName == null) {
             tableName = resolveIndexTableForDrop(indexName, query.isIfExists());
             if (tableName == null) {
-                return "Index '" + indexName + "' does not exist, skipping DROP";
+                return INDEX_NAME_PREFIX + indexName + SKIP_DROP_SUFFIX;
             }
         }
 
@@ -7071,7 +7107,7 @@ public class Database {
         try {
             state = resolveAndDropIndex(table, indexName, tableName, query.isIfExists());
             if (state == null) {
-                return "Index '" + indexName + "' does not exist, skipping DROP";
+                return INDEX_NAME_PREFIX + indexName + SKIP_DROP_SUFFIX;
             }
         } finally {
             table.getTableLock().writeLock().unlock();
@@ -7086,7 +7122,7 @@ public class Database {
 
         finalizeDropIndex(tableName, indexName, resolvedKey, currentTransaction, table);
         invalidateCaches();
-        return "Index '" + indexName + "' dropped successfully from " + tableName;
+        return INDEX_NAME_PREFIX + indexName + "' dropped successfully from " + tableName;
     }
 
     private static final class IndexDropState {
@@ -7105,10 +7141,10 @@ public class Database {
             if (ifExists) {
                 return null;
             }
-            throw new IllegalArgumentException("Index '" + indexName + "' not found");
+            throw new IllegalArgumentException(INDEX_NAME_PREFIX + indexName + "' not found");
         }
         if (matches.size() > 1) {
-            throw new IllegalArgumentException("Index '" + indexName
+            throw new IllegalArgumentException(INDEX_NAME_PREFIX + indexName
                     + "' exists on multiple tables (" + matches + "); use DROP INDEX "
                     + indexName + " ON <table>");
         }
@@ -7123,7 +7159,7 @@ public class Database {
                 return null;
             }
             throw new IllegalArgumentException(
-                    "Index '" + indexName + "' not found on table " + tableName);
+                    INDEX_NAME_PREFIX + indexName + "' not found on table " + tableName);
         }
         Table.IndexStateSnapshot snapshot = table.captureIndexState();
         table.dropIndexByName(indexName);
@@ -7161,16 +7197,16 @@ public class Database {
         String name = query.getName();
         if (!sequenceManager.hasSequence(name)) {
             if (query.isIfExists()) {
-                return "Sequence '" + name + "' does not exist, skipping DROP";
+                return SEQUENCE_NAME_PREFIX + name + SKIP_DROP_SUFFIX;
             }
-            throw new IllegalArgumentException("Sequence '" + name + "' not found");
+            throw new IllegalArgumentException(SEQUENCE_NAME_PREFIX + name + "' not found");
         }
 
         List<SequenceDependent> dependents = collectSequenceDependents(name);
         if (!dependents.isEmpty() && !query.isCascade()) {
             throw new ConstraintDependencyException("Cannot drop sequence " + name
                     + ": dependent objects " + SequenceDependencyChecker.describe(dependents)
-                    + "; use CASCADE");
+                    + USE_CASCADE_SUFFIX);
         }
 
         SequenceManager.Snapshot snapshot = sequenceManager.capture(name);
@@ -7184,7 +7220,7 @@ public class Database {
         }
         sequenceManager.drop(name, !inTransaction);
         invalidateCaches();
-        return "Sequence '" + name + "' dropped successfully";
+        return SEQUENCE_NAME_PREFIX + name + "' dropped successfully";
     }
 
     private List<SequenceDependent> collectSequenceDependents(String name) {
@@ -7559,7 +7595,7 @@ public class Database {
         }
         Object result = dispatch(branch, branchSql, currentTransaction, transactionId);
         if (result instanceof List<?> rows) {
-            @SuppressWarnings("unchecked")
+            @SuppressWarnings(UNCHECKED_MODE)
             List<Map<String, Object>> castRows = (List<Map<String, Object>>) rows;
             return castRows.iterator();
         }
@@ -7775,8 +7811,8 @@ public class Database {
         }
         if (normalized.startsWith(SqlKeywords.DROP_SHARDED_TABLE)) {
             String rest = normalized.substring(SqlKeywords.DROP_SHARDED_TABLE.length()).trim();
-            if (rest.matches("(?i)^IF\\s+EXISTS\\b.*")) {
-                rest = rest.replaceFirst("(?i)^IF\\s+EXISTS\\s+", "").trim();
+            if (rest.matches(IF_EXISTS_ANY_PATTERN)) {
+                rest = rest.replaceFirst(IF_EXISTS_PREFIX_PATTERN, "").trim();
             }
             return firstIdentifier(rest.split("\\s+")[0]);
         }
@@ -7828,8 +7864,8 @@ public class Database {
         }
         if (normalized.startsWith(SqlKeywords.DROP_VIEW)) {
             String rest = normalized.substring(SqlKeywords.DROP_VIEW.length()).trim();
-            if (rest.matches("(?i)^IF\\s+EXISTS\\b.*")) {
-                rest = rest.replaceFirst("(?i)^IF\\s+EXISTS\\s+", "").trim();
+            if (rest.matches(IF_EXISTS_ANY_PATTERN)) {
+                rest = rest.replaceFirst(IF_EXISTS_PREFIX_PATTERN, "").trim();
             }
             return firstIdentifier(rest.split("\\s+")[0]);
         }
@@ -7948,8 +7984,8 @@ public class Database {
             throw new IllegalArgumentException("Cannot extract table name from query: invalid DROP TABLE format");
         }
         String remainder = parts[1].trim();
-        if (remainder.matches("(?i)^IF\\s+EXISTS\\b.*")) {
-            remainder = remainder.replaceFirst("(?i)^IF\\s+EXISTS\\s+", "");
+        if (remainder.matches(IF_EXISTS_ANY_PATTERN)) {
+            remainder = remainder.replaceFirst(IF_EXISTS_PREFIX_PATTERN, "");
         }
         String token = remainder.split("\\s+")[0];
         if (token.endsWith(";")) {
@@ -8181,7 +8217,7 @@ public class Database {
             }
         }
 
-        @SuppressWarnings("unchecked")
+        @SuppressWarnings(UNCHECKED_MODE)
         List<Object> typedResults = (List<Object>) results;
         return typedResults;
     }
@@ -8483,7 +8519,7 @@ public class Database {
         }
     }
 
-    @SuppressWarnings("unchecked")
+    @SuppressWarnings(UNCHECKED_MODE)
     private static List<Map<String, Object>> cachedRowMaps(Object result) {
         return (List<Map<String, Object>>) result;
     }
@@ -9130,16 +9166,16 @@ public class Database {
         getReplicationSlotRegistry().createSlot(slotName, initialLsn);
         
         // Save the slot to the database for persistence
-        Table slotsTable = getTable("diesel_replication_slots");
+        Table slotsTable = getTable(REPLICATION_SLOTS_TABLE);
         if (slotsTable != null) {
             Map<String, Object> row = new HashMap<>();
             row.put("ID", slotName); // Use slot name as ID
-            row.put("SLOT_NAME", slotName);
-            row.put("CONFIRMED_FLUSH_LSN", String.valueOf(initialLsn));
-            row.put("RESTART_LSN", String.valueOf(initialLsn));
-            row.put("CREATED_AT", String.valueOf(System.currentTimeMillis()));
+            row.put(COL_SLOT_NAME, slotName);
+            row.put(COL_CONFIRMED_FLUSH_LSN, String.valueOf(initialLsn));
+            row.put(COL_RESTART_LSN, String.valueOf(initialLsn));
+            row.put(COL_CREATED_AT, String.valueOf(System.currentTimeMillis()));
             slotsTable.addRow(row);
-            slotsTable.saveToFile("diesel_replication_slots");
+            slotsTable.saveToFile(REPLICATION_SLOTS_TABLE);
         }
     }
 
@@ -9154,13 +9190,13 @@ public class Database {
         
         // Remove the slot from the database table for persistence
         if (dropped) {
-            Table slotsTable = getTable("diesel_replication_slots");
+            Table slotsTable = getTable(REPLICATION_SLOTS_TABLE);
             if (slotsTable != null) {
                 List<Map<String, Object>> rows = slotsTable.getRows();
                 for (int i = 0; i < rows.size(); i++) {
-                    if (Objects.equals(slotName, rows.get(i).get("SLOT_NAME"))) {
+                    if (Objects.equals(slotName, rows.get(i).get(COL_SLOT_NAME))) {
                         rows.remove(i);
-                        slotsTable.saveToFile("diesel_replication_slots");
+                        slotsTable.saveToFile(REPLICATION_SLOTS_TABLE);
                         break;
                     }
                 }
@@ -9201,13 +9237,13 @@ public class Database {
         
         // Save the updated value to the database for persistence
         if (updated) {
-            Table slotsTable = getTable("diesel_replication_slots");
+            Table slotsTable = getTable(REPLICATION_SLOTS_TABLE);
             if (slotsTable != null) {
                 List<Map<String, Object>> rows = slotsTable.getRows();
                 for (int i = 0; i < rows.size(); i++) {
                     Map<String, Object> row = rows.get(i);
-                    if (Objects.equals(slotName, row.get("SLOT_NAME"))) {
-                        row.put("CONFIRMED_FLUSH_LSN", String.valueOf(lsn));
+                    if (Objects.equals(slotName, row.get(COL_SLOT_NAME))) {
+                        row.put(COL_CONFIRMED_FLUSH_LSN, String.valueOf(lsn));
                         
                         // Update the storage directly to ensure the change is persisted
                         if (slotsTable.getStorage() != null) {
@@ -9222,10 +9258,10 @@ public class Database {
                         slotsTable.reloadFromStorage();
                         
                         // Save both the binary and CSV files
-                        slotsTable.saveToSerializedFile("diesel_replication_slots");
+                        slotsTable.saveToSerializedFile(REPLICATION_SLOTS_TABLE);
                         
                         // Explicitly save the CSV file
-                        slotsTable.saveToFile("diesel_replication_slots");
+                        slotsTable.saveToFile(REPLICATION_SLOTS_TABLE);
                         break;
                     }
                 }
@@ -9353,9 +9389,9 @@ public class Database {
         registry.createPublication(publication);
         
         // Save to persistent storage
-        Table registryTable = getTable("diesel_replication_registry");
+        Table registryTable = getTable(REPLICATION_REGISTRY_TABLE);
         if (registryTable != null) {
-            registryTable.saveToFile("diesel_replication_registry");
+            registryTable.saveToFile(REPLICATION_REGISTRY_TABLE);
         }
         
         return "Publication created successfully: " + publication.getName();
@@ -9375,9 +9411,9 @@ public class Database {
         registry.dropPublication(publicationName);
         
         // Save to persistent storage
-        Table registryTable = getTable("diesel_replication_registry");
+        Table registryTable = getTable(REPLICATION_REGISTRY_TABLE);
         if (registryTable != null) {
-            registryTable.saveToFile("diesel_replication_registry");
+            registryTable.saveToFile(REPLICATION_REGISTRY_TABLE);
         }
         
         return "Publication dropped successfully: " + publicationName;
@@ -9403,9 +9439,9 @@ public class Database {
         ));
         
         // Save to persistent storage
-        Table registryTable = getTable("diesel_replication_registry");
+        Table registryTable = getTable(REPLICATION_REGISTRY_TABLE);
         if (registryTable != null) {
-            registryTable.saveToFile("diesel_replication_registry");
+            registryTable.saveToFile(REPLICATION_REGISTRY_TABLE);
         }
         
         return "Subscription created successfully: " + query.getName();
@@ -9430,9 +9466,9 @@ public class Database {
         registry.dropSubscription(subscriptionName);
         
         // Save to persistent storage
-        Table registryTable = getTable("diesel_replication_registry");
+        Table registryTable = getTable(REPLICATION_REGISTRY_TABLE);
         if (registryTable != null) {
-            registryTable.saveToFile("diesel_replication_registry");
+            registryTable.saveToFile(REPLICATION_REGISTRY_TABLE);
         }
         
         return "Subscription dropped successfully: " + subscriptionName;
@@ -9459,7 +9495,7 @@ public class Database {
         try {
             parentTable = getTable(parentTableName);
         } catch (TableNotFoundException e) {
-            throw new IllegalArgumentException("Parent table " + parentTableName + " does not exist", e);
+            throw new IllegalArgumentException("Parent table " + parentTableName + DOES_NOT_EXIST_SUFFIX, e);
         }
         
         if (!parentTable.isPartitioned()) {
@@ -9618,7 +9654,7 @@ public class Database {
     /**
      * Creates a comparator for the given column type.
      */
-    @SuppressWarnings("unchecked")
+    @SuppressWarnings(UNCHECKED_MODE)
     private Comparable<Object> createComparator(String columnName, Map<String, Class<?>> columnTypes) {
         Class<?> columnType = columnTypes.get(columnName);
         if (columnType == null) {
