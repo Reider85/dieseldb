@@ -3,6 +3,7 @@ package diesel;
 import diesel.storage.CsvIndexManager;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +51,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class InsertDeleteBulkIsOLogNTest {
 
     private static final List<String> COLS = List.of("ID", "NAME", "AGE");
+    /** Interleaved best-of-N rounds; min-of-N filters one-off GC/scheduler spikes. */
+    private static final int MEASUREMENT_ROUNDS = 3;
+    /** Floor for the 1k-row denominator: a sub-ms sample amplifies timer/GC noise into a bogus ratio. */
+    private static final long MIN_DENOMINATOR_NANOS = TimeUnit.MILLISECONDS.toNanos(4);
 
     private static Map<String, Class<?>> types() {
         Map<String, Class<?>> t = new LinkedHashMap<>();
@@ -105,47 +110,81 @@ class InsertDeleteBulkIsOLogNTest {
      * A genuine O(N) append over a 100x larger table would be ~100x, and the
      * 2s absolute bound below independently catches it, so 30x still detects
      * the regression without flaking on shared CI runners.
+     *
+     * <p>Measurements are best-of-{@value #MEASUREMENT_ROUNDS} over interleaved
+     * rounds on fresh managers (EvictionUnderPinnedHeadTest /
+     * ValidateFlattenSchemaIsONLogNTest precedent), with the warmup manager
+     * released before timing — storage forks run with {@code -Xmx1g}, so a
+     * retained 10k-row warmup graph can trigger G1 GC during the big sample.
+     * The 1k-row denominator is floored at {@value #MIN_DENOMINATOR_NANOS}
+     * because a sub-ms sample (e.g. 0.49 ms vs 31 ms on nightly-storage-csv)
+     * amplifies normal cache/GC overhead into a spurious 60x ratio; a real
+     * O(N) append over a 100k-row table still costs hundreds of ms and exceeds
+     * the 30x ceiling by a wide margin.
      */
     @Test
     @Timeout(60)
     void singleTailInsertsCostIsIndependentOfTableSize() {
-        final int batch = 1_000;
+        final int batch = 2_000;
         final double maxRatio = 30.0;
         final long absoluteBoundMillis = 2_000;
 
-        // Warmup: hot-compile the insert path (incl. secondary-index
-        // maintenance) so neither measurement pays the JIT compilation.
-        CsvIndexManager warm = manager(10_000, "ID", i -> i % 10);
-        warm.createIndex("AGE");
-        timeTailInserts(warm, 500);
+        // Warmup in its own scope so the 10k-row manager becomes collectible
+        // before the timed rounds (hot-compiles insert + secondary-index path).
+        warmupTailInserts();
 
-        CsvIndexManager small = manager(1_000, "ID", i -> i % 10);
-        small.createIndex("AGE");
-        CsvIndexManager big = manager(100_000, "ID", i -> i % 10);
-        big.createIndex("AGE");
+        long[] smallSamples = new long[MEASUREMENT_ROUNDS];
+        long[] bigSamples = new long[MEASUREMENT_ROUNDS];
+        long smallNanos = Long.MAX_VALUE;
+        long bigNanos = Long.MAX_VALUE;
+        CsvIndexManager small = null;
+        CsvIndexManager big = null;
+        for (int r = 0; r < MEASUREMENT_ROUNDS; r++) {
+            small = manager(1_000, "ID", i -> i % 10);
+            small.createIndex("AGE");
+            big = manager(100_000, "ID", i -> i % 10);
+            big.createIndex("AGE");
 
-        // Small first: identical call pattern, both with hot code.
-        long smallNanos = timeTailInserts(small, batch);
-        long bigNanos = timeTailInserts(big, batch);
+            // Interleaved small/big so sustained load affects both shapes
+            // equally; min-of-N drops one-off GC/scheduler spikes.
+            smallSamples[r] = timeTailInserts(small, batch);
+            bigSamples[r] = timeTailInserts(big, batch);
+            smallNanos = Math.min(smallNanos, smallSamples[r]);
+            bigNanos = Math.min(bigNanos, bigSamples[r]);
+        }
 
+        long effectiveSmallNanos = Math.max(smallNanos, MIN_DENOMINATOR_NANOS);
         long smallMillis = TimeUnit.NANOSECONDS.toMillis(smallNanos);
         long bigMillis = TimeUnit.NANOSECONDS.toMillis(bigNanos);
-        double ratio = (double) bigNanos / Math.max(1L, smallNanos);
+        double ratio = (double) bigNanos / effectiveSmallNanos;
 
         assertTrue(ratio <= maxRatio,
                 "tail-insert batch cost must not scale with table size: big(N=100k)="
                         + bigMillis + " ms vs small(N=1k)=" + smallMillis
                         + " ms, ratio=" + String.format(java.util.Locale.ROOT, "%.1f", ratio)
-                        + ", expected <= " + maxRatio + " (o2 CSV-4 O(1) append)");
+                        + ", expected <= " + maxRatio + " (o2 CSV-4 O(1) append); best small="
+                        + smallNanos + " ns, best big=" + bigNanos + " ns, small samples="
+                        + Arrays.toString(smallSamples) + ", big samples="
+                        + Arrays.toString(bigSamples));
         assertTrue(bigMillis < absoluteBoundMillis,
                 batch + " tail inserts into a 100k-row table took " + bigMillis
-                        + " ms, expected < " + absoluteBoundMillis + " ms (o2 CSV-4)");
+                        + " ms, expected < " + absoluteBoundMillis + " ms (o2 CSV-4); "
+                        + "big samples=" + Arrays.toString(bigSamples));
 
         // The appended rows are fully wired into every index.
-        assertEquals(101_000, big.getRowCount());
+        assertEquals(100_000 + batch, big.getRowCount());
         assertEquals(List.of(100_000), big.searchByPrimaryKey(100_000L));
-        assertEquals(List.of(100_999), big.searchByPrimaryKey(100_999L));
+        assertEquals(List.of(100_000 + batch - 1), big.searchByPrimaryKey((long) (100_000 + batch - 1)));
         assertTrue(big.search("AGE", 0).contains(100_000), "first appended row indexed by AGE");
+        assertTrue(big.search("AGE", 0).contains(100_000 + batch - 10),
+                "last AGE=0 appended row indexed by AGE");
+    }
+
+    /** Unmeasured JIT warmup; scoped so its manager is unreachable before timed rounds. */
+    private static void warmupTailInserts() {
+        CsvIndexManager warm = manager(10_000, "ID", i -> i % 10);
+        warm.createIndex("AGE");
+        timeTailInserts(warm, 500);
     }
 
     // ─── Bulk window: 10⁵ inserts = one deferred rebuild ────────────
