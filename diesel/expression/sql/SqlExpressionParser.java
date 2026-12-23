@@ -16,6 +16,11 @@ import java.util.regex.Pattern;
 
 public final class SqlExpressionParser {
 
+
+    private static final String FUNCTION_MONTH = "MONTH";
+    private static final String FUNCTION_ROUND = "ROUND";
+    private static final String FUNCTION_SUBSTR = "SUBSTR";
+
     private static final Pattern IDENT = Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
     private static final Pattern TABLE_COLUMN = Pattern.compile("\\b([A-Za-z_][A-Za-z0-9_$]*)\\.([A-Za-z_][A-Za-z0-9_$]*)\\b");
     private static final Pattern NUMBER = Pattern.compile("-?[0-9]+(?:\\.[0-9]+)?");
@@ -585,7 +590,7 @@ public final class SqlExpressionParser {
         if ("NULLIF".equals(name)) {
             return nullIf(args);
         }
-        if ("YEAR".equals(name) || "MONTH".equals(name) || "DAY".equals(name)) {
+        if ("YEAR".equals(name) || FUNCTION_MONTH.equals(name) || "DAY".equals(name)) {
             return extract(args.length == 0 ? null : args[0], name);
         }
         if ("NEXTVAL".equals(name) || "CURRVAL".equals(name)) {
@@ -595,16 +600,16 @@ public final class SqlExpressionParser {
     }
 
     private static boolean isNumericFunction(String name) {
-        return "ROUND".equals(name) || "ABS".equals(name);
+        return FUNCTION_ROUND.equals(name) || "ABS".equals(name);
     }
 
     private static boolean isStringFunction(String name) {
-        return "SUBSTR".equals(name) || "SUBSTRING".equals(name)
+        return FUNCTION_SUBSTR.equals(name) || "SUBSTRING".equals(name)
                 || "TRIM".equals(name) || "LOWER".equals(name) || "UPPER".equals(name);
     }
 
     private static Object applyNumericFunction(String name, Object[] args) {
-        if ("ROUND".equals(name)) {
+        if (FUNCTION_ROUND.equals(name)) {
             if (args.length < 1 || args[0] == null) {
                 return null;
             }
@@ -615,7 +620,7 @@ public final class SqlExpressionParser {
     }
 
     private static Object applyStringFunction(String name, Object[] args) {
-        if ("SUBSTR".equals(name) || "SUBSTRING".equals(name)) {
+        if (FUNCTION_SUBSTR.equals(name) || "SUBSTRING".equals(name)) {
             return substring(args);
         }
         if (args.length == 0 || args[0] == null) {
@@ -751,7 +756,7 @@ public final class SqlExpressionParser {
         LocalDate date = toLocalDate(value);
         return switch (field) {
             case "YEAR" -> (long) date.getYear();
-            case "MONTH" -> (long) date.getMonthValue();
+            case FUNCTION_MONTH -> (long) date.getMonthValue();
             case "DAY" -> (long) date.getDayOfMonth();
             default -> throw new IllegalArgumentException("Unsupported EXTRACT field: " + field);
         };
@@ -772,7 +777,7 @@ public final class SqlExpressionParser {
         return switch (unit.toUpperCase(Locale.ROOT)) {
             case "DAY", "D" -> new IntervalValue(0, n);
             case "WEEK", "W" -> new IntervalValue(0, n * 7);
-            case "MONTH", "MON", "M" -> new IntervalValue(n, 0);
+            case FUNCTION_MONTH, "MON", "M" -> new IntervalValue(n, 0);
             case "YEAR", "Y" -> new IntervalValue(n * 12, 0);
             default -> throw new IllegalArgumentException("Unsupported INTERVAL unit: " + unit);
         };
@@ -1147,8 +1152,8 @@ public final class SqlExpressionParser {
         while (matcher.find()) {
             String word = matcher.group().toUpperCase(Locale.ROOT);
             if (List.of("AND", "OR", "NOT", "WHEN", "THEN", "ELSE", "END", "IS", "NULL", "LIKE",
-                    "IN", "BETWEEN", "CASE", "EXTRACT", "YEAR", "MONTH", "DAY", "FROM", "INTERVAL",
-                    "SUM", "AVG", "COUNT", "MIN", "MAX", "ROUND", "SUBSTR", "TRUE", "FALSE").contains(word)) {
+                    "IN", "BETWEEN", "CASE", "EXTRACT", "YEAR", FUNCTION_MONTH, "DAY", "FROM", "INTERVAL",
+                    "SUM", "AVG", "COUNT", "MIN", "MAX", FUNCTION_ROUND, FUNCTION_SUBSTR, "TRUE", "FALSE").contains(word)) {
                 continue;
             }
             int end = matcher.end();

@@ -31,6 +31,11 @@ import diesel.logging.DieselSamplingTurboFilter;
  * priority over global levels.
  */
 public class DieselLogConfig {
+
+    private static final String CONSOLE_APPENDER_NAME = "CONSOLE";
+    private static final String DISCARDED_MARKER = "discarded";
+    private static final String FALSE_VALUE = "false";
+
     private static final Logger LOGGER = LoggerFactory.getLogger(DieselLogConfig.class);
     
     /**
@@ -109,7 +114,7 @@ public class DieselLogConfig {
         ch.qos.logback.classic.Logger rootLogger = loggerContext.getLogger(Logger.ROOT_LOGGER_NAME);
         
         // Update CONSOLE appender
-        ch.qos.logback.core.Appender<ILoggingEvent> consoleAppender = rootLogger.getAppender("CONSOLE");
+        ch.qos.logback.core.Appender<ILoggingEvent> consoleAppender = rootLogger.getAppender(CONSOLE_APPENDER_NAME);
         if (consoleAppender instanceof ch.qos.logback.core.ConsoleAppender) {
             ch.qos.logback.core.ConsoleAppender<ILoggingEvent> console = 
                 (ch.qos.logback.core.ConsoleAppender<ILoggingEvent>) consoleAppender;
@@ -131,7 +136,7 @@ public class DieselLogConfig {
      * Configures trace context if enabled in configuration.
      */
     private static void configureTraceContext(Properties config) {
-        String enabledStr = config.getProperty("logging.trace.enabled", "false");
+        String enabledStr = config.getProperty("logging.trace.enabled", FALSE_VALUE);
         boolean enabled = Boolean.parseBoolean(enabledStr);
         
         if (!enabled) {
@@ -389,7 +394,7 @@ public class DieselLogConfig {
      */
     public static void configureAsyncLogging(Properties config) {
         // Check if async logging is enabled
-        String enabledStr = config.getProperty("logging.async.enabled", "false");
+        String enabledStr = config.getProperty("logging.async.enabled", FALSE_VALUE);
         boolean enabled = Boolean.parseBoolean(enabledStr);
         
         if (!enabled) {
@@ -410,7 +415,7 @@ public class DieselLogConfig {
         try {
             // Get existing appenders
             ConsoleAppender<ILoggingEvent> consoleAppender = 
-                (ConsoleAppender<ILoggingEvent>) rootLogger.getAppender("CONSOLE");
+                (ConsoleAppender<ILoggingEvent>) rootLogger.getAppender(CONSOLE_APPENDER_NAME);
             RollingFileAppender<ILoggingEvent> fileAppender = 
                 (RollingFileAppender<ILoggingEvent>) rootLogger.getAppender("FILE");
             
@@ -437,7 +442,7 @@ public class DieselLogConfig {
             boolean neverBlock = Boolean.parseBoolean(neverBlockStr);
             asyncAppender.setNeverBlock(neverBlock);
             
-            String includeCallerDataStr = config.getProperty("logging.async.include.caller.data", "false");
+            String includeCallerDataStr = config.getProperty("logging.async.include.caller.data", FALSE_VALUE);
             boolean includeCallerData = Boolean.parseBoolean(includeCallerDataStr);
             asyncAppender.setIncludeCallerData(includeCallerData);
             
@@ -475,7 +480,7 @@ public class DieselLogConfig {
             
             // Detach (do NOT stop) the original appenders from root and route
             // all output through the async appender.
-            rootLogger.detachAppender("CONSOLE");
+            rootLogger.detachAppender(CONSOLE_APPENDER_NAME);
             rootLogger.detachAppender("FILE");
             rootLogger.addAppender(asyncAppender);
             
@@ -495,16 +500,16 @@ public class DieselLogConfig {
         public void addStatusEvent(Status status) {
             if (status.getLevel() == Status.WARN && 
                 status.getMessage() != null && 
-                status.getMessage().contains("discarded")) {
+                status.getMessage().contains(DISCARDED_MARKER)) {
                 
                 // Extract dropped count from message
                 String message = status.getMessage();
                 try {
                     // Example message: "AsyncAppender discarded 15 events"
-                    if (message.contains("discarded")) {
+                    if (message.contains(DISCARDED_MARKER)) {
                         String[] parts = message.split(" ");
                         for (int i = 0; i < parts.length - 1; i++) {
-                            if (parts[i].equals("discarded") && i + 1 < parts.length) {
+                            if (parts[i].equals(DISCARDED_MARKER) && i + 1 < parts.length) {
                                 int dropped = Integer.parseInt(parts[i + 1]);
                                 // TODO: Integrate with MetricsRegistry when available
                                 // For now, just log the dropped count

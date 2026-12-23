@@ -23,9 +23,6 @@ public final class StatisticsCollector {
     private static final Logger LOGGER = LoggerFactory.getLogger(StatisticsCollector.class);
 
     public static final String STATS_TABLE = "DIESEL_STATS";
-    public static final List<String> STATS_COLUMNS = List.of(
-            "TABLE_NAME", "COLUMN_NAME", "ROW_COUNT", "NULL_FRAC", "DISTINCT_VALUES",
-            "MOST_COMMON_VALS", "HISTOGRAM_BOUNDS", "LAST_ANALYZED");
 
     static final String COL_TABLE = "TABLE_NAME";
     static final String COL_COLUMN = "COLUMN_NAME";
@@ -35,6 +32,10 @@ public final class StatisticsCollector {
     static final String COL_MCV = "MOST_COMMON_VALS";
     static final String COL_HISTOGRAM = "HISTOGRAM_BOUNDS";
     static final String COL_ANALYZED_AT = "LAST_ANALYZED";
+
+    public static final List<String> STATS_COLUMNS = List.of(
+            COL_TABLE, COL_COLUMN, COL_ROW_COUNT, COL_NULL_FRAC, COL_DISTINCT,
+            COL_MCV, COL_HISTOGRAM, COL_ANALYZED_AT);
 
     private static final String THRESHOLD_KEY = "auto_analyze.threshold";
     private static final String MIN_CHANGES_KEY = "auto_analyze.min.changes";

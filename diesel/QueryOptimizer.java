@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.SqlKeywords;
 import diesel.constraint.AlterTableAddCheckConstraintQuery;
 import diesel.constraint.AlterTableAddForeignKeyQuery;
 import diesel.constraint.DropConstraintQuery;
@@ -102,14 +103,14 @@ public final class QueryOptimizer {
     static String queryTypeOf(Query<?> parsedQuery) {
         return switch (parsedQuery) {
             case CteQuery cte -> queryTypeOf(cte.getInner());
-            case SelectQuery query -> "SELECT";
-            case ConstantSelectQuery query -> "SELECT";
-            case RuntimeFunctionSelectQuery query -> "SELECT";
-            case SequenceFunctionSelectQuery query -> "SELECT";
-            case SetOperationQuery query -> "SELECT";
-            case InsertQuery query -> "INSERT";
-            case BulkInsertQuery query -> "INSERT";
-            case CopyQuery copy -> copy.isFrom() ? "INSERT" : "SELECT";
+            case SelectQuery query -> SqlKeywords.SELECT;
+            case ConstantSelectQuery query -> SqlKeywords.SELECT;
+            case RuntimeFunctionSelectQuery query -> SqlKeywords.SELECT;
+            case SequenceFunctionSelectQuery query -> SqlKeywords.SELECT;
+            case SetOperationQuery query -> SqlKeywords.SELECT;
+            case InsertQuery query -> SqlKeywords.INSERT;
+            case BulkInsertQuery query -> SqlKeywords.INSERT;
+            case CopyQuery copy -> copy.isFrom() ? SqlKeywords.INSERT : SqlKeywords.SELECT;
             case UpdateQuery query -> "UPDATE";
             case DeleteQuery query -> "DELETE";
             case CreateTableQuery query -> "DDL";

@@ -5,6 +5,9 @@ import java.math.BigInteger;
 import java.util.Map;
 
 public record ArithmeticExpression(char operator, Expression left, Expression right) implements Expression {
+
+    private static final String UNSUPPORTED_ARITHMETIC_OPERATOR_PREFIX = "Unsupported arithmetic operator: ";
+
     @Override
     public Object evaluate(Map<String, Object> existingRow, Map<String, Object> excludedRow) {
         return evaluate(existingRow, excludedRow, EvaluationContext.EMPTY);
@@ -36,7 +39,7 @@ public record ArithmeticExpression(char operator, Expression left, Expression ri
                 case '-' -> leftDecimal.subtract(rightDecimal);
                 case '*' -> leftDecimal.multiply(rightDecimal);
                 case '/' -> leftDecimal.divide(rightDecimal);
-                default -> throw new IllegalArgumentException("Unsupported arithmetic operator: " + operator);
+                default -> throw new IllegalArgumentException(UNSUPPORTED_ARITHMETIC_OPERATOR_PREFIX + operator);
             };
         }
         if (isFloating(leftNumber) || isFloating(rightNumber)) {
@@ -47,7 +50,7 @@ public record ArithmeticExpression(char operator, Expression left, Expression ri
                 case '-' -> leftDouble - rightDouble;
                 case '*' -> leftDouble * rightDouble;
                 case '/' -> leftDouble / rightDouble;
-                default -> throw new IllegalArgumentException("Unsupported arithmetic operator: " + operator);
+                default -> throw new IllegalArgumentException(UNSUPPORTED_ARITHMETIC_OPERATOR_PREFIX + operator);
             };
         }
         if (leftNumber instanceof Long || rightNumber instanceof Long) {
@@ -58,7 +61,7 @@ public record ArithmeticExpression(char operator, Expression left, Expression ri
                 case '-' -> leftLong - rightLong;
                 case '*' -> leftLong * rightLong;
                 case '/' -> leftLong / rightLong;
-                default -> throw new IllegalArgumentException("Unsupported arithmetic operator: " + operator);
+                default -> throw new IllegalArgumentException(UNSUPPORTED_ARITHMETIC_OPERATOR_PREFIX + operator);
             };
         }
         int leftInt = leftNumber.intValue();
@@ -68,7 +71,7 @@ public record ArithmeticExpression(char operator, Expression left, Expression ri
             case '-' -> leftInt - rightInt;
             case '*' -> leftInt * rightInt;
             case '/' -> leftInt / rightInt;
-            default -> throw new IllegalArgumentException("Unsupported arithmetic operator: " + operator);
+            default -> throw new IllegalArgumentException(UNSUPPORTED_ARITHMETIC_OPERATOR_PREFIX + operator);
         };
     }
 

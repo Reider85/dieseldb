@@ -12,6 +12,9 @@ import org.slf4j.LoggerFactory;
  * strategies with various predicate types.
  */
 public class PartitionPruner {
+
+    private static final String COMPARE_RANGE_BOUNDS_ERROR = "Cannot compare {} with range bounds";
+
     private static final Logger LOGGER = LoggerFactory.getLogger(PartitionPruner.class);
     
     /**
@@ -173,7 +176,7 @@ public static PruningResult prunePartitions(PartitionManager partitionManager,
                     partition.getName(), partition.getMinValue(), ltValue, shouldSkip);
             return shouldSkip;
         } catch (ClassCastException e) {
-            LOGGER.warn("Cannot compare {} with range bounds", ltValue);
+            LOGGER.warn(COMPARE_RANGE_BOUNDS_ERROR, ltValue);
             return false;
         }
     }
@@ -192,7 +195,7 @@ public static PruningResult prunePartitions(PartitionManager partitionManager,
         try {
             return skipByBound(partition.getMinValue(), lteValue, true, false);
         } catch (ClassCastException e) {
-            LOGGER.warn("Cannot compare {} with range bounds", lteValue);
+            LOGGER.warn(COMPARE_RANGE_BOUNDS_ERROR, lteValue);
             return false;
         }
     }
@@ -211,7 +214,7 @@ public static PruningResult prunePartitions(PartitionManager partitionManager,
         try {
             return skipByBound(partition.getMaxValue(), gtValue, false, true);
         } catch (ClassCastException e) {
-            LOGGER.warn("Cannot compare {} with range bounds", gtValue);
+            LOGGER.warn(COMPARE_RANGE_BOUNDS_ERROR, gtValue);
             return false;
         }
     }
@@ -230,7 +233,7 @@ public static PruningResult prunePartitions(PartitionManager partitionManager,
         try {
             return skipByBound(partition.getMaxValue(), gteValue, false, false);
         } catch (ClassCastException e) {
-            LOGGER.warn("Cannot compare {} with range bounds", gteValue);
+            LOGGER.warn(COMPARE_RANGE_BOUNDS_ERROR, gteValue);
             return false;
         }
     }

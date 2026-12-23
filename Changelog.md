@@ -1469,3 +1469,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.77 Fix SonarQube S3776 part 4/4: reduce cognitive complexity in 83 methods across 41 files
 
 3.6.78 Fix SonarQube S1192 part 1/3: extract duplicated string literals in 9 files (91 issues)
+
+3.6.79 Fix SonarQube S1192 part 2/3: extract duplicated string literals in 23 files (90 issues)

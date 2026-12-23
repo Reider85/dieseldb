@@ -12,6 +12,10 @@ import java.util.regex.Pattern;
 
 public final class QueryRewriter {
 
+
+    private static final String FROM_INFIX = " FROM ";
+    private static final String SELECT_PREFIX = "SELECT ";
+
     public record Rewrite(String sql, String viewName) {}
 
     private static final Pattern EXPLAIN_PREFIX = Pattern.compile(
@@ -102,7 +106,7 @@ public final class QueryRewriter {
                                  MaterializedViewDefinition definition, List<String> viewColumns) {
         if (AGGREGATE.matcher(definition.getSelectSql()).find()) {
             String projection = viewColumns.stream().map(QueryRewriter::quote).reduce((a, b) -> a + ", " + b).orElse("");
-            return new Rewrite(prefix + "SELECT " + projection + " FROM " + definition.getViewName(),
+            return new Rewrite(prefix + SELECT_PREFIX + projection + FROM_INFIX + definition.getViewName(),
                     definition.getViewName());
         }
         String projection = sql.substring(6, from).trim();
@@ -112,7 +116,7 @@ public final class QueryRewriter {
         if (tail.matches("(?is).*\\b" + java.util.regex.Pattern.quote(source.name) + "\\s*\\..*")) {
             return null;
         }
-        String rewritten = prefix + "SELECT " + projection + " FROM " + definition.getViewName() + tail;
+        String rewritten = prefix + SELECT_PREFIX + projection + FROM_INFIX + definition.getViewName() + tail;
         return new Rewrite(rewritten, definition.getViewName());
     }
 
@@ -130,8 +134,8 @@ public final class QueryRewriter {
         if (projected == null || !tailUsesOnlyViewColumns(tail, viewColumns)) {
             return null;
         }
-        String rewritten = prefix + "SELECT " + String.join(", ", projected)
-                + " FROM " + definition.getViewName() + tail;
+        String rewritten = prefix + SELECT_PREFIX + String.join(", ", projected)
+                + FROM_INFIX + definition.getViewName() + tail;
         return new Rewrite(rewritten, definition.getViewName());
     }
 

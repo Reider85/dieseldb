@@ -1,5 +1,6 @@
 package diesel;
 
+import diesel.SqlKeywords;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -120,6 +121,31 @@ import diesel.tx.HeuristicDecision;
  * @see Database
  */
 class QueryParser {
+
+    private static final String COMMA_SEPARATOR_PATTERN = "\\s*,\\s*";
+    private static final String GROUP_ALIAS_KEY = "alias";
+    private static final String GROUP_INTERVAL_KEY = "interval";
+    private static final String GROUP_LITERAL_KEY = "literal";
+    private static final String GROUP_TIMESTAMP_KEY = "timestamp";
+    private static final String INVALID_CREATE_BITMAP_INDEX_FORMAT = "Invalid CREATE BITMAP INDEX query format";
+    private static final String INVALID_CREATE_FTS_INDEX_FORMAT = "Invalid CREATE FTS INDEX query format";
+    private static final String INVALID_CREATE_GIN_INDEX_FORMAT = "Invalid CREATE GIN INDEX query format";
+    private static final String INVALID_CREATE_INDEX_FORMAT = "Invalid CREATE INDEX query format";
+    private static final String INVALID_FUNCTION_ARGUMENT_PREFIX = "Invalid function argument: ";
+    private static final String KEY_KIND_BEFORE = "kindBefore";
+    private static final String KEY_VALIDATION = "validation";
+    private static final String KIND_COLUMN = "column";
+    private static final String KIND_TABLE = "table";
+    private static final String LEADING_AND_OR_PATTERN = "(?i)^\\s*(AND|OR)\\b\\s*";
+    private static final String OPTIONAL_ALIAS_END = "))?\\s*$";
+    private static final String OPTIONAL_ALIAS_TAIL = "))?\\s*;?\\s*$";
+    private static final String OPTIONAL_GROUP_TAIL = ")\\s*;?\\s*$";
+    private static final String OP_BIT_NOT = "bit_not";
+    private static final String TRAILING_AND_OR_PATTERN = "(?i)\\b(AND|OR)\\s*$";
+    private static final String TYPE_BIT_VARYING_NAME = "BIT_VARYING";
+    private static final String TYPE_VARBIT_NAME = "VARBIT";
+    private static final String UNSUPPORTED_INET_OPERATOR_PREFIX = "Unsupported INET operator: ";
+
     private static final Logger LOGGER = LoggerFactory.getLogger(QueryParser.class);
     private Database currentDatabase;
     static final DateTimeFormatter DATETIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -142,7 +168,7 @@ class QueryParser {
     private static final Pattern TRIGGER_ROW_REFERENCE = Pattern.compile("(?i)\\b(?:OLD|NEW)\\.");
     private static final Pattern DROP_TRIGGER_PATTERN = Pattern.compile(
             "^DROP\\s+TRIGGER\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
-                    + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
+                    + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_ALIAS_TAIL,
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern BULK_INSERT_PATTERN = Pattern.compile(
             "^" + SqlKeywords.BULK + "\\s+" + SqlKeywords.INSERT + "\\s+(?:INTO\\s+)?("
@@ -168,16 +194,16 @@ class QueryParser {
     private static final Pattern SELECT_AGG_PATTERN = Pattern.compile(
             ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+(\\*|(?:DISTINCT\\s++)?" + QUALIFIED_IDENTIFIER_PATTERN + "|\\([^()]*+\\))\\s*+\\)(?:\\s++(?:AS\\s++)?(" + IDENTIFIER_PATTERN + "))?$");
     private static final Pattern SELECT_WINDOW_PATTERN = Pattern.compile(
-            "(?i)^\\s*(ROW_NUMBER|RANK|DENSE_RANK|NTILE|LAG|LEAD|FIRST_VALUE|LAST_VALUE|NTH_VALUE|SUM|AVG|COUNT|MIN|MAX)\\s*\\(([^()]*)\\)\\s+OVER\\s*\\((.*)\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$",
+            "(?i)^\\s*(ROW_NUMBER|RANK|DENSE_RANK|NTILE|LAG|LEAD|FIRST_VALUE|LAST_VALUE|NTH_VALUE|SUM|AVG|COUNT|MIN|MAX)\\s*\\(([^()]*)\\)\\s+OVER\\s*\\((.*)\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_ALIAS_TAIL,
             Pattern.DOTALL);
     private static final Pattern WINDOW_PARTITION_PATTERN = Pattern.compile("(?i)^\\s*PARTITION\\s+BY\\s+(.+)$", Pattern.DOTALL);
     private static final Pattern SELECT_COLUMN_PATTERN = Pattern.compile(ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "" + QUALIFIED_IDENTIFIER_PATTERN + ")(?:\\s+(?:AS\\s+)?(" + IDENTIFIER_PATTERN + "))?$");
     private static final Pattern SELECT_SNIPPET_PATTERN = Pattern.compile(
             "(?i)^\\s*SNIPPET\\s*\\(\\s*(" + QUALIFIED_IDENTIFIER_PATTERN + ")\\s*,\\s*'((?:''|[^'])*)'"
-                    + "(?:\\s*,\\s*(?:MAX_LENGTH\\s*=\\s*)?(\\d+))?\\s*\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*$");
+                    + "(?:\\s*,\\s*(?:MAX_LENGTH\\s*=\\s*)?(\\d+))?\\s*\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_ALIAS_END);
     private static final Pattern SELECT_RELEVANCE_PATTERN = Pattern.compile(
-            "(?i)^\\s*RELEVANCE\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*$");
-    private static final Pattern SELECT_SUBQUERY_PATTERN = Pattern.compile("(?i)^\\(\\s*SELECT\\s+[^()]*+\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*$");
+            "(?i)^\\s*RELEVANCE\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_ALIAS_END);
+    private static final Pattern SELECT_SUBQUERY_PATTERN = Pattern.compile("(?i)^\\(\\s*SELECT\\s+[^()]*+\\)\\s*(?:AS\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_ALIAS_END);
     private static final Pattern JOIN_CLAUSE_PATTERN = Pattern.compile("(?i)\\s*(CROSS\\s+APPLY|OUTER\\s+APPLY|CROSS\\s+JOIN\\s+LATERAL|INNER\\s+JOIN\\s+LATERAL|JOIN\\s+LATERAL|JOIN|INNER JOIN|LEFT JOIN|RIGHT JOIN|FULL JOIN|CROSS JOIN|(?:LEFT|RIGHT)\\s+(?:INNER|OUTER)\\s+JOIN|FULL\\s+OUTER\\s+JOIN)\\s+");
     private static final Pattern TABLE_CLAUSE_TRUNCATOR_PATTERN = Pattern.compile("(?i)\\b(?:WHERE|GROUP\\s+BY|ORDER\\s+BY|LIMIT|OFFSET|HAVING)\\b");
     private static final Pattern JOIN_PART_CLAUSE_PATTERN = Pattern.compile("(?i)\\s+(WHERE|LIMIT|OFFSET|ORDER BY|GROUP BY|$)\\b");
@@ -198,9 +224,9 @@ class QueryParser {
             "(?i)^CREATE\\s+ROLE\\s+(" + IDENTIFIER_PATTERN + ")"
             + "(?:\\s+(?:WITH\\s+)?(BYPASSRLS))?\\s*;?\\s*$");
     private static final Pattern DROP_USER_PATTERN = Pattern.compile(
-            "(?i)^DROP\\s+USER\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^DROP\\s+USER\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern DROP_ROLE_PATTERN = Pattern.compile(
-            "(?i)^DROP\\s+ROLE\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^DROP\\s+ROLE\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern ALTER_ROLE_PATTERN = Pattern.compile(
             "(?i)^ALTER\\s+ROLE\\s+(" + IDENTIFIER_PATTERN + ")"
             + "\\s+(?:WITH\\s+)?(BYPASSRLS|NOBYPASSRLS)\\s*;?\\s*$");
@@ -218,20 +244,20 @@ class QueryParser {
                     + SqlKeywords.MAX_PARALLEL_WORKERS + "\\s*;?\\s*$");
     private static final Pattern CURRENT_TENANT_CONSTANT_SELECT = Pattern.compile(
             "(?i)^SELECT\\s+CURRENT_TENANT\\s*(?:\\(\\s*\\))?"
-            + "(?:\\s+AS\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$");
+            + "(?:\\s+AS\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_ALIAS_TAIL);
     // Tenant DDL (prompt4 #36): CREATE TENANT <name> SNI '<host>' KEYSTORE '<path>' [PASSWORD '<pw>']
     private static final Pattern CREATE_TENANT_PATTERN = Pattern.compile(
             "(?i)^CREATE\\s+TENANT\\s+(" + IDENTIFIER_PATTERN + ")\\s+"
             + "SNI\\s+'([^']*)'\\s+KEYSTORE\\s+'([^']*)'"
             + "(?:\\s+PASSWORD\\s+'([^']*)')?\\s*;?\\s*$");
     private static final Pattern DROP_TENANT_PATTERN = Pattern.compile(
-            "(?i)^DROP\\s+TENANT\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^DROP\\s+TENANT\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     
     // Replication slot DDL (prompt4 #59): CREATE REPLICATION SLOT <name>
     private static final Pattern CREATE_REPLICATION_SLOT_PATTERN = Pattern.compile(
-            "(?i)^CREATE\\s+REPLICATION\\s+SLOT\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^CREATE\\s+REPLICATION\\s+SLOT\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern DROP_REPLICATION_SLOT_PATTERN = Pattern.compile(
-            "(?i)^DROP\\s+REPLICATION\\s+SLOT\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^DROP\\s+REPLICATION\\s+SLOT\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     
     // Logical replication DDL (prompt4 #61): CREATE/DROP PUBLICATION/SUBSCRIPTION
     private static final Pattern CREATE_PUBLICATION_PATTERN = Pattern.compile(
@@ -239,9 +265,9 @@ class QueryParser {
     private static final Pattern CREATE_SUBSCRIPTION_PATTERN = Pattern.compile(
             "(?i)^CREATE\\s+SUBSCRIPTION\\s+(" + IDENTIFIER_PATTERN + ")\\s+TO\\s+PUBLICATION\\s+(" + IDENTIFIER_PATTERN + ")\\s+CONNECTION\\s+\\'([^\\']+)\\'\\s*(?:WITH\\s+\\(\\s*conflict_resolution\\s*=\\s*(error|skip|replace)\\s*\\))?\\s*;?\\s*$");
     private static final Pattern DROP_PUBLICATION_PATTERN = Pattern.compile(
-            "(?i)^DROP\\s+PUBLICATION\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^DROP\\s+PUBLICATION\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern DROP_SUBSCRIPTION_PATTERN = Pattern.compile(
-            "(?i)^DROP\\s+SUBSCRIPTION\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^DROP\\s+SUBSCRIPTION\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     
     // Partition syntax patterns
     private static final Pattern PARTITION_BY_PATTERN = Pattern.compile(
@@ -261,18 +287,18 @@ class QueryParser {
     private static final Pattern CREATE_SHARDED_TABLE_PATTERN = Pattern.compile(
             "(?i)^CREATE\\s+SHARDED\\s+TABLE\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\(");
     private static final Pattern DROP_SHARDED_TABLE_PATTERN = Pattern.compile(
-            "(?i)^DROP\\s+SHARDED\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^DROP\\s+SHARDED\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     // Prompt4 #150: DROP INDEX <name> [ON <table>] — the schema-level form
     // omits ON and resolves the index across the registered tables.
     private static final Pattern DROP_INDEX_PATTERN = Pattern.compile(
             "(?i)^DROP\\s+INDEX\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
-                    + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + "))?\\s*;?\\s*$");
+                    + "(?:\\s+ON\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_ALIAS_TAIL);
     private static final Pattern DROP_SEQUENCE_PATTERN = Pattern.compile(
             "(?i)^DROP\\s+SEQUENCE\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
                     + "(?:\\s+(CASCADE))?\\s*;?\\s*$");
     private static final Pattern TRUNCATE_TABLE_PATTERN = Pattern.compile(
             "(?i)^TRUNCATE\\s+TABLE\\s+((?:" + IDENTIFIER_PATTERN + "\\s*,\\s*)*"
-                    + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+                    + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern CREATE_SEQUENCE_PATTERN = Pattern.compile(
             "(?i)^CREATE\\s+SEQUENCE\\s+(" + IDENTIFIER_PATTERN + ")\\s*([^;]*)\\s*;?\\s*$");
     private static final Pattern SEQ_START_PATTERN = Pattern.compile("(?i)\\bSTART\\s+(?:WITH\\s+)?(-?\\d+)");
@@ -297,10 +323,10 @@ class QueryParser {
             "(?is)^(\\s*SELECT\\s+)\\(\\s*([A-Za-z_][\\w\\s,.]*?)\\)\\s+(FROM\\b.*)$");
     private static final Pattern GRANT_COLUMN_PRIVILEGE_PATTERN = Pattern.compile(
             "(?i)^GRANT\\s+(SELECT|UPDATE)\\s*\\((?<columns>[^()]+)\\)\\s+ON\\s+(?<table>"
-            + IDENTIFIER_PATTERN + ")\\s+TO\\s+(?<role>" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            + IDENTIFIER_PATTERN + ")\\s+TO\\s+(?<role>" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern REVOKE_COLUMN_PRIVILEGE_PATTERN = Pattern.compile(
             "(?i)^REVOKE\\s+(SELECT|UPDATE)\\s*\\((?<columns>[^()]+)\\)\\s+ON\\s+(?<table>"
-            + IDENTIFIER_PATTERN + ")\\s+FROM\\s+(?<role>" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            + IDENTIFIER_PATTERN + ")\\s+FROM\\s+(?<role>" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern CREATE_MASKING_POLICY_PATTERN = Pattern.compile(
             "(?is)^CREATE\\s+MASKING\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Za-z_]\\w*)"
             + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Za-z_]\\w*)"
@@ -308,11 +334,11 @@ class QueryParser {
             + "\\s+USING\\s*\\((?<expression>.*)\\)\\s*;?\\s*$");
 
     private static final Pattern GRANT_PRIVILEGE_PATTERN = Pattern.compile(
-            "(?i)^GRANT\\s+(" + PRIVILEGE_ACTIONS_PATTERN + ")\\s+(?:ON\\s+(" + IDENTIFIER_PATTERN + ")\\s+)?TO\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^GRANT\\s+(" + PRIVILEGE_ACTIONS_PATTERN + ")\\s+(?:ON\\s+(" + IDENTIFIER_PATTERN + ")\\s+)?TO\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern REVOKE_PRIVILEGE_PATTERN = Pattern.compile(
-            "(?i)^REVOKE\\s+(" + PRIVILEGE_ACTIONS_PATTERN + ")\\s+(?:ON\\s+(" + IDENTIFIER_PATTERN + ")\\s+)?FROM\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^REVOKE\\s+(" + PRIVILEGE_ACTIONS_PATTERN + ")\\s+(?:ON\\s+(" + IDENTIFIER_PATTERN + ")\\s+)?FROM\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern GRANT_ROLE_PATTERN = Pattern.compile(
-            "(?i)^GRANT\\s+(" + IDENTIFIER_PATTERN + ")\\s+TO\\s+(" + IDENTIFIER_PATTERN + ")\\s*;?\\s*$");
+            "(?i)^GRANT\\s+(" + IDENTIFIER_PATTERN + ")\\s+TO\\s+(" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern ALTER_USER_PATTERN = Pattern.compile(
             "(?i)^ALTER\\s+USER\\s+(" + IDENTIFIER_PATTERN + ")\\s+PASSWORD\\s+'([^']*)'\\s*;?\\s*$");
     private static final Map<String, Pattern> CLAUSE_SCAN_PATTERN_CACHE = new ConcurrentHashMap<>();
@@ -1697,7 +1723,7 @@ class QueryParser {
         }
         String viewName = rest.split("\\s+")[0];
         String tail = rest.substring(viewName.length()).trim();
-        if (!tail.isEmpty() && !tail.equalsIgnoreCase("CASCADE") && !tail.equalsIgnoreCase("RESTRICT")) {
+        if (!tail.isEmpty() && !tail.equalsIgnoreCase(SqlKeywords.CASCADE) && !tail.equalsIgnoreCase("RESTRICT")) {
             throw new IllegalArgumentException("Invalid DROP VIEW query: " + normalized);
         }
         return new DropViewQuery(unquoteIdentifier(viewName), ifExists);
@@ -1743,7 +1769,7 @@ class QueryParser {
             throw new SyntaxErrorException(
                     "Invalid TRUNCATE TABLE syntax: expected TRUNCATE TABLE <table>[, <table>...]");
         }
-        String[] parts = matcher.group(1).split("\\s*,\\s*");
+        String[] parts = matcher.group(1).split(COMMA_SEPARATOR_PATTERN);
         List<String> tableNames = new ArrayList<>();
         for (String part : parts) {
             tableNames.add(unquoteIdentifier(part.trim()));
@@ -2374,7 +2400,7 @@ class QueryParser {
         
         Set<String> tables = new HashSet<>();
         if (tablesPart != null && !tablesPart.trim().isEmpty()) {
-            String[] tableNames = tablesPart.split("\\s*,\\s*");
+            String[] tableNames = tablesPart.split(COMMA_SEPARATOR_PATTERN);
             for (String tableName : tableNames) {
                 tables.add(unquoteIdentifier(tableName.trim()));
             }
@@ -2463,7 +2489,7 @@ class QueryParser {
             String actionName = columnMatcher.group(1).toUpperCase(Locale.ROOT);
             return new ColumnGrantQuery(unquoteIdentifier(columnMatcher.group("role")),
                     Privilege.Action.valueOf(actionName),
-                    unquoteIdentifier(columnMatcher.group("table")),
+                    unquoteIdentifier(columnMatcher.group(KIND_TABLE)),
                     parseColumnList(columnMatcher.group("columns")));
         }
         // Try privilege grant first (has ON clause or starts with action keyword)
@@ -2475,7 +2501,7 @@ class QueryParser {
             
             // Parse the full comma-separated action list
             List<Privilege.Action> actions = new ArrayList<>();
-            for (String actionName : actionsStr.split("\\s*,\\s*")) {
+            for (String actionName : actionsStr.split(COMMA_SEPARATOR_PATTERN)) {
                 actions.add(Privilege.Action.valueOf(actionName.trim().toUpperCase(Locale.ROOT)));
             }
             return new GrantPrivilegeQuery(unquoteIdentifier(roleName), actions, 
@@ -2494,7 +2520,7 @@ class QueryParser {
             String actionName = columnMatcher.group(1).toUpperCase(Locale.ROOT);
             return new ColumnRevokeQuery(unquoteIdentifier(columnMatcher.group("role")),
                     Privilege.Action.valueOf(actionName),
-                    unquoteIdentifier(columnMatcher.group("table")),
+                    unquoteIdentifier(columnMatcher.group(KIND_TABLE)),
                     parseColumnList(columnMatcher.group("columns")));
         }
         Matcher m = REVOKE_PRIVILEGE_PATTERN.matcher(original.trim());
@@ -2507,7 +2533,7 @@ class QueryParser {
         
         // Parse the full comma-separated action list
         List<Privilege.Action> actions = new ArrayList<>();
-        for (String actionName : actionsStr.split("\\s*,\\s*")) {
+        for (String actionName : actionsStr.split(COMMA_SEPARATOR_PATTERN)) {
             actions.add(Privilege.Action.valueOf(actionName.trim().toUpperCase(Locale.ROOT)));
         }
         return new RevokePrivilegeQuery(unquoteIdentifier(roleName), actions, 
@@ -2551,30 +2577,30 @@ class QueryParser {
         String cleaned = original.trim().replaceAll(";\\s*$", "");
         java.util.regex.Matcher rls = ALTER_RLS_PATTERN.matcher(cleaned);
         if (rls.matches()) {
-            return new AlterTableRlsQuery(unquoteIdentifier(rls.group("table")),
+            return new AlterTableRlsQuery(unquoteIdentifier(rls.group(KIND_TABLE)),
                     rls.group("action").equalsIgnoreCase("ENABLE"));
         }
         java.util.regex.Matcher validate = ALTER_VALIDATE_CONSTRAINT_PATTERN.matcher(cleaned);
         if (validate.matches()) {
-            return new ValidateConstraintQuery(unquoteIdentifier(validate.group("table")),
+            return new ValidateConstraintQuery(unquoteIdentifier(validate.group(KIND_TABLE)),
                     unquoteIdentifier(validate.group("name")));
         }
         java.util.regex.Matcher dropConstraint = ALTER_DROP_CONSTRAINT_PATTERN.matcher(cleaned);
         if (dropConstraint.matches()) {
             String behavior = dropConstraint.group("behavior");
-            boolean cascade = behavior != null && behavior.equalsIgnoreCase("CASCADE");
-            return new DropConstraintQuery(unquoteIdentifier(dropConstraint.group("table")),
+            boolean cascade = behavior != null && behavior.equalsIgnoreCase(SqlKeywords.CASCADE);
+            return new DropConstraintQuery(unquoteIdentifier(dropConstraint.group(KIND_TABLE)),
                     unquoteIdentifier(dropConstraint.group("name")), cascade);
         }
         java.util.regex.Matcher foreignKey = ALTER_ADD_FOREIGN_KEY_PATTERN.matcher(cleaned);
         if (foreignKey.matches()) {
-            String tableName = unquoteIdentifier(foreignKey.group("table"));
+            String tableName = unquoteIdentifier(foreignKey.group(KIND_TABLE));
             return new AlterTableAddForeignKeyQuery(
                     buildForeignKey(foreignKey.group("name"), tableName, foreignKey));
         }
         java.util.regex.Matcher check = ALTER_ADD_CHECK_PATTERN.matcher(cleaned);
         if (check.matches()) {
-            String tableName = unquoteIdentifier(check.group("table"));
+            String tableName = unquoteIdentifier(check.group(KIND_TABLE));
             return new AlterTableAddCheckConstraintQuery(new CheckConstraint(
                     check.group("name"), tableName, check.group("expr")));
         }
@@ -2700,7 +2726,7 @@ class QueryParser {
     }
 
     private static ForeignKeyConstraint buildForeignKey(String name, String table, Matcher matcher) {
-        String column = unquoteIdentifier(matcher.group("column").trim());
+        String column = unquoteIdentifier(matcher.group(KIND_COLUMN).trim());
         String parentColumn = unquoteIdentifier(matcher.group("parentColumn").trim());
         if (column.contains(",") || parentColumn.contains(",")) {
             throw new SyntaxErrorException("Composite foreign keys are not supported yet (prompt4 #88)");
@@ -2896,14 +2922,14 @@ class QueryParser {
 
     private Query<?> buildAlterExchangePartitionQuery(java.util.regex.Matcher m) {
         return new AlterTableExchangePartitionQuery(
-                unquoteIdentifier(m.group("table")).toUpperCase(java.util.Locale.ROOT),
+                unquoteIdentifier(m.group(KIND_TABLE)).toUpperCase(java.util.Locale.ROOT),
                 unquoteIdentifier(m.group("partition")),
                 unquoteIdentifier(m.group("other")).toUpperCase(java.util.Locale.ROOT));
     }
 
     private Query<?> buildAlterAddColumnQuery(java.util.regex.Matcher m) {
-        String tableName = unquoteIdentifier(m.group("table"));
-        String columnName = unquoteIdentifier(m.group("column"));
+        String tableName = unquoteIdentifier(m.group(KIND_TABLE));
+        String columnName = unquoteIdentifier(m.group(KIND_COLUMN));
         String typeToken = m.group("type").toUpperCase();
         String sql = "ALTER TABLE " + tableName + " ADD COLUMN " + columnName + " " + typeToken;
 
@@ -2925,8 +2951,8 @@ class QueryParser {
     }
 
     private Query<?> buildAlterDropColumnQuery(java.util.regex.Matcher m) {
-        String tableName = unquoteIdentifier(m.group("table"));
-        String columnName = unquoteIdentifier(m.group("column"));
+        String tableName = unquoteIdentifier(m.group(KIND_TABLE));
+        String columnName = unquoteIdentifier(m.group(KIND_COLUMN));
         String behavior = m.group("behavior");
         String opts = m.group("opts");
         java.util.regex.Matcher tail = ALTER_COLUMN_BEHAVIOR_TAIL_PATTERN.matcher(opts);
@@ -2942,7 +2968,7 @@ class QueryParser {
                 resolveAlterAlgorithm(options.algoToken(), diesel.schema.AlterAlgorithm.INPLACE);
         diesel.schema.AlterLockMode lockMode =
                 diesel.schema.AlterLockMode.fromToken(options.lockToken());
-        boolean cascade = behavior != null && behavior.equalsIgnoreCase("CASCADE");
+        boolean cascade = behavior != null && behavior.equalsIgnoreCase(SqlKeywords.CASCADE);
 
         return new AlterTableDropColumnQuery(tableName, columnName, algorithm, lockMode, cascade);
     }
@@ -2950,7 +2976,7 @@ class QueryParser {
     private Query<Void> parseCreateIndexQuery(String normalized, Database database) {
         String[] parts = normalized.split(SqlKeywords.ON);
         if (parts.length != 2) {
-            throw new SyntaxErrorException("Invalid CREATE INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_INDEX_FORMAT);
         }
         String tableAndColumn = parts[1].trim();
         int open = tableAndColumn.indexOf('(');
@@ -3021,7 +3047,7 @@ class QueryParser {
 
     private static int matchingParenthesis(String text, int open) {
         if (open < 0) {
-            throw new SyntaxErrorException("Invalid CREATE INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_INDEX_FORMAT);
         }
         int depth = 0;
         for (int i = open; i < text.length(); i++) {
@@ -3032,7 +3058,7 @@ class QueryParser {
                 return i;
             }
         }
-        throw new SyntaxErrorException("Invalid CREATE INDEX query format");
+        throw new SyntaxErrorException(INVALID_CREATE_INDEX_FORMAT);
     }
 
     private SqlFunction resolveIndexedFunction(Database database, String tableName,
@@ -3062,18 +3088,18 @@ class QueryParser {
     private Query<Void> parseCreateFtsIndexQuery(String normalized) {
         String[] parts = normalized.split(SqlKeywords.ON);
         if (parts.length != 2) {
-            throw new SyntaxErrorException("Invalid CREATE FTS INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_FTS_INDEX_FORMAT);
         }
         String tableAndColumn = parts[1].trim();
         int open = tableAndColumn.indexOf('(');
         int close = tableAndColumn.indexOf(')');
         if (open < 0 || close < open) {
-            throw new SyntaxErrorException("Invalid CREATE FTS INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_FTS_INDEX_FORMAT);
         }
         String tableName = tableAndColumn.substring(0, open).trim();
         String columnName = tableAndColumn.substring(open + 1, close).trim();
         if (tableName.isEmpty() || columnName.isEmpty()) {
-            throw new SyntaxErrorException("Invalid CREATE FTS INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_FTS_INDEX_FORMAT);
         }
         Language language = Language.EN;
         String tail = tableAndColumn.substring(close + 1).trim();
@@ -3089,18 +3115,18 @@ class QueryParser {
     private Query<Void> parseCreateGinIndexQuery(String normalized) {
         String[] parts = normalized.split("(?i)\\bON\\b", 2);
         if (parts.length != 2) {
-            throw new SyntaxErrorException("Invalid CREATE GIN INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_GIN_INDEX_FORMAT);
         }
         String tableAndColumn = parts[1].trim();
         int open = tableAndColumn.indexOf('(');
         int close = tableAndColumn.indexOf(')');
         if (open < 0 || close < open) {
-            throw new SyntaxErrorException("Invalid CREATE GIN INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_GIN_INDEX_FORMAT);
         }
         String tableName = tableAndColumn.substring(0, open).trim();
         String columnName = tableAndColumn.substring(open + 1, close).trim();
         if (tableName.isEmpty() || columnName.isEmpty()) {
-            throw new SyntaxErrorException("Invalid CREATE GIN INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_GIN_INDEX_FORMAT);
         }
         String tail = tableAndColumn.substring(close + 1).trim();
         if (!tail.isEmpty()) {
@@ -3123,18 +3149,18 @@ class QueryParser {
     private Query<Void> parseCreateBitmapIndexQuery(String normalized) {
         String[] parts = normalized.split(SqlKeywords.ON);
         if (parts.length != 2) {
-            throw new SyntaxErrorException("Invalid CREATE BITMAP INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_BITMAP_INDEX_FORMAT);
         }
         String tableAndColumn = parts[1].trim();
         int open = tableAndColumn.indexOf('(');
         int close = tableAndColumn.indexOf(')');
         if (open < 0 || close < open) {
-            throw new SyntaxErrorException("Invalid CREATE BITMAP INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_BITMAP_INDEX_FORMAT);
         }
         String tableName = tableAndColumn.substring(0, open).trim();
         String columnName = tableAndColumn.substring(open + 1, close).trim();
         if (tableName.isEmpty() || columnName.isEmpty()) {
-            throw new SyntaxErrorException("Invalid CREATE BITMAP INDEX query format");
+            throw new SyntaxErrorException(INVALID_CREATE_BITMAP_INDEX_FORMAT);
         }
         String indexName = null;
         Matcher nameMatcher = Pattern
@@ -3255,18 +3281,18 @@ class QueryParser {
             throw new SyntaxErrorException("Invalid CREATE POLICY syntax: expected CREATE POLICY <name> ON <table> "
                     + "[AS PERMISSIVE|RESTRICTIVE] [FOR SELECT|INSERT|UPDATE|DELETE|ALL] USING (<condition>)");
         }
-        if (matcher.group("kindBefore") != null && matcher.group("kindAfter") != null) {
+        if (matcher.group(KEY_KIND_BEFORE) != null && matcher.group("kindAfter") != null) {
             throw new SyntaxErrorException("CREATE POLICY accepts AS PERMISSIVE|RESTRICTIVE only once");
         }
         String expression = matcher.group("expr").trim();
         if (expression.isEmpty()) {
             throw new SyntaxErrorException("CREATE POLICY requires a non-empty USING condition");
         }
-        String kindValue = matcher.group("kindBefore") != null
-                ? matcher.group("kindBefore") : matcher.group("kindAfter");
+        String kindValue = matcher.group(KEY_KIND_BEFORE) != null
+                ? matcher.group(KEY_KIND_BEFORE) : matcher.group("kindAfter");
         String commandValue = matcher.group("command") == null ? "ALL" : matcher.group("command");
         return new CreatePolicyQuery(unquoteIdentifier(matcher.group("name")),
-                unquoteIdentifier(matcher.group("table")),
+                unquoteIdentifier(matcher.group(KIND_TABLE)),
                 RowLevelSecurityPolicy.parseCommand(commandValue), expression,
                 RowLevelSecurityPolicy.parseKind(kindValue));
     }
@@ -3277,12 +3303,12 @@ class QueryParser {
             throw new SyntaxErrorException("Invalid DROP POLICY syntax: expected DROP POLICY <name> ON <table>");
         }
         return new DropPolicyQuery(unquoteIdentifier(matcher.group("name")),
-                unquoteIdentifier(matcher.group("table")));
+                unquoteIdentifier(matcher.group(KIND_TABLE)));
     }
 
     private static List<String> parseColumnList(String text) {
         List<String> columns = new ArrayList<>();
-        for (String item : text.split("\\s*,\\s*")) {
+        for (String item : text.split(COMMA_SEPARATOR_PATTERN)) {
             if (item.isBlank()) {
                 throw new SyntaxErrorException("Invalid column list: empty column name");
             }
@@ -3300,13 +3326,13 @@ class QueryParser {
         String expression = matcher.group("expression").trim();
         try {
             // Validate early so malformed CASE expressions fail at parse time.
-            new MaskingPolicy("validation", "validation", "validation", expression);
+            new MaskingPolicy(KEY_VALIDATION, KEY_VALIDATION, KEY_VALIDATION, expression);
         } catch (IllegalArgumentException invalid) {
             throw new SyntaxErrorException("Invalid masking expression: " + invalid.getMessage());
         }
         return new CreateMaskingPolicyQuery(unquoteIdentifier(matcher.group("name")),
-                unquoteIdentifier(matcher.group("table")),
-                unquoteIdentifier(matcher.group("column")).toUpperCase(Locale.ROOT), expression);
+                unquoteIdentifier(matcher.group(KIND_TABLE)),
+                unquoteIdentifier(matcher.group(KIND_COLUMN)).toUpperCase(Locale.ROOT), expression);
     }
 
     private Query<?> parseCreateViewQuery(String original) {
@@ -3556,7 +3582,7 @@ class QueryParser {
         String declaration = defaultText == null ? part : part.substring(0, defaultClause.start()).trim();
         Matcher argument = FUNCTION_ARGUMENT_PATTERN.matcher(declaration);
         if (!argument.matches()) {
-            throw new IllegalArgumentException("Invalid function argument: " + part);
+            throw new IllegalArgumentException(INVALID_FUNCTION_ARGUMENT_PREFIX + part);
         }
         String argumentName = argument.group(1) == null
                 ? "ARG" + (index + 1) : unquoteIdentifier(argument.group(1));
@@ -3599,7 +3625,7 @@ class QueryParser {
             for (String part : splitTopLevelComma(arguments)) {
                 Matcher argument = FUNCTION_ARGUMENT_PATTERN.matcher(part.trim());
                 if (!argument.matches()) {
-                    throw new IllegalArgumentException("Invalid function argument: " + part);
+                    throw new IllegalArgumentException(INVALID_FUNCTION_ARGUMENT_PREFIX + part);
                 }
                 types.add(resolveFunctionType(argument.group(2)));
             }
@@ -4093,7 +4119,7 @@ class QueryParser {
     private ColumnParseResult parseColumnDefinition(String colDef, String tableName) {
         // Prompt 4 #109: collapse two-word BIT VARYING into one token so the
         // generic three-part split keeps the declared width in colParts[1].
-        String definition = colDef.trim().replaceAll("(?i)\\bBIT\\s+VARYING\\b", "BIT_VARYING");
+        String definition = colDef.trim().replaceAll("(?i)\\bBIT\\s+VARYING\\b", TYPE_BIT_VARYING_NAME);
         String[] colParts = definition.split("\\s+", 3);
         if (colParts.length < 2) {
             throw new IllegalArgumentException("Invalid column definition: " + colDef);
@@ -4103,7 +4129,7 @@ class QueryParser {
         Matcher bitWidthMatcher = BIT_WIDTH.matcher(type);
         if (bitWidthMatcher.find()) {
             Table.registerBitWidth(tableName, colName, Integer.parseInt(bitWidthMatcher.group(2)),
-                    "BIT_VARYING".equals(bitWidthMatcher.group(1)) || "VARBIT".equals(bitWidthMatcher.group(1)));
+                    TYPE_BIT_VARYING_NAME.equals(bitWidthMatcher.group(1)) || TYPE_VARBIT_NAME.equals(bitWidthMatcher.group(1)));
         }
 
         // Clean up type by removing trailing characters like commas and parentheses
@@ -4323,7 +4349,7 @@ class QueryParser {
             case SqlKeywords.TYPE_INET -> InetType.class;
             case SqlKeywords.TYPE_CIDR -> CidrType.class;
             case SqlKeywords.TYPE_BIT -> BitType.class;
-            case "BIT_VARYING", "VARBIT" -> BitVaryingType.class;
+            case TYPE_BIT_VARYING_NAME, TYPE_VARBIT_NAME -> BitVaryingType.class;
             default -> throw new IllegalArgumentException("Unsupported column type: " + type);
         };
     }
@@ -4794,7 +4820,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private static ConstantSelectQuery constantUuidSelect(Matcher uuidFunction) {
-        boolean v7 = !"GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunction.group(1));
+        boolean v7 = !SqlKeywords.GEN_RANDOM_UUID.equalsIgnoreCase(uuidFunction.group(1));
         String alias = uuidFunction.group(2) == null
                 ? (v7 ? "uuidv7" : "gen_random_uuid") : unquoteIdentifier(uuidFunction.group(2));
         Object value = v7 ? UuidType.timeOrderedV7() : UuidType.randomV4();
@@ -5116,7 +5142,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         try {
             return text.contains(".") ? new BigDecimal(text) : Long.parseLong(text);
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Invalid function argument: " + text);
+            throw new IllegalArgumentException(INVALID_FUNCTION_ARGUMENT_PREFIX + text);
         }
     }
 
@@ -5126,15 +5152,15 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (!matcher.matches()) {
             return null;
         }
-        String alias = matcher.group("alias") == null
-                ? null : unquoteIdentifier(matcher.group("alias"));
-        if (matcher.group("timestamp") != null) {
+        String alias = matcher.group(GROUP_ALIAS_KEY) == null
+                ? null : unquoteIdentifier(matcher.group(GROUP_ALIAS_KEY));
+        if (matcher.group(GROUP_TIMESTAMP_KEY) != null) {
             return intervalTimestampPlusResult(matcher, alias);
         }
         if (matcher.group("timestampLast") != null) {
             return intervalFirstPlusTimestampResult(matcher, alias);
         }
-        if (matcher.group("interval") != null) {
+        if (matcher.group(GROUP_INTERVAL_KEY) != null) {
             return intervalCanonicalResult(matcher, alias);
         }
         if (matcher.group("leftInterval") != null) {
@@ -5149,32 +5175,32 @@ LOGGER.error("Несбалансированные скобки в запрос�
 
     private ConstantSelectQuery intervalTimestampPlusResult(Matcher matcher, String alias) {
         IntervalType.Interval delta = IntervalType.parse(unescapeQuotes(matcher.group("timeInterval")));
-        LocalDateTime base = parseTimestampLiteral(matcher.group("timestamp"));
+        LocalDateTime base = parseTimestampLiteral(matcher.group(GROUP_TIMESTAMP_KEY));
         boolean add = "+".equals(matcher.group("timeOp"));
         LocalDateTime result = IntervalType.plus(base, add ? delta : IntervalType.multiply(delta, -1L));
-        return new ConstantSelectQuery(intervalAlias(alias, "timestamp"), result);
+        return new ConstantSelectQuery(intervalAlias(alias, GROUP_TIMESTAMP_KEY), result);
     }
 
     private ConstantSelectQuery intervalFirstPlusTimestampResult(Matcher matcher, String alias) {
         IntervalType.Interval delta = IntervalType.parse(unescapeQuotes(matcher.group("intervalFirst")));
         LocalDateTime result = IntervalType.plus(parseTimestampLiteral(matcher.group("timestampLast")), delta);
-        return new ConstantSelectQuery(intervalAlias(alias, "timestamp"), result);
+        return new ConstantSelectQuery(intervalAlias(alias, GROUP_TIMESTAMP_KEY), result);
     }
 
     private ConstantSelectQuery intervalCanonicalResult(Matcher matcher, String alias) {
-        IntervalType.Interval value = IntervalType.parse(unescapeQuotes(matcher.group("interval")));
+        IntervalType.Interval value = IntervalType.parse(unescapeQuotes(matcher.group(GROUP_INTERVAL_KEY)));
         String factor = matcher.group("factor");
         if (factor != null) {
             value = IntervalType.multiply(value, Long.parseLong(factor));
         }
-        return new ConstantSelectQuery(intervalAlias(alias, "interval"), IntervalType.canonical(value));
+        return new ConstantSelectQuery(intervalAlias(alias, GROUP_INTERVAL_KEY), IntervalType.canonical(value));
     }
 
     private ConstantSelectQuery intervalFactorResult(Matcher matcher, String alias) {
         IntervalType.Interval value = IntervalType.multiply(
                 IntervalType.parse(unescapeQuotes(matcher.group("leftInterval"))),
                 Long.parseLong(matcher.group("leftFactor")));
-        return new ConstantSelectQuery(intervalAlias(alias, "interval"), IntervalType.canonical(value));
+        return new ConstantSelectQuery(intervalAlias(alias, GROUP_INTERVAL_KEY), IntervalType.canonical(value));
     }
 
     private Query<List<Map<String, Object>>> tryParseTypeOperationSelect(String sql) {
@@ -5201,11 +5227,11 @@ LOGGER.error("Несбалансированные скобки в запрос�
             case "<<" -> InetType.contains(right, left);
             case ">>" -> InetType.contains(left, right);
             case "&&" -> InetType.overlaps(left, right);
-            default -> throw new IllegalArgumentException("Unsupported INET operator: " + op);
+            default -> throw new IllegalArgumentException(UNSUPPORTED_INET_OPERATOR_PREFIX + op);
         };
-        String alias = inet.group("alias") == null
+        String alias = inet.group(GROUP_ALIAS_KEY) == null
                 ? ("<<".equals(op) ? "subnet" : ">>".equals(op) ? "supernet" : "overlap")
-                : unquoteIdentifier(inet.group("alias"));
+                : unquoteIdentifier(inet.group(GROUP_ALIAS_KEY));
         return new ConstantSelectQuery(alias, value);
     }
 
@@ -5219,16 +5245,16 @@ LOGGER.error("Несбалансированные скобки в запрос�
             case "#" -> BitType.xor(left, right);
             default -> throw new IllegalArgumentException("Unsupported BIT operator: " + op);
         };
-        String alias = bit.group("alias") == null
+        String alias = bit.group(GROUP_ALIAS_KEY) == null
                 ? ("&".equals(op) ? "bit_and" : "|".equals(op) ? "bit_or" : "bit_xor")
-                : unquoteIdentifier(bit.group("alias"));
+                : unquoteIdentifier(bit.group(GROUP_ALIAS_KEY));
         return new ConstantSelectQuery(alias, value);
     }
 
     private ConstantSelectQuery bitNotSelect(Matcher not) {
         String value = BitType.not(TypeOperatorSql.bitValue(not.group("value")));
-        String alias = not.group("alias") == null
-                ? "bit_not" : unquoteIdentifier(not.group("alias"));
+        String alias = not.group(GROUP_ALIAS_KEY) == null
+                ? OP_BIT_NOT : unquoteIdentifier(not.group(GROUP_ALIAS_KEY));
         return new ConstantSelectQuery(alias, value);
     }
 
@@ -5706,7 +5732,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (!inetProjection.matches()) {
             return false;
         }
-        String column = TypeOperatorSql.normalizeColumn(inetProjection.group("column"));
+        String column = TypeOperatorSql.normalizeColumn(inetProjection.group(KIND_COLUMN));
         if (!isTypeProjectionColumn(ctx.database, column, false)) {
             return false;
         }
@@ -5715,11 +5741,11 @@ LOGGER.error("Несбалансированные скобки в запрос�
             case "<<" -> JsonbProjection.Kind.INET_SUBNET;
             case ">>" -> JsonbProjection.Kind.INET_SUPERNET;
             case "&&" -> JsonbProjection.Kind.INET_OVERLAP;
-            default -> throw new IllegalArgumentException("Unsupported INET operator: " + op);
+            default -> throw new IllegalArgumentException(UNSUPPORTED_INET_OPERATOR_PREFIX + op);
         };
-        String alias = inetProjection.group("alias") == null
-                ? "inet_match" : unquoteIdentifier(inetProjection.group("alias"));
-        ctx.addJsonbProjection(kind, column, List.of(), inetProjection.group("literal"), "inet_match", alias);
+        String alias = inetProjection.group(GROUP_ALIAS_KEY) == null
+                ? "inet_match" : unquoteIdentifier(inetProjection.group(GROUP_ALIAS_KEY));
+        ctx.addJsonbProjection(kind, column, List.of(), inetProjection.group(GROUP_LITERAL_KEY), "inet_match", alias);
         return true;
     }
 
@@ -5728,13 +5754,13 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (!bitNotProjection.matches()) {
             return false;
         }
-        String column = TypeOperatorSql.normalizeColumn(bitNotProjection.group("column"));
+        String column = TypeOperatorSql.normalizeColumn(bitNotProjection.group(KIND_COLUMN));
         if (!isTypeProjectionColumn(ctx.database, column, true)) {
             return false;
         }
-        String alias = bitNotProjection.group("alias") == null
-                ? "bit_not" : unquoteIdentifier(bitNotProjection.group("alias"));
-        ctx.addJsonbProjection(JsonbProjection.Kind.BIT_NOT, column, List.of(), null, "bit_not", alias);
+        String alias = bitNotProjection.group(GROUP_ALIAS_KEY) == null
+                ? OP_BIT_NOT : unquoteIdentifier(bitNotProjection.group(GROUP_ALIAS_KEY));
+        ctx.addJsonbProjection(JsonbProjection.Kind.BIT_NOT, column, List.of(), null, OP_BIT_NOT, alias);
         return true;
     }
 
@@ -5743,7 +5769,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (!bitProjection.matches()) {
             return false;
         }
-        String column = TypeOperatorSql.normalizeColumn(bitProjection.group("column"));
+        String column = TypeOperatorSql.normalizeColumn(bitProjection.group(KIND_COLUMN));
         if (!isTypeProjectionColumn(ctx.database, column, true)) {
             return false;
         }
@@ -5754,9 +5780,9 @@ LOGGER.error("Несбалансированные скобки в запрос�
             case "#" -> JsonbProjection.Kind.BIT_XOR;
             default -> throw new IllegalArgumentException("Unsupported BIT operator: " + op);
         };
-        String alias = bitProjection.group("alias") == null
-                ? "bit_op" : unquoteIdentifier(bitProjection.group("alias"));
-        ctx.addJsonbProjection(kind, column, List.of(), bitProjection.group("literal"), "bit_op", alias);
+        String alias = bitProjection.group(GROUP_ALIAS_KEY) == null
+                ? "bit_op" : unquoteIdentifier(bitProjection.group(GROUP_ALIAS_KEY));
+        ctx.addJsonbProjection(kind, column, List.of(), bitProjection.group(GROUP_LITERAL_KEY), "bit_op", alias);
         return true;
     }
 
@@ -5765,7 +5791,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (!uuidFunctionMatcher.matches()) {
             return false;
         }
-        boolean v7 = !"GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunctionMatcher.group(1));
+        boolean v7 = !SqlKeywords.GEN_RANDOM_UUID.equalsIgnoreCase(uuidFunctionMatcher.group(1));
         JsonbProjection.Kind kind = v7 ? JsonbProjection.Kind.UUID_V7 : JsonbProjection.Kind.UUID_V4;
         String alias = uuidFunctionMatcher.group(2) == null
                 ? (v7 ? "uuidv7" : "gen_random_uuid")
@@ -6589,8 +6615,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
             remaining.delete(spans.get(i)[0], spans.get(i)[1]);
         }
         String cleaned = remaining.toString()
-                .replaceAll("(?i)^\\s*(AND|OR)\\b\\s*", "")
-                .replaceAll("(?i)\\b(AND|OR)\\s*$", "")
+                .replaceAll(LEADING_AND_OR_PATTERN, "")
+                .replaceAll(TRAILING_AND_OR_PATTERN, "")
                 .trim();
         builder.setFtsPredicates(predicates);
         return cleaned;
@@ -6613,8 +6639,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
             remaining.delete(spans.get(i)[0], spans.get(i)[1]);
         }
         String cleaned = remaining.toString()
-                .replaceAll("(?i)^\\s*(AND|OR)\\b\\s*", "")
-                .replaceAll("(?i)\\b(AND|OR)\\s*$", "")
+                .replaceAll(LEADING_AND_OR_PATTERN, "")
+                .replaceAll(TRAILING_AND_OR_PATTERN, "")
                 .trim();
         builder.setJsonbPredicates(predicates);
         return cleaned;
@@ -6651,8 +6677,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
             remaining.delete(spans.get(i)[0], spans.get(i)[1]);
         }
         String cleaned = remaining.toString()
-                .replaceAll("(?i)^\\s*(AND|OR)\\b\\s*", "")
-                .replaceAll("(?i)\\b(AND|OR)\\s*$", "")
+                .replaceAll(LEADING_AND_OR_PATTERN, "")
+                .replaceAll(TRAILING_AND_OR_PATTERN, "")
                 .trim();
         builder.addJsonbPredicates(predicates);
         return cleaned;
@@ -6691,7 +6717,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             if (jsonbSpanOverlaps(spans, inet.start(), inet.end())) {
                 continue;
             }
-            String column = TypeOperatorSql.normalizeColumn(inet.group("column"));
+            String column = TypeOperatorSql.normalizeColumn(inet.group(KIND_COLUMN));
             if (!isTypeColumn(ctx, column, false)) {
                 continue;
             }
@@ -6700,23 +6726,23 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 case "<<" -> JsonbPredicate.Kind.INET_SUBNET;
                 case ">>" -> JsonbPredicate.Kind.INET_SUPERNET;
                 case "&&" -> JsonbPredicate.Kind.INET_OVERLAP;
-                default -> throw new IllegalArgumentException("Unsupported INET operator: " + inet.group("op"));
+                default -> throw new IllegalArgumentException(UNSUPPORTED_INET_OPERATOR_PREFIX + inet.group("op"));
             };
             predicates.add(new JsonbPredicate(kind, column, List.of(),
-                    TypeOperatorSql.unescape(inet.group("literal"))));
+                    TypeOperatorSql.unescape(inet.group(GROUP_LITERAL_KEY))));
         }
         Matcher bit = TypeOperatorSql.BIT_CONDITION.matcher(conditionStr);
         while (bit.find()) {
             if (jsonbSpanOverlaps(spans, bit.start(), bit.end())) {
                 continue;
             }
-            String column = TypeOperatorSql.normalizeColumn(bit.group("column"));
+            String column = TypeOperatorSql.normalizeColumn(bit.group(KIND_COLUMN));
             if (!isTypeColumn(ctx, column, true)) {
                 continue;
             }
             spans.add(new int[]{bit.start(), bit.end()});
             predicates.add(new JsonbPredicate(JsonbPredicate.Kind.BIT_MASK_EQUALS, column, List.of(),
-                    bit.group("literal"), bit.group("op"), bit.group("expected")));
+                    bit.group(GROUP_LITERAL_KEY), bit.group("op"), bit.group("expected")));
         }
         if (spans.isEmpty()) {
             return conditionStr;
@@ -6727,8 +6753,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
             remaining.delete(spans.get(i)[0], spans.get(i)[1]);
         }
         String cleaned = remaining.toString()
-                .replaceAll("(?i)^\\s*(AND|OR)\\b\\s*", "")
-                .replaceAll("(?i)\\b(AND|OR)\\s*$", "")
+                .replaceAll(LEADING_AND_OR_PATTERN, "")
+                .replaceAll(TRAILING_AND_OR_PATTERN, "")
                 .trim();
         builder.addJsonbPredicates(predicates);
         return cleaned;
@@ -7943,7 +7969,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
         if (!uuidFunction.matches()) {
             return MISSING_LITERAL;
         }
-        return "GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunction.group(1))
+        return SqlKeywords.GEN_RANDOM_UUID.equalsIgnoreCase(uuidFunction.group(1))
                 ? UuidType.randomV4() : UuidType.timeOrderedV7();
     }
 
@@ -7977,7 +8003,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
 
     private static boolean isBitCast(String castType) {
         return SqlKeywords.TYPE_BIT.equalsIgnoreCase(castType)
-                || "BIT_VARYING".equalsIgnoreCase(castType) || "VARBIT".equalsIgnoreCase(castType);
+                || TYPE_BIT_VARYING_NAME.equalsIgnoreCase(castType) || TYPE_VARBIT_NAME.equalsIgnoreCase(castType);
     }
 
     private Object parseCastLiteral(String literal, String castType) {

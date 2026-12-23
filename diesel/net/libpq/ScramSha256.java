@@ -15,6 +15,9 @@ import java.util.Base64;
  */
 public class ScramSha256 {
     
+
+    private static final String HMAC_SHA256_ALGORITHM = "HmacSHA256";
+
     private static final String SCRAM_MECHANISM = "SCRAM-SHA-256";
     private static final int ITERATION_COUNT = 4096;
     private static final int KEY_LENGTH = 32;
@@ -146,8 +149,8 @@ public class ScramSha256 {
      */
     private static byte[] hmacSha256(String key, String data) {
         try {
-            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
-            mac.init(new javax.crypto.spec.SecretKeySpec(key.getBytes(), "HmacSHA256"));
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance(HMAC_SHA256_ALGORITHM);
+            mac.init(new javax.crypto.spec.SecretKeySpec(key.getBytes(), HMAC_SHA256_ALGORITHM));
             return mac.doFinal(data.getBytes());
         } catch (Exception e) {
             throw new RuntimeException("HMAC-SHA-256 computation failed", e);
@@ -159,8 +162,8 @@ public class ScramSha256 {
      */
     private static byte[] hmacSha256(byte[] key, byte[] data) {
         try {
-            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
-            mac.init(new javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"));
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance(HMAC_SHA256_ALGORITHM);
+            mac.init(new javax.crypto.spec.SecretKeySpec(key, HMAC_SHA256_ALGORITHM));
             return mac.doFinal(data);
         } catch (Exception e) {
             throw new RuntimeException("HMAC-SHA-256 computation failed", e);

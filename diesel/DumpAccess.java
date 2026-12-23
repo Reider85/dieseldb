@@ -13,6 +13,9 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class DumpAccess {
 
+
+    private static final String TABLE_NOT_FOUND_PREFIX = "Table not found: ";
+
     /**
      * Returns the names of all user tables in the database.
      * Internal system tables (prefixed with "DIESEL_") are excluded.
@@ -43,7 +46,7 @@ public class DumpAccess {
     public static RowCursor openRows(Database database, String tableName, Long txid) {
         Table table = database.getTable(tableName);
         if (table == null) {
-            throw new IllegalArgumentException("Table not found: " + tableName);
+            throw new IllegalArgumentException(TABLE_NOT_FOUND_PREFIX + tableName);
         }
         return new RowCursor(database, table, txid);
     }
@@ -61,7 +64,7 @@ public class DumpAccess {
     public static void restoreRow(Database database, String tableName, Map<String, Object> row) {
         Table table = database.getTable(tableName);
         if (table == null) {
-            throw new IllegalArgumentException("Table not found: " + tableName);
+            throw new IllegalArgumentException(TABLE_NOT_FOUND_PREFIX + tableName);
         }
         table.restoreRow(row);
     }
@@ -77,7 +80,7 @@ public class DumpAccess {
     public static void seedSequences(Database database, String tableName, List<Map<String, Object>> rows) {
         Table table = database.getTable(tableName);
         if (table == null) {
-            throw new IllegalArgumentException("Table not found: " + tableName);
+            throw new IllegalArgumentException(TABLE_NOT_FOUND_PREFIX + tableName);
         }
 
         // Find the maximum value for each sequence column
@@ -118,7 +121,7 @@ public class DumpAccess {
     public static boolean rowExistsByPk(Database database, String tableName, Object pkValue) {
         Table table = database.getTable(tableName);
         if (table == null) {
-            throw new IllegalArgumentException("Table not found: " + tableName);
+            throw new IllegalArgumentException(TABLE_NOT_FOUND_PREFIX + tableName);
         }
 
         if (table.getPrimaryKeyColumn() == null || pkValue == null) {

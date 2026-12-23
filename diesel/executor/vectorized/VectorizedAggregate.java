@@ -18,6 +18,10 @@ import java.util.Objects;
  */
 public final class VectorizedAggregate {
 
+
+    private static final String UNCHECKED_WARNING = "unchecked";
+    private static final String UNSUPPORTED_AGGREGATE_PREFIX = "Unsupported aggregate function: ";
+
     /** One requested aggregate: function name, source column (null for COUNT(*)) and output column name. */
     public static final class Spec {
         public final String function;
@@ -142,7 +146,7 @@ public final class VectorizedAggregate {
                 case AVG -> avgResult();
                 case MIN -> minimum;
                 case MAX -> maximum;
-                default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
+                default -> throw new IllegalArgumentException(UNSUPPORTED_AGGREGATE_PREFIX + spec.function);
             };
         }
 
@@ -210,7 +214,7 @@ public final class VectorizedAggregate {
                 }
                 case MIN -> updateMin(SimdAccelerator.minInt(gathered, n));
                 case MAX -> updateMax(SimdAccelerator.maxInt(gathered, n));
-                default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
+                default -> throw new IllegalArgumentException(UNSUPPORTED_AGGREGATE_PREFIX + spec.function);
             }
         }
 
@@ -237,7 +241,7 @@ public final class VectorizedAggregate {
                 }
                 case MIN -> updateMin(SimdAccelerator.minLong(gathered, n));
                 case MAX -> updateMax(SimdAccelerator.maxLong(gathered, n));
-                default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
+                default -> throw new IllegalArgumentException(UNSUPPORTED_AGGREGATE_PREFIX + spec.function);
             }
         }
 
@@ -265,7 +269,7 @@ public final class VectorizedAggregate {
                 }
                 case MIN -> updateMin(SimdAccelerator.minDouble(gathered, n));
                 case MAX -> updateMax(SimdAccelerator.maxDouble(gathered, n));
-                default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
+                default -> throw new IllegalArgumentException(UNSUPPORTED_AGGREGATE_PREFIX + spec.function);
             }
         }
 
@@ -302,7 +306,7 @@ public final class VectorizedAggregate {
                 case SUM, AVG -> accumulateNumber(number);
                 case MIN -> updateMin(number);
                 case MAX -> updateMax(number);
-                default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
+                default -> throw new IllegalArgumentException(UNSUPPORTED_AGGREGATE_PREFIX + spec.function);
             }
         }
 
@@ -331,7 +335,7 @@ public final class VectorizedAggregate {
                 return false;
             }
             remember(String.class, 1);
-            @SuppressWarnings("unchecked")
+            @SuppressWarnings(UNCHECKED_WARNING)
             Comparable<Object> candidate = (Comparable<Object>) comparable;
             if (spec.function.equals(MIN)) {
                 updateMin(candidate);
@@ -349,7 +353,7 @@ public final class VectorizedAggregate {
         }
 
         private void updateMin(Object candidate) {
-            @SuppressWarnings("unchecked")
+            @SuppressWarnings(UNCHECKED_WARNING)
             Comparable<Object> value = (Comparable<Object>) candidate;
             if (minimum == null || compare(value, minimum) < 0) {
                 minimum = value;
@@ -358,7 +362,7 @@ public final class VectorizedAggregate {
         }
 
         private void updateMax(Object candidate) {
-            @SuppressWarnings("unchecked")
+            @SuppressWarnings(UNCHECKED_WARNING)
             Comparable<Object> value = (Comparable<Object>) candidate;
             if (maximum == null || compare(value, maximum) > 0) {
                 maximum = value;

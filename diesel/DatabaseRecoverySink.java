@@ -53,6 +53,9 @@ import org.slf4j.LoggerFactory;
  */
 public final class DatabaseRecoverySink implements MvccRedoSink, MvccUndoSink {
 
+
+    private static final String SKIPPING_SUFFIX = "], skipping";
+
     private static final Logger LOGGER = LoggerFactory.getLogger(DatabaseRecoverySink.class);
 
     private final Database database;
@@ -141,7 +144,7 @@ public final class DatabaseRecoverySink implements MvccRedoSink, MvccUndoSink {
         }
         if (!valuesMatch(table, rowIndex, inserted)) {
             LOGGER.warn("Recovery: INSERT undo values mismatch at "
-                    + tableName + "[" + rowIndex + "], skipping");
+                    + tableName + "[" + rowIndex + SKIPPING_SUFFIX);
             rowsSkipped.incrementAndGet();
             return;
         }
@@ -170,7 +173,7 @@ public final class DatabaseRecoverySink implements MvccRedoSink, MvccUndoSink {
         }
         if (!valuesMatch(current, after)) {
             LOGGER.warn("Recovery: UPDATE undo values mismatch at "
-                    + tableName + "[" + rowIndex + "], skipping");
+                    + tableName + "[" + rowIndex + SKIPPING_SUFFIX);
             rowsSkipped.incrementAndGet();
             return;
         }
@@ -191,7 +194,7 @@ public final class DatabaseRecoverySink implements MvccRedoSink, MvccUndoSink {
             // Uncommitted deletes are never tombstoned on disk; a tombstone
             // here means index skew — do not touch the wrong row.
             LOGGER.warn("Recovery: DELETE undo found unexpected tombstone at "
-                    + tableName + "[" + rowIndex + "], skipping");
+                    + tableName + "[" + rowIndex + SKIPPING_SUFFIX);
             rowsSkipped.incrementAndGet();
             return;
         }

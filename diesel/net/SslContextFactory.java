@@ -296,14 +296,14 @@ public final class SslContextFactory {
     static String detectKeystoreType(Path path) {
         String filename = path.getFileName().toString().toLowerCase();
         if (filename.endsWith(".p12") || filename.endsWith(".pfx")) {
-            return "PKCS12";
+            return DEFAULT_KEYSTORE_TYPE;
         } else if (filename.endsWith(".jks")) {
             return "JKS";
         } else if (filename.endsWith(".pem") || filename.endsWith(".crt")) {
             return "PEM";
         } else {
             // Default to PKCS12 for unknown extensions
-            return "PKCS12";
+            return DEFAULT_KEYSTORE_TYPE;
         }
     }
 
@@ -311,7 +311,7 @@ public final class SslContextFactory {
         CertificateFactory certFactory = CertificateFactory.getInstance("X.509");
         try (InputStream in = Files.newInputStream(caPath)) {
             Collection<? extends Certificate> certs = certFactory.generateCertificates(in);
-            KeyStore trustStore = KeyStore.getInstance("PKCS12");
+            KeyStore trustStore = KeyStore.getInstance(DEFAULT_KEYSTORE_TYPE);
             trustStore.load(null, null); // Initialize empty
             int i = 0;
             for (Certificate cert : certs) {
@@ -330,7 +330,7 @@ public final class SslContextFactory {
             
             PrivateKey privateKey = loadPemPrivateKey(keyPath);
             
-            KeyStore keyStore = KeyStore.getInstance("PKCS12");
+            KeyStore keyStore = KeyStore.getInstance(DEFAULT_KEYSTORE_TYPE);
             keyStore.load(null, password); // Initialize with password (empty if not specified)
             keyStore.setKeyEntry("client", privateKey, password, certChain);
             return keyStore;

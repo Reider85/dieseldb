@@ -6,6 +6,10 @@ import java.util.Map;
 import java.util.function.BiFunction;
 
 public final class ExpressionParser {
+
+    private static final String AT_POSITION_SUFFIX = " at position ";
+    private static final String UNEXPECTED_TOKEN_PREFIX = "Unexpected token in ";
+
     private final Map<String, Class<?>> columnTypes;
     private final BiFunction<String, Class<?>, Object> literalParser;
     private final boolean functionsEnabled;
@@ -36,7 +40,7 @@ public final class ExpressionParser {
         Expression expression = parseAdditive();
         skipWhitespace();
         if (position < input.length()) {
-            throw new IllegalArgumentException("Unexpected token in " + contextLabel() + " at position "
+            throw new IllegalArgumentException(UNEXPECTED_TOKEN_PREFIX + contextLabel() + AT_POSITION_SUFFIX
                     + position + ": " + input.substring(position));
         }
         return expression;
@@ -95,7 +99,7 @@ public final class ExpressionParser {
         if (simple != null) {
             return simple;
         }
-        throw new IllegalArgumentException("Unexpected token in " + contextLabel() + " at position "
+        throw new IllegalArgumentException(UNEXPECTED_TOKEN_PREFIX + contextLabel() + AT_POSITION_SUFFIX
                 + position + ": " + input.substring(position));
     }
 
@@ -187,8 +191,8 @@ public final class ExpressionParser {
                 return new FunctionExpression(name, arguments, columnType);
             }
             if (separator != ',') {
-                throw new IllegalArgumentException("Unexpected token in " + contextLabel()
-                        + " at position " + (position - 1) + ": " + input.substring(position - 1));
+                throw new IllegalArgumentException(UNEXPECTED_TOKEN_PREFIX + contextLabel()
+                        + AT_POSITION_SUFFIX + (position - 1) + ": " + input.substring(position - 1));
             }
         }
     }

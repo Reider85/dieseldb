@@ -12,8 +12,6 @@ import java.util.Map;
 public record PlanFeedback(String queryHash, String operator, String tableName,
                            long estimatedRows, long actualRows, long recordedAtMillis) {
     public static final String TABLE = "DIESEL_PLAN_FEEDBACK";
-    public static final List<String> COLUMNS = List.of(
-            "QUERY_HASH", "OPERATOR", "TABLE_NAME", "ESTIMATED_ROWS", "ACTUAL_ROWS", "RECORDED_AT");
 
     public static final String COL_QUERY_HASH = "QUERY_HASH";
     public static final String COL_OPERATOR = "OPERATOR";
@@ -21,6 +19,9 @@ public record PlanFeedback(String queryHash, String operator, String tableName,
     public static final String COL_ESTIMATED_ROWS = "ESTIMATED_ROWS";
     public static final String COL_ACTUAL_ROWS = "ACTUAL_ROWS";
     public static final String COL_RECORDED_AT = "RECORDED_AT";
+
+    public static final List<String> COLUMNS = List.of(
+            COL_QUERY_HASH, COL_OPERATOR, COL_TABLE_NAME, COL_ESTIMATED_ROWS, COL_ACTUAL_ROWS, COL_RECORDED_AT);
 
     private static final long MILLIS_PER_DAY = 86_400_000L;
 

@@ -1,5 +1,6 @@
 package diesel.expression.sql;
 
+import diesel.SqlKeywords;
 import java.util.ArrayList;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashMap;
@@ -114,7 +115,7 @@ public final class CanonicalSqlRewriter {
             }
             String inner = sql.substring(i + 1, close);
             String trimmed = inner.trim();
-            if (upper(trimmed).startsWith("SELECT") || upper(trimmed).startsWith("WITH")) {
+            if (upper(trimmed).startsWith(SqlKeywords.SELECT) || upper(trimmed).startsWith("WITH")) {
                 out.append('(').append(rewriteLevel(inner)).append(')');
                 i = close + 1;
             } else {
@@ -275,7 +276,7 @@ public final class CanonicalSqlRewriter {
             }
             String low = foldIfConstant(sql.substring(matcher.end(), and).trim());
             int highStart = and + 3;
-            int highStop = findTopLevelKeyword(sql, highStart, "AND", "OR", "GROUP BY", "ORDER BY", "HAVING", "LIMIT");
+            int highStop = findTopLevelKeyword(sql, highStart, "AND", "OR", SqlKeywords.GROUP_BY, SqlKeywords.ORDER_BY, SqlKeywords.HAVING, SqlKeywords.LIMIT);
             if (highStop < 0) {
                 highStop = sql.length();
             }
@@ -314,7 +315,7 @@ public final class CanonicalSqlRewriter {
 
     private static boolean isPlainAggregateArg(String arg) {
         return arg.isEmpty() || arg.equals("*") || isMarker(arg) || isSimpleColumn(arg)
-                || upper(arg).startsWith("SELECT") || upper(arg).startsWith("DISTINCT ");
+                || upper(arg).startsWith(SqlKeywords.SELECT) || upper(arg).startsWith("DISTINCT ");
     }
 
     private String rewriteSelectItems(String sql) {
@@ -322,7 +323,7 @@ public final class CanonicalSqlRewriter {
         if (from < 0) {
             return sql;
         }
-        int select = findTopLevelKeyword(sql, 0, "SELECT");
+        int select = findTopLevelKeyword(sql, 0, SqlKeywords.SELECT);
         if (select < 0 || select > from) {
             return sql;
         }
@@ -390,12 +391,12 @@ public final class CanonicalSqlRewriter {
     }
 
     private String rewriteGroupBy(String sql) {
-        int group = findTopLevelKeyword(sql, 0, "GROUP BY");
+        int group = findTopLevelKeyword(sql, 0, SqlKeywords.GROUP_BY);
         if (group < 0) {
             return sql;
         }
         int start = group + 8;
-        int end = findTopLevelKeyword(sql, start, "HAVING", "ORDER BY", "LIMIT", "OFFSET", "UNION");
+        int end = findTopLevelKeyword(sql, start, SqlKeywords.HAVING, SqlKeywords.ORDER_BY, SqlKeywords.LIMIT, "OFFSET", SqlKeywords.UNION);
         if (end < 0) {
             end = sql.length();
         }
@@ -424,7 +425,7 @@ public final class CanonicalSqlRewriter {
             return sql;
         }
         int start = from + 4;
-        int end = findTopLevelKeyword(sql, start, "WHERE", "GROUP BY", "HAVING", "ORDER BY", "LIMIT", "OFFSET", "UNION");
+        int end = findTopLevelKeyword(sql, start, "WHERE", SqlKeywords.GROUP_BY, SqlKeywords.HAVING, SqlKeywords.ORDER_BY, SqlKeywords.LIMIT, "OFFSET", SqlKeywords.UNION);
         if (end < 0) {
             end = sql.length();
         }
@@ -795,7 +796,7 @@ public final class CanonicalSqlRewriter {
     }
 
     private static int findClauseEnd(String sql, int from) {
-        int end = findTopLevelKeyword(sql, from, "AND", "OR", "GROUP BY", "ORDER BY", "HAVING", "LIMIT", "UNION");
+        int end = findTopLevelKeyword(sql, from, "AND", "OR", SqlKeywords.GROUP_BY, SqlKeywords.ORDER_BY, SqlKeywords.HAVING, SqlKeywords.LIMIT, SqlKeywords.UNION);
         return end < 0 ? sql.length() : end;
     }
 

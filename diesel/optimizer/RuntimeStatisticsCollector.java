@@ -11,8 +11,6 @@ import java.util.Map;
 
 public final class RuntimeStatisticsCollector {
     public static final String HISTORY_TABLE = "DIESEL_STATS_HISTORY";
-    public static final List<String> HISTORY_COLUMNS = List.of(
-            "TABLE_NAME", "OPERATOR", "ESTIMATED_ROWS", "ACTUAL_ROWS", "ELAPSED_MS", "RECORDED_AT");
 
     public static final String COL_TABLE = "TABLE_NAME";
     public static final String COL_OPERATOR = "OPERATOR";
@@ -20,6 +18,9 @@ public final class RuntimeStatisticsCollector {
     public static final String COL_ACTUAL = "ACTUAL_ROWS";
     public static final String COL_ELAPSED_MS = "ELAPSED_MS";
     public static final String COL_RECORDED_AT = "RECORDED_AT";
+
+    public static final List<String> HISTORY_COLUMNS = List.of(
+            COL_TABLE, COL_OPERATOR, COL_ESTIMATED, COL_ACTUAL, COL_ELAPSED_MS, COL_RECORDED_AT);
 
     private static final String DIVERGENCE_KEY = "runtime_stats.divergence.factor";
     private static final String AUTO_ANALYZE_KEY = "runtime_stats.auto_analyze.enabled";

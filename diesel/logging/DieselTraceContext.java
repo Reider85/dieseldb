@@ -16,13 +16,16 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public class DieselTraceContext {
     
+
+    private static final String TRACE_ID_KEY = "traceId";
+
     /**
      * Gets the current trace ID from MDC.
      * 
      * @return current trace ID, or null if not set
      */
     public static String current() {
-        return MDC.get("traceId");
+        return MDC.get(TRACE_ID_KEY);
     }
     
     /**
@@ -34,7 +37,7 @@ public class DieselTraceContext {
         if (traceId == null || traceId.trim().isEmpty()) {
             clear();
         } else {
-            MDC.put("traceId", traceId);
+            MDC.put(TRACE_ID_KEY, traceId);
         }
     }
     
@@ -45,7 +48,7 @@ public class DieselTraceContext {
      * to prevent thread pool contamination.
      */
     public static void clear() {
-        MDC.remove("traceId");
+        MDC.remove(TRACE_ID_KEY);
         // Clear all MDC entries to prevent leakage
         MDC.clear();
     }

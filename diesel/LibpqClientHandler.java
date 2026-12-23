@@ -21,6 +21,14 @@ import java.util.regex.Pattern;
  */
 public class LibpqClientHandler implements Runnable {
     
+
+    private static final String COPY_FROM_STDIN_ERROR_PREFIX = "COPY FROM STDIN failed: ";
+    private static final String COPY_PREFIX = "COPY ";
+    private static final String DEFAULT_COLLATION = "en_US.UTF-8";
+    private static final String DEFAULT_DATABASE = "postgres";
+    private static final String DEFAULT_SCHEMA = "public";
+    private static final String OBJECT_KIND_TABLE = "table";
+
     private final Socket clientSocket;
     private final Database database;
     private final String authMethod;
@@ -173,8 +181,8 @@ public class LibpqClientHandler implements Runnable {
         // empty key (Prompt 55: the old cursor arithmetic skipped the first
         // byte of each value and could run past the buffer end, killing the
         // handshake with an uncaught RuntimeException).
-        String username = "postgres";
-        String database = "postgres";
+        String username = DEFAULT_DATABASE;
+        String database = DEFAULT_DATABASE;
         while (buffer.hasRemaining()) {
             String key = readNullTerminatedString(buffer);
             if (key.isEmpty()) {
@@ -364,7 +372,7 @@ public class LibpqClientHandler implements Runnable {
         }
 
         // Send command complete
-        String tag = result instanceof String text && text.startsWith("COPY ")
+        String tag = result instanceof String text && text.startsWith(COPY_PREFIX)
                 ? text : getCommandCompleteTag(query);
         byte[] complete = LibpqProtocol.encodeCommandComplete(tag);
         output.write(complete);
@@ -410,7 +418,7 @@ public class LibpqClientHandler implements Runnable {
             copyQuery = copy;
             copyBuffer = new StringBuilder();
         } catch (Exception e) {
-            sendErrorResponse("COPY FROM STDIN failed: " + e.getMessage());
+            sendErrorResponse(COPY_FROM_STDIN_ERROR_PREFIX + e.getMessage());
             sendReadyForQuery(LibpqProtocol.IDLE);
         }
     }
@@ -422,7 +430,7 @@ public class LibpqClientHandler implements Runnable {
             case 'c' -> finishCopyFromStdin();
             case 'f' -> {
                 String reason = new String(message.getPayload(), StandardCharsets.UTF_8).trim();
-                sendErrorResponse("COPY FROM STDIN failed: " + reason);
+                sendErrorResponse(COPY_FROM_STDIN_ERROR_PREFIX + reason);
                 clearCopySession();
                 sendReadyForQuery(LibpqProtocol.IDLE);
             }
@@ -444,7 +452,7 @@ public class LibpqClientHandler implements Runnable {
             String result = String.valueOf(database.executeCopyStream(copy, reader));
             output.write(LibpqProtocol.encodeCommandComplete(result));
         } catch (Exception e) {
-            sendErrorResponse("COPY FROM STDIN failed: " + e.getMessage());
+            sendErrorResponse(COPY_FROM_STDIN_ERROR_PREFIX + e.getMessage());
         } finally {
             sendReadyForQuery(LibpqProtocol.IDLE);
         }
@@ -593,12 +601,12 @@ public class LibpqClientHandler implements Runnable {
             sendErrorResponse("Invalid \\copy syntax: expected \\copy table { from | to } 'file' [with (...)]");
             return;
         }
-        String sql = "COPY " + matcher.group(1) + " " + matcher.group(2).toUpperCase(Locale.ROOT)
+        String sql = COPY_PREFIX + matcher.group(1) + " " + matcher.group(2).toUpperCase(Locale.ROOT)
                 + " " + matcher.group(3)
                 + (matcher.group(4) == null ? "" : " WITH (" + matcher.group(4) + ")");
         try {
             Object result = database.executeQuery(sql, UUID.randomUUID());
-            String tag = result instanceof String text && text.startsWith("COPY ") ? text : "COPY 0";
+            String tag = result instanceof String text && text.startsWith(COPY_PREFIX) ? text : "COPY 0";
             output.write(LibpqProtocol.encodeCommandComplete(tag));
         } catch (Exception e) {
             sendErrorResponse("\\copy failed: " + e.getMessage());
@@ -619,9 +627,9 @@ public class LibpqClientHandler implements Runnable {
         output.write(rowDesc);
         
         // Send sample databases
-        sendDataRow(new Object[]{"postgres", "postgres", "UTF8", "en_US.UTF-8", "en_US.UTF-8"});
-        sendDataRow(new Object[]{"template1", "postgres", "UTF8", "en_US.UTF-8", "en_US.UTF-8"});
-        sendDataRow(new Object[]{"template0", "postgres", "UTF8", "en_US.UTF-8", "en_US.UTF-8"});
+        sendDataRow(new Object[]{DEFAULT_DATABASE, DEFAULT_DATABASE, "UTF8", DEFAULT_COLLATION, DEFAULT_COLLATION});
+        sendDataRow(new Object[]{"template1", DEFAULT_DATABASE, "UTF8", DEFAULT_COLLATION, DEFAULT_COLLATION});
+        sendDataRow(new Object[]{"template0", DEFAULT_DATABASE, "UTF8", DEFAULT_COLLATION, DEFAULT_COLLATION});
         
         // Send command complete
         byte[] complete = LibpqProtocol.encodeCommandComplete("SELECT 3");
@@ -640,9 +648,9 @@ public class LibpqClientHandler implements Runnable {
         output.write(rowDesc);
         
         // Send sample tables
-        sendDataRow(new Object[]{"public", "users", "table"});
-        sendDataRow(new Object[]{"public", "orders", "table"});
-        sendDataRow(new Object[]{"public", "products", "table"});
+        sendDataRow(new Object[]{DEFAULT_SCHEMA, "users", OBJECT_KIND_TABLE});
+        sendDataRow(new Object[]{DEFAULT_SCHEMA, "orders", OBJECT_KIND_TABLE});
+        sendDataRow(new Object[]{DEFAULT_SCHEMA, "products", OBJECT_KIND_TABLE});
         
         // Send command complete
         byte[] complete = LibpqProtocol.encodeCommandComplete("SELECT 3");
@@ -672,7 +680,7 @@ public class LibpqClientHandler implements Runnable {
         // Send sample columns
         sendDataRow(new Object[]{"id", "integer", "", "NO", "nextval('users_id_seq'::regclass)"});
         sendDataRow(new Object[]{"name", "character varying(255)", "", "NO", null});
-        sendDataRow(new Object[]{"email", "character varying(255)", "en_US.UTF-8", "YES", null});
+        sendDataRow(new Object[]{"email", "character varying(255)", DEFAULT_COLLATION, "YES", null});
         sendDataRow(new Object[]{"created_at", "timestamp without time zone", "", "NO", "now()"});
         
         // Send command complete

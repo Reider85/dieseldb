@@ -8,25 +8,30 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 public final class JsonbSql {
+
+    private static final String ARG_SEPARATOR_PATTERN = ")\\s*,\\s*(";
+    private static final String IDENT_START_PREFIX = "(?i)(?<![\\w.\"])(";
+    private static final String OPTIONAL_ALIAS_TAIL = "))?\\s*$";
+
     private static final String IDENT = "[\\w.\"]+";
     private static final String LITERAL = "'(?:''|\\\\.|[^'])*'";
 
     public static final Pattern UUID_FUNCTION_ITEM = Pattern.compile(
-            "(?i)^\\s*(GEN_RANDOM_UUID_V7|GEN_RANDOM_UUID|UUIDV7)\\s*\\(\\s*\\)\\s*(?:AS\\s+(" + IDENT + "))?\\s*$");
+            "(?i)^\\s*(GEN_RANDOM_UUID_V7|GEN_RANDOM_UUID|UUIDV7)\\s*\\(\\s*\\)\\s*(?:AS\\s+(" + IDENT + OPTIONAL_ALIAS_TAIL);
     public static final Pattern EXTRACT_ITEM = Pattern.compile(
-            "(?i)^\\s*(" + IDENT + ")\\s*(->>|->)\\s*(" + LITERAL + ")\\s*(?:AS\\s+(" + IDENT + "))?\\s*$");
+            "(?i)^\\s*(" + IDENT + ")\\s*(->>|->)\\s*(" + LITERAL + ")\\s*(?:AS\\s+(" + IDENT + OPTIONAL_ALIAS_TAIL);
     public static final Pattern JSONB_SET_ITEM = Pattern.compile(
-            "(?i)^\\s*jsonb_set\\s*\\(\\s*(" + IDENT + ")\\s*,\\s*(" + LITERAL + ")\\s*,\\s*("
-                    + LITERAL + ")\\s*\\)\\s*(?:AS\\s+(" + IDENT + "))?\\s*$");
+            "(?i)^\\s*jsonb_set\\s*\\(\\s*(" + IDENT + ARG_SEPARATOR_PATTERN + LITERAL + ARG_SEPARATOR_PATTERN
+                    + LITERAL + ")\\s*\\)\\s*(?:AS\\s+(" + IDENT + OPTIONAL_ALIAS_TAIL);
     public static final Pattern HAS_KEY_ITEM = Pattern.compile(
-            "(?i)^\\s*jsonb_has_key\\s*\\(\\s*(" + IDENT + ")\\s*,\\s*(" + LITERAL + ")\\s*\\)\\s*(?:AS\\s+("
-                    + IDENT + "))?\\s*$");
+            "(?i)^\\s*jsonb_has_key\\s*\\(\\s*(" + IDENT + ARG_SEPARATOR_PATTERN + LITERAL + ")\\s*\\)\\s*(?:AS\\s+("
+                    + IDENT + OPTIONAL_ALIAS_TAIL);
     public static final Pattern CONTAINS_CONDITION = Pattern.compile(
-            "(?i)(?<![\\w.\"])(" + IDENT + ")\\s*@>\\s*(" + LITERAL + ")");
+            IDENT_START_PREFIX + IDENT + ")\\s*@>\\s*(" + LITERAL + ")");
     public static final Pattern KEY_EXISTS_CONDITION = Pattern.compile(
-            "(?i)(?<![\\w.\"])(" + IDENT + ")\\s*\\?\\s*(" + LITERAL + ")");
+            IDENT_START_PREFIX + IDENT + ")\\s*\\?\\s*(" + LITERAL + ")");
     public static final Pattern EXTRACT_CONDITION = Pattern.compile(
-            "(?i)(?<![\\w.\"])(" + IDENT + ")\\s*(->>|->)\\s*(" + LITERAL + ")\\s*(=|!=|<>|<|>)\\s*(" + LITERAL + ")");
+            IDENT_START_PREFIX + IDENT + ")\\s*(->>|->)\\s*(" + LITERAL + ")\\s*(=|!=|<>|<|>)\\s*(" + LITERAL + ")");
 
     private JsonbSql() {
         throw new AssertionError("No instances");

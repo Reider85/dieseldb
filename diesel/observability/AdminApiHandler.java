@@ -16,9 +16,13 @@ import java.util.Locale;
 
 public final class AdminApiHandler implements HttpHandler {
 
+
+    private static final String ERROR_KEY = "error";
+    private static final String LOGIN_SUFFIX = "/login";
+
     public static final String API_PATH = "/api";
     public static final String METRICS_PATH = API_PATH + "/metrics";
-    public static final String LOGIN_PATH = API_PATH + "/login";
+    public static final String LOGIN_PATH = API_PATH + LOGIN_SUFFIX;
     public static final String LOGOUT_PATH = API_PATH + "/logout";
     public static final String TABLES_PATH = API_PATH + "/tables";
     public static final String SCHEMA_PATH = API_PATH + "/schema";
@@ -102,7 +106,7 @@ public final class AdminApiHandler implements HttpHandler {
         String body = readBody(exchange);
         JsonObject session = api.login(field(body, "username"), field(body, "password"));
         if (session == null) {
-            send(exchange, 401, error("Invalid credentials", "/login"));
+            send(exchange, 401, error("Invalid credentials", LOGIN_SUFFIX));
             return;
         }
         send(exchange, 200, session);
@@ -159,7 +163,7 @@ public final class AdminApiHandler implements HttpHandler {
             return;
         }
         JsonObject body = api.query(token, field(readBody(exchange), "sql"));
-        send(exchange, body.has("error") ? 400 : 200, body);
+        send(exchange, body.has(ERROR_KEY) ? 400 : 200, body);
     }
 
     private void handleExplain(HttpExchange exchange, String method) throws IOException {
@@ -171,7 +175,7 @@ public final class AdminApiHandler implements HttpHandler {
             return;
         }
         JsonObject body = api.explain(token, field(readBody(exchange), "sql"));
-        send(exchange, body.has("error") ? 400 : 200, body);
+        send(exchange, body.has(ERROR_KEY) ? 400 : 200, body);
     }
 
     private void handleHistory(HttpExchange exchange, String method) throws IOException {
@@ -183,7 +187,7 @@ public final class AdminApiHandler implements HttpHandler {
             return;
         }
         JsonObject body = api.history(token);
-        send(exchange, body.has("error") ? 401 : 200, body);
+        send(exchange, body.has(ERROR_KEY) ? 401 : 200, body);
     }
 
     private void handleUsers(HttpExchange exchange, String method) throws IOException {
@@ -200,7 +204,7 @@ public final class AdminApiHandler implements HttpHandler {
                 ? api.createUser(token, field(body, "name"), field(body, "password"),
                         field(body, "roles"))
                 : api.deleteUser(token, queryParam(exchange, "name"));
-        send(exchange, result.has("error") ? 400 : 200, result);
+        send(exchange, result.has(ERROR_KEY) ? 400 : 200, result);
     }
 
     private void handleRoles(HttpExchange exchange, String method) throws IOException {
@@ -216,7 +220,7 @@ public final class AdminApiHandler implements HttpHandler {
         JsonObject result = allowed.equals("POST")
                 ? api.createRole(token, field(readBody(exchange), "name"))
                 : api.deleteRole(token, queryParam(exchange, "name"));
-        send(exchange, result.has("error") ? 400 : 200, result);
+        send(exchange, result.has(ERROR_KEY) ? 400 : 200, result);
     }
 
     private void handleBackup(HttpExchange exchange, String method) throws IOException {
@@ -228,7 +232,7 @@ public final class AdminApiHandler implements HttpHandler {
         JsonObject result = allowed.equals("GET")
                 ? api.backupStatus(token)
                 : api.backupStart(token, field(readBody(exchange), "dir"));
-        send(exchange, result.has("error") ? 400 : 200, result);
+        send(exchange, result.has(ERROR_KEY) ? 400 : 200, result);
     }
 
     private void handleBulkStatus(HttpExchange exchange, String method) throws IOException {
@@ -240,7 +244,7 @@ public final class AdminApiHandler implements HttpHandler {
             return;
         }
         JsonObject body = api.bulkStatus(token);
-        send(exchange, body.has("error") ? 401 : 200, body);
+        send(exchange, body.has(ERROR_KEY) ? 401 : 200, body);
     }
 
     private void handleReplication(HttpExchange exchange, String method) throws IOException {
@@ -286,7 +290,7 @@ public final class AdminApiHandler implements HttpHandler {
             return true;
         }
         if (access == AdminApi.Access.UNAUTHENTICATED) {
-            send(exchange, 401, error("Authentication required", "/login"));
+            send(exchange, 401, error("Authentication required", LOGIN_SUFFIX));
         } else {
             send(exchange, 403, error("Access denied", null));
         }
@@ -374,7 +378,7 @@ public final class AdminApiHandler implements HttpHandler {
 
     private static JsonObject error(String message, String redirectTo) {
         JsonObject body = new JsonObject();
-        body.addProperty("error", message);
+        body.addProperty(ERROR_KEY, message);
         if (redirectTo != null) {
             body.addProperty("redirectTo", redirectTo);
         }

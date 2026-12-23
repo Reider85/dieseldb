@@ -14,6 +14,9 @@ import java.util.Objects;
  */
 public abstract class VectorizedExpression {
 
+
+    private static final String ARG_RIGHT_KEY = "right";
+
     protected VectorizedExpression() {
     }
 
@@ -198,7 +201,7 @@ public abstract class VectorizedExpression {
 
         private AddExpression(VectorizedExpression left, VectorizedExpression right) {
             this.left = Objects.requireNonNull(left, "left");
-            this.right = Objects.requireNonNull(right, "right");
+            this.right = Objects.requireNonNull(right, ARG_RIGHT_KEY);
         }
 
         @Override
@@ -269,7 +272,7 @@ public abstract class VectorizedExpression {
         private CompareExpression(VectorizedExpression left, VectorizedExpression right,
                                   CompareOperator operator) {
             this.left = Objects.requireNonNull(left, "left");
-            this.right = Objects.requireNonNull(right, "right");
+            this.right = Objects.requireNonNull(right, ARG_RIGHT_KEY);
             this.operator = operator;
         }
 
@@ -514,7 +517,7 @@ public abstract class VectorizedExpression {
 
         private BooleanExpression(VectorizedExpression left, VectorizedExpression right, boolean isAnd) {
             this.left = Objects.requireNonNull(left, "left");
-            this.right = Objects.requireNonNull(right, "right");
+            this.right = Objects.requireNonNull(right, ARG_RIGHT_KEY);
             this.isAnd = isAnd;
         }
 
