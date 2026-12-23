@@ -59,7 +59,7 @@ final class AlterTableCopyAlgorithm implements Runnable {
     /** Column whose indexes are removed at swap time (DROP COLUMN copies, prompt4 #39); null otherwise. */
     private final String stripIndexColumn;
 
-    private volatile Future<?> future;
+    private volatile Future<Void> future;
     /** Terminal state (COMPLETED/ROLLED_BACK/FAILED) or null while running. */
     private volatile String terminalState;
     private volatile String terminalMessage = "";
@@ -144,7 +144,7 @@ final class AlterTableCopyAlgorithm implements Runnable {
             }
             throw e;
         }
-        this.future = executor.submit(this);
+        this.future = executor.submit(this, null);
     }
 
     @Override
@@ -286,7 +286,7 @@ final class AlterTableCopyAlgorithm implements Runnable {
         return tableName;
     }
 
-    Future<?> getFuture() {
+    Future<Void> getFuture() {
         return future;
     }
 

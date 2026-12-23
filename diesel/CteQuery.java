@@ -8,17 +8,18 @@ import diesel.cte.CteRegistry;
  * statement execution (including nested subqueries and INSERT..SELECT).
  */
 final class CteQuery implements Query<Object> {
-    private final Query<?> inner;
+    private final Query<Object> inner;
     private final String innerSql;
     private final CteRegistry registry;
 
+    @SuppressWarnings("unchecked")
     CteQuery(Query<?> inner, String innerSql, CteRegistry registry) {
-        this.inner = inner;
+        this.inner = (Query<Object>) inner;
         this.innerSql = innerSql;
         this.registry = registry;
     }
 
-    Query<?> getInner() {
+    Query<Object> getInner() {
         return inner;
     }
 
@@ -31,11 +32,10 @@ final class CteQuery implements Query<Object> {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public Object execute(Table table) {
         CteRegistry.push(registry);
         try {
-            return ((Query<Object>) inner).execute(table);
+            return inner.execute(table);
         } finally {
             CteRegistry.pop();
         }

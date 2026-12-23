@@ -144,7 +144,8 @@ final class IncrementalRefresher {
             return null;
         }
         try {
-            if (!(new QueryParser().parse(sql, database) instanceof SelectQuery select)
+            Query<?> parsed = new QueryParser().parse(sql, database);
+            if (!(parsed instanceof SelectQuery select)
                     || select.getDerivedMainTable() != null
                     || !select.getAggregates().isEmpty()
                     || !select.getGroupBy().isEmpty()

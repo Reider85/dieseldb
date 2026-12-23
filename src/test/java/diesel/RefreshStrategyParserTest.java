@@ -39,7 +39,7 @@ class RefreshStrategyParserTest {
 
     @Test
     void parsesOnCommitPolicyBeforeAs() {
-        CreateMaterializedViewQuery query = (CreateMaterializedViewQuery) new QueryParser()
+        CreateMaterializedViewQuery query = (CreateMaterializedViewQuery) (Query<?>) new QueryParser()
                 .parse("CREATE MATERIALIZED VIEW mv REFRESH ON COMMIT AS SELECT id FROM src", database);
         assertEquals(RefreshPolicy.ON_COMMIT, query.getPolicy());
         assertEquals("SELECT id FROM src", query.getSelectSql());
@@ -47,7 +47,7 @@ class RefreshStrategyParserTest {
 
     @Test
     void parsesEveryPolicyWithQuotedInterval() {
-        CreateMaterializedViewQuery query = (CreateMaterializedViewQuery) new QueryParser()
+        CreateMaterializedViewQuery query = (CreateMaterializedViewQuery) (Query<?>) new QueryParser()
                 .parse("CREATE MATERIALIZED VIEW mv refresh every '1 hour' as select id from src", database);
         assertEquals(RefreshPolicy.EVERY, query.getPolicy(),
                 "sql=" + query.getSelectSql() + ", interval=" + query.getRefreshInterval());
@@ -56,10 +56,10 @@ class RefreshStrategyParserTest {
 
     @Test
     void parsesConcurrentRefresh() {
-        RefreshMaterializedViewQuery query = (RefreshMaterializedViewQuery) new QueryParser()
+        RefreshMaterializedViewQuery query = (RefreshMaterializedViewQuery) (Query<?>) new QueryParser()
                 .parse("REFRESH MATERIALIZED VIEW mv CONCURRENTLY", database);
         assertTrue(query.isConcurrent());
-        RefreshMaterializedViewQuery plain = (RefreshMaterializedViewQuery) new QueryParser()
+        RefreshMaterializedViewQuery plain = (RefreshMaterializedViewQuery) (Query<?>) new QueryParser()
                 .parse("REFRESH MATERIALIZED VIEW mv;", database);
         assertFalse(plain.isConcurrent());
     }

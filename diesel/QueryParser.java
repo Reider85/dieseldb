@@ -1105,15 +1105,15 @@ class QueryParser {
      * (java:S3776 cognitive complexity) with one object per statement type,
      * preserving the exact precedence the legacy chain used.
      */
-    private interface QueryParseStrategy {
+    private interface QueryParseStrategy<T> {
         boolean matches(String normalized);
-        Query<?> parse(String normalized, String original, Database database);
+        Query<T> parse(String normalized, String original, Database database);
     }
 
-    private final List<QueryParseStrategy> parseStrategies = buildParseStrategies();
+    private final List<QueryParseStrategy<?>> parseStrategies = buildParseStrategies();
 
-    private List<QueryParseStrategy> buildParseStrategies() {
-        List<QueryParseStrategy> strategies = new ArrayList<>();
+    private List<QueryParseStrategy<?>> buildParseStrategies() {
+        List<QueryParseStrategy<?>> strategies = new ArrayList<>();
         addSecurityAndAdminStrategies(strategies);
         addDmlStrategies(strategies);
         addSchemaAndIndexStrategies(strategies);
@@ -1122,7 +1122,7 @@ class QueryParser {
         return strategies;
     }
 
-    private void addSecurityAndAdminStrategies(List<QueryParseStrategy> strategies) {
+    private void addSecurityAndAdminStrategies(List<QueryParseStrategy<?>> strategies) {
         strategies.add(prefixStrategy(SqlKeywords.EXPLAIN, (n, o, d) -> parseExplainQuery(o, d)));
         strategies.add(prefixStrategy(SqlKeywords.DELETE_FROM, (n, o, d) -> parseDeleteQuery(n, o, d)));
         strategies.add(prefixStrategy(SqlKeywords.CREATE_USER, (n, o, d) -> parseCreateUserQuery(o)));
@@ -1149,14 +1149,14 @@ class QueryParser {
         strategies.add(prefixStrategy(SqlKeywords.ALTER_TABLE, (n, o, d) -> parseAlterTableStatement(o)));
     }
 
-    private void addDmlStrategies(List<QueryParseStrategy> strategies) {
+    private void addDmlStrategies(List<QueryParseStrategy<?>> strategies) {
         strategies.add(prefixStrategy(SqlKeywords.SELECT, (n, o, d) -> parseSelectQuery(o, d)));
         strategies.add(prefixStrategy(SqlKeywords.INSERT_INTO, (n, o, d) -> parseInsertQuery(n, o, d)));
         strategies.add(prefixStrategy(SqlKeywords.UPDATE, (n, o, d) -> parseUpdateQuery(n, o, d)));
         strategies.add(prefixStrategy(SqlKeywords.DELETE_FROM, (n, o, d) -> parseDeleteQuery(n, o, d)));
     }
 
-    private void addSchemaAndIndexStrategies(List<QueryParseStrategy> strategies) {
+    private void addSchemaAndIndexStrategies(List<QueryParseStrategy<?>> strategies) {
         strategies.add(prefixStrategy(SqlKeywords.CREATE_SHARDED_TABLE, (n, o, d) -> parseCreateShardedTableQuery(o)));
         strategies.add(prefixStrategy(SqlKeywords.DROP_SHARDED_TABLE, (n, o, d) -> parseDropShardedTableQuery(o)));
         strategies.add(prefixStrategy(SqlKeywords.CREATE_TABLESPACE, (n, o, d) -> parseCreateTablespaceQuery(o)));
@@ -1179,7 +1179,7 @@ class QueryParser {
         strategies.add(prefixStrategy(SqlKeywords.CREATE_INDEX, (n, o, d) -> parseCreateIndexQuery(n, d)));
     }
 
-    private void addTransactionAndSessionStrategies(List<QueryParseStrategy> strategies) {
+    private void addTransactionAndSessionStrategies(List<QueryParseStrategy<?>> strategies) {
         strategies.add(strategy(QueryParser::isBeginTransaction, (n, o, d) -> parseBeginTransactionQuery(n)));
         strategies.add(prefixStrategy(SqlKeywords.PREPARE_TRANSACTION, (n, o, d) -> new PrepareTransactionQuery(parseTwoPcGid(o))));
         strategies.add(prefixStrategy(SqlKeywords.COMMIT_PREPARED, (n, o, d) -> new CommitPreparedTransactionQuery(parseTwoPcGid(o))));
@@ -1193,7 +1193,7 @@ class QueryParser {
         strategies.add(strategy(QueryParser::isResetStatement, (n, o, d) -> parseResetStatement(n, o)));
     }
 
-    private void addMaintenanceAndUtilityStrategies(List<QueryParseStrategy> strategies) {
+    private void addMaintenanceAndUtilityStrategies(List<QueryParseStrategy<?>> strategies) {
         strategies.add(prefixStrategy(SqlKeywords.ANALYZE, (n, o, d) -> parseAnalyzeTableQuery(n)));
         strategies.add(prefixStrategy(SqlKeywords.VACUUM, (n, o, d) -> parseVacuumQuery(n)));
         strategies.add(prefixStrategy(SqlKeywords.FLUSH, (n, o, d) -> parseFlushCacheQuery(n)));
@@ -1230,23 +1230,33 @@ class QueryParser {
     }
 
     @FunctionalInterface
-    private interface QueryParseFunction {
-        Query<?> parse(String normalized, String original, Database database);
+    private interface QueryParseFunction<T> {
+        Query<T> parse(String normalized, String original, Database database);
     }
 
-    private static QueryParseStrategy prefixStrategy(String prefix, QueryParseFunction parse) {
+    /**
+     * Heterogeneous parsed ASTs share a single dispatch list; the erased view
+     * is confined to this unchecked helper so no public method exposes a
+     * wildcard return type (java:S1452).
+     */
+    @SuppressWarnings("unchecked")
+    private static <T> Query<T> castQuery(Query<?> query) {
+        return (Query<T>) query;
+    }
+
+    private static <T> QueryParseStrategy<T> prefixStrategy(String prefix, QueryParseFunction<T> parse) {
         return strategy(n -> n.startsWith(prefix), parse);
     }
 
-    private static QueryParseStrategy strategy(Predicate<String> matches, QueryParseFunction parse) {
-        return new QueryParseStrategy() {
+    private static <T> QueryParseStrategy<T> strategy(Predicate<String> matches, QueryParseFunction<T> parse) {
+        return new QueryParseStrategy<>() {
             @Override
             public boolean matches(String n) {
                 return matches.test(n);
             }
 
             @Override
-            public Query<?> parse(String n, String o, Database d) {
+            public Query<T> parse(String n, String o, Database d) {
                 return parse.parse(n, o, d);
             }
         };
@@ -1336,7 +1346,7 @@ class QueryParser {
      * @return the parsed query object
      * @throws IllegalArgumentException if the query is null, empty or unsupported
      */
-    public Query<?> parse(@Nonnull String query, @Nonnull Database database) {
+    public <T> Query<T> parse(@Nonnull String query, @Nonnull Database database) {
         Objects.requireNonNull(database, "Database must not be null");
         currentDatabase = database;
         if (query == null) {
@@ -1363,7 +1373,7 @@ class QueryParser {
                     || leading.startsWith(SqlKeywords.CREATE_MASKING_POLICY)
                     || leading.startsWith(SqlKeywords.CREATE_TABLESPACE));
         if (!materializedViewStatement && SetOperationParser.containsSetOperation(query)) {
-            return SetOperationQuery.create(SetOperationParser.parse(query));
+            return castQuery(SetOperationQuery.create(SetOperationParser.parse(query)));
         }
         try {
             // Normalize and remove surrounding parentheses
@@ -1382,15 +1392,15 @@ class QueryParser {
             }
             LOGGER.debug("Normalized query: {}", normalized);
             if (CTE_START_PATTERN.matcher(normalized).find()) {
-                return parseWithQuery(query, database);
+                return castQuery(parseWithQuery(query, database));
             }
             Query<?> lexerResult = parseWithLexer(query, normalized, database);
             if (lexerResult != null) {
-                return lexerResult;
+                return castQuery(lexerResult);
             }
-            for (QueryParseStrategy strategy : parseStrategies) {
+            for (QueryParseStrategy<?> strategy : parseStrategies) {
                 if (strategy.matches(normalized)) {
-                    return strategy.parse(normalized, query, database);
+                    return castQuery(strategy.parse(normalized, query, database));
                 }
             }
             throw new IllegalArgumentException("Unsupported query type");
@@ -8643,10 +8653,10 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
         String subQueryStr = subQueryMatcher.group(3).trim();
 
         validateSubquery("(" + subQueryStr + ")");
-        Query<?> subQuery = new Query<List<?>>() {
+        Query<Object> subQuery = new Query<>() {
             @Override
             @SuppressWarnings("unused")
-            public List<?> execute(Table table) {
+            public Object execute(Table table) {
                 throw new UnsupportedOperationException("Subquery execution should be handled by SelectQuery: " + subQueryStr);
             }
             @Override
@@ -9413,7 +9423,7 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
      * @param database the database for schema resolution during parsing
      * @return the parsed query for the currently bound parameters
      */
-    public Query<?> parsePrepared(PreparedStatement ps, Database database) {
+    public <T> Query<T> parsePrepared(PreparedStatement ps, Database database) {
         Objects.requireNonNull(ps, "PreparedStatement must not be null");
         Objects.requireNonNull(database, "Database must not be null");
         return ps.getParsedQuery(database);

@@ -151,7 +151,8 @@ class QueryCache {
      * @param currentEpoch the database's current schema epoch
      * @return the cached plan, or null on a miss
      */
-    Query<?> get(NormalizedSql normalized, long currentEpoch) {
+    @SuppressWarnings("unchecked")
+    <T> Query<T> get(NormalizedSql normalized, long currentEpoch) {
         Entry entry = entries.get(normalized.key);
         if (entry == null) {
             missCount.incrementAndGet();
@@ -168,7 +169,7 @@ class QueryCache {
         }
         hitCount.incrementAndGet();
         parseTimeSavedNanos.addAndGet(entry.parseTimeNanos);
-        return entry.query;
+        return (Query<T>) entry.query;
     }
 
     /**

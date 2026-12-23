@@ -71,7 +71,7 @@ public class InTest {
     }
 
     private long updateAffectedRows(String sql) {
-        UpdateQuery query = (UpdateQuery) new QueryParser().parse(sql, database);
+        UpdateQuery query = (UpdateQuery) (Query<?>) new QueryParser().parse(sql, database);
         query.execute(database.getTable("USERS"));
         return query.getLastAffectedRows();
     }

@@ -43,8 +43,9 @@ class ExplainQuery implements Query<String> {
         this.innerSql = innerSql;
     }
 
-    Query<?> getInnerQuery() {
-        return innerQuery;
+    @SuppressWarnings("unchecked")
+    Query<Object> getInnerQuery() {
+        return (Query<Object>) innerQuery;
     }
 
     String getInnerSql() {

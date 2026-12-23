@@ -29,19 +29,19 @@ public class InQueryTest extends AbstractDieselTest {
     @Test
     public void updateInWithDuplicatedValuesReportsEachRowOnce() {
         // Test with duplicated values
-        UpdateQuery query = (UpdateQuery) new QueryParser().parse("UPDATE IN_UPD SET FLAG = 'done' WHERE CODE IN ('A','A','B')", database);
+        UpdateQuery query = (UpdateQuery) (Query<?>) new QueryParser().parse("UPDATE IN_UPD SET FLAG = 'done' WHERE CODE IN ('A','A','B')", database);
         query.execute(database.getTable("IN_UPD"));
         assertEquals(2L, query.getLastAffectedRows());
         database.getTable("IN_UPD").saveToFile("IN_UPD");
 
         // Test with single value duplicated
-        query = (UpdateQuery) new QueryParser().parse("UPDATE IN_UPD SET FLAG = 'done2' WHERE CODE IN ('x','x')", database);
+        query = (UpdateQuery) (Query<?>) new QueryParser().parse("UPDATE IN_UPD SET FLAG = 'done2' WHERE CODE IN ('x','x')", database);
         query.execute(database.getTable("IN_UPD"));
         assertEquals(0L, query.getLastAffectedRows());
         database.getTable("IN_UPD").saveToFile("IN_UPD");
 
         // Verify actual data by running a SELECT query
-        SelectQuery select = (SelectQuery) new QueryParser().parse("SELECT ID, CODE, FLAG FROM IN_UPD ORDER BY ID", database);
+        SelectQuery select = (SelectQuery) (Query<?>) new QueryParser().parse("SELECT ID, CODE, FLAG FROM IN_UPD ORDER BY ID", database);
         List<Map<String, Object>> results = select.execute(database.getTable("IN_UPD"));
         
         // Check that only rows with CODE 'A' and 'B' were updated

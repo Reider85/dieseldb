@@ -154,6 +154,6 @@ class BitwiseAndTest {
 
     @SuppressWarnings("unchecked")
     private Query<List<Map<String, Object>>> parsed(String sql) {
-        return (Query<List<Map<String, Object>>>) new QueryParser().parse(sql, database);
+        return new QueryParser().<List<Map<String, Object>>>parse(sql, database);
     }
 }

@@ -96,7 +96,7 @@ public class HashJoinMemoryTest {
 
     private SelectQuery runJoin() {
         String sql = "SELECT USERS.ID, USER_DETAILS.INFO FROM USERS INNER JOIN USER_DETAILS ON USERS.ID = USER_DETAILS.USER_ID";
-        SelectQuery selectQuery = (SelectQuery) new QueryParser().parse(sql, database);
+        SelectQuery selectQuery = (SelectQuery) (Query<?>) new QueryParser().parse(sql, database);
         selectQuery.execute(database.getTable("USERS"));
         return selectQuery;
     }

@@ -4433,7 +4433,8 @@ public class Database {
     /** Column names of an empty materialized-view SELECT, taken from its plan. */
     public List<String> inferMaterializedViewColumns(String selectSql) {
         try {
-            if (new QueryParser().parse(selectSql, this) instanceof SelectQuery select) {
+            Query<?> parsed = new QueryParser().parse(selectSql, this);
+            if (parsed instanceof SelectQuery select) {
                 List<String> columns = select.getColumns();
                 if (!columns.isEmpty()) {
                     return new ArrayList<>(columns);

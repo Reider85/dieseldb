@@ -59,7 +59,8 @@ public class SubqueryParser {
      * @return the parsed query object
      * @throws IllegalArgumentException if the query is unsupported
      */
-    public Query<?> parse(String query, Database database) {
+    @SuppressWarnings("unchecked")
+    public <T> Query<T> parse(String query, Database database) {
         // Prompt 22 (java:S2259): a null query would NPE inside the delegated
         // QueryParser.parse call; reject it here with the same contract.
         if (query == null) {
@@ -79,9 +80,9 @@ public class SubqueryParser {
                 // Проверяем, является ли весь запрос SELECT ... WHERE ... IN (SELECT ...)
                 if (isInSubqueryPattern(normalizedQuery)) {
                     LOGGER.debug("Detected IN-subquery pattern, using custom parsing");
-                    return parseSelectQuery(query, database);
+                    return (Query<T>) parseSelectQuery(query, database);
                 }
-                return parseSelectQuery(query, database);
+                return (Query<T>) parseSelectQuery(query, database);
             } else {
                 LOGGER.debug("Non-SELECT query, delegating to QueryParser: {}", query);
                 return queryParser.parse(query, database);
@@ -1456,11 +1457,11 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
         return new QueryParser.Condition(normalizedColumn, subQueryObj, conjunction, inNot);
     }
 
-    private Query<?> createSubQueryHolder(String subQueryStr) {
-        return new Query<List<?>>() {
+    private Query<Object> createSubQueryHolder(String subQueryStr) {
+        return new Query<>() {
             @Override
             @SuppressWarnings("unused")
-            public List<?> execute(Table table) {
+            public Object execute(Table table) {
                 throw new UnsupportedOperationException("Subquery execution should be handled by SelectQuery: " + subQueryStr);
             }
             @Override

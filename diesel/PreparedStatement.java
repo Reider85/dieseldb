@@ -177,21 +177,22 @@ public class PreparedStatement {
      * @param database the database for schema resolution during parsing
      * @return the parsed query
      */
-    public Query<?> getParsedQuery(Database database) {
+    public <T> Query<T> getParsedQuery(Database database) {
         String concreteSql = buildSql();
         return parseIfAbsent(database, concreteSql);
     }
 
-    private Query<?> parseIfAbsent(Database database, String concreteSql) {
+    @SuppressWarnings("unchecked")
+    private <T> Query<T> parseIfAbsent(Database database, String concreteSql) {
         synchronized (cache) {
             Query<?> parsed = cache.get(concreteSql);
             if (parsed != null) {
-                return parsed;
+                return (Query<T>) parsed;
             }
             QueryParser parser = new QueryParser();
             parsed = parser.parse(concreteSql, database);
             cache.put(concreteSql, parsed);
-            return parsed;
+            return (Query<T>) parsed;
         }
     }
 

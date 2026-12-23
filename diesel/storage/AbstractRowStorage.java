@@ -465,7 +465,7 @@ public abstract class AbstractRowStorage implements RowStorage {
             return columnTypes;
         }
 
-        public List<?> getRows() {
+        public List<Serializable> getRows() {
             return rows;
         }
     }

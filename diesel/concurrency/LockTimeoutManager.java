@@ -122,8 +122,11 @@ public final class LockTimeoutManager {
         Objects.requireNonNull(resource, "Resource cannot be null");
 
         long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
-        ScheduledFuture<?> future = scheduler.schedule(
-            () -> fireTimeout(txid, resource),
+        ScheduledFuture<Void> future = scheduler.schedule(
+            () -> {
+                fireTimeout(txid, resource);
+                return null;
+            },
             timeoutMs,
             TimeUnit.MILLISECONDS
         );
@@ -171,9 +174,9 @@ public final class LockTimeoutManager {
     private static final class WaitInfo {
         private final String resource;
         private final long deadlineNano;
-        private final ScheduledFuture<?> future;
+        private final ScheduledFuture<Void> future;
 
-        WaitInfo(String resource, long deadlineNano, ScheduledFuture<?> future) {
+        WaitInfo(String resource, long deadlineNano, ScheduledFuture<Void> future) {
             this.resource = resource;
             this.deadlineNano = deadlineNano;
             this.future = future;
@@ -187,7 +190,7 @@ public final class LockTimeoutManager {
             return deadlineNano;
         }
 
-        ScheduledFuture<?> future() {
+        ScheduledFuture<Void> future() {
             return future;
         }
     }
