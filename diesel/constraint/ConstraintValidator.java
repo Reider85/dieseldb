@@ -96,42 +96,62 @@ public final class ConstraintValidator {
                 continue;
             }
             Table child = resolver.apply(fk.getChildTable());
-            if (child == null) {
-                continue;
-            }
-            Set<Object> matchingValues = new LinkedHashSet<>();
-            List<Map<String, Object>> childRows = child.getRows();
-            for (int i = 0; i < childRows.size(); i++) {
-                if (!child.isRowVisibleToReader(i) || (child == parent && deleted.contains(i))) {
-                    continue;
-                }
-                Object childValue = valueOf(childRows.get(i), fk.getChildColumn());
-                if (childValue == null) {
-                    continue;
-                }
-                for (int parentIndex : parent.findRowsByValue(fk.getParentColumn(), childValue)) {
-                    if (deleted.contains(parentIndex)) {
-                        matchingValues.add(childValue);
-                        break;
-                    }
-                }
-            }
-            if (matchingValues.isEmpty()) {
-                continue;
-            }
-            List<Object> values = new ArrayList<>(matchingValues);
-            ForeignKeyConstraint.ReferentialAction action = fk.getOnDelete();
-            if (action == ForeignKeyConstraint.ReferentialAction.CASCADE
-                    || action == ForeignKeyConstraint.ReferentialAction.SET_NULL) {
-                cascades.add(new CascadeExecutor.DeleteTask(fk, child, values));
-            } else if (blocking == null) {
-                blocking = violation(child, fk, values.get(0));
+            if (child != null) {
+                blocking = collectDeleteCascade(parent, parentRows, deleted, fk, child, cascades, blocking);
             }
         }
         if (blocking != null) {
             throw blocking;
         }
         CascadeExecutor.executeDelete(parent, deletedRowIndexes, cascades);
+    }
+
+    private ForeignKeyViolationException collectDeleteCascade(Table parent,
+            List<Map<String, Object>> parentRows, Set<Integer> deleted, ForeignKeyConstraint fk,
+            Table child, List<CascadeExecutor.DeleteTask> cascades,
+            ForeignKeyViolationException blocking) {
+        List<Object> values = new ArrayList<>(matchingDeletedValues(parent, parentRows, deleted, fk, child));
+        if (values.isEmpty()) {
+            return blocking;
+        }
+        if (isCascadeAction(fk.getOnDelete())) {
+            cascades.add(new CascadeExecutor.DeleteTask(fk, child, values));
+        } else if (blocking == null) {
+            return violation(child, fk, values.get(0));
+        }
+        return blocking;
+    }
+
+    private Set<Object> matchingDeletedValues(Table parent, List<Map<String, Object>> parentRows,
+                                              Set<Integer> deleted, ForeignKeyConstraint fk, Table child) {
+        Set<Object> matchingValues = new LinkedHashSet<>();
+        List<Map<String, Object>> childRows = child.getRows();
+        for (int i = 0; i < childRows.size(); i++) {
+            if (!child.isRowVisibleToReader(i) || (child == parent && deleted.contains(i))) {
+                continue;
+            }
+            Object childValue = valueOf(childRows.get(i), fk.getChildColumn());
+            if (childValue == null || !referencesDeletedRow(parent, deleted, fk, childValue)) {
+                continue;
+            }
+            matchingValues.add(childValue);
+        }
+        return matchingValues;
+    }
+
+    private boolean referencesDeletedRow(Table parent, Set<Integer> deleted,
+                                         ForeignKeyConstraint fk, Object childValue) {
+        for (int parentIndex : parent.findRowsByValue(fk.getParentColumn(), childValue)) {
+            if (deleted.contains(parentIndex)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isCascadeAction(ForeignKeyConstraint.ReferentialAction action) {
+        return action == ForeignKeyConstraint.ReferentialAction.CASCADE
+                || action == ForeignKeyConstraint.ReferentialAction.SET_NULL;
     }
 
     /**
@@ -152,55 +172,76 @@ public final class ConstraintValidator {
             if (!fk.isValidated() || !containsKey(updates, fk.getParentColumn())) {
                 continue;
             }
-            Map<Integer, Object> oldKeys = new HashMap<>();
-            for (int index : updatedRowIndexes) {
-                if (index >= 0 && index < parentRows.size()) {
-                    oldKeys.put(index, valueOf(parent.getVisibleRowForReader(index, parentRows.get(index)),
-                            fk.getParentColumn()));
-                }
-            }
-            if (oldKeys.isEmpty()) {
-                continue;
-            }
-            Table child = resolver.apply(fk.getChildTable());
-            if (child == null) {
-                continue;
-            }
-            boolean childKeyAlsoUpdated = child == parent && containsKey(updates, fk.getChildColumn());
-            if (childKeyAlsoUpdated) {
-                continue;
-            }
-            Object newKey = valueOf(updates, fk.getParentColumn());
-            Set<Object> matchingValues = new LinkedHashSet<>();
-            List<Map<String, Object>> childRows = child.getRows();
-            for (int i = 0; i < childRows.size(); i++) {
-                if (!child.isRowVisibleToReader(i)) {
-                    continue;
-                }
-                Object childValue = valueOf(childRows.get(i), fk.getChildColumn());
-                if (childValue == null) {
-                    continue;
-                }
-                for (Object oldKey : oldKeys.values()) {
-                    if (oldKey != null && sameValue(oldKey, childValue) && !sameValue(childValue, newKey)) {
-                        matchingValues.add(childValue);
-                        break;
-                    }
-                }
-            }
-            if (matchingValues.isEmpty()) {
-                continue;
-            }
-            ForeignKeyConstraint.ReferentialAction action = fk.getOnUpdate();
-            if (action == ForeignKeyConstraint.ReferentialAction.CASCADE
-                    || action == ForeignKeyConstraint.ReferentialAction.SET_NULL) {
-                Object cascadeNewKey = action == ForeignKeyConstraint.ReferentialAction.SET_NULL ? null : newKey;
-                cascades.add(new CascadeExecutor.UpdateTask(fk, child, new ArrayList<>(matchingValues), cascadeNewKey));
-            } else {
-                throw violation(child, fk, matchingValues.iterator().next());
-            }
+            processUpdateConstraint(parent, parentRows, updatedRowIndexes, updates, fk, cascades);
         }
         return cascades;
+    }
+
+    private void processUpdateConstraint(Table parent, List<Map<String, Object>> parentRows,
+            List<Integer> updatedRowIndexes, Map<String, Object> updates, ForeignKeyConstraint fk,
+            List<CascadeExecutor.UpdateTask> cascades) {
+        Map<Integer, Object> oldKeys = collectOldKeys(parent, parentRows, updatedRowIndexes, fk);
+        if (oldKeys.isEmpty()) {
+            return;
+        }
+        Table child = resolver.apply(fk.getChildTable());
+        if (child == null || (child == parent && containsKey(updates, fk.getChildColumn()))) {
+            return;
+        }
+        Object newKey = valueOf(updates, fk.getParentColumn());
+        Set<Object> matchingValues = matchingUpdatedValues(child, oldKeys, newKey, fk);
+        if (matchingValues.isEmpty()) {
+            return;
+        }
+        ForeignKeyConstraint.ReferentialAction action = fk.getOnUpdate();
+        if (isCascadeAction(action)) {
+            cascades.add(new CascadeExecutor.UpdateTask(fk, child, new ArrayList<>(matchingValues),
+                    cascadeNewKey(action, newKey)));
+        } else {
+            throw violation(child, fk, matchingValues.iterator().next());
+        }
+    }
+
+    private static Object cascadeNewKey(ForeignKeyConstraint.ReferentialAction action, Object newKey) {
+        return action == ForeignKeyConstraint.ReferentialAction.SET_NULL ? null : newKey;
+    }
+
+    private static Map<Integer, Object> collectOldKeys(Table parent, List<Map<String, Object>> parentRows,
+                                                       List<Integer> updatedRowIndexes, ForeignKeyConstraint fk) {
+        Map<Integer, Object> oldKeys = new HashMap<>();
+        for (int index : updatedRowIndexes) {
+            if (index >= 0 && index < parentRows.size()) {
+                oldKeys.put(index, valueOf(parent.getVisibleRowForReader(index, parentRows.get(index)),
+                        fk.getParentColumn()));
+            }
+        }
+        return oldKeys;
+    }
+
+    private Set<Object> matchingUpdatedValues(Table child, Map<Integer, Object> oldKeys,
+                                              Object newKey, ForeignKeyConstraint fk) {
+        Set<Object> matchingValues = new LinkedHashSet<>();
+        List<Map<String, Object>> childRows = child.getRows();
+        for (int i = 0; i < childRows.size(); i++) {
+            if (!child.isRowVisibleToReader(i)) {
+                continue;
+            }
+            Object childValue = valueOf(childRows.get(i), fk.getChildColumn());
+            if (childValue == null) {
+                continue;
+            }
+            for (Object oldKey : oldKeys.values()) {
+                if (oldKeyMatches(oldKey, childValue, newKey)) {
+                    matchingValues.add(childValue);
+                    break;
+                }
+            }
+        }
+        return matchingValues;
+    }
+
+    private static boolean oldKeyMatches(Object oldKey, Object childValue, Object newKey) {
+        return oldKey != null && sameValue(oldKey, childValue) && !sameValue(childValue, newKey);
     }
 
     private Table resolveParent(ForeignKeyConstraint fk) {

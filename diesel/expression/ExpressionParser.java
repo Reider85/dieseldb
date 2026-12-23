@@ -85,19 +85,32 @@ public final class ExpressionParser {
         }
         char current = input.charAt(position);
         if (current == '(') {
-            position++;
-            Expression inner = parseAdditive();
-            skipWhitespace();
-            if (position >= input.length() || input.charAt(position) != ')') {
-                throw new IllegalArgumentException("Missing ')' in " + contextLabel());
-            }
-            position++;
-            return inner;
+            return parseParenthesized();
         }
         if (current == '+' || current == '-') {
             position++;
             return new ArithmeticExpression(current, new LiteralExpression(0), parsePrimary());
         }
+        Expression simple = parseSimplePrimary(current);
+        if (simple != null) {
+            return simple;
+        }
+        throw new IllegalArgumentException("Unexpected token in " + contextLabel() + " at position "
+                + position + ": " + input.substring(position));
+    }
+
+    private Expression parseParenthesized() {
+        position++;
+        Expression inner = parseAdditive();
+        skipWhitespace();
+        if (position >= input.length() || input.charAt(position) != ')') {
+            throw new IllegalArgumentException("Missing ')' in " + contextLabel());
+        }
+        position++;
+        return inner;
+    }
+
+    private Expression parseSimplePrimary(char current) {
         if (current == '\'') {
             return literal(readStringLiteral());
         }
@@ -108,35 +121,51 @@ public final class ExpressionParser {
             return new ColumnReference(resolveColumn(readQuotedIdentifier()));
         }
         if (Character.isLetter(current) || current == '_') {
-            String identifier = readIdentifier();
-            skipWhitespace();
-            if (functionsEnabled && position < input.length() && input.charAt(position) == '(') {
-                return parseFunction(identifier);
-            }
-            if (functionsEnabled) {
-                if (identifier.equalsIgnoreCase("CURRENT_USER")
-                        || identifier.equalsIgnoreCase("CURRENT_TIMESTAMP")
-                        || identifier.equalsIgnoreCase("CURRENT_TENANT")) {
-                    return new FunctionExpression(identifier, List.of(), columnType);
-                }
-                if (identifier.equalsIgnoreCase("NULL") || identifier.equalsIgnoreCase("TRUE")
-                        || identifier.equalsIgnoreCase("FALSE")) {
-                    return literal(identifier);
-                }
-            }
-            if (position < input.length() && input.charAt(position) == '.') {
-                position++;
-                skipWhitespace();
-                String member = readIdentifier();
-                if (identifier.equalsIgnoreCase("EXCLUDED")) {
-                    return new ExcludedReference(resolveColumn(member));
-                }
-                return new ColumnReference(resolveColumn(member));
-            }
-            return new ColumnReference(resolveColumn(identifier));
+            return parseIdentifierExpression();
         }
-        throw new IllegalArgumentException("Unexpected token in " + contextLabel() + " at position "
-                + position + ": " + input.substring(position));
+        return null;
+    }
+
+    private Expression parseIdentifierExpression() {
+        String identifier = readIdentifier();
+        skipWhitespace();
+        if (functionsEnabled && position < input.length() && input.charAt(position) == '(') {
+            return parseFunction(identifier);
+        }
+        Expression special = parseEnabledKeyword(identifier);
+        if (special != null) {
+            return special;
+        }
+        if (position < input.length() && input.charAt(position) == '.') {
+            return parseQualifiedReference(identifier);
+        }
+        return new ColumnReference(resolveColumn(identifier));
+    }
+
+    private Expression parseEnabledKeyword(String identifier) {
+        if (!functionsEnabled) {
+            return null;
+        }
+        if (identifier.equalsIgnoreCase("CURRENT_USER")
+                || identifier.equalsIgnoreCase("CURRENT_TIMESTAMP")
+                || identifier.equalsIgnoreCase("CURRENT_TENANT")) {
+            return new FunctionExpression(identifier, List.of(), columnType);
+        }
+        if (identifier.equalsIgnoreCase("NULL") || identifier.equalsIgnoreCase("TRUE")
+                || identifier.equalsIgnoreCase("FALSE")) {
+            return literal(identifier);
+        }
+        return null;
+    }
+
+    private Expression parseQualifiedReference(String identifier) {
+        position++;
+        skipWhitespace();
+        String member = readIdentifier();
+        if (identifier.equalsIgnoreCase("EXCLUDED")) {
+            return new ExcludedReference(resolveColumn(member));
+        }
+        return new ColumnReference(resolveColumn(member));
     }
 
     private Expression parseFunction(String name) {
@@ -148,11 +177,7 @@ public final class ExpressionParser {
             return new FunctionExpression(name, arguments, columnType);
         }
         while (true) {
-            if (name.equalsIgnoreCase("NEXTVAL") || name.equalsIgnoreCase("CURRVAL")) {
-                arguments.add(readSequenceName());
-            } else {
-                arguments.add(parseAdditive());
-            }
+            arguments.add(readFunctionArgument(name));
             skipWhitespace();
             if (position >= input.length()) {
                 throw new IllegalArgumentException("Missing ')' in " + contextLabel());
@@ -166,6 +191,13 @@ public final class ExpressionParser {
                         + " at position " + (position - 1) + ": " + input.substring(position - 1));
             }
         }
+    }
+
+    private Expression readFunctionArgument(String name) {
+        if (name.equalsIgnoreCase("NEXTVAL") || name.equalsIgnoreCase("CURRVAL")) {
+            return readSequenceName();
+        }
+        return parseAdditive();
     }
 
     private Expression readSequenceName() {

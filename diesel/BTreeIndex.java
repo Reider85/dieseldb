@@ -131,29 +131,43 @@ class BTreeIndex implements Index, Serializable {
     }
 
     private void insertNonFull(Node x, Object key, int rowIndex) {
+        int i = findKeyPosition(x, key);
+        if (x.isLeaf) {
+            insertIntoLeaf(x, i, key, rowIndex);
+        } else {
+            insertIntoInternal(x, i, key, rowIndex);
+        }
+        validateNode(x);
+    }
+
+    private int findKeyPosition(Node x, Object key) {
         int i = 0;
         while (i < x.keys.size() && compareKeys(key, x.keys.get(i)) > 0) {
             i++;
         }
-        if (x.isLeaf) {
-            if (i < x.keys.size() && compareKeys(key, x.keys.get(i)) == 0) {
-                x.rowIndices.get(i).add(rowIndex);
-                LOGGER.debug("Appended rowIndex {} to key {} at position {}", rowIndex, key, i);
-            } else {
-                x.keys.add(i, key);
-                x.rowIndices.add(i, new ArrayList<>(Collections.singletonList(rowIndex)));
-                LOGGER.debug("Inserted new key {} with rowIndex {} at position {}", key, rowIndex, i);
-            }
+        return i;
+    }
+
+    private void insertIntoLeaf(Node x, int i, Object key, int rowIndex) {
+        if (i < x.keys.size() && compareKeys(key, x.keys.get(i)) == 0) {
+            x.rowIndices.get(i).add(rowIndex);
+            LOGGER.debug("Appended rowIndex {} to key {} at position {}", rowIndex, key, i);
         } else {
-            if (x.children.get(i).keys.size() == (2 * t - 1)) {
-                splitChild(x, i);
-                if (i < x.keys.size() && compareKeys(key, x.keys.get(i)) > 0) {
-                    i++;
-                }
-            }
-            insertNonFull(x.children.get(i), key, rowIndex);
+            x.keys.add(i, key);
+            x.rowIndices.add(i, new ArrayList<>(Collections.singletonList(rowIndex)));
+            LOGGER.debug("Inserted new key {} with rowIndex {} at position {}", key, rowIndex, i);
         }
-        validateNode(x);
+    }
+
+    private void insertIntoInternal(Node x, int i, Object key, int rowIndex) {
+        int childIndex = i;
+        if (x.children.get(childIndex).keys.size() == (2 * t - 1)) {
+            splitChild(x, childIndex);
+            if (childIndex < x.keys.size() && compareKeys(key, x.keys.get(childIndex)) > 0) {
+                childIndex++;
+            }
+        }
+        insertNonFull(x.children.get(childIndex), key, rowIndex);
     }
 
     private void splitChild(Node x, int i) {
@@ -208,34 +222,42 @@ class BTreeIndex implements Index, Serializable {
 
     private void remove(Node x, Object key, int rowIndex) {
         validateNode(x);
-        int i = 0;
-        while (i < x.keys.size() && compareKeys(key, x.keys.get(i)) > 0) {
-            i++;
-        }
+        int i = findKeyPosition(x, key);
 
         LOGGER.debug("Removing key={}, rowIndex={}, node keys={}, isLeaf={}, i={}",
                 key, rowIndex, x.keys, x.isLeaf, i);
 
         if (x.isLeaf) {
-            for (int j = 0; j < x.keys.size(); j++) {
-                if (compareKeys(key, x.keys.get(j)) == 0) {
-                    List<Integer> indices = x.rowIndices.get(j);
-                    if (indices.remove(Integer.valueOf(rowIndex))) {
-                        LOGGER.debug("Removed rowIndex {} for key {} at position {}", rowIndex, key, j);
-                        if (indices.isEmpty()) {
-                            x.keys.remove(j);
-                            x.rowIndices.remove(j);
-                            LOGGER.debug("Removed key {} at position {} as no indices remain", key, j);
-                        }
-                        validateNode(x);
-                        return;
-                    }
-                }
+            if (!removeFromLeaf(x, key, rowIndex)) {
+                LOGGER.debug("No matching key={}, rowIndex={} found in leaf node", key, rowIndex);
             }
-            LOGGER.debug("No matching key={}, rowIndex={} found in leaf node", key, rowIndex);
             return;
         }
+        removeFromInternal(x, i, key, rowIndex);
+    }
 
+    private boolean removeFromLeaf(Node x, Object key, int rowIndex) {
+        for (int j = 0; j < x.keys.size(); j++) {
+            if (compareKeys(key, x.keys.get(j)) != 0) {
+                continue;
+            }
+            List<Integer> indices = x.rowIndices.get(j);
+            if (!indices.remove(Integer.valueOf(rowIndex))) {
+                continue;
+            }
+            LOGGER.debug("Removed rowIndex {} for key {} at position {}", rowIndex, key, j);
+            if (indices.isEmpty()) {
+                x.keys.remove(j);
+                x.rowIndices.remove(j);
+                LOGGER.debug("Removed key {} at position {} as no indices remain", key, j);
+            }
+            validateNode(x);
+            return true;
+        }
+        return false;
+    }
+
+    private void removeFromInternal(Node x, int i, Object key, int rowIndex) {
         if (i < x.keys.size() && compareKeys(key, x.keys.get(i)) == 0) {
             // Key matches separator — try left child first (regular-insert
             // convention), then right child (bulk-load convention).
@@ -251,26 +273,38 @@ class BTreeIndex implements Index, Serializable {
 
     private void validateNode(Node x) {
         if (x.isLeaf) {
-            if (x.rowIndices == null || x.rowIndices.size() != x.keys.size()) {
-                LOGGER.error("Invalid leaf node: keys={}, rowIndices size={}, rowIndices={}",
-                        x.keys, x.rowIndices != null ? x.rowIndices.size() : null, x.rowIndices);
-                throw new IllegalStateException("Leaf node has mismatched keys and rowIndices");
-            }
-            for (int i = 0; i < x.rowIndices.size(); i++) {
-                List<Integer> indices = x.rowIndices.get(i);
-                if (indices == null || indices.isEmpty()) {
-                    LOGGER.error("Invalid leaf node: empty or null rowIndices for key {} at position {}, keys={}, rowIndices={}",
-                            x.keys.get(i), i, x.keys, x.rowIndices);
-                    throw new IllegalStateException("Leaf node has empty or null rowIndices");
-                }
-            }
+            validateLeafNode(x);
         } else {
-            if (x.children == null || x.children.size() != x.keys.size() + 1) {
-                LOGGER.error("Invalid internal node: keys={}, keys size={}, children={}, children size={}",
-                        x.keys, x.keys.size(), x.children, x.children != null ? x.children.size() : null);
-                throw new IllegalStateException("Internal node has mismatched keys and children");
+            validateInternalNode(x);
+        }
+    }
+
+    private void validateLeafNode(Node x) {
+        if (x.rowIndices == null || x.rowIndices.size() != x.keys.size()) {
+            LOGGER.error("Invalid leaf node: keys={}, rowIndices size={}, rowIndices={}",
+                    x.keys, sizeOrNull(x.rowIndices), x.rowIndices);
+            throw new IllegalStateException("Leaf node has mismatched keys and rowIndices");
+        }
+        for (int i = 0; i < x.rowIndices.size(); i++) {
+            List<Integer> indices = x.rowIndices.get(i);
+            if (indices == null || indices.isEmpty()) {
+                LOGGER.error("Invalid leaf node: empty or null rowIndices for key {} at position {}, keys={}, rowIndices={}",
+                        x.keys.get(i), i, x.keys, x.rowIndices);
+                throw new IllegalStateException("Leaf node has empty or null rowIndices");
             }
         }
+    }
+
+    private void validateInternalNode(Node x) {
+        if (x.children == null || x.children.size() != x.keys.size() + 1) {
+            LOGGER.error("Invalid internal node: keys={}, keys size={}, children={}, children size={}",
+                    x.keys, x.keys.size(), x.children, sizeOrNull(x.children));
+            throw new IllegalStateException("Internal node has mismatched keys and children");
+        }
+    }
+
+    private static Integer sizeOrNull(List<?> list) {
+        return list == null ? null : list.size();
     }
 
     /**
@@ -590,28 +624,33 @@ class BTreeIndex implements Index, Serializable {
      */
     private long countKeysAbove(Node node, Object low) {
         if (node == null) return 0;
+        return node.isLeaf ? countLeafKeysAbove(node, low) : countInternalKeysAbove(node, low);
+    }
+
+    private long countLeafKeysAbove(Node leaf, Object low) {
         long count = 0;
-        
-        if (node.isLeaf) {
-            for (int i = 0; i < node.keys.size(); i++) {
-                if (compareKeys(node.keys.get(i), low) >= 0) {
-                    count++;
-                }
+        for (int i = 0; i < leaf.keys.size(); i++) {
+            if (compareKeys(leaf.keys.get(i), low) >= 0) {
+                count++;
             }
-        } else {
-            for (int i = 0; i < node.keys.size(); i++) {
-                if (compareKeys(node.keys.get(i), low) >= 0) {
-                    // This key and all keys in right subtree are >= low
-                    count += countAllKeys(node.children.get(i + 1));
-                    count++; // count this key
-                } else {
-                    // Check left subtree
-                    count += countKeysAbove(node.children.get(i), low);
-                }
-            }
-            // Check last child
-            count += countKeysAbove(node.children.get(node.children.size() - 1), low);
         }
+        return count;
+    }
+
+    private long countInternalKeysAbove(Node node, Object low) {
+        long count = 0;
+        for (int i = 0; i < node.keys.size(); i++) {
+            if (compareKeys(node.keys.get(i), low) >= 0) {
+                // This key and all keys in right subtree are >= low
+                count += countAllKeys(node.children.get(i + 1));
+                count++; // count this key
+            } else {
+                // Check left subtree
+                count += countKeysAbove(node.children.get(i), low);
+            }
+        }
+        // Check last child
+        count += countKeysAbove(node.children.get(node.children.size() - 1), low);
         return count;
     }
     
@@ -620,28 +659,33 @@ class BTreeIndex implements Index, Serializable {
      */
     private long countKeysBelow(Node node, Object high) {
         if (node == null) return 0;
+        return node.isLeaf ? countLeafKeysBelow(node, high) : countInternalKeysBelow(node, high);
+    }
+
+    private long countLeafKeysBelow(Node leaf, Object high) {
         long count = 0;
-        
-        if (node.isLeaf) {
-            for (int i = 0; i < node.keys.size(); i++) {
-                if (compareKeys(node.keys.get(i), high) <= 0) {
-                    count++;
-                }
+        for (int i = 0; i < leaf.keys.size(); i++) {
+            if (compareKeys(leaf.keys.get(i), high) <= 0) {
+                count++;
             }
-        } else {
-            for (int i = 0; i < node.keys.size(); i++) {
-                if (compareKeys(node.keys.get(i), high) > 0) {
-                    // This key and all keys in right subtree are > high
-                    count += countKeysBelow(node.children.get(i), high);
-                } else {
-                    // This key and all keys in left subtree are <= high
-                    count += countAllKeys(node.children.get(i));
-                    count++; // count this key
-                }
-            }
-            // Check last child
-            count += countKeysBelow(node.children.get(node.children.size() - 1), high);
         }
+        return count;
+    }
+
+    private long countInternalKeysBelow(Node node, Object high) {
+        long count = 0;
+        for (int i = 0; i < node.keys.size(); i++) {
+            if (compareKeys(node.keys.get(i), high) > 0) {
+                // This key and all keys in right subtree are > high
+                count += countKeysBelow(node.children.get(i), high);
+            } else {
+                // This key and all keys in left subtree are <= high
+                count += countAllKeys(node.children.get(i));
+                count++; // count this key
+            }
+        }
+        // Check last child
+        count += countKeysBelow(node.children.get(node.children.size() - 1), high);
         return count;
     }
     

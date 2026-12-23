@@ -13,29 +13,36 @@ public final class ConstraintRegistry {
         if (table == null || name == null) {
             return null;
         }
-        for (ForeignKeyConstraint fk : table.getForeignKeys()) {
-            if (name.equalsIgnoreCase(fk.getName())) {
-                return fk;
+        NamedConstraint match = findByName(table.getForeignKeys(), name);
+        if (match == null) {
+            match = findByName(table.getCheckConstraints(), name);
+        }
+        if (match == null) {
+            match = findUnique(table, name);
+        }
+        if (match == null) {
+            match = findByName(table.getNotNullConstraints(), name);
+        }
+        if (match == null) {
+            match = findByName(table.getDefaultConstraints(), name);
+        }
+        return match;
+    }
+
+    private static NamedConstraint findByName(Iterable<? extends NamedConstraint> constraints,
+                                              String name) {
+        for (NamedConstraint constraint : constraints) {
+            if (name.equalsIgnoreCase(constraint.getName())) {
+                return constraint;
             }
         }
-        for (CheckConstraint check : table.getCheckConstraints()) {
-            if (name.equalsIgnoreCase(check.getName())) {
-                return check;
-            }
-        }
+        return null;
+    }
+
+    private static NamedConstraint findUnique(Table table, String name) {
         for (Map.Entry<String, String> unique : table.getNamedUniqueConstraints().entrySet()) {
             if (name.equalsIgnoreCase(unique.getKey())) {
                 return new UniqueConstraint(unique.getKey(), table.getName(), unique.getValue());
-            }
-        }
-        for (NotNullConstraint notNull : table.getNotNullConstraints()) {
-            if (name.equalsIgnoreCase(notNull.getName())) {
-                return notNull;
-            }
-        }
-        for (DefaultExpression defaults : table.getDefaultConstraints()) {
-            if (name.equalsIgnoreCase(defaults.getName())) {
-                return defaults;
             }
         }
         return null;

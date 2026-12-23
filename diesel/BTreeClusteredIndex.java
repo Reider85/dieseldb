@@ -104,29 +104,41 @@ class BTreeClusteredIndex implements Index, Serializable {
     private void insertNonFull(Node x, Object key, int rowIndex) {
         int i = x.keys.size() - 1;
         if (x.isLeaf) {
-            x.keys.add(null);
-            x.rowIndices.add(null);
-            while (i >= 0 && compareKeys(key, x.keys.get(i)) < 0) {
-                x.keys.set(i + 1, x.keys.get(i));
-                x.rowIndices.set(i + 1, x.rowIndices.get(i));
-                i--;
-            }
-            x.keys.set(i + 1, key);
-            x.rowIndices.set(i + 1, rowIndex);
+            insertIntoLeaf(x, key, rowIndex, i);
         } else {
-            while (i >= 0 && compareKeys(key, x.keys.get(i)) < 0) {
-                i--;
-            }
-            i++;
-            if (x.children.get(i).keys.size() == (2 * t - 1)) {
-                splitChild(x, i);
-                if (compareKeys(key, x.keys.get(i)) > 0) {
-                    i++;
-                }
-            }
-            insertNonFull(x.children.get(i), key, rowIndex);
+            insertIntoInternal(x, key, rowIndex, i);
         }
         validateNode(x);
+    }
+
+    private void insertIntoLeaf(Node x, Object key, int rowIndex, int i) {
+        x.keys.add(null);
+        x.rowIndices.add(null);
+        while (i >= 0 && compareKeys(key, x.keys.get(i)) < 0) {
+            x.keys.set(i + 1, x.keys.get(i));
+            x.rowIndices.set(i + 1, x.rowIndices.get(i));
+            i--;
+        }
+        x.keys.set(i + 1, key);
+        x.rowIndices.set(i + 1, rowIndex);
+    }
+
+    private void insertIntoInternal(Node x, Object key, int rowIndex, int i) {
+        insertNonFull(x.children.get(childIndexForInsert(x, key, i)), key, rowIndex);
+    }
+
+    private int childIndexForInsert(Node x, Object key, int i) {
+        while (i >= 0 && compareKeys(key, x.keys.get(i)) < 0) {
+            i--;
+        }
+        i++;
+        if (x.children.get(i).keys.size() == (2 * t - 1)) {
+            splitChild(x, i);
+            if (compareKeys(key, x.keys.get(i)) > 0) {
+                i++;
+            }
+        }
+        return i;
     }
 
     private void splitChild(Node x, int i) {
@@ -225,17 +237,25 @@ class BTreeClusteredIndex implements Index, Serializable {
 
     private void validateNode(Node x) {
         if (x.isLeaf) {
-            if (x.rowIndices == null || x.rowIndices.size() != x.keys.size()) {
-                LOGGER.error("Invalid leaf node: keys={}, rowIndices size={}, rowIndices={}",
-                        x.keys, x.rowIndices != null ? x.rowIndices.size() : null, x.rowIndices);
-                throw new IllegalStateException("Leaf node has mismatched keys and rowIndices");
-            }
+            validateLeafNode(x);
         } else {
-            if (x.children == null || x.children.size() != x.keys.size() + 1) {
-                LOGGER.error("Invalid internal node: keys={}, keys size={}, children={}, children size={}",
-                        x.keys, x.keys.size(), x.children, x.children != null ? x.children.size() : null);
-                throw new IllegalStateException("Internal node has mismatched keys and children");
-            }
+            validateInternalNode(x);
+        }
+    }
+
+    private void validateLeafNode(Node x) {
+        if (x.rowIndices == null || x.rowIndices.size() != x.keys.size()) {
+            LOGGER.error("Invalid leaf node: keys={}, rowIndices size={}, rowIndices={}",
+                    x.keys, x.rowIndices != null ? x.rowIndices.size() : null, x.rowIndices);
+            throw new IllegalStateException("Leaf node has mismatched keys and rowIndices");
+        }
+    }
+
+    private void validateInternalNode(Node x) {
+        if (x.children == null || x.children.size() != x.keys.size() + 1) {
+            LOGGER.error("Invalid internal node: keys={}, keys size={}, children={}, children size={}",
+                    x.keys, x.keys.size(), x.children, x.children != null ? x.children.size() : null);
+            throw new IllegalStateException("Internal node has mismatched keys and children");
         }
     }
 
@@ -438,22 +458,44 @@ class BTreeClusteredIndex implements Index, Serializable {
     }
 
     private boolean validateRecursive(Node node, Object minKey, Object maxKey) {
-        for (int i = 1; i < node.keys.size(); i++) {
-            if (compareKeys(node.keys.get(i - 1), node.keys.get(i)) >= 0) return false;
+        if (!hasOrderedKeys(node) || !withinBounds(node, minKey, maxKey)
+                || node.keys.size() > 2 * t - 1
+                || (node.isLeaf && node.rowIndices.size() != node.keys.size())) {
+            return false;
         }
-        if (minKey != null && !node.keys.isEmpty() && compareKeys(node.keys.get(0), minKey) < 0) return false;
-        if (maxKey != null && !node.keys.isEmpty() && compareKeys(node.keys.get(node.keys.size() - 1), maxKey) > 0) return false;
-        if (node.keys.size() > 2 * t - 1) return false;
-        if (node.isLeaf && node.rowIndices.size() != node.keys.size()) return false;
-        if (!node.isLeaf) {
-            if (node.children.size() != node.keys.size() + 1) return false;
-            for (int i = 0; i < node.children.size(); i++) {
-                Object childMin = (i == 0) ? minKey : node.keys.get(i - 1);
-                Object childMax = (i == node.keys.size()) ? maxKey : node.keys.get(i);
-                if (!validateRecursive(node.children.get(i), childMin, childMax)) return false;
+        if (node.isLeaf) {
+            return true;
+        }
+        if (node.children.size() != node.keys.size() + 1) {
+            return false;
+        }
+        for (int i = 0; i < node.children.size(); i++) {
+            Object childMin = (i == 0) ? minKey : node.keys.get(i - 1);
+            Object childMax = (i == node.keys.size()) ? maxKey : node.keys.get(i);
+            if (!validateRecursive(node.children.get(i), childMin, childMax)) {
+                return false;
             }
         }
         return true;
+    }
+
+    private boolean hasOrderedKeys(Node node) {
+        for (int i = 1; i < node.keys.size(); i++) {
+            if (compareKeys(node.keys.get(i - 1), node.keys.get(i)) >= 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean withinBounds(Node node, Object minKey, Object maxKey) {
+        if (node.keys.isEmpty()) {
+            return true;
+        }
+        if (minKey != null && compareKeys(node.keys.get(0), minKey) < 0) {
+            return false;
+        }
+        return maxKey == null || compareKeys(node.keys.get(node.keys.size() - 1), maxKey) <= 0;
     }
 
     /**

@@ -128,33 +128,41 @@ public final class BackupScheduler {
         while (!stopped) {
             LocalDateTime next = cron.nextExecutionTime(LocalDateTime.now(clock));
             nextRun = next;
-            // Sleep in bounded chunks and recheck the clock each time: an
-            // injected (test) clock can jump forward, and stop() must take
-            // effect promptly without waiting out a multi-hour sleep.
-            while (!stopped) {
-                long remainingMs = java.time.Duration.between(LocalDateTime.now(clock), next).toMillis();
-                if (remainingMs <= 0) {
-                    break;
-                }
-                try {
-                    Thread.sleep(Math.min(remainingMs, 1000L));
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
+            waitForNextRun(next);
             if (stopped) {
                 break;
             }
-            try {
-                action.run();
-            } catch (Throwable t) {
-                // A failed backup must not kill the schedule.
-                LOGGER.warn("Scheduled backup failed", t);
-            }
+            runBackupAction();
         }
         nextRun = null;
         running.set(false);
+    }
+
+    // Sleep in bounded chunks and recheck the clock each time: an injected
+    // (test) clock can jump forward, and stop() must take effect promptly
+    // without waiting out a multi-hour sleep.
+    private void waitForNextRun(LocalDateTime next) {
+        while (!stopped) {
+            long remainingMs = java.time.Duration.between(LocalDateTime.now(clock), next).toMillis();
+            if (remainingMs <= 0) {
+                return;
+            }
+            try {
+                Thread.sleep(Math.min(remainingMs, 1000L));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    private void runBackupAction() {
+        try {
+            action.run();
+        } catch (Throwable t) {
+            // A failed backup must not kill the schedule.
+            LOGGER.warn("Scheduled backup failed", t);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -212,40 +220,11 @@ public final class BackupScheduler {
         private static long parseField(String field, int lo, int hi, int idx, String expression) {
             long mask = 0L;
             for (String part : field.split(",")) {
-                int step = 1;
-                String range = part;
                 int slash = part.indexOf('/');
-                if (slash >= 0) {
-                    range = part.substring(0, slash);
-                    try {
-                        step = Integer.parseInt(part.substring(slash + 1));
-                    } catch (NumberFormatException e) {
-                        throw new IllegalArgumentException("Bad step in field '" + part + "' of '" + expression + "'");
-                    }
-                    if (step <= 0) {
-                        throw new IllegalArgumentException("Non-positive step in field '" + part + "' of '" + expression + "'");
-                    }
-                }
-                int start;
-                int end;
-                if (range.equals("*") || range.equals("?")) {
-                    start = lo;
-                    end = hi;
-                } else {
-                    int dash = range.indexOf('-', 1);
-                    if (dash >= 0) {
-                        start = parseValue(range.substring(0, dash), lo, hi, idx, expression);
-                        end = parseValue(range.substring(dash + 1), lo, hi, idx, expression);
-                        if (start > end) {
-                            throw new IllegalArgumentException("Empty range '" + range + "' in '" + expression + "'");
-                        }
-                    } else {
-                        start = parseValue(range, lo, hi, idx, expression);
-                        // "N/step" means "N-max/step" per classic cron.
-                        end = slash >= 0 ? hi : start;
-                    }
-                }
-                for (int v = start; v <= end; v += step) {
+                int step = parseStep(part, slash, expression);
+                int[] bounds = parseRange(slash >= 0 ? part.substring(0, slash) : part,
+                        slash, lo, hi, idx, expression);
+                for (int v = bounds[0]; v <= bounds[1]; v += step) {
                     mask |= 1L << v;
                 }
             }
@@ -253,6 +232,40 @@ public final class BackupScheduler {
                 throw new IllegalArgumentException("Field matches nothing: '" + field + "' in '" + expression + "'");
             }
             return mask;
+        }
+
+        private static int parseStep(String part, int slash, String expression) {
+            if (slash < 0) {
+                return 1;
+            }
+            int step;
+            try {
+                step = Integer.parseInt(part.substring(slash + 1));
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Bad step in field '" + part + "' of '" + expression + "'");
+            }
+            if (step <= 0) {
+                throw new IllegalArgumentException("Non-positive step in field '" + part + "' of '" + expression + "'");
+            }
+            return step;
+        }
+
+        private static int[] parseRange(String range, int slash, int lo, int hi, int idx, String expression) {
+            if (range.equals("*") || range.equals("?")) {
+                return new int[] {lo, hi};
+            }
+            int dash = range.indexOf('-', 1);
+            if (dash >= 0) {
+                int start = parseValue(range.substring(0, dash), lo, hi, idx, expression);
+                int end = parseValue(range.substring(dash + 1), lo, hi, idx, expression);
+                if (start > end) {
+                    throw new IllegalArgumentException("Empty range '" + range + "' in '" + expression + "'");
+                }
+                return new int[] {start, end};
+            }
+            int start = parseValue(range, lo, hi, idx, expression);
+            // "N/step" means "N-max/step" per classic cron.
+            return new int[] {start, slash >= 0 ? hi : start};
         }
 
         private static int parseValue(String token, int lo, int hi, int idx, String expression) {

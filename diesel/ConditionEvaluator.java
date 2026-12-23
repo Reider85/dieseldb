@@ -25,6 +25,7 @@ import diesel.types.JsonbType;
  */
 class ConditionEvaluator {
     private static final Logger LOGGER = LoggerFactory.getLogger(ConditionEvaluator.class);
+    private static final Object UNHANDLED_CONVERSION = new Object();
 
     /**
      * Evaluates a list of conditions using SQL three-valued logic with short-circuit evaluation.
@@ -230,13 +231,16 @@ private ThreeValuedLogic evaluateGroupedCondition(Map<String, Object> row, Query
         if (!(rowValue instanceof Comparable) || !(conditionValue instanceof Comparable)) {
             throw new IllegalArgumentException("Comparison operators <, >, <=, >= only supported for comparable types");
         }
-        int comparison = compareValues(rowValue, conditionValue);
-        return switch (condition.operator) {
+        return compareByOperator(compareValues(rowValue, conditionValue), condition.operator);
+    }
+
+    private static boolean compareByOperator(int comparison, QueryParser.Operator operator) {
+        return switch (operator) {
             case LESS_THAN -> comparison < 0;
             case LESS_THAN_OR_EQUALS -> comparison <= 0;
             case GREATER_THAN -> comparison > 0;
             case GREATER_THAN_OR_EQUALS -> comparison >= 0;
-            default -> throw new IllegalStateException(ErrorMessages.UNSUPPORTED_OPERATOR_PREFIX + condition.operator);
+            default -> throw new IllegalStateException(ErrorMessages.UNSUPPORTED_OPERATOR_PREFIX + operator);
         };
     }
 
@@ -311,7 +315,21 @@ private ThreeValuedLogic evaluateGroupedCondition(Map<String, Object> row, Query
     }
 
     private Object parseConvertedValue(String stringValue, Class<?> targetType, String column) {
-        if (targetType == String.class) {
+        Object parsed = parseExtendedTypes(stringValue, targetType);
+        if (parsed == UNHANDLED_CONVERSION) {
+            parsed = parseScalarTypes(stringValue, targetType, column);
+        }
+        if (parsed == UNHANDLED_CONVERSION) {
+            parsed = parseNumericTypes(stringValue, targetType);
+        }
+        if (parsed != UNHANDLED_CONVERSION) {
+            return parsed;
+        }
+        throw new IllegalArgumentException("Unsupported type conversion for column " + column + ": " + targetType.getSimpleName());
+    }
+
+    private Object parseExtendedTypes(String stringValue, Class<?> targetType) {
+        if (targetType == String.class || targetType == diesel.types.EnumType.class) {
             return stringValue;
         }
         if (targetType == JsonbType.class) {
@@ -319,9 +337,6 @@ private ThreeValuedLogic evaluateGroupedCondition(Map<String, Object> row, Query
         }
         if (targetType == diesel.types.ArrayType.class) {
             return diesel.types.ArrayType.parse(stringValue);
-        }
-        if (targetType == diesel.types.EnumType.class) {
-            return stringValue;
         }
         if (targetType == diesel.types.IntervalType.class) {
             return diesel.types.IntervalType.canonical(diesel.types.IntervalType.parse(stringValue));
@@ -332,6 +347,27 @@ private ThreeValuedLogic evaluateGroupedCondition(Map<String, Object> row, Query
         if (targetType == diesel.types.BitType.class || targetType == diesel.types.BitVaryingType.class) {
             return diesel.types.BitType.parse(stringValue);
         }
+        return UNHANDLED_CONVERSION;
+    }
+
+    private Object parseScalarTypes(String stringValue, Class<?> targetType, String column) {
+        if (targetType == Boolean.class) {
+            // Prompt 4 #48 (R3-013b): strict parsing - Boolean.parseBoolean("1")
+            // silently yields false, so an Integer 1 condition value would match
+            // the FALSE rows on DELETE/UPDATE; parseBooleanLiteral accepts
+            // 1/0/yes/no/t/f and throws otherwise.
+            return SqlParsingUtils.parseBooleanLiteral(stringValue);
+        }
+        if (targetType == UUID.class) {
+            return UUID.fromString(stringValue);
+        }
+        if (targetType == Character.class) {
+            return parseCharacterValue(stringValue, column);
+        }
+        return UNHANDLED_CONVERSION;
+    }
+
+    private Object parseNumericTypes(String stringValue, Class<?> targetType) {
         if (targetType == Integer.class) {
             return Integer.parseInt(stringValue);
         }
@@ -353,20 +389,7 @@ private ThreeValuedLogic evaluateGroupedCondition(Map<String, Object> row, Query
         if (targetType == BigDecimal.class) {
             return new BigDecimal(stringValue);
         }
-        if (targetType == Boolean.class) {
-            // Prompt 4 #48 (R3-013b): strict parsing - Boolean.parseBoolean("1")
-            // silently yields false, so an Integer 1 condition value would match
-            // the FALSE rows on DELETE/UPDATE; parseBooleanLiteral accepts
-            // 1/0/yes/no/t/f and throws otherwise.
-            return SqlParsingUtils.parseBooleanLiteral(stringValue);
-        }
-        if (targetType == UUID.class) {
-            return UUID.fromString(stringValue);
-        }
-        if (targetType == Character.class) {
-            return parseCharacterValue(stringValue, column);
-        }
-        throw new IllegalArgumentException("Unsupported type conversion for column " + column + ": " + targetType.getSimpleName());
+        return UNHANDLED_CONVERSION;
     }
 
     private char parseCharacterValue(String stringValue, String column) {

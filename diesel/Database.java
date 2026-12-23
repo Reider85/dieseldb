@@ -950,35 +950,53 @@ public class Database {
      * @throws IOException if the PageManager cannot be created
      */
     public diesel.storage.page.PageManager createPageManager() throws IOException {
+        closeKeyRotationManager();
+        Path pageFile = Path.of(dataDir, "pages.db");
+        diesel.storage.page.PageCipher cipher = initTdeEncryption(pageFile);
+        initTablespaceRegistry(masterKeyBytes, previousMasterKeyBytes);
+        this.pageManager = diesel.storage.page.PageManager.open(pageFile, 100, cipher, tablespaceRegistry);
+        if (cipher != null && TdeConfig.isRotationEnabled()) {
+            startKeyRotation(masterKeyProvider, cipher);
+        }
+        return pageManager;
+    }
+
+    private void closeKeyRotationManager() throws IOException {
         if (keyRotationManager != null) {
             keyRotationManager.close();
             keyRotationManager = null;
         }
-        Path pageFile = Path.of(dataDir, "pages.db");
-        diesel.storage.page.PageCipher cipher = null;
-        RotatableMasterKeyProvider provider = null;
-        byte[] current = null;
-        byte[] previous = null;
-        RotatingTdeCipher rotating = null;
-        if (TdeConfig.isEnabled()) {
-            String passphrase = TdeConfig.getPassphrase();
-            if ("file".equals(TdeConfig.getKeyProvider()) && passphrase == null) {
-                throw new IOException("TDE is enabled but no passphrase is configured "
-                        + "(set tde.passphrase or DIESEL_TDE_PASSPHRASE)");
-            }
-            provider = MasterKeyProviderFactory.create(dataDir, passphrase);
-            previous = provider.getPreviousMasterKey();
-            current = provider.getMasterKey();
-            rotating = new RotatingTdeCipher(new TdeCipher(current),
-                    previous == null ? null : new TdeCipher(previous));
-            cipher = new diesel.storage.page.PageCipher(pageFile, rotating);
-            LOGGER.info("TDE at-rest encryption enabled (provider={}): {}",
-                    TdeConfig.getKeyProvider(), cipher.getMetadataPath());
+    }
+
+    private diesel.storage.page.PageCipher initTdeEncryption(Path pageFile) throws IOException {
+        if (!TdeConfig.isEnabled()) {
+            this.masterKeyProvider = null;
+            this.masterKeyBytes = null;
+            this.previousMasterKeyBytes = null;
+            this.tdeMasterCipher = null;
+            return null;
         }
+        String passphrase = TdeConfig.getPassphrase();
+        if ("file".equals(TdeConfig.getKeyProvider()) && passphrase == null) {
+            throw new IOException("TDE is enabled but no passphrase is configured "
+                    + "(set tde.passphrase or DIESEL_TDE_PASSPHRASE)");
+        }
+        RotatableMasterKeyProvider provider = MasterKeyProviderFactory.create(dataDir, passphrase);
+        byte[] previous = provider.getPreviousMasterKey();
+        byte[] current = provider.getMasterKey();
+        RotatingTdeCipher rotating = new RotatingTdeCipher(new TdeCipher(current),
+                previous == null ? null : new TdeCipher(previous));
+        diesel.storage.page.PageCipher cipher = new diesel.storage.page.PageCipher(pageFile, rotating);
         this.masterKeyProvider = provider;
         this.masterKeyBytes = current;
         this.previousMasterKeyBytes = previous;
         this.tdeMasterCipher = rotating;
+        LOGGER.info("TDE at-rest encryption enabled (provider={}): {}",
+                TdeConfig.getKeyProvider(), cipher.getMetadataPath());
+        return cipher;
+    }
+
+    private void initTablespaceRegistry(byte[] current, byte[] previous) throws IOException {
         if (tablespaceRegistry == null) {
             Path defaultPath = Path.of(ConfigLoader.getTablespaceDefaultPath(dataDir + "/tablespaces/default"));
             tablespaceRegistry = new diesel.storage.tablespace.TablespaceRegistry(defaultPath,
@@ -986,23 +1004,24 @@ public class Database {
         } else {
             tablespaceRegistry.updateMasterKeys(current, previous);
         }
-        this.pageManager = diesel.storage.page.PageManager.open(pageFile, 100, cipher, tablespaceRegistry);
-        if (cipher != null && TdeConfig.isRotationEnabled()) {
-            keyRotationManager = KeyRotationManager.create(provider, pageManager, cipher);
-            final RotatableMasterKeyProvider rotationProvider = provider;
-            keyRotationManager.setAfterKeyChange(() -> {
-                if (tablespaceRegistry != null) {
-                    try {
-                        tablespaceRegistry.updateMasterKeys(rotationProvider.getMasterKey(),
-                                rotationProvider.getPreviousMasterKey());
-                    } catch (IOException e) {
-                        LOGGER.warn("Failed to refresh tablespace keys after rotation: " + e.getMessage(), e);
-                    }
-                }
-            });
-            keyRotationManager.start();
+    }
+
+    private void startKeyRotation(MasterKeyProvider provider, diesel.storage.page.PageCipher cipher) {
+        RotatableMasterKeyProvider rotatable = (RotatableMasterKeyProvider) provider;
+        keyRotationManager = KeyRotationManager.create(rotatable, pageManager, cipher);
+        keyRotationManager.setAfterKeyChange(() -> refreshTablespaceKeys(rotatable));
+        keyRotationManager.start();
+    }
+
+    private void refreshTablespaceKeys(RotatableMasterKeyProvider provider) {
+        if (tablespaceRegistry == null) {
+            return;
         }
-        return pageManager;
+        try {
+            tablespaceRegistry.updateMasterKeys(provider.getMasterKey(), provider.getPreviousMasterKey());
+        } catch (IOException e) {
+            LOGGER.warn("Failed to refresh tablespace keys after rotation: " + e.getMessage(), e);
+        }
     }
 
     /**
@@ -1231,35 +1250,50 @@ public class Database {
         installCheckConstraints(newTable, checkConstraints);
         tables.put(tableName, newTable);
         invalidateCaches();
+        updateActiveTransactions(tableName, newTable);
+
+        // Setup partitioning if specified
+        if (partitionInfo != null) {
+            setupPartitioning(newTable, partitionInfo);
+        }
+
+        // Update catalog
+        try {
+            createTableCatalogEntry(tableName, primaryKeyColumn, newTable);
+        } catch (IllegalStateException e) {
+            LOGGER.warn("Failed to update catalog for table " + tableName, e);
+        }
+
+        if (partitionInfo != null) {
+            LOGGER.info("Created partitioned table {} with primary key {} partitioned by {} on column {}",
+                    tableName, primaryKeyColumn, partitionInfo.type, partitionInfo.column);
+        } else {
+            LOGGER.info("Created table {} with primary key {}", tableName, primaryKeyColumn);
+        }
+    }
+
+    private void updateActiveTransactions(String tableName, Table newTable) {
         for (Transaction transaction : activeTransactions.values()) {
             if (transaction.isActive()) {
                 transaction.updateTable(tableName, newTable);
             }
         }
-        
-        // Setup partitioning if specified
-        if (partitionInfo != null) {
-            setupPartitioning(newTable, partitionInfo);
+    }
+
+    private void createTableCatalogEntry(String tableName, String primaryKeyColumn, Table newTable) {
+        List<CatalogSchema.ColumnSchema> columnSchemas = buildCatalogColumns(newTable);
+        List<String> sequences = new ArrayList<>();
+        for (Map.Entry<String, Sequence> entry : newTable.getSequences().entrySet()) {
+            sequences.add(entry.getKey());
         }
-        
-        // Update catalog
-        try {
-            List<CatalogSchema.ColumnSchema> columnSchemas = buildCatalogColumns(newTable);
-            
-            List<String> sequences = new ArrayList<>();
-            for (Map.Entry<String, Sequence> entry : newTable.getSequences().entrySet()) {
-                sequences.add(entry.getKey());
-            }
-            
-            List<CatalogSchema.IndexSchema> indexSchemas = new ArrayList<>();
-            // TODO: Add index information when we have index metadata
-            
-catalog.createTableSchema(
-                tableName, 
-                columnSchemas, 
-                primaryKeyColumn, 
-                newTable.getStorageType(), 
-                sequences, 
+        List<CatalogSchema.IndexSchema> indexSchemas = new ArrayList<>();
+        // TODO: Add index information when we have index metadata
+        catalog.createTableSchema(
+                tableName,
+                columnSchemas,
+                primaryKeyColumn,
+                newTable.getStorageType(),
+                sequences,
                 indexSchemas
         );
         CatalogSchema createdSchema = catalog.getTableSchema(tableName);
@@ -1276,16 +1310,6 @@ catalog.createTableSchema(
             if (dirty) {
                 catalog.updateTableSchema(createdSchema);
             }
-        }
-        } catch (IllegalStateException e) {
-            LOGGER.warn("Failed to update catalog for table " + tableName, e);
-}
-          
-        if (partitionInfo != null) {
-            LOGGER.info("Created partitioned table {} with primary key {} partitioned by {} on column {}", 
-                    tableName, primaryKeyColumn, partitionInfo.type, partitionInfo.column);
-        } else {
-            LOGGER.info("Created table {} with primary key {}", tableName, primaryKeyColumn);
         }
     }
     
@@ -1314,35 +1338,7 @@ catalog.createTableSchema(
         }
         Set<String> names = new HashSet<>();
         for (ForeignKeyConstraint constraint : constraints) {
-            Table parent = constraint.getParentTable().equalsIgnoreCase(child.getName())
-                    ? child : findTable(constraint.getParentTable());
-            if (parent == null) {
-                throw new IllegalArgumentException("Foreign key parent table does not exist: "
-                        + constraint.getParentTable());
-            }
-            if (!child.getColumnTypes().containsKey(constraint.getChildColumn())) {
-                throw new IllegalArgumentException("Foreign key column does not exist in "
-                        + child.getName() + ": " + constraint.getChildColumn());
-            }
-            if (!parent.getColumnTypes().containsKey(constraint.getParentColumn())) {
-                throw new IllegalArgumentException("Foreign key references unknown column in "
-                        + parent.getName() + ": " + constraint.getParentColumn());
-            }
-            if (!parent.isUniqueIndexOn(constraint.getParentColumn())) {
-                throw new IllegalArgumentException("Foreign key must reference a primary key or unique column: "
-                        + constraint.getParentTable() + "(" + constraint.getParentColumn() + ")");
-            }
-            Class<?> childType = child.getColumnTypes().get(constraint.getChildColumn());
-            Class<?> parentType = parent.getColumnTypes().get(constraint.getParentColumn());
-            if (!foreignKeyTypesCompatible(childType, parentType)) {
-                throw new IllegalArgumentException("Foreign key type mismatch: " + child.getName() + "."
-                        + constraint.getChildColumn() + " (" + childType.getSimpleName() + ") vs "
-                        + parent.getName() + "." + constraint.getParentColumn()
-                        + " (" + parentType.getSimpleName() + ")");
-            }
-            if (constraint.getName() != null && !names.add(constraint.getName())) {
-                throw new IllegalArgumentException("Duplicate foreign key constraint name: " + constraint.getName());
-            }
+            validateForeignKey(child, constraint, names);
         }
         if (validateExisting) {
             ConstraintValidator validator = ConstraintValidator.forTable(child);
@@ -1355,6 +1351,38 @@ catalog.createTableSchema(
             if (constraint.isValidated() && !child.hasIndexOn(constraint.getChildColumn())) {
                 child.createHashIndex(constraint.getChildColumn());
             }
+        }
+    }
+
+    private void validateForeignKey(Table child, ForeignKeyConstraint constraint, Set<String> names) {
+        Table parent = constraint.getParentTable().equalsIgnoreCase(child.getName())
+                ? child : findTable(constraint.getParentTable());
+        if (parent == null) {
+            throw new IllegalArgumentException("Foreign key parent table does not exist: "
+                    + constraint.getParentTable());
+        }
+        if (!child.getColumnTypes().containsKey(constraint.getChildColumn())) {
+            throw new IllegalArgumentException("Foreign key column does not exist in "
+                    + child.getName() + ": " + constraint.getChildColumn());
+        }
+        if (!parent.getColumnTypes().containsKey(constraint.getParentColumn())) {
+            throw new IllegalArgumentException("Foreign key references unknown column in "
+                    + parent.getName() + ": " + constraint.getParentColumn());
+        }
+        if (!parent.isUniqueIndexOn(constraint.getParentColumn())) {
+            throw new IllegalArgumentException("Foreign key must reference a primary key or unique column: "
+                    + constraint.getParentTable() + "(" + constraint.getParentColumn() + ")");
+        }
+        Class<?> childType = child.getColumnTypes().get(constraint.getChildColumn());
+        Class<?> parentType = parent.getColumnTypes().get(constraint.getParentColumn());
+        if (!foreignKeyTypesCompatible(childType, parentType)) {
+            throw new IllegalArgumentException("Foreign key type mismatch: " + child.getName() + "."
+                    + constraint.getChildColumn() + " (" + childType.getSimpleName() + ") vs "
+                    + parent.getName() + "." + constraint.getParentColumn()
+                    + " (" + parentType.getSimpleName() + ")");
+        }
+        if (constraint.getName() != null && !names.add(constraint.getName())) {
+            throw new IllegalArgumentException("Duplicate foreign key constraint name: " + constraint.getName());
         }
     }
 
@@ -1471,66 +1499,93 @@ catalog.createTableSchema(
     private void createPartitionsFromDefinitions(Table table, PartitionManager partitionManager, PartitionInfo partitionInfo) {
         Class<?> columnType = table.getColumnTypes().get(partitionInfo.column);
         Comparable<Object> comparator = createComparator(partitionInfo.column, table.getColumnTypes());
-        
+
         Object previousMaxValue = null;
-        
         for (Map<String, Object> partitionDef : partitionInfo.partitionDefinitions) {
-            String partitionName = (String) partitionDef.get("name");
-            String type = (String) partitionDef.get("type");
-            
-            if (partitionInfo.type == PartitionInfo.PartitionType.RANGE) {
-                if ("LESS_THAN".equals(type)) {
-                    Object value = parsePartitionValue((String) partitionDef.get("value"), columnType);
-                    RangePartition partition = new RangePartition(
-                        partitionName, 
-                        table,
-                        previousMaxValue, // lower bound is previous partition's max
-                        value, // upper bound
-                        comparator
-                    );
-                    partitionManager.addPartition(partition);
-                    LOGGER.info("Created range partition {} with min={}, max={}", partitionName, previousMaxValue, value);
-                    previousMaxValue = value; // update for next partition
-                } else if ("LESS_THAN_MAXVALUE".equals(type)) {
-                    // This is the last partition, no upper bound
-                    RangePartition partition = new RangePartition(
-                        partitionName, 
-                        table,
-                        previousMaxValue, // lower bound is previous partition's max
-                        null, // no upper bound (MAXVALUE)
-                        comparator
-                    );
-                    partitionManager.addPartition(partition);
-                    partitionManager.setDefaultPartition(partition);
-                    LOGGER.info("Created MAXVALUE partition {} with min={}", partitionName, previousMaxValue);
-                }
-            } else if (partitionInfo.type == PartitionInfo.PartitionType.LIST) {
-                List<Object> values = (List<Object>) partitionDef.get("values");
-                ListPartition partition = new ListPartition(
-                    partitionName, 
-                    table,
-                    values
-                );
-                partitionManager.addPartition(partition);
-                if (values.contains(null)) {
-                    partitionManager.setDefaultPartition(partition);
-                }
-            } else if (partitionInfo.type == PartitionInfo.PartitionType.HASH) {
-                // For HASH partitioning, the definition should specify total partitions
-                Integer totalPartitions = (Integer) partitionDef.get("total_partitions");
-                if (totalPartitions != null) {
-                    // Create hash partitions based on the total number
-                    for (int i = 0; i < totalPartitions; i++) {
-                        HashPartition partition = new HashPartition(
-                            table.getName() + "_partition_" + i, 
-                            table,
-                            i,
-                            totalPartitions
-                        );
-                        partitionManager.addPartition(partition);
-                    }
-                }
-            }
+            previousMaxValue = createPartitionFromDefinition(table, partitionManager, partitionInfo,
+                    partitionDef, previousMaxValue, columnType, comparator);
+        }
+    }
+
+    private Object createPartitionFromDefinition(Table table, PartitionManager partitionManager,
+                                                 PartitionInfo partitionInfo, Map<String, Object> partitionDef,
+                                                 Object previousMaxValue, Class<?> columnType,
+                                                 Comparable<Object> comparator) {
+        String partitionName = (String) partitionDef.get("name");
+        String type = (String) partitionDef.get("type");
+        if (partitionInfo.type == PartitionInfo.PartitionType.RANGE) {
+            return createRangePartition(table, partitionManager, partitionName, type,
+                    partitionDef, previousMaxValue, columnType, comparator);
+        }
+        if (partitionInfo.type == PartitionInfo.PartitionType.LIST) {
+            createListPartition(table, partitionManager, partitionName, partitionDef);
+        } else if (partitionInfo.type == PartitionInfo.PartitionType.HASH) {
+            createHashPartitions(table, partitionManager, partitionDef);
+        }
+        return previousMaxValue;
+    }
+
+    private Object createRangePartition(Table table, PartitionManager partitionManager, String partitionName,
+                                        String type, Map<String, Object> partitionDef, Object previousMaxValue,
+                                        Class<?> columnType, Comparable<Object> comparator) {
+        if ("LESS_THAN".equals(type)) {
+            Object value = parsePartitionValue((String) partitionDef.get("value"), columnType);
+            RangePartition partition = new RangePartition(
+                partitionName,
+                table,
+                previousMaxValue, // lower bound is previous partition's max
+                value, // upper bound
+                comparator
+            );
+            partitionManager.addPartition(partition);
+            LOGGER.info("Created range partition {} with min={}, max={}", partitionName, previousMaxValue, value);
+            return value; // update for next partition
+        }
+        if ("LESS_THAN_MAXVALUE".equals(type)) {
+            // This is the last partition, no upper bound
+            RangePartition partition = new RangePartition(
+                partitionName,
+                table,
+                previousMaxValue, // lower bound is previous partition's max
+                null, // no upper bound (MAXVALUE)
+                comparator
+            );
+            partitionManager.addPartition(partition);
+            partitionManager.setDefaultPartition(partition);
+            LOGGER.info("Created MAXVALUE partition {} with min={}", partitionName, previousMaxValue);
+        }
+        return previousMaxValue;
+    }
+
+    private void createListPartition(Table table, PartitionManager partitionManager,
+                                     String partitionName, Map<String, Object> partitionDef) {
+        List<Object> values = (List<Object>) partitionDef.get("values");
+        ListPartition partition = new ListPartition(
+            partitionName,
+            table,
+            values
+        );
+        partitionManager.addPartition(partition);
+        if (values.contains(null)) {
+            partitionManager.setDefaultPartition(partition);
+        }
+    }
+
+    private void createHashPartitions(Table table, PartitionManager partitionManager,
+                                      Map<String, Object> partitionDef) {
+        // For HASH partitioning, the definition should specify total partitions
+        Integer totalPartitions = (Integer) partitionDef.get("total_partitions");
+        if (totalPartitions == null) {
+            return;
+        }
+        for (int i = 0; i < totalPartitions; i++) {
+            HashPartition partition = new HashPartition(
+                table.getName() + "_partition_" + i,
+                table,
+                i,
+                totalPartitions
+            );
+            partitionManager.addPartition(partition);
         }
     }
     
@@ -1695,62 +1750,124 @@ catalog.createTableSchema(
      */
     Object executeQueryInternal(String query, UUID transactionId) {
         LOGGER.debug("Executing query: {}", query);
-        SHARD_ROUTE.remove();
-        SHARD_JOIN.remove();
-        SHARD_INSERT.remove();
-        ShardRouter.clearExplainRouting();
+        clearShardRouting();
         // prompt4 #58: hot standby serves reads only — reject writes before
         // parsing so the gate costs one volatile read on the read path.
         if (hotStandbyMode) {
             diesel.replication.HotStandbyHandler.checkAllowed(query);
         }
-        Long maxRowsHint = parseMaxRowsHint(query);
-        String cleanQuery = stripMaxRowsHint(query);
-        if (CboSettings.enabled() && ConfigLoader.getMaterializedViewQueryRewrite()
-                && !MV_QUERY_REWRITE_SUPPRESSED.get() && !hasRlsTarget(cleanQuery)) {
-            QueryRewriter.Rewrite rewrite = new QueryRewriter(materializedViewManager,
-                    this::materializedViewColumns, this::isMaterializedViewUsable).rewrite(cleanQuery);
-            if (rewrite != null) {
-                cleanQuery = rewrite.sql();
+        QueryExecution exec = new QueryExecution(query, transactionId);
+        exec.rewriteQuery();
+        exec.planShards();
+        Object cached = exec.tryResultCache();
+        if (exec.cacheHit) {
+            return cached;
+        }
+        exec.parseAndCache();
+        exec.preparePlanCache();
+        return exec.dispatchAndRecord();
+    }
+
+    private void clearShardRouting() {
+        SHARD_ROUTE.remove();
+        SHARD_JOIN.remove();
+        SHARD_INSERT.remove();
+        ShardRouter.clearExplainRouting();
+    }
+
+    /** Per-query mutable state shared by the phases of {@link #executeQueryInternal}. */
+    private final class QueryExecution {
+        final String originalQuery;
+        final UUID transactionId;
+        Long maxRowsHint;
+        String cleanQuery;
+        ViewDmlRewriter.Rewrite viewDmlRewrite;
+        RlsApplier.Rewrite rlsRewrite;
+        DistributedInsertPlanner.InsertPlan shardInsert;
+        DistributedJoinPlanner.JoinPlan shardJoin;
+        DistributedQueryPlanner.Plan shardPlan;
+        Route shardRoute;
+        Transaction currentTransaction;
+        QueryCache.NormalizedSql normalizedSelect;
+        Query<?> parsedQuery;
+        long parseNanos;
+        CacheKey resultCacheKey;
+        long resultCacheVersion;
+        PlanCacheKey planCacheKey;
+        PlanDecision cachedPlan;
+        boolean feedbackContextSet;
+        boolean cacheHit;
+        long execStart;
+        String metricType;
+        CheckOptionValidator.Check previousCheck;
+        RlsRowValidator.Check previousRlsCheck;
+
+        QueryExecution(String query, UUID transactionId) {
+            this.originalQuery = query;
+            this.transactionId = transactionId;
+        }
+
+        void rewriteQuery() {
+            maxRowsHint = parseMaxRowsHint(originalQuery);
+            cleanQuery = stripMaxRowsHint(originalQuery);
+            if (CboSettings.enabled() && ConfigLoader.getMaterializedViewQueryRewrite()
+                    && !MV_QUERY_REWRITE_SUPPRESSED.get() && !hasRlsTarget(cleanQuery)) {
+                QueryRewriter.Rewrite rewrite = new QueryRewriter(materializedViewManager,
+                        Database.this::materializedViewColumns, Database.this::isMaterializedViewUsable)
+                        .rewrite(cleanQuery);
+                if (rewrite != null) {
+                    cleanQuery = rewrite.sql();
+                }
             }
+            ViewExpander.Rewrite viewRewrite = new ViewExpander(viewRegistry).expand(cleanQuery);
+            if (viewRewrite != null) {
+                cleanQuery = viewRewrite.sql();
+            }
+            viewDmlRewrite = new ViewDmlRewriter(viewRegistry).rewrite(cleanQuery);
+            if (viewDmlRewrite != null) {
+                cleanQuery = viewDmlRewrite.sql();
+            }
+            rewriteRls();
         }
-        ViewExpander.Rewrite viewRewrite = new ViewExpander(viewRegistry).expand(cleanQuery);
-        if (viewRewrite != null) {
-            cleanQuery = viewRewrite.sql();
-        }
-        ViewDmlRewriter.Rewrite viewDmlRewrite = new ViewDmlRewriter(viewRegistry).rewrite(cleanQuery);
-        if (viewDmlRewrite != null) {
-            cleanQuery = viewDmlRewrite.sql();
-        }
+
         // Prompt4 #119: inject enabled policies before the query-cache key and
         // parse, so cached plans can never bypass row-level security.
-        RlsApplier.Rewrite rlsRewrite = null;
-        if (!policyRegistry.isEmpty()
-                && !BypassRlsChecker.bypass(getUserStore(), CurrentUserContext.currentLogin(),
-                        CurrentUserContext.activeRole())) {
+        private void rewriteRls() {
+            if (policyRegistry.isEmpty()
+                    || BypassRlsChecker.bypass(getUserStore(), CurrentUserContext.currentLogin(),
+                            CurrentUserContext.activeRole())) {
+                return;
+            }
             rlsRewrite = new RlsApplier(policyRegistry).rewrite(cleanQuery,
                     CurrentUserContext.currentUser(), CurrentUserContext.currentTenant());
             if (rlsRewrite != null) {
                 cleanQuery = rlsRewrite.sql();
             }
         }
-        DistributedInsertPlanner.InsertPlan shardInsert = DistributedInsertPlanner.plan(cleanQuery, shardMap);
-        DistributedJoinPlanner.JoinPlan shardJoin = shardInsert == null
-                ? DistributedJoinPlanner.plan(cleanQuery, shardMap) : null;
-        DistributedQueryPlanner.Plan shardPlan = (shardJoin == null && shardInsert == null)
-                ? DistributedQueryPlanner.plan(cleanQuery, shardMap) : null;
-        Route shardRoute = shardPlan == null ? null : shardPlan.route();
-        if (shardJoin != null) {
-            if (shardJoin.isExplain()) {
-                ShardRouter.setExplainRouting(shardJoin.explainText());
-            } else {
-                cleanQuery = shardJoin.executeSql();
-            }
-        } else if (shardPlan != null) {
-            if (shardPlan.isExplain()) {
-                ShardRouter.setExplainRouting(shardPlan.explainText());
-            } else {
-                cleanQuery = shardPlan.executeSql();
+
+        void planShards() {
+            shardInsert = DistributedInsertPlanner.plan(cleanQuery, shardMap);
+            shardJoin = shardInsert == null
+                    ? DistributedJoinPlanner.plan(cleanQuery, shardMap) : null;
+            shardPlan = (shardJoin == null && shardInsert == null)
+                    ? DistributedQueryPlanner.plan(cleanQuery, shardMap) : null;
+            shardRoute = shardPlan == null ? null : shardPlan.route();
+            applyShardRewrite();
+        }
+
+        private void applyShardRewrite() {
+            if (shardJoin != null) {
+                if (shardJoin.isExplain()) {
+                    ShardRouter.setExplainRouting(shardJoin.explainText());
+                } else {
+                    cleanQuery = shardJoin.executeSql();
+                }
+            } else if (shardPlan != null) {
+                if (shardPlan.isExplain()) {
+                    ShardRouter.setExplainRouting(shardPlan.explainText());
+                } else {
+                    cleanQuery = shardPlan.executeSql();
+                }
             }
         }
 
@@ -1758,55 +1875,72 @@ catalog.createTableSchema(
         // the normalized (literal-free) structure and the actual literal
         // values match an entry from the current schema epoch; the MAX_ROWS
         // hint is excluded because it mutates the parsed AST per execution.
-        Transaction currentTransaction = transactionId != null ? activeTransactions.get(transactionId) : null;
-        boolean inActiveTransaction = currentTransaction != null && currentTransaction.isActive();
-        QueryCache.NormalizedSql normalizedSelect = null;
-        boolean feedbackContextSet = false;
-        Query<?> parsedQuery = null;
-        long parseNanos = 0;
-        CacheKey resultCacheKey = null;
-        long resultCacheVersion = 0;
-        if (maxRowsHint == null && shardRoute == null && (shardJoin == null || shardJoin.isExplain())) {
+        Object tryResultCache() {
+            currentTransaction = transactionId != null ? activeTransactions.get(transactionId) : null;
+            boolean inActiveTransaction = currentTransaction != null && currentTransaction.isActive();
+            if (!isNormalizationEligible()) {
+                return null;
+            }
             String trimmed = cleanQuery.trim();
             // Prompt 38 (java:S2259): toUpperCasePreservingQuotedIdentifiers can
             // return null; wrap in Optional to avoid NPE.
-            if (Optional.ofNullable(QueryParser.toUpperCasePreservingQuotedIdentifiers(trimmed)).orElse("").startsWith(SqlKeywords.SELECT)) {
-                try {
-                    normalizedSelect = QueryCache.normalize(trimmed);
-                    // Prompt4 #154: eligibility is checked on the normalized
-                    // (literal-free) key so volatile tokens inside string
-                    // literals do not exclude a query.
-                    boolean resultCacheEligible = !inActiveTransaction && queryResultCache.isEnabled()
-                            && CteRegistry.current() == null
-                            && CacheInvalidator.isCacheable(normalizedSelect.key);
-                    // Prompt 4 #49 (R3-013c): the compat flag changes literal
-                    // values inside the AST, so entries parsed under one flag
-                    // must not be served to the other; prefix the key.
-                    if (ConfigLoader.getCompatUppercaseStringLiterals()) {
-                        normalizedSelect = new QueryCache.NormalizedSql(
-                                "COMPAT_UC " + normalizedSelect.key, normalizedSelect.literals);
-                    }
-                    // Prompt4 #154: serve repeated SELECTs from the result cache
-                    // before parsing/executing. Active transactions keep their
-                    // own snapshot and never read or populate the shared cache.
-                    if (resultCacheEligible) {
-                        resultCacheKey = new CacheKey(normalizedSelect.key, normalizedSelect.literals);
-                        resultCacheVersion = queryResultCache.getVersion();
-                        List<Map<String, Object>> cachedRows = queryResultCache.get(resultCacheKey);
-                        if (cachedRows != null) {
-                            recordQueryMetrics("SELECT", true, 0L);
-                            QueryProfiler.getInstance().record(cleanQuery, 0L, 0L, 0L, 0L, 0, 0);
-                            return MaskingApplier.apply(cleanQuery, cachedRows, maskingPolicyRegistry,
-                                    CurrentUserContext.currentUser());
-                        }
-                    }
-                    parsedQuery = queryCache.get(normalizedSelect, queryCache.currentEpoch());
-                } catch (IllegalArgumentException e) {
-                    normalizedSelect = null;
-                }
+            if (!Optional.ofNullable(QueryParser.toUpperCasePreservingQuotedIdentifiers(trimmed))
+                    .orElse("").startsWith(SqlKeywords.SELECT)) {
+                return null;
             }
+            try {
+                normalizedSelect = QueryCache.normalize(trimmed);
+                // Prompt 4 #49 (R3-013c): the compat flag changes literal
+                // values inside the AST, so entries parsed under one flag
+                // must not be served to the other; prefix the key.
+                if (ConfigLoader.getCompatUppercaseStringLiterals()) {
+                    normalizedSelect = new QueryCache.NormalizedSql(
+                            "COMPAT_UC " + normalizedSelect.key, normalizedSelect.literals);
+                }
+                Object cached = serveResultCache(inActiveTransaction);
+                if (cacheHit) {
+                    return cached;
+                }
+                parsedQuery = queryCache.get(normalizedSelect, queryCache.currentEpoch());
+            } catch (IllegalArgumentException e) {
+                normalizedSelect = null;
+            }
+            return null;
         }
-        if (parsedQuery == null) {
+
+        private boolean isNormalizationEligible() {
+            return maxRowsHint == null && shardRoute == null && (shardJoin == null || shardJoin.isExplain());
+        }
+
+        // Prompt4 #154: serve repeated SELECTs from the result cache before
+        // parsing/executing. Active transactions keep their own snapshot and
+        // never read or populate the shared cache.
+        private Object serveResultCache(boolean inActiveTransaction) {
+            // Eligibility is checked on the normalized (literal-free) key so
+            // volatile tokens inside string literals do not exclude a query.
+            boolean resultCacheEligible = !inActiveTransaction && queryResultCache.isEnabled()
+                    && CteRegistry.current() == null
+                    && CacheInvalidator.isCacheable(normalizedSelect.key);
+            if (!resultCacheEligible) {
+                return null;
+            }
+            resultCacheKey = new CacheKey(normalizedSelect.key, normalizedSelect.literals);
+            resultCacheVersion = queryResultCache.getVersion();
+            List<Map<String, Object>> cachedRows = queryResultCache.get(resultCacheKey);
+            if (cachedRows == null) {
+                return null;
+            }
+            cacheHit = true;
+            recordQueryMetrics("SELECT", true, 0L);
+            QueryProfiler.getInstance().record(cleanQuery, 0L, 0L, 0L, 0L, 0, 0);
+            return MaskingApplier.apply(cleanQuery, cachedRows, maskingPolicyRegistry,
+                    CurrentUserContext.currentUser());
+        }
+
+        void parseAndCache() {
+            if (parsedQuery != null) {
+                return;
+            }
             long parseStart = System.nanoTime();
             // Prompt4 #44: a parse failure (e.g. unknown table) happens before
             // the dispatch try-block below, so record it as a query error here
@@ -1826,55 +1960,88 @@ catalog.createTableSchema(
                 queryCache.put(normalizedSelect, parsedQuery, parseNanos, queryCache.currentEpoch());
             }
         }
-        PlanCacheKey planCacheKey = null;
-        PlanDecision cachedPlan = null;
-        if (CboSettings.enabled() && normalizedSelect != null) {
-            planCacheKey = PlanCacheKey.of(normalizedSelect.key, normalizedSelect.literals,
-                    StatisticsCollector.currentVersion());
-            cachedPlan = planCache.get(planCacheKey);
+
+        void preparePlanCache() {
+            if (CboSettings.enabled() && normalizedSelect != null) {
+                planCacheKey = PlanCacheKey.of(normalizedSelect.key, normalizedSelect.literals,
+                        StatisticsCollector.currentVersion());
+                cachedPlan = planCache.get(planCacheKey);
+            }
+            bindPlanCacheToSelect();
+            if (normalizedSelect != null && parsedQuery instanceof SelectQuery && planFeedbackStore.enabled()) {
+                PlanFeedbackStore.setCurrentQuery(Database.this, normalizedSelect.key);
+                feedbackContextSet = true;
+            }
+            applyMaxRowsHint(parsedQuery, maxRowsHint);
         }
-        if (planCacheKey != null && parsedQuery instanceof SelectQuery select) {
-            select.setPlanCacheKey(planCacheKey);
-            select.setCachedPlan(cachedPlan);
-        } else if (!CboSettings.enabled() && parsedQuery instanceof SelectQuery select) {
-            select.setCachedPlan(null);
+
+        private void bindPlanCacheToSelect() {
+            if (planCacheKey != null && parsedQuery instanceof SelectQuery select) {
+                select.setPlanCacheKey(planCacheKey);
+                select.setCachedPlan(cachedPlan);
+            } else if (!CboSettings.enabled() && parsedQuery instanceof SelectQuery select) {
+                select.setCachedPlan(null);
+            }
         }
-        if (normalizedSelect != null && parsedQuery instanceof SelectQuery && planFeedbackStore.enabled()) {
-            PlanFeedbackStore.setCurrentQuery(this, normalizedSelect.key);
-            feedbackContextSet = true;
-        }
-        applyMaxRowsHint(parsedQuery, maxRowsHint);
 
         // Prompt 18: the execution phase is timed around the dispatch and the
         // phase breakdown is reported to the QueryProfiler (parse time is known
         // above; plan/sort time come from the SelectQuery that just executed).
-        long execStart = System.nanoTime();
-        // Prompt4 #44: standard metrics — query counter by type/status plus a
-        // latency histogram. The duration mirrors QueryProfiler semantics
-        // (dispatch wall time; parsing is timed separately above).
-        String metricType = queryTypeOf(parsedQuery);
-        CheckOptionValidator.Check previousCheck = CheckOptionValidator.current();
-        CheckOptionValidator.arm(viewDmlRewrite != null && viewDmlRewrite.checkOption()
-                ? new CheckOptionValidator.Check(viewDmlRewrite.viewName(), viewDmlRewrite.baseTable(),
-                        viewDmlRewrite.where())
-                : null);
-        RlsRowValidator.Check previousRlsCheck = RlsRowValidator.current();
-        RlsRowValidator.arm(rlsRewrite != null
-                && rlsRewrite.command() == RowLevelSecurityPolicy.Command.INSERT
-                ? new RlsRowValidator.Check(rlsRewrite.tableName(), rlsRewrite.expressions(),
-                        rlsRewrite.policyNames(), rlsRewrite.kinds())
-                : null);
-        if (shardInsert != null) {
-            SHARD_INSERT.set(shardInsert);
-            cleanQuery = shardInsert.works().get(0).sql();
-        } else if (shardJoin != null && !shardJoin.isExplain()) {
-            SHARD_JOIN.set(shardJoin);
-        } else if (shardPlan != null && !shardPlan.isExplain()) {
-            SHARD_ROUTE.set(shardRoute);
-            SHARD_PLAN.set(shardPlan);
+        Object dispatchAndRecord() {
+            execStart = System.nanoTime();
+            // Prompt4 #44: standard metrics — query counter by type/status plus a
+            // latency histogram. The duration mirrors QueryProfiler semantics
+            // (dispatch wall time; parsing is timed separately above).
+            metricType = queryTypeOf(parsedQuery);
+            previousCheck = CheckOptionValidator.current();
+            armCheckOptionValidator();
+            previousRlsCheck = RlsRowValidator.current();
+            armRlsRowValidator();
+            setShardContext();
+            try {
+                Object result = dispatch(parsedQuery, cleanQuery, currentTransaction, transactionId);
+                cacheExecutionResult(result);
+                recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
+                recordQueryMetrics(metricType, true, System.nanoTime() - execStart);
+                return MaskingApplier.apply(cleanQuery, result, maskingPolicyRegistry,
+                        CurrentUserContext.currentUser());
+            } catch (RuntimeException e) {
+                recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
+                recordQueryMetrics(metricType, false, System.nanoTime() - execStart);
+                throw e;
+            } finally {
+                cleanupQueryContext();
+            }
         }
-        try {
-            Object result = dispatch(parsedQuery, cleanQuery, currentTransaction, transactionId);
+
+        private void armCheckOptionValidator() {
+            CheckOptionValidator.arm(viewDmlRewrite != null && viewDmlRewrite.checkOption()
+                    ? new CheckOptionValidator.Check(viewDmlRewrite.viewName(), viewDmlRewrite.baseTable(),
+                            viewDmlRewrite.where())
+                    : null);
+        }
+
+        private void armRlsRowValidator() {
+            RlsRowValidator.arm(rlsRewrite != null
+                    && rlsRewrite.command() == RowLevelSecurityPolicy.Command.INSERT
+                    ? new RlsRowValidator.Check(rlsRewrite.tableName(), rlsRewrite.expressions(),
+                            rlsRewrite.policyNames(), rlsRewrite.kinds())
+                    : null);
+        }
+
+        private void setShardContext() {
+            if (shardInsert != null) {
+                SHARD_INSERT.set(shardInsert);
+                cleanQuery = shardInsert.works().get(0).sql();
+            } else if (shardJoin != null && !shardJoin.isExplain()) {
+                SHARD_JOIN.set(shardJoin);
+            } else if (shardPlan != null && !shardPlan.isExplain()) {
+                SHARD_ROUTE.set(shardRoute);
+                SHARD_PLAN.set(shardPlan);
+            }
+        }
+
+        private void cacheExecutionResult(Object result) {
             if (cachedPlan == null && planCacheKey != null && parsedQuery instanceof SelectQuery select) {
                 PlanDecision decision = select.getPlanDecision();
                 if (decision != null) {
@@ -1888,19 +2055,9 @@ catalog.createTableSchema(
                 queryResultCache.putIfVersion(resultCacheKey, cachedRowMaps(result),
                         CacheInvalidator.dependentTables(normalizedSelect.key), resultCacheVersion);
             }
-            recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
-            recordQueryMetrics(metricType, true, System.nanoTime() - execStart);
-            return MaskingApplier.apply(cleanQuery, result, maskingPolicyRegistry,
-                    CurrentUserContext.currentUser());
-        } catch (DieselException e) {
-            recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
-            recordQueryMetrics(metricType, false, System.nanoTime() - execStart);
-            throw e;
-        } catch (RuntimeException e) {
-            recordQueryProfiling(parsedQuery, cleanQuery, parseNanos, System.nanoTime() - execStart);
-            recordQueryMetrics(metricType, false, System.nanoTime() - execStart);
-            throw e;
-        } finally {
+        }
+
+        private void cleanupQueryContext() {
             SHARD_ROUTE.remove();
             SHARD_PLAN.remove();
             SHARD_JOIN.remove();
@@ -1951,24 +2108,33 @@ catalog.createTableSchema(
                 return executeQueryInternal(query, transactionId);
             });
 
-            // A successful own-account password change clears the must-change flag
-            // on the live session (prompt4 #32): the flag inside the password hash
-            // was already rewritten by UserStore.updatePassword, but Session keeps
-            // its own volatile copy that must follow suit.
-            if (session != null && session.isMustChangePassword() && AlterUserQuery.isAlterUser(query)) {
-                String target = AlterUserQuery.targetUserName(query);
-                if (target != null && target.equalsIgnoreCase(session.getUserName())) {
-                    session.setMustChangePassword(false);
-                }
-            }
+            clearMustChangePasswordIfNeeded(session, query);
             return result;
         } finally {
             CurrentUserContext.restore(previousState);
-            if (previousManager == null) {
-                SequenceManager.CURRENT.remove();
-            } else {
-                SequenceManager.CURRENT.set(previousManager);
-            }
+            restoreSequenceManager(previousManager);
+        }
+    }
+
+    // A successful own-account password change clears the must-change flag
+    // on the live session (prompt4 #32): the flag inside the password hash
+    // was already rewritten by UserStore.updatePassword, but Session keeps
+    // its own volatile copy that must follow suit.
+    private void clearMustChangePasswordIfNeeded(Session session, String query) {
+        if (session == null || !session.isMustChangePassword() || !AlterUserQuery.isAlterUser(query)) {
+            return;
+        }
+        String target = AlterUserQuery.targetUserName(query);
+        if (target != null && target.equalsIgnoreCase(session.getUserName())) {
+            session.setMustChangePassword(false);
+        }
+    }
+
+    private void restoreSequenceManager(SequenceManager previousManager) {
+        if (previousManager == null) {
+            SequenceManager.CURRENT.remove();
+        } else {
+            SequenceManager.CURRENT.set(previousManager);
         }
     }
 
@@ -2037,10 +2203,7 @@ catalog.createTableSchema(
         // require the database-wide ADMIN privilege (prompt4 #32). With the
         // must-change flag still set, the check inside denies cross-account.
         if (parsedQuery instanceof AlterUserQuery aq) {
-            if (aq.getUserName() != null && aq.getUserName().equalsIgnoreCase(session.getUserName())) {
-                return;
-            }
-            getAuthorizer().check(session, Privilege.Action.ADMIN, "");
+            checkAlterUserAuthorization(session, aq);
             return;
         }
 
@@ -2062,7 +2225,18 @@ catalog.createTableSchema(
             // table-level privilege requirement.
             return;
         }
+        checkTableAccess(session, action, tables, parsedQuery);
+    }
 
+    private void checkAlterUserAuthorization(Session session, AlterUserQuery aq) {
+        if (aq.getUserName() != null && aq.getUserName().equalsIgnoreCase(session.getUserName())) {
+            return;
+        }
+        getAuthorizer().check(session, Privilege.Action.ADMIN, "");
+    }
+
+    private void checkTableAccess(Session session, Privilege.Action action,
+                                  List<String> tables, Query<?> parsedQuery) {
         if (tables.size() == 1) {
             // Single table access
             getAuthorizer().check(session, action, tables.get(0));
@@ -2076,12 +2250,13 @@ catalog.createTableSchema(
 
         // Prompt4 #122: column-scoped SELECT/UPDATE grants are checked after
         // the table-level gate. A bare "*" requires a table-wide grant.
-        if (!tables.isEmpty()) {
-            if (parsedQuery instanceof SelectQuery select && action == Privilege.Action.SELECT) {
-                checkColumnAccess(session, action, tables, select.getColumns());
-            } else if (parsedQuery instanceof UpdateQuery update && action == Privilege.Action.UPDATE) {
-                checkColumnAccess(session, action, tables, update.getUpdates().keySet());
-            }
+        if (tables.isEmpty()) {
+            return;
+        }
+        if (parsedQuery instanceof SelectQuery select && action == Privilege.Action.SELECT) {
+            checkColumnAccess(session, action, tables, select.getColumns());
+        } else if (parsedQuery instanceof UpdateQuery update && action == Privilege.Action.UPDATE) {
+            checkColumnAccess(session, action, tables, update.getUpdates().keySet());
         }
     }
 
@@ -2108,12 +2283,30 @@ catalog.createTableSchema(
         }
         if (parsedQuery instanceof UpdateQuery) return Privilege.Action.UPDATE;
         if (parsedQuery instanceof DeleteQuery) return Privilege.Action.DELETE;
+        Privilege.Action ddlAction = actionForSchemaQuery(parsedQuery);
+        if (ddlAction != null) {
+            return ddlAction;
+        }
+        if (isAdminQuery(parsedQuery)) {
+            return Privilege.Action.ADMIN;
+        }
+        if (isAlterQuery(parsedQuery)) {
+            return Privilege.Action.ALTER;
+        }
+        return Privilege.Action.SELECT; // Default for unknown query types
+    }
+
+    private static Privilege.Action actionForSchemaQuery(Query<?> parsedQuery) {
         if (parsedQuery instanceof CreateTableQuery || parsedQuery instanceof CreateMaterializedViewQuery
                 || parsedQuery instanceof CreateTriggerQuery || parsedQuery instanceof CreateViewQuery
                 || parsedQuery instanceof CreateTypeQuery || parsedQuery instanceof CreateFunctionQuery
                 || parsedQuery instanceof CreateShardedTableQuery || parsedQuery instanceof CreatePolicyQuery
                 || parsedQuery instanceof CreateMaskingPolicyQuery || parsedQuery instanceof CreateTablespaceQuery
-                || parsedQuery instanceof CreateSequenceQuery) {
+                || parsedQuery instanceof CreateSequenceQuery
+                || parsedQuery instanceof CreateIndexQueryBase
+                || parsedQuery instanceof CreateCompositeIndexQuery
+                || parsedQuery instanceof CreateCoveringIndexQuery
+                || parsedQuery instanceof CreateExpressionIndexQuery) {
             return Privilege.Action.CREATE;
         }
         if (parsedQuery instanceof DropTableQuery || parsedQuery instanceof DropTriggerQuery
@@ -2123,23 +2316,22 @@ catalog.createTableSchema(
                 || parsedQuery instanceof TruncateTableQuery) {
             return Privilege.Action.DROP;
         }
-        if (parsedQuery instanceof CreateIndexQueryBase
-                || parsedQuery instanceof CreateCompositeIndexQuery
-                || parsedQuery instanceof CreateCoveringIndexQuery
-                || parsedQuery instanceof CreateExpressionIndexQuery) {
-            return Privilege.Action.CREATE;
-        }
-        if (parsedQuery instanceof CreateUserQuery || parsedQuery instanceof CreateRoleQuery
+        return null;
+    }
+
+    private static boolean isAdminQuery(Query<?> parsedQuery) {
+        return parsedQuery instanceof CreateUserQuery || parsedQuery instanceof CreateRoleQuery
             || parsedQuery instanceof DropUserQuery || parsedQuery instanceof DropRoleQuery
             || parsedQuery instanceof AlterRoleQuery ||
             parsedQuery instanceof CreateTenantQuery || parsedQuery instanceof DropTenantQuery ||
             parsedQuery instanceof GrantRoleQuery || parsedQuery instanceof GrantPrivilegeQuery ||
             parsedQuery instanceof RevokePrivilegeQuery || parsedQuery instanceof AlterUserQuery
             || parsedQuery instanceof ColumnGrantQuery || parsedQuery instanceof ColumnRevokeQuery
-            || parsedQuery instanceof HeuristicResolutionQuery) {
-            return Privilege.Action.ADMIN;
-        }
-        if (parsedQuery instanceof AlterTableAddForeignKeyQuery
+            || parsedQuery instanceof HeuristicResolutionQuery;
+    }
+
+    private static boolean isAlterQuery(Query<?> parsedQuery) {
+        return parsedQuery instanceof AlterTableAddForeignKeyQuery
                 || parsedQuery instanceof AlterTableAddCheckConstraintQuery
                 || parsedQuery instanceof ValidateConstraintQuery
                 || parsedQuery instanceof DropConstraintQuery
@@ -2147,10 +2339,7 @@ catalog.createTableSchema(
                 || parsedQuery instanceof AlterTableDropColumnQuery
                     || parsedQuery instanceof AlterTableExchangePartitionQuery
                     || parsedQuery instanceof AlterStatusQuery || parsedQuery instanceof AlterTableRlsQuery
-                    || parsedQuery instanceof RefreshMaterializedViewQuery) {
-            return Privilege.Action.ALTER;
-        }
-        return Privilege.Action.SELECT; // Default for unknown query types
+                    || parsedQuery instanceof RefreshMaterializedViewQuery;
     }
 
     /**
@@ -2185,27 +2374,33 @@ catalog.createTableSchema(
         }
 
         if (parsedQuery instanceof SelectQuery sq) {
-            if (sq.getDerivedMainTable() != null) {
-                tables.add(sq.getDerivedMainTable().getName());
-            } else {
-                // Plain SELECT: authorize the main table and every joined table
-                if (sq.getTableName() != null && !sq.getTableName().isEmpty()) {
-                    tables.add(sq.getTableName());
-                }
-                for (QueryParser.JoinInfo join : sq.getJoins()) {
-                    if (join.tableName != null && !join.tableName.isEmpty()
-                            && !join.tableName.equals(sq.getTableName())) {
-                        tables.add(join.tableName);
-                    }
-                }
-            }
+            tables.addAll(extractSelectTables(sq));
         } else {
             String tableName = extractTableName(cleanQuery);
             if (tableName != null) {
                 tables.add(tableName);
             }
         }
-        
+
+        return tables;
+    }
+
+    private List<String> extractSelectTables(SelectQuery sq) {
+        List<String> tables = new ArrayList<>();
+        if (sq.getDerivedMainTable() != null) {
+            tables.add(sq.getDerivedMainTable().getName());
+            return tables;
+        }
+        // Plain SELECT: authorize the main table and every joined table
+        if (sq.getTableName() != null && !sq.getTableName().isEmpty()) {
+            tables.add(sq.getTableName());
+        }
+        for (QueryParser.JoinInfo join : sq.getJoins()) {
+            if (join.tableName != null && !join.tableName.isEmpty()
+                    && !join.tableName.equals(sq.getTableName())) {
+                tables.add(join.tableName);
+            }
+        }
         return tables;
     }
 
@@ -2459,7 +2654,25 @@ catalog.createTableSchema(
         transaction.setSnapshotCsn(txStatusTracker.getCurrentCommitCsn());
     }
 
+    private static final Object UNHANDLED = new Object();
+
     private Object dispatchInternal(Query<?> parsedQuery, String cleanQuery, Transaction currentTransaction, UUID transactionId) {
+        Object result = dispatchShardRouting(parsedQuery);
+        if (result != UNHANDLED) {
+            return result;
+        }
+        result = dispatchTransactionControl(parsedQuery, currentTransaction, transactionId);
+        if (result != UNHANDLED) {
+            return result;
+        }
+        result = dispatchSchemaChanges(parsedQuery, currentTransaction);
+        if (result != UNHANDLED) {
+            return result;
+        }
+        return dispatchAdminAndData(parsedQuery, cleanQuery, currentTransaction);
+    }
+
+    private Object dispatchShardRouting(Query<?> parsedQuery) {
         DistributedInsertPlanner.InsertPlan shardInsert = SHARD_INSERT.get();
         if (shardInsert != null) {
             SHARD_INSERT.remove();
@@ -2480,6 +2693,20 @@ catalog.createTableSchema(
             SHARD_ROUTE.remove();
             return getShardManager().execute(shardRoute);
         }
+        return UNHANDLED;
+    }
+
+    private Object dispatchTransactionControl(Query<?> parsedQuery, Transaction currentTransaction,
+                                              UUID transactionId) {
+        Object result = dispatchSessionSettings(parsedQuery, currentTransaction, transactionId);
+        if (result != UNHANDLED) {
+            return result;
+        }
+        return dispatchTransactionCommands(parsedQuery, currentTransaction, transactionId);
+    }
+
+    private Object dispatchSessionSettings(Query<?> parsedQuery, Transaction currentTransaction,
+                                           UUID transactionId) {
         if (parsedQuery instanceof SetIsolationLevelQuery q) {
             return executeSetIsolationLevel(q);
         }
@@ -2498,6 +2725,11 @@ catalog.createTableSchema(
         if (parsedQuery instanceof ResetPlanFeedbackQuery) {
             return executeResetPlanFeedback();
         }
+        return dispatchTransactionLifecycle(parsedQuery, currentTransaction, transactionId);
+    }
+
+    private Object dispatchTransactionLifecycle(Query<?> parsedQuery, Transaction currentTransaction,
+                                                UUID transactionId) {
         if (parsedQuery instanceof BeginTransactionQuery q) {
             return executeBeginTransaction(q, currentTransaction);
         }
@@ -2513,6 +2745,11 @@ catalog.createTableSchema(
         if (parsedQuery instanceof RollbackPreparedTransactionQuery q) {
             return rollbackPreparedTransaction(q.gid());
         }
+        return UNHANDLED;
+    }
+
+    private Object dispatchTransactionCommands(Query<?> parsedQuery, Transaction currentTransaction,
+                                               UUID transactionId) {
         if (parsedQuery instanceof HeuristicResolutionQuery q) {
             return resolveTwoPcHeuristically(q.gid(), q.decision());
         }
@@ -2531,6 +2768,18 @@ catalog.createTableSchema(
         if (parsedQuery instanceof BatchQuery batchQuery) {
             return executeBatchQuery(batchQuery, currentTransaction, transactionId);
         }
+        return UNHANDLED;
+    }
+
+    private Object dispatchSchemaChanges(Query<?> parsedQuery, Transaction currentTransaction) {
+        Object result = dispatchCreateObjects(parsedQuery);
+        if (result != UNHANDLED) {
+            return result;
+        }
+        return dispatchDropAndAlter(parsedQuery, currentTransaction);
+    }
+
+    private Object dispatchCreateObjects(Query<?> parsedQuery) {
         if (parsedQuery instanceof CreateTableQuery q) {
             return executeCreateTable(q);
         }
@@ -2555,6 +2804,10 @@ catalog.createTableSchema(
         if (parsedQuery instanceof CreatePolicyQuery q) {
             return createPolicy(q);
         }
+        return UNHANDLED;
+    }
+
+    private Object dispatchCreateObjectsContinued(Query<?> parsedQuery) {
         if (parsedQuery instanceof DropPolicyQuery q) {
             return dropPolicy(q);
         }
@@ -2576,6 +2829,18 @@ catalog.createTableSchema(
         if (parsedQuery instanceof RefreshMaterializedViewQuery q) {
             return refreshMaterializedView(q);
         }
+        return UNHANDLED;
+    }
+
+    private Object dispatchDropAndAlter(Query<?> parsedQuery, Transaction currentTransaction) {
+        Object result = dispatchCreateObjectsContinued(parsedQuery);
+        if (result != UNHANDLED) {
+            return result;
+        }
+        return dispatchDropTableAndConstraints(parsedQuery, currentTransaction);
+    }
+
+    private Object dispatchDropTableAndConstraints(Query<?> parsedQuery, Transaction currentTransaction) {
         if (parsedQuery instanceof DropTableQuery q) {
             dropTable(q.getTableName(), q.isCascade());
             return "Table dropped successfully";
@@ -2601,6 +2866,10 @@ catalog.createTableSchema(
         if (parsedQuery instanceof AlterTableAddForeignKeyQuery q) {
             return dispatchAlterAddForeignKey(q);
         }
+        return UNHANDLED;
+    }
+
+    private Object dispatchAlterTail(Query<?> parsedQuery) {
         if (parsedQuery instanceof AlterTableAddCheckConstraintQuery q) {
             CheckConstraint constraint = q.getConstraint();
             addCheckConstraint(getTable(constraint.getTableName()), constraint);
@@ -2624,6 +2893,26 @@ catalog.createTableSchema(
         if (parsedQuery instanceof AlterStatusQuery) {
             return executeAlterStatus();
         }
+        return UNHANDLED;
+    }
+
+    private Object dispatchAdminAndData(Query<?> parsedQuery, String cleanQuery, Transaction currentTransaction) {
+        Object result = dispatchAlterTail(parsedQuery);
+        if (result != UNHANDLED) {
+            return result;
+        }
+        result = dispatchSecurityAndShow(parsedQuery);
+        if (result != UNHANDLED) {
+            return result;
+        }
+        result = dispatchIndexesAndMaintenance(parsedQuery, currentTransaction);
+        if (result != UNHANDLED) {
+            return result;
+        }
+        return dispatchIngestionAndSpecialSelects(parsedQuery, cleanQuery, currentTransaction);
+    }
+
+    private Object dispatchSecurityAndShow(Query<?> parsedQuery) {
         if (parsedQuery instanceof CreateUserQuery q) {
             return executeCreateUser(q);
         }
@@ -2648,6 +2937,10 @@ catalog.createTableSchema(
         if (parsedQuery instanceof AlterRoleQuery q) {
             return executeAlterRole(q);
         }
+        return dispatchGrants(parsedQuery);
+    }
+
+    private Object dispatchGrants(Query<?> parsedQuery) {
         if (parsedQuery instanceof CreateTenantQuery q) {
             return executeCreateTenant(q);
         }
@@ -2672,6 +2965,10 @@ catalog.createTableSchema(
         if (parsedQuery instanceof AlterUserQuery q) {
             return executeAlterUser(q);
         }
+        return UNHANDLED;
+    }
+
+    private Object dispatchIndexesAndMaintenance(Query<?> parsedQuery, Transaction currentTransaction) {
         if (parsedQuery instanceof CreateCompositeIndexQuery q) {
             return executeCreateCompositeIndex(q, currentTransaction);
         }
@@ -2696,6 +2993,11 @@ catalog.createTableSchema(
         if (parsedQuery instanceof FlushCacheQuery q) {
             return executeFlushCache(q);
         }
+        return UNHANDLED;
+    }
+
+    private Object dispatchIngestionAndSpecialSelects(Query<?> parsedQuery, String cleanQuery,
+                                                      Transaction currentTransaction) {
         if (parsedQuery instanceof BulkInsertQuery q) {
             return executeBulkInsert(q, currentTransaction);
         }
@@ -2717,6 +3019,11 @@ catalog.createTableSchema(
         if (parsedQuery instanceof DropSubscriptionQuery q) {
             return executeDropSubscription(q);
         }
+        return dispatchSpecialSelects(parsedQuery, cleanQuery, currentTransaction);
+    }
+
+    private Object dispatchSpecialSelects(Query<?> parsedQuery, String cleanQuery,
+                                          Transaction currentTransaction) {
         // Prompt 4 #48 (R3-013b): constant SELECT without FROM (SELECT 1 = 1)
         // has no table, so it must be answered before executeDataQuery, which
         // would try to extract a table name and throw.
@@ -3157,6 +3464,15 @@ catalog.createTableSchema(
         Transaction transaction;
         int deltaStart;
         long statsMark;
+        boolean implicit;
+        boolean previousAutoCommit;
+        MvccReadContext.Context previousContext;
+        Table table;
+        String tableName;
+        String operation;
+        String marker;
+        Transaction.BookkeepingSnapshot bookkeeping;
+        Set<Integer> modifiedRowsBefore;
 
         BulkLoadContext(BulkLoadOptions options) {
             this.options = options;
@@ -3202,80 +3518,23 @@ catalog.createTableSchema(
         BulkBatchCommitter.resetStats();
         BulkErrorHandler.resetStats();
         BulkProgressReporter.reset();
-        boolean previousAutoCommit = autoCommit;
         BulkLoadContext context = new BulkLoadContext(options);
+        context.implicit = implicit;
+        context.table = table;
+        context.tableName = tableName;
+        context.operation = operation;
+        context.previousAutoCommit = autoCommit;
+        context.previousContext = MvccReadContext.get();
         context.deltaStart = table.rowMirror().size();
-        Transaction transaction = currentTransaction;
-        context.transaction = transaction;
-        String marker = null;
-        Transaction.BookkeepingSnapshot bookkeeping = null;
-        Set<Integer> modifiedRowsBefore = null;
-        if (implicit) {
-            transaction = beginInternalTransaction();
-            context.transaction = transaction;
-        } else {
-            bookkeeping = transaction.snapshotBookkeeping();
-            Set<Integer> existing = transaction.getModifiedRows().get(tableName);
-            modifiedRowsBefore = existing == null ? Set.of() : new HashSet<>(existing);
-            marker = "__BULK_" + UUID.randomUUID().toString().replace("-", "").toUpperCase(Locale.ROOT);
-            transaction.getUndoLog().appendSavepointMarker(marker);
-        }
+        initBulkLoadTransaction(context, currentTransaction);
+        configureBulkCommitter(context, rowsTotal);
 
-        if (implicit && options.batchSize() > 0) {
-            context.committer = new BulkBatchCommitter(options.batchSize(), () -> {
-                Transaction current = context.transaction;
-                if (current == null || !current.isActive()) {
-                    return;
-                }
-                executeCommit(current, current.getTransactionId());
-                recordAutoCommitDeltas(tableName, table, context.deltaStart);
-                refreshMaterializedViewsAfterAutoCommit(tableName);
-                queryResultCache.invalidateTable(tableName);
-                StatisticsCollector.noteRowsChanged(table, context.inserted.get() - context.statsMark);
-                context.statsMark = context.inserted.get();
-                context.deltaStart = table.rowMirror().size();
-                context.transaction = beginInternalTransaction();
-                MvccReadContext.set(MvccReadContext.contextFor(context.transaction));
-            });
-        }
-        if (options.progress()) {
-            context.progress = new BulkProgressReporter(rowsTotal, bulkProgressListener);
-        }
-
-        MvccReadContext.Context previousContext = MvccReadContext.get();
         boolean succeeded = false;
         try {
             if (implicit) {
                 MvccReadContext.set(MvccReadContext.contextFor(context.transaction));
             }
-            long count;
-            try {
-                count = action.load(context);
-            } catch (IOException e) {
-                throw new DieselException(operation + " failed: " + e.getMessage(), e);
-            }
-            count = context.inserted.get();
-            queryResultCache.invalidateTable(tableName);
-            StatisticsCollector.noteRowsChanged(table, count - context.statsMark);
-            StatisticsCollector.maybeAutoAnalyze(this, table);
-            if (implicit) {
-                boolean pending = context.committer == null || !context.committer.enabled()
-                        || context.committer.pendingRows() > 0;
-                Transaction current = context.transaction;
-                if (pending && current != null && current.isActive()) {
-                    executeCommit(current, current.getTransactionId());
-                    if (context.committer != null) {
-                        context.committer.noteCommit();
-                    }
-                    recordAutoCommitDeltas(tableName, table, context.deltaStart);
-                    refreshMaterializedViewsAfterAutoCommit(tableName);
-                } else if (current != null && current.isActive()) {
-                    executeRollback(current, current.getTransactionId());
-                }
-            }
-            if (context.progress != null) {
-                context.progress.finish();
-            }
+            long count = runBulkLoad(context, action, operation);
             succeeded = true;
             return count;
         } catch (RuntimeException e) {
@@ -3284,48 +3543,138 @@ catalog.createTableSchema(
             }
             throw e;
         } finally {
-            transaction = context.transaction;
             if (implicit) {
-                MvccReadContext.set(previousContext);
-                autoCommit = previousAutoCommit;
-                if (!succeeded && transaction != null && transaction.isActive()) {
-                    try {
-                        executeRollback(transaction, transaction.getTransactionId());
-                    } catch (RuntimeException e) {
-                        LOGGER.error("{} rollback failed: {}", operation, e.getMessage());
-                    }
-                }
+                finishImplicitBulkLoad(context, succeeded);
             } else {
-                MvccReadContext.set(previousContext);
-                if (!succeeded) {
-                    try {
-                        if (context.inserted.get() > 0) {
-                            transaction.getUndoLog().rollbackToMarker(this, marker);
-                            Set<Integer> after = transaction.getModifiedRows().get(tableName);
-                            List<Integer> added = new ArrayList<>();
-                            if (after != null) {
-                                for (Integer rowIndex : after) {
-                                    if (!modifiedRowsBefore.contains(rowIndex)) {
-                                        added.add(rowIndex);
-                                    }
-                                }
-                            }
-                            added.sort(Collections.reverseOrder());
-                            for (Integer rowIndex : added) {
-                                if (rowIndex < table.rowMirror().size()) {
-                                    Map<String, Object> preImage = new HashMap<>(table.rowMirror().get(rowIndex));
-                                    DeleteQuery.appendDeleteWal(table, transaction.getTxid(), rowIndex, preImage);
-                                    table.removeRow(rowIndex);
-                                }
-                            }
-                        }
-                        transaction.restoreBookkeeping(bookkeeping);
-                        queryResultCache.invalidateAll();
-                    } catch (IOException e) {
-                        LOGGER.error("{} statement rollback failed: {}", operation, e.getMessage());
-                        throw new DieselException(operation + " rollback failed: " + e.getMessage(), e);
-                    }
+                finishExplicitBulkLoad(context, succeeded);
+            }
+        }
+    }
+
+    private void initBulkLoadTransaction(BulkLoadContext context, Transaction currentTransaction) {
+        if (context.implicit) {
+            context.transaction = beginInternalTransaction();
+            return;
+        }
+        context.transaction = currentTransaction;
+        context.bookkeeping = currentTransaction.snapshotBookkeeping();
+        Set<Integer> existing = currentTransaction.getModifiedRows().get(context.tableName);
+        context.modifiedRowsBefore = existing == null ? Set.of() : new HashSet<>(existing);
+        context.marker = "__BULK_" + UUID.randomUUID().toString().replace("-", "").toUpperCase(Locale.ROOT);
+        currentTransaction.getUndoLog().appendSavepointMarker(context.marker);
+    }
+
+    private void configureBulkCommitter(BulkLoadContext context, long rowsTotal) {
+        if (context.implicit && context.options.batchSize() > 0) {
+            context.committer = new BulkBatchCommitter(context.options.batchSize(),
+                    () -> commitBulkBatch(context));
+        }
+        if (context.options.progress()) {
+            context.progress = new BulkProgressReporter(rowsTotal, bulkProgressListener);
+        }
+    }
+
+    private void commitBulkBatch(BulkLoadContext context) {
+        Transaction current = context.transaction;
+        if (current == null || !current.isActive()) {
+            return;
+        }
+        executeCommit(current, current.getTransactionId());
+        recordAutoCommitDeltas(context.tableName, context.table, context.deltaStart);
+        refreshMaterializedViewsAfterAutoCommit(context.tableName);
+        queryResultCache.invalidateTable(context.tableName);
+        StatisticsCollector.noteRowsChanged(context.table, context.inserted.get() - context.statsMark);
+        context.statsMark = context.inserted.get();
+        context.deltaStart = context.table.rowMirror().size();
+        context.transaction = beginInternalTransaction();
+        MvccReadContext.set(MvccReadContext.contextFor(context.transaction));
+    }
+
+    private long runBulkLoad(BulkLoadContext context, BulkLoadAction action, String operation) {
+        long count;
+        try {
+            count = action.load(context);
+        } catch (IOException e) {
+            throw new DieselException(operation + " failed: " + e.getMessage(), e);
+        }
+        count = context.inserted.get();
+        queryResultCache.invalidateTable(context.tableName);
+        StatisticsCollector.noteRowsChanged(context.table, count - context.statsMark);
+        StatisticsCollector.maybeAutoAnalyze(this, context.table);
+        if (context.implicit) {
+            finishImplicitAfterLoad(context);
+        }
+        if (context.progress != null) {
+            context.progress.finish();
+        }
+        return count;
+    }
+
+    private void finishImplicitAfterLoad(BulkLoadContext context) {
+        boolean pending = context.committer == null || !context.committer.enabled()
+                || context.committer.pendingRows() > 0;
+        Transaction current = context.transaction;
+        if (pending && current != null && current.isActive()) {
+            executeCommit(current, current.getTransactionId());
+            if (context.committer != null) {
+                context.committer.noteCommit();
+            }
+            recordAutoCommitDeltas(context.tableName, context.table, context.deltaStart);
+            refreshMaterializedViewsAfterAutoCommit(context.tableName);
+        } else if (current != null && current.isActive()) {
+            executeRollback(current, current.getTransactionId());
+        }
+    }
+
+    private void finishImplicitBulkLoad(BulkLoadContext context, boolean succeeded) {
+        MvccReadContext.set(context.previousContext);
+        autoCommit = context.previousAutoCommit;
+        Transaction transaction = context.transaction;
+        if (succeeded || transaction == null || !transaction.isActive()) {
+            return;
+        }
+        try {
+            executeRollback(transaction, transaction.getTransactionId());
+        } catch (RuntimeException e) {
+            LOGGER.error("{} rollback failed: {}", context.operation, e.getMessage());
+        }
+    }
+
+    private void finishExplicitBulkLoad(BulkLoadContext context, boolean succeeded) {
+        MvccReadContext.set(context.previousContext);
+        if (succeeded) {
+            return;
+        }
+        try {
+            if (context.inserted.get() > 0) {
+                rollbackExplicitBulkRows(context);
+            }
+            context.transaction.restoreBookkeeping(context.bookkeeping);
+            queryResultCache.invalidateAll();
+        } catch (IOException e) {
+            LOGGER.error("{} statement rollback failed: {}", context.operation, e.getMessage());
+            throw new DieselException(context.operation + " rollback failed: " + e.getMessage(), e);
+        }
+    }
+
+    private void rollbackExplicitBulkRows(BulkLoadContext context) throws IOException {
+        Transaction transaction = context.transaction;
+        transaction.getUndoLog().rollbackToMarker(this, context.marker);
+        Set<Integer> after = transaction.getModifiedRows().get(context.tableName);
+        List<Integer> added = new ArrayList<>();
+        if (after != null) {
+            for (Integer rowIndex : after) {
+                if (!context.modifiedRowsBefore.contains(rowIndex)) {
+                    added.add(rowIndex);
                 }
+            }
+        }
+        added.sort(Collections.reverseOrder());
+        for (Integer rowIndex : added) {
+            if (rowIndex < context.table.rowMirror().size()) {
+                Map<String, Object> preImage = new HashMap<>(context.table.rowMirror().get(rowIndex));
+                DeleteQuery.appendDeleteWal(context.table, transaction.getTxid(), rowIndex, preImage);
+                context.table.removeRow(rowIndex);
             }
         }
     }
@@ -3346,30 +3695,7 @@ catalog.createTableSchema(
         }
         Path file = copy.getPath();
         if (copy.isFrom()) {
-            if (!Files.isRegularFile(file)) {
-                throw new DieselException("COPY FROM source file is not a regular file: " + file);
-            }
-            BulkLoadOptions options = copy.getOptions().load();
-            boolean deferIndexes = options.disableIndexes();
-            long total = options.progress()
-                    ? countBulkRows(file, copy.getOptions().header()) : -1;
-            long count = executeAtomicLoad(table, tableName, currentTransaction, "COPY FROM",
-                    options, total, context -> {
-                if (deferIndexes) {
-                    table.beginBulkUpdate();
-                }
-                try {
-                    return CopyFromExecutor.load(file, copy.getOptions(), table.getColumns(),
-                            BulkLoader.insertSink(table, context));
-                } catch (IOException e) {
-                    throw new DieselException("COPY FROM failed: " + e.getMessage(), e);
-                } finally {
-                    if (deferIndexes) {
-                        table.endBulkUpdate();
-                    }
-                }
-            });
-            return "COPY " + count;
+            return copyFrom(copy, table, tableName, currentTransaction, file);
         }
         try {
             long count = CopyToExecutor.export(table, file, copy.getOptions());
@@ -3377,6 +3703,34 @@ catalog.createTableSchema(
         } catch (IOException e) {
             throw new DieselException("COPY TO failed: " + e.getMessage(), e);
         }
+    }
+
+    private String copyFrom(CopyQuery copy, Table table, String tableName,
+                            Transaction currentTransaction, Path file) {
+        if (!Files.isRegularFile(file)) {
+            throw new DieselException("COPY FROM source file is not a regular file: " + file);
+        }
+        BulkLoadOptions options = copy.getOptions().load();
+        boolean deferIndexes = options.disableIndexes();
+        long total = options.progress()
+                ? countBulkRows(file, copy.getOptions().header()) : -1;
+        long count = executeAtomicLoad(table, tableName, currentTransaction, "COPY FROM",
+                options, total, context -> {
+            if (deferIndexes) {
+                table.beginBulkUpdate();
+            }
+            try {
+                return CopyFromExecutor.load(file, copy.getOptions(), table.getColumns(),
+                        BulkLoader.insertSink(table, context));
+            } catch (IOException e) {
+                throw new DieselException("COPY FROM failed: " + e.getMessage(), e);
+            } finally {
+                if (deferIndexes) {
+                    table.endBulkUpdate();
+                }
+            }
+        });
+        return "COPY " + count;
     }
 
     /**
@@ -3538,75 +3892,113 @@ catalog.createTableSchema(
             throw new TransactionException("No active transaction to commit");
         }
         checkCommitConflicts(currentTransaction);
-        
+
         // MVCC: record the commit CSN BEFORE the table changes are published and
         // persisted so concurrent readers only ever observe fully-formed rows
         long commitCsn = 0;
         if (currentTransaction.getTxid() > 0) {
             commitCsn = txStatusTracker.markCommitted(currentTransaction.getTxid());
         }
-        
+
         // Write COMMIT record to WAL if enabled
-        if (isWALEnabled() && groupCoordinator != null) {
-            try {
-                // Serialize commit payload: txid, commitCsn, modified tables summary
-                byte[] payload = serializeCommitPayload(currentTransaction, commitCsn);
-                // Submit to group coordinator for durability according to policy
-                CompletableFuture<WALEntry> commitFuture = groupCoordinator.submitCommit(
-                    currentTransaction.getTxid(), WALOpcode.COMMIT, null, payload);
-                
-                // Wait for durability (this implements the fsync policy)
-                commitFuture.get(); // Blocks until durable per policy
-                
-                final long txid = currentTransaction.getTxid();
-                final long finalCsn = commitCsn;
-                LOGGER.debug("WAL commit recorded for txid={}, csn={}", 
-                    txid, finalCsn);
-            } catch (Exception e) {
-                // WAL write failed: abort the commit (no durability = no commit)
-                final long txid = currentTransaction.getTxid();
-                final Exception finalE = e;
-                LOGGER.error("WAL commit failed for txid={}, aborting transaction: {}", txid, finalE.getMessage());
-                // Rollback transaction state
-                try {
-                    currentTransaction.getUndoLog().clear();
-                } catch (IOException ioException) {
-                    LOGGER.warn("Failed to cleanup undo log during abort", ioException);
-                }
-                currentTransaction.setInactive();
-                activeTransactions.remove(transactionId);
-                setAutoCommit(false);
-                throw new TransactionException("Transaction commit failed due to WAL error: " + e.getMessage());
-            }
-        }
-        
+        recordWalCommit(currentTransaction, transactionId, commitCsn);
         // Synchronous replication: wait for standby acknowledgments if enabled
-        SyncReplicationCoordinator syncCoordinator = getSyncReplicationCoordinator();
-        if (syncCoordinator != null) {
-            long commitLsn = getLastCommitLsn(); // Get the LSN of the commit record
-            if (!syncCoordinator.submitCommit(currentTransaction, commitLsn)) {
-                // Synchronous replication failed: abort the commit
-                final long txid = currentTransaction.getTxid();
-                LOGGER.error("Synchronous replication failed for txid={}, aborting transaction", txid);
-                // Rollback transaction state
-                try {
-                    currentTransaction.getUndoLog().clear();
-                } catch (IOException ioException) {
-                    LOGGER.warn("Failed to cleanup undo log during abort", ioException);
-                }
-                currentTransaction.setInactive();
-                activeTransactions.remove(transactionId);
-                setAutoCommit(false);
-                throw new TransactionException("Transaction commit failed due to synchronous replication timeout");
-            }
+        awaitSyncReplication(currentTransaction, transactionId);
+
+        tombstoneDeletedRows(currentTransaction, commitCsn);
+        persistModifiedTables(currentTransaction.getModifiedTables(), true);
+        sequenceManager.persistIfDirty();
+        recordMaterializedViewDeltas(currentTransaction, commitCsn);
+        refreshMaterializedViewsOnCommit(currentTransaction, transactionId);
+        // Stamp every changed row with the commit CSN so snapshot readers can
+        // tell committed-before-snapshot from committed-after (read-your-writes
+        // stays intact: the owning transaction sees current values anyway).
+        stampModifiedRows(currentTransaction, commitCsn);
+        // Prompt4 #138: bulk (idempotent) visibility-map refresh for the rows
+        // this transaction touched — COMMIT makes their pages all-committed.
+        refreshVisibilityMapOnCommit(currentTransaction, commitCsn);
+        // The undo log is only needed until COMMIT or ROLLBACK resolves it.
+        clearUndoLogAfterCommit(currentTransaction);
+        // MVCC SSI: check for rw-conflicts at commit for SERIALIZABLE transactions
+        if (currentTransaction.getIsolationLevel() == IsolationLevel.SERIALIZABLE) {
+            noteSsiCommit(currentTransaction, commitCsn);
         }
-        
-        // Tombstone deleted rows now: MVCC deletes must not touch the physical
-        // row until COMMIT (undo would be impossible afterwards), but the
-        // version metadata is transient — without this tombstone the delete
-        // would be lost on restart. Readers with a pre-commit snapshot still
-        // see the row because isRowVisibleToReader applies the MVCC rules to
-        // tombstones carrying an MVCC xmax.
+
+        // Clear savepoints (they die with the transaction)
+        currentTransaction.clearSavepoints();
+
+        currentTransaction.setInactive();
+        activeTransactions.remove(transactionId);
+        setAutoCommit(false);
+        // Prompt4 #154: a commit publishes rows invisible to concurrent cached
+        // SELECTs, so drop the result cache conservatively.
+        queryResultCache.invalidateAll();
+        return ErrorMessages.TRANSACTION_COMMITTED;
+    }
+
+    private void recordWalCommit(Transaction currentTransaction, UUID transactionId, long commitCsn) {
+        if (!isWALEnabled() || groupCoordinator == null) {
+            return;
+        }
+        try {
+            // Serialize commit payload: txid, commitCsn, modified tables summary
+            byte[] payload = serializeCommitPayload(currentTransaction, commitCsn);
+            // Submit to group coordinator for durability according to policy
+            CompletableFuture<WALEntry> commitFuture = groupCoordinator.submitCommit(
+                currentTransaction.getTxid(), WALOpcode.COMMIT, null, payload);
+
+            // Wait for durability (this implements the fsync policy)
+            commitFuture.get(); // Blocks until durable per policy
+
+            final long txid = currentTransaction.getTxid();
+            final long finalCsn = commitCsn;
+            LOGGER.debug("WAL commit recorded for txid={}, csn={}",
+                txid, finalCsn);
+        } catch (Exception e) {
+            // WAL write failed: abort the commit (no durability = no commit)
+            final long txid = currentTransaction.getTxid();
+            final Exception finalE = e;
+            LOGGER.error("WAL commit failed for txid={}, aborting transaction: {}", txid, finalE.getMessage());
+            abortCommit(currentTransaction, transactionId);
+            throw new TransactionException("Transaction commit failed due to WAL error: " + e.getMessage());
+        }
+    }
+
+    private void awaitSyncReplication(Transaction currentTransaction, UUID transactionId) {
+        SyncReplicationCoordinator syncCoordinator = getSyncReplicationCoordinator();
+        if (syncCoordinator == null) {
+            return;
+        }
+        long commitLsn = getLastCommitLsn(); // Get the LSN of the commit record
+        if (syncCoordinator.submitCommit(currentTransaction, commitLsn)) {
+            return;
+        }
+        // Synchronous replication failed: abort the commit
+        final long txid = currentTransaction.getTxid();
+        LOGGER.error("Synchronous replication failed for txid={}, aborting transaction", txid);
+        abortCommit(currentTransaction, transactionId);
+        throw new TransactionException("Transaction commit failed due to synchronous replication timeout");
+    }
+
+    private void abortCommit(Transaction currentTransaction, UUID transactionId) {
+        // Rollback transaction state
+        try {
+            currentTransaction.getUndoLog().clear();
+        } catch (IOException ioException) {
+            LOGGER.warn("Failed to cleanup undo log during abort", ioException);
+        }
+        currentTransaction.setInactive();
+        activeTransactions.remove(transactionId);
+        setAutoCommit(false);
+    }
+
+    // Tombstone deleted rows now: MVCC deletes must not touch the physical
+    // row until COMMIT (undo would be impossible afterwards), but the
+    // version metadata is transient — without this tombstone the delete
+    // would be lost on restart. Readers with a pre-commit snapshot still
+    // see the row because isRowVisibleToReader applies the MVCC rules to
+    // tombstones carrying an MVCC xmax.
+    private void tombstoneDeletedRows(Transaction currentTransaction, long commitCsn) {
         for (Map.Entry<String, Set<Integer>> entry : currentTransaction.getDeletedRows().entrySet()) {
             Table table = getTableForCommit(entry.getKey(), currentTransaction);
             if (table == null) {
@@ -3621,13 +4013,9 @@ catalog.createTableSchema(
                 table.markRowCommitted(rowIndex, commitCsn);
             }
         }
-        persistModifiedTables(currentTransaction.getModifiedTables(), true);
-        sequenceManager.persistIfDirty();
-        recordMaterializedViewDeltas(currentTransaction, commitCsn);
-        refreshMaterializedViewsOnCommit(currentTransaction, transactionId);
-        // Stamp every changed row with the commit CSN so snapshot readers can
-        // tell committed-before-snapshot from committed-after (read-your-writes
-        // stays intact: the owning transaction sees current values anyway).
+    }
+
+    private void stampModifiedRows(Transaction currentTransaction, long commitCsn) {
         for (Map.Entry<String, Set<Integer>> entry : currentTransaction.getModifiedRows().entrySet()) {
             Table table = getTableForCommit(entry.getKey(), currentTransaction);
             if (table == null) {
@@ -3637,44 +4025,30 @@ catalog.createTableSchema(
                 table.markRowCommitted(rowIndex, commitCsn);
             }
         }
-        // Prompt4 #138: bulk (idempotent) visibility-map refresh for the rows
-        // this transaction touched — COMMIT makes their pages all-committed.
-        refreshVisibilityMapOnCommit(currentTransaction, commitCsn);
-        // The undo log is only needed until COMMIT or ROLLBACK resolves it.
+    }
+
+    private void clearUndoLogAfterCommit(Transaction currentTransaction) {
         try {
             currentTransaction.getUndoLog().clear();
         } catch (java.io.IOException e) {
             LOGGER.warn("Failed to clean up undo log after COMMIT", e);
         }
-        
-        // MVCC SSI: check for rw-conflicts at commit for SERIALIZABLE transactions
-        if (currentTransaction.getIsolationLevel() == IsolationLevel.SERIALIZABLE) {
-            // Build writeSet for conflict detection
-            Map<String, Set<Integer>> writeSet = new HashMap<>();
-            for (Map.Entry<String, Set<Integer>> entry : currentTransaction.getModifiedRows().entrySet()) {
-                writeSet.put(entry.getKey(), new HashSet<>(entry.getValue()));
-            }
-            for (Map.Entry<String, Set<Integer>> entry : currentTransaction.getDeletedRows().entrySet()) {
-                writeSet.computeIfAbsent(entry.getKey(), k -> new HashSet<>()).addAll(entry.getValue());
-            }
-            
-            conflictDetector.noteCommit(
-                currentTransaction.getTxid(), 
-                commitCsn, 
-                writeSet
-            );
+    }
+
+    private void noteSsiCommit(Transaction currentTransaction, long commitCsn) {
+        // Build writeSet for conflict detection
+        Map<String, Set<Integer>> writeSet = new HashMap<>();
+        for (Map.Entry<String, Set<Integer>> entry : currentTransaction.getModifiedRows().entrySet()) {
+            writeSet.put(entry.getKey(), new HashSet<>(entry.getValue()));
         }
-        
-        // Clear savepoints (they die with the transaction)
-        currentTransaction.clearSavepoints();
-        
-        currentTransaction.setInactive();
-        activeTransactions.remove(transactionId);
-        setAutoCommit(false);
-        // Prompt4 #154: a commit publishes rows invisible to concurrent cached
-        // SELECTs, so drop the result cache conservatively.
-        queryResultCache.invalidateAll();
-        return ErrorMessages.TRANSACTION_COMMITTED;
+        for (Map.Entry<String, Set<Integer>> entry : currentTransaction.getDeletedRows().entrySet()) {
+            writeSet.computeIfAbsent(entry.getKey(), k -> new HashSet<>()).addAll(entry.getValue());
+        }
+        conflictDetector.noteCommit(
+            currentTransaction.getTxid(),
+            commitCsn,
+            writeSet
+        );
     }
 
     /**
@@ -3942,6 +4316,16 @@ catalog.createTableSchema(
         if (!currentTransaction.isBatchMode()) {
             throw new TransactionException("Current transaction is not a batch");
         }
+        checkBatchWriteWriteConflicts(currentTransaction);
+        flushBatchDeferredIndexes(currentTransaction, transactionId);
+        persistModifiedTables(currentTransaction.getModifiedTables(), true);
+        currentTransaction.setInactive();
+        activeTransactions.remove(transactionId);
+        setAutoCommit(false);
+        return "Batch committed";
+    }
+
+    private void checkBatchWriteWriteConflicts(Transaction currentTransaction) {
         for (Map.Entry<String, Table> entry : currentTransaction.getModifiedTables().entrySet()) {
             String tableName = entry.getKey();
             Table modifiedTable = entry.getValue();
@@ -3958,6 +4342,9 @@ catalog.createTableSchema(
                 }
             }
         }
+    }
+
+    private void flushBatchDeferredIndexes(Transaction currentTransaction, UUID transactionId) {
         currentTransaction.getModifiedTables().entrySet().stream()
                 .filter(e -> e.getValue() != null)
                 .forEach(entry -> {
@@ -3970,11 +4357,6 @@ catalog.createTableSchema(
                         throw new TransactionException("Batch failed: " + e.getMessage());
                     }
                 });
-        persistModifiedTables(currentTransaction.getModifiedTables(), true);
-        currentTransaction.setInactive();
-        activeTransactions.remove(transactionId);
-        setAutoCommit(false);
-        return "Batch committed";
     }
 
     private Object executeCreateTable(CreateTableQuery createQuery) {
@@ -4757,6 +5139,19 @@ catalog.createTableSchema(
         }
         shardMap.clear();
         Map<String, ShardedTableDefinition> loaded = new HashMap<>();
+        loadShardDefinitions(definitions, loaded);
+        Table placements = tables.get(ShardMap.PLACEMENTS_TABLE);
+        if (placements != null) {
+            loadShardPlacements(placements, loaded);
+        }
+        for (ShardedTableDefinition definition : loaded.values()) {
+            if (!definition.getPlacements().isEmpty()) {
+                shardMap.register(definition);
+            }
+        }
+    }
+
+    private void loadShardDefinitions(Table definitions, Map<String, ShardedTableDefinition> loaded) {
         for (Map<String, Object> row : definitions.getLiveRows()) {
             Object nameValue = row.get("TABLE_NAME");
             Object keyValue = row.get("SHARD_KEY");
@@ -4776,32 +5171,27 @@ catalog.createTableSchema(
                 LOGGER.warn("Skipping invalid sharded table definition for {}: {}", name, e.getMessage());
             }
         }
-        Table placements = tables.get(ShardMap.PLACEMENTS_TABLE);
-        if (placements != null) {
-            for (Map<String, Object> row : placements.getLiveRows()) {
-                Object nameValue = row.get("TABLE_NAME");
-                if (!(nameValue instanceof String name)) {
-                    continue;
-                }
-                ShardedTableDefinition definition = loaded.get(name.toUpperCase(Locale.ROOT));
-                if (definition == null) {
-                    continue;
-                }
-                try {
-                    definition.addPlacement(new ShardPlacement(
-                            Integer.parseInt(String.valueOf(row.get("SHARD_ID"))),
-                            String.valueOf(row.get("NODE_ID")),
-                            String.valueOf(row.get("HOST")),
-                            Integer.parseInt(String.valueOf(row.get("PORT"))),
-                            String.valueOf(row.get("PHYSICAL_TABLE"))));
-                } catch (NumberFormatException e) {
-                    LOGGER.warn("Skipping invalid shard placement for {}: {}", name, e.getMessage());
-                }
+    }
+
+    private void loadShardPlacements(Table placements, Map<String, ShardedTableDefinition> loaded) {
+        for (Map<String, Object> row : placements.getLiveRows()) {
+            Object nameValue = row.get("TABLE_NAME");
+            if (!(nameValue instanceof String name)) {
+                continue;
             }
-        }
-        for (ShardedTableDefinition definition : loaded.values()) {
-            if (!definition.getPlacements().isEmpty()) {
-                shardMap.register(definition);
+            ShardedTableDefinition definition = loaded.get(name.toUpperCase(Locale.ROOT));
+            if (definition == null) {
+                continue;
+            }
+            try {
+                definition.addPlacement(new ShardPlacement(
+                        Integer.parseInt(String.valueOf(row.get("SHARD_ID"))),
+                        String.valueOf(row.get("NODE_ID")),
+                        String.valueOf(row.get("HOST")),
+                        Integer.parseInt(String.valueOf(row.get("PORT"))),
+                        String.valueOf(row.get("PHYSICAL_TABLE"))));
+            } catch (NumberFormatException e) {
+                LOGGER.warn("Skipping invalid shard placement for {}: {}", name, e.getMessage());
             }
         }
     }
@@ -4857,28 +5247,33 @@ catalog.createTableSchema(
             return;
         }
         for (Map<String, Object> row : functions.getLiveRows()) {
-            Object key = row.get(SqlFunction.KEY_COLUMN);
-            Object params = row.get(SqlFunction.PARAMS_COLUMN);
-            Object returns = row.get(SqlFunction.RETURNS_COLUMN);
-            Object body = row.get(SqlFunction.BODY_COLUMN);
-            if (key instanceof String keyText && keyText.startsWith(SqlFunction.DROPPED_PREFIX)) {
-                functionRegistry.markDropped(keyText.substring(SqlFunction.DROPPED_PREFIX.length()));
-                continue;
-            }
-            if (key instanceof String keyText && params instanceof String paramsText
-                    && returns instanceof String returnsText && body instanceof String bodyText
-                    && keyText.indexOf('(') > 0) {
-                try {
-                    Object volatilityValue = row.get(SqlFunction.VOLATILITY_COLUMN);
-                    FunctionVolatility volatility = volatilityValue instanceof String volatilityText
-                            ? FunctionVolatility.parse(volatilityText) : FunctionVolatility.VOLATILE;
-                    functionRegistry.register(SqlFunction.fromPersisted(
-                            keyText.substring(0, keyText.indexOf('(')), paramsText, returnsText,
-                            String.valueOf(row.get(SqlFunction.LANGUAGE_COLUMN)), volatility, bodyText));
-                } catch (IllegalArgumentException e) {
-                    LOGGER.warn("Skipping invalid stored function definition for {}: {}", keyText, e.getMessage());
-                }
-            }
+            loadFunctionRow(row);
+        }
+    }
+
+    private void loadFunctionRow(Map<String, Object> row) {
+        Object key = row.get(SqlFunction.KEY_COLUMN);
+        if (key instanceof String keyText && keyText.startsWith(SqlFunction.DROPPED_PREFIX)) {
+            functionRegistry.markDropped(keyText.substring(SqlFunction.DROPPED_PREFIX.length()));
+            return;
+        }
+        Object params = row.get(SqlFunction.PARAMS_COLUMN);
+        Object returns = row.get(SqlFunction.RETURNS_COLUMN);
+        Object body = row.get(SqlFunction.BODY_COLUMN);
+        if (!(key instanceof String keyText) || !(params instanceof String paramsText)
+                || !(returns instanceof String returnsText) || !(body instanceof String bodyText)
+                || keyText.indexOf('(') <= 0) {
+            return;
+        }
+        try {
+            Object volatilityValue = row.get(SqlFunction.VOLATILITY_COLUMN);
+            FunctionVolatility volatility = volatilityValue instanceof String volatilityText
+                    ? FunctionVolatility.parse(volatilityText) : FunctionVolatility.VOLATILE;
+            functionRegistry.register(SqlFunction.fromPersisted(
+                    keyText.substring(0, keyText.indexOf('(')), paramsText, returnsText,
+                    String.valueOf(row.get(SqlFunction.LANGUAGE_COLUMN)), volatility, bodyText));
+        } catch (IllegalArgumentException e) {
+            LOGGER.warn("Skipping invalid stored function definition for {}: {}", keyText, e.getMessage());
         }
     }
 
@@ -5040,6 +5435,16 @@ catalog.createTableSchema(
         for (MaterializedViewDefinition view : views) {
             watched.addAll(view.getSourceTables());
         }
+        Map<String, Map<Integer, Map<String, Object>>> beforeByTable = collectBeforeRowsByTable(transaction);
+        for (Map.Entry<String, Set<Integer>> entry : transaction.getModifiedRows().entrySet()) {
+            recordModifiedViewRows(csn, transaction, watched, beforeByTable, entry);
+        }
+        for (Map.Entry<String, Set<Integer>> entry : transaction.getDeletedRows().entrySet()) {
+            recordDeletedViewRows(csn, transaction, watched, entry);
+        }
+    }
+
+    private Map<String, Map<Integer, Map<String, Object>>> collectBeforeRowsByTable(Transaction transaction) {
         Map<String, Map<Integer, Map<String, Object>>> beforeByTable = new HashMap<>();
         for (UndoLog.UndoRecord record : transaction.getUndoLog().snapshotRecords()) {
             if (record instanceof UndoLog.UpdateUndo update && update.getTableName() != null) {
@@ -5047,42 +5452,50 @@ catalog.createTableSchema(
                         .put(update.getRowIndex(), update.getOldValues());
             }
         }
-        for (Map.Entry<String, Set<Integer>> entry : transaction.getModifiedRows().entrySet()) {
-            if (!watched.contains(entry.getKey().toUpperCase(Locale.ROOT))) {
-                continue;
-            }
-            Table table = getTableForCommit(entry.getKey(), transaction);
-            if (table == null) {
-                continue;
-            }
-            Map<Integer, Map<String, Object>> beforeRows =
-                    beforeByTable.getOrDefault(entry.getKey().toUpperCase(Locale.ROOT), Map.of());
-            for (Integer rowIndex : entry.getValue()) {
-                Map<String, Object> after = rowAt(table, rowIndex);
-                if (after == null) {
-                    continue;
-                }
-                Map<String, Object> before = beforeRows.get(rowIndex);
-                materializedViewDeltaJournal.append(csn, entry.getKey(),
-                        before == null ? "INSERT" : "UPDATE", rowKey(table, rowIndex, after), before, after);
-            }
+        return beforeByTable;
+    }
+
+    private void recordModifiedViewRows(long csn, Transaction transaction, Set<String> watched,
+                                        Map<String, Map<Integer, Map<String, Object>>> beforeByTable,
+                                        Map.Entry<String, Set<Integer>> entry) {
+        String tableName = entry.getKey();
+        if (!watched.contains(tableName.toUpperCase(Locale.ROOT))) {
+            return;
         }
-        for (Map.Entry<String, Set<Integer>> entry : transaction.getDeletedRows().entrySet()) {
-            if (!watched.contains(entry.getKey().toUpperCase(Locale.ROOT))) {
+        Table table = getTableForCommit(tableName, transaction);
+        if (table == null) {
+            return;
+        }
+        Map<Integer, Map<String, Object>> beforeRows =
+                beforeByTable.getOrDefault(tableName.toUpperCase(Locale.ROOT), Map.of());
+        for (Integer rowIndex : entry.getValue()) {
+            Map<String, Object> after = rowAt(table, rowIndex);
+            if (after == null) {
                 continue;
             }
-            Table table = getTableForCommit(entry.getKey(), transaction);
-            if (table == null) {
+            Map<String, Object> before = beforeRows.get(rowIndex);
+            materializedViewDeltaJournal.append(csn, tableName,
+                    before == null ? "INSERT" : "UPDATE", rowKey(table, rowIndex, after), before, after);
+        }
+    }
+
+    private void recordDeletedViewRows(long csn, Transaction transaction, Set<String> watched,
+                                       Map.Entry<String, Set<Integer>> entry) {
+        String tableName = entry.getKey();
+        if (!watched.contains(tableName.toUpperCase(Locale.ROOT))) {
+            return;
+        }
+        Table table = getTableForCommit(tableName, transaction);
+        if (table == null) {
+            return;
+        }
+        for (Integer rowIndex : entry.getValue()) {
+            Map<String, Object> before = rowAt(table, rowIndex);
+            if (before == null) {
                 continue;
             }
-            for (Integer rowIndex : entry.getValue()) {
-                Map<String, Object> before = rowAt(table, rowIndex);
-                if (before == null) {
-                    continue;
-                }
-                materializedViewDeltaJournal.append(csn, entry.getKey(), "DELETE",
-                        rowKey(table, rowIndex, before), before, null);
-            }
+            materializedViewDeltaJournal.append(csn, tableName, "DELETE",
+                    rowKey(table, rowIndex, before), before, null);
         }
     }
 
@@ -5207,36 +5620,9 @@ catalog.createTableSchema(
     }
 
     private Object dispatchValidateConstraint(ValidateConstraintQuery query) {
-        Table child;
-        ForeignKeyConstraint constraint;
-        if (query.getTableName() != null) {
-            child = getTable(query.getTableName());
-            constraint = findForeignKey(child, query.getConstraintName());
-            if (constraint == null) {
-                throw new IllegalArgumentException("Foreign key constraint not found on table "
-                        + child.getName() + ": " + query.getConstraintName());
-            }
-        } else {
-            Table match = null;
-            ForeignKeyConstraint found = null;
-            for (Table table : tables.values()) {
-                ForeignKeyConstraint candidate = findForeignKey(table, query.getConstraintName());
-                if (candidate == null) {
-                    continue;
-                }
-                if (match != null) {
-                    throw new IllegalArgumentException("Constraint name is ambiguous; use ALTER TABLE <t> VALIDATE CONSTRAINT "
-                            + query.getConstraintName());
-                }
-                match = table;
-                found = candidate;
-            }
-            if (match == null) {
-                throw new IllegalArgumentException("Foreign key constraint not found: " + query.getConstraintName());
-            }
-            child = match;
-            constraint = found;
-        }
+        ConstraintValidationTarget target = findValidationTarget(query);
+        Table child = target.child;
+        ForeignKeyConstraint constraint = target.constraint;
         if (constraint.isValidated()) {
             return "Constraint is already validated: " + constraint.getName();
         }
@@ -5257,25 +5643,55 @@ catalog.createTableSchema(
         return "Constraint validation started: " + key;
     }
 
+    private static final class ConstraintValidationTarget {
+        final Table child;
+        final ForeignKeyConstraint constraint;
+
+        ConstraintValidationTarget(Table child, ForeignKeyConstraint constraint) {
+            this.child = child;
+            this.constraint = constraint;
+        }
+    }
+
+    private ConstraintValidationTarget findValidationTarget(ValidateConstraintQuery query) {
+        if (query.getTableName() != null) {
+            Table child = getTable(query.getTableName());
+            ForeignKeyConstraint constraint = findForeignKey(child, query.getConstraintName());
+            if (constraint == null) {
+                throw new IllegalArgumentException("Foreign key constraint not found on table "
+                        + child.getName() + ": " + query.getConstraintName());
+            }
+            return new ConstraintValidationTarget(child, constraint);
+        }
+        return findUniqueValidationTarget(query.getConstraintName());
+    }
+
+    private ConstraintValidationTarget findUniqueValidationTarget(String constraintName) {
+        Table match = null;
+        ForeignKeyConstraint found = null;
+        for (Table table : tables.values()) {
+            ForeignKeyConstraint candidate = findForeignKey(table, constraintName);
+            if (candidate == null) {
+                continue;
+            }
+            if (match != null) {
+                throw new IllegalArgumentException("Constraint name is ambiguous; use ALTER TABLE <t> VALIDATE CONSTRAINT "
+                        + constraintName);
+            }
+            match = table;
+            found = candidate;
+        }
+        if (match == null) {
+            throw new IllegalArgumentException("Foreign key constraint not found: " + constraintName);
+        }
+        return new ConstraintValidationTarget(match, found);
+    }
+
     private void finishConstraintValidation(String key, ConstraintValidationJob job) {
         try {
             job.run();
             if (job.succeeded()) {
-                Table child = job.getChild();
-                child.getTableLock().writeLock().lock();
-                try {
-                    ForeignKeyConstraint validated = job.getConstraint().withValidated(true);
-                    if (!child.hasIndexOn(validated.getChildColumn())) {
-                        child.createHashIndex(validated.getChildColumn());
-                    }
-                    if (child.replaceForeignKey(job.getConstraintName(), validated)) {
-                        publishAlterCatalog(child.getName(), child);
-                    } else {
-                        job.fail("Foreign key constraint no longer exists: " + job.getConstraintName());
-                    }
-                } finally {
-                    child.getTableLock().writeLock().unlock();
-                }
+                publishValidatedConstraint(job);
             }
         } catch (RuntimeException e) {
             job.fail(String.valueOf(e.getMessage()));
@@ -5283,11 +5699,33 @@ catalog.createTableSchema(
             activeConstraintValidations.remove(key, job);
             constraintValidationFutures.remove(key);
             Thread.interrupted();
-            synchronized (alterHistory) {
-                alterHistory.addFirst(job.statusRow());
-                while (alterHistory.size() > ALTER_HISTORY_LIMIT) {
-                    alterHistory.removeLast();
-                }
+            recordAlterHistory(job);
+        }
+    }
+
+    private void publishValidatedConstraint(ConstraintValidationJob job) {
+        Table child = job.getChild();
+        child.getTableLock().writeLock().lock();
+        try {
+            ForeignKeyConstraint validated = job.getConstraint().withValidated(true);
+            if (!child.hasIndexOn(validated.getChildColumn())) {
+                child.createHashIndex(validated.getChildColumn());
+            }
+            if (child.replaceForeignKey(job.getConstraintName(), validated)) {
+                publishAlterCatalog(child.getName(), child);
+            } else {
+                job.fail("Foreign key constraint no longer exists: " + job.getConstraintName());
+            }
+        } finally {
+            child.getTableLock().writeLock().unlock();
+        }
+    }
+
+    private void recordAlterHistory(ConstraintValidationJob job) {
+        synchronized (alterHistory) {
+            alterHistory.addFirst(job.statusRow());
+            while (alterHistory.size() > ALTER_HISTORY_LIMIT) {
+                alterHistory.removeLast();
             }
         }
     }
@@ -5320,26 +5758,35 @@ catalog.createTableSchema(
                         + ": dependent foreign key(s) " + DependencyChecker.describe(dependents)
                         + "; use CASCADE");
             }
-            for (DependencyChecker.Dependent dependent : dependents) {
-                Table child = dependent.child();
-                if (child == table) {
-                    cancelConstraintValidation(child.getName(), dependent.constraint().getName());
-                    child.removeForeignKey(dependent.constraint().getName());
-                } else {
-                    child.getTableLock().writeLock().lock();
-                    try {
-                        cancelConstraintValidation(child.getName(), dependent.constraint().getName());
-                        child.removeForeignKey(dependent.constraint().getName());
-                    } finally {
-                        child.getTableLock().writeLock().unlock();
-                    }
-                }
-            }
+            removeDependentForeignKeys(table, dependents);
             cancelConstraintValidation(table.getName(), constraint.getName());
             ConstraintRegistry.remove(table, constraint.getName());
         } finally {
             table.getTableLock().writeLock().unlock();
         }
+        publishDroppedConstraintCatalog(table, dependents);
+        return "Constraint dropped successfully: " + constraint.getName();
+    }
+
+    private void removeDependentForeignKeys(Table table, List<DependencyChecker.Dependent> dependents) {
+        for (DependencyChecker.Dependent dependent : dependents) {
+            Table child = dependent.child();
+            if (child == table) {
+                cancelConstraintValidation(child.getName(), dependent.constraint().getName());
+                child.removeForeignKey(dependent.constraint().getName());
+            } else {
+                child.getTableLock().writeLock().lock();
+                try {
+                    cancelConstraintValidation(child.getName(), dependent.constraint().getName());
+                    child.removeForeignKey(dependent.constraint().getName());
+                } finally {
+                    child.getTableLock().writeLock().unlock();
+                }
+            }
+        }
+    }
+
+    private void publishDroppedConstraintCatalog(Table table, List<DependencyChecker.Dependent> dependents) {
         publishAlterCatalog(table.getName(), table);
         table.markAlterPersistDirty();
         for (DependencyChecker.Dependent dependent : dependents) {
@@ -5349,7 +5796,6 @@ catalog.createTableSchema(
                 child.markAlterPersistDirty();
             }
         }
-        return "Constraint dropped successfully: " + constraint.getName();
     }
 
     /** Single daemon worker for background FK validation (prompt4 #90). */
@@ -5390,17 +5836,26 @@ catalog.createTableSchema(
             return executeAlterTableCopy(alterQuery, table);
         }
 
-        // Get current schema
-        List<String> currentColumns = table.getColumns();
-        Map<String, Class<?>> currentTypes = table.getColumnTypes();
-        
+        applyInplaceAddColumn(table, tableName, addedColumn, defaultExpression, alterQuery);
+
+        // Backfill runs after the LOCK gates are released: updateRowInPlace()
+        // waits on the writer gate and would otherwise time out. Concurrent
+        // INSERTs between the swap and the backfill already apply the default
+        // through InsertQuery.applyDefaults(), so no row can be missed.
+        if (defaultExpression != null) {
+            backfillAddedColumnDefault(table, addedColumn, alterQuery.getColumnType());
+        }
+        return "Table altered successfully: added column " + addedColumn;
+    }
+
+    private void applyInplaceAddColumn(Table table, String tableName, String addedColumn,
+                                       String defaultExpression, AlterTableAddColumnQuery alterQuery) {
         // Prepare new schema (step 1: ADD COLUMN only)
-        List<String> newColumns = new ArrayList<>(currentColumns);
+        List<String> newColumns = new ArrayList<>(table.getColumns());
         newColumns.add(alterQuery.getColumnName());
-        
-        Map<String, Class<?>> newTypes = new HashMap<>(currentTypes);
+        Map<String, Class<?>> newTypes = new HashMap<>(table.getColumnTypes());
         newTypes.put(alterQuery.getColumnName(), alterQuery.getColumnType());
-        
+
         // LOCK gates (prompt4 #39): SHARED blocks writers, EXCLUSIVE also blocks
         // readers for the duration of the metadata swap (microseconds; the
         // alter.inplace.hold.ms test hook widens the window for observability).
@@ -5411,7 +5866,7 @@ catalog.createTableSchema(
             // Apply schema change under write lock
             table.getTableLock().writeLock().lock();
             try {
-                table.applySchemaChange(newColumns, newTypes, 
+                table.applySchemaChange(newColumns, newTypes,
                     "ADD COLUMN " + addedColumn + " " + alterQuery.getColumnType().getSimpleName());
 
                 // Register DEFAULT after the schema swap: the evaluator needs
@@ -5420,11 +5875,7 @@ catalog.createTableSchema(
                 if (defaultExpression != null) {
                     table.setColumnDefault(addedColumn, defaultExpression);
                 }
-
-                // Publish the new schema version to the catalog
                 publishAlterCatalog(tableName, table);
-                
-                // Invalidate query cache (DDL contract)
                 invalidateCaches();
             } finally {
                 table.getTableLock().writeLock().unlock();
@@ -5432,15 +5883,6 @@ catalog.createTableSchema(
         } finally {
             table.endAlterGate(lockMode);
         }
-
-        // Backfill runs after the LOCK gates are released: updateRowInPlace()
-        // waits on the writer gate and would otherwise time out. Concurrent
-        // INSERTs between the swap and the backfill already apply the default
-        // through InsertQuery.applyDefaults(), so no row can be missed.
-        if (defaultExpression != null) {
-            backfillAddedColumnDefault(table, addedColumn, alterQuery.getColumnType());
-        }
-        return "Table altered successfully: added column " + addedColumn;
     }
 
     /**
@@ -5458,17 +5900,7 @@ catalog.createTableSchema(
                     continue;
                 }
                 Map<String, Object> row = table.readPhysicalRow(i);
-                if (row == null) {
-                    continue;
-                }
-                boolean present = false;
-                for (String key : row.keySet()) {
-                    if (key.equalsIgnoreCase(column)) {
-                        present = true;
-                        break;
-                    }
-                }
-                if (present) {
+                if (row == null || rowHasColumn(row, column)) {
                     continue;
                 }
                 Object value = DefaultExpressionEvaluator.evaluateForColumn(
@@ -5478,6 +5910,15 @@ catalog.createTableSchema(
             }
             table.markAlterPersistDirty();
         });
+    }
+
+    private static boolean rowHasColumn(Map<String, Object> row, String column) {
+        for (String key : row.keySet()) {
+            if (key.equalsIgnoreCase(column)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -5547,14 +5988,7 @@ catalog.createTableSchema(
                 .findFirst()
                 .orElseThrow(() -> new ColumnNotFoundException(
                         ErrorMessages.COLUMN_PREFIX + query.getColumnName() + ErrorMessages.DOES_NOT_EXIST));
-        String pk = table.getPrimaryKeyColumn();
-        if (pk != null && pk.equalsIgnoreCase(column)) {
-            throw new DieselException("Primary key column cannot be dropped: " + column);
-        }
-        if (table.hasClusteredIndex() && table.getClusteredIndexColumn() != null
-                && table.getClusteredIndexColumn().equalsIgnoreCase(column)) {
-            throw new DieselException("Clustered index column cannot be dropped: " + column);
-        }
+        validateDroppableColumn(table, column);
 
         List<ColumnDependencyChecker.ColumnDependent> dependents =
                 ColumnDependencyChecker.findDependents(this, table, column, viewRegistry.getAllViews());
@@ -5593,9 +6027,27 @@ catalog.createTableSchema(
             return started;
         }
 
+        applyInplaceDropColumn(table, tableName, column, query.getLockMode(), newColumns, newTypes);
+        scheduleDropColumnStrip(table);
+        return "Table altered successfully: dropped column " + column;
+    }
+
+    private void validateDroppableColumn(Table table, String column) {
+        String pk = table.getPrimaryKeyColumn();
+        if (pk != null && pk.equalsIgnoreCase(column)) {
+            throw new DieselException("Primary key column cannot be dropped: " + column);
+        }
+        if (table.hasClusteredIndex() && table.getClusteredIndexColumn() != null
+                && table.getClusteredIndexColumn().equalsIgnoreCase(column)) {
+            throw new DieselException("Clustered index column cannot be dropped: " + column);
+        }
+    }
+
+    private void applyInplaceDropColumn(Table table, String tableName, String column,
+                                        diesel.schema.AlterLockMode lockMode,
+                                        List<String> newColumns, Map<String, Class<?>> newTypes) {
         // INPLACE path: metadata swap under LOCK gates (microsecond window),
         // then the physical strip runs on the background alter executor.
-        diesel.schema.AlterLockMode lockMode = query.getLockMode();
         table.beginAlterGate(lockMode);
         try {
             holdInplaceGateWindow();
@@ -5611,8 +6063,6 @@ catalog.createTableSchema(
         } finally {
             table.endAlterGate(lockMode);
         }
-        scheduleDropColumnStrip(table);
-        return "Table altered successfully: dropped column " + column;
     }
 
     /**
@@ -5627,27 +6077,10 @@ catalog.createTableSchema(
         for (ColumnDependencyChecker.ColumnDependent dependent : dependents) {
             Table owner = dependent.ownerTable() == null
                     ? table : getTable(dependent.ownerTable());
-            switch (dependent.kind()) {
-                case CHECK, FOREIGN_KEY -> {
-                    if (owner == null) {
-                        break;
-                    }
-                    owner.getTableLock().writeLock().lock();
-                    try {
-                        cancelConstraintValidation(owner.getName(), dependent.name());
-                        if (dependent.kind() == ColumnDependencyChecker.Kind.CHECK) {
-                            ConstraintRegistry.remove(owner, dependent.name());
-                        } else {
-                            owner.removeForeignKey(dependent.name());
-                        }
-                    } finally {
-                        owner.getTableLock().writeLock().unlock();
-                    }
-                    if (!affected.contains(owner)) {
-                        affected.add(owner);
-                    }
-                }
-                case VIEW -> droppedViews.add(dependent.name());
+            if (dependent.kind() == ColumnDependencyChecker.Kind.VIEW) {
+                droppedViews.add(dependent.name());
+            } else {
+                dropColumnConstraint(owner, dependent, affected);
             }
         }
         if (!droppedViews.isEmpty()) {
@@ -5661,6 +6094,27 @@ catalog.createTableSchema(
             owner.markAlterPersistDirty();
         }
         invalidateCaches();
+    }
+
+    private void dropColumnConstraint(Table owner, ColumnDependencyChecker.ColumnDependent dependent,
+                                      List<Table> affected) {
+        if (owner == null) {
+            return;
+        }
+        owner.getTableLock().writeLock().lock();
+        try {
+            cancelConstraintValidation(owner.getName(), dependent.name());
+            if (dependent.kind() == ColumnDependencyChecker.Kind.CHECK) {
+                ConstraintRegistry.remove(owner, dependent.name());
+            } else {
+                owner.removeForeignKey(dependent.name());
+            }
+        } finally {
+            owner.getTableLock().writeLock().unlock();
+        }
+        if (!affected.contains(owner)) {
+            affected.add(owner);
+        }
     }
 
     /**
@@ -5715,39 +6169,64 @@ catalog.createTableSchema(
                     + " does not exist in table " + parentTableName);
         }
 
-        List<PartitionManager.Partition> parts = new ArrayList<>();
-        PartitionManager.Partition defaultPart = null;
+        Subpartition sub = buildSubpartition(manager, parent, partitionName, type,
+                column, listValues, hashPartitions);
+        invalidateCaches();
+        return sub;
+    }
+
+    private static final class SubpartitionParts {
+        final List<PartitionManager.Partition> parts = new ArrayList<>();
+        PartitionManager.Partition defaultPart;
+    }
+
+    private Subpartition buildSubpartition(PartitionManager manager, Table parent, String partitionName,
+                                           PartitionManager.PartitionType type, String column,
+                                           List<List<Object>> listValues, Integer hashPartitions) {
+        SubpartitionParts built;
         if (type == PartitionManager.PartitionType.LIST) {
-            if (listValues == null || listValues.isEmpty()) {
-                throw new IllegalArgumentException("LIST subpartitioning requires value lists");
-            }
-            for (int i = 0; i < listValues.size(); i++) {
-                List<Object> values = listValues.get(i);
-                ListPartition part = new ListPartition(partitionName + "_sub_" + i, parent, values);
-                if (containsNull(values)) {
-                    defaultPart = part;
-                } else {
-                    parts.add(part);
-                }
-            }
+            built = buildListSubpartitions(parent, partitionName, listValues);
         } else if (type == PartitionManager.PartitionType.HASH) {
-            int total = hashPartitions == null ? 4 : hashPartitions;
-            if (total <= 0) {
-                throw new IllegalArgumentException("HASH subpartition count must be positive");
-            }
-            for (int i = 0; i < total; i++) {
-                parts.add(new HashPartition(partitionName + "_sub_" + i, parent, i, total));
-            }
+            built = buildHashSubpartitions(parent, partitionName, hashPartitions);
         } else {
             throw new IllegalArgumentException("Subpartition type must be LIST or HASH: " + type);
         }
-
         Subpartition sub = new Subpartition(
                 partitionName + "_" + type.name().toLowerCase(java.util.Locale.ROOT),
-                partitionName, type, column, parts, defaultPart);
+                partitionName, type, column, built.parts, built.defaultPart);
         manager.addSubpartition(sub);
-        invalidateCaches();
         return sub;
+    }
+
+    private SubpartitionParts buildListSubpartitions(Table parent, String partitionName,
+                                                     List<List<Object>> listValues) {
+        if (listValues == null || listValues.isEmpty()) {
+            throw new IllegalArgumentException("LIST subpartitioning requires value lists");
+        }
+        SubpartitionParts built = new SubpartitionParts();
+        for (int i = 0; i < listValues.size(); i++) {
+            List<Object> values = listValues.get(i);
+            ListPartition part = new ListPartition(partitionName + "_sub_" + i, parent, values);
+            if (containsNull(values)) {
+                built.defaultPart = part;
+            } else {
+                built.parts.add(part);
+            }
+        }
+        return built;
+    }
+
+    private SubpartitionParts buildHashSubpartitions(Table parent, String partitionName,
+                                                     Integer hashPartitions) {
+        int total = hashPartitions == null ? 4 : hashPartitions;
+        if (total <= 0) {
+            throw new IllegalArgumentException("HASH subpartition count must be positive");
+        }
+        SubpartitionParts built = new SubpartitionParts();
+        for (int i = 0; i < total; i++) {
+            built.parts.add(new HashPartition(partitionName + "_sub_" + i, parent, i, total));
+        }
+        return built;
     }
 
     private static boolean containsNull(List<?> values) {
@@ -5841,17 +6320,7 @@ catalog.createTableSchema(
             Class<?> type = table.getColumnTypes().get(column);
             columnSchemas.add(new CatalogSchema.ColumnSchema(
                     column,
-                    type == null ? Object.class.getSimpleName()
-                            : type == diesel.types.JsonbType.class ? diesel.SqlKeywords.TYPE_JSONB
-                            : type == diesel.types.ArrayType.class ? diesel.SqlKeywords.TYPE_ARRAY
-                            : type == EnumType.class ? Optional.ofNullable(enumColumnType(table.getName(), column))
-                                    .orElse(SqlKeywords.TYPE_STRING)
-                            : type == diesel.types.IntervalType.class ? SqlKeywords.TYPE_INTERVAL
-                            : type == diesel.types.InetType.class ? SqlKeywords.TYPE_INET
-                            : type == diesel.types.CidrType.class ? SqlKeywords.TYPE_CIDR
-                            : type == diesel.types.BitType.class ? SqlKeywords.TYPE_BIT
-                            : type == diesel.types.BitVaryingType.class ? SqlKeywords.TYPE_BIT_VARYING
-                            : type.getSimpleName(),
+                    catalogColumnType(table, column, type),
                     !notNullColumns.contains(column),
                     column.equals(table.getPrimaryKeyColumn()),
                     table.getDefaultExpression(column),
@@ -5860,6 +6329,38 @@ catalog.createTableSchema(
             ));
         }
         return columnSchemas;
+    }
+
+    private String catalogColumnType(Table table, String column, Class<?> type) {
+        if (type == null) {
+            return Object.class.getSimpleName();
+        }
+        if (type == diesel.types.JsonbType.class) {
+            return diesel.SqlKeywords.TYPE_JSONB;
+        }
+        if (type == diesel.types.ArrayType.class) {
+            return diesel.SqlKeywords.TYPE_ARRAY;
+        }
+        if (type == EnumType.class) {
+            return Optional.ofNullable(enumColumnType(table.getName(), column))
+                    .orElse(SqlKeywords.TYPE_STRING);
+        }
+        if (type == diesel.types.IntervalType.class) {
+            return SqlKeywords.TYPE_INTERVAL;
+        }
+        if (type == diesel.types.InetType.class) {
+            return SqlKeywords.TYPE_INET;
+        }
+        if (type == diesel.types.CidrType.class) {
+            return SqlKeywords.TYPE_CIDR;
+        }
+        if (type == diesel.types.BitType.class) {
+            return SqlKeywords.TYPE_BIT;
+        }
+        if (type == diesel.types.BitVaryingType.class) {
+            return SqlKeywords.TYPE_BIT_VARYING;
+        }
+        return type.getSimpleName();
     }
 
     private void preserveMaterializedViewMetadata(String tableName, CatalogSchema schema) {
@@ -6138,50 +6639,58 @@ catalog.createTableSchema(
         if (registryTable != null) {
             System.out.println("DEBUG: Loading " + registryTable.getRows().size() + " replication registry entries from table");
             for (Map<String, Object> row : registryTable.getRows()) {
-                String type = (String) row.get("TYPE");
-                String name = (String) row.get("NAME");
-                String conflictResolution = (String) row.get("CONFLICT_RESOLUTION");
-                Boolean enabled = (Boolean) row.get("ENABLED");
-                
-                if (enabled == null) {
-                    enabled = true;
-                }
-                
-                System.out.println("DEBUG: Loading replication registry entry: type=" + type + ", name=" + name + ", conflictResolution=" + conflictResolution + ", enabled=" + enabled);
-                
-                if ("PUBLICATION".equals(type)) {
-                    String publicationName = name;
-                    String tablesStr = (String) row.get("PUBLICATION_NAME"); // In this context, this contains the tables
-                    Publication.ConflictResolutionStrategy strategy = Publication.ConflictResolutionStrategy.valueOf(conflictResolution.toUpperCase());
-                    
-                    Publication publication;
-                    if (tablesStr != null && !tablesStr.trim().isEmpty()) {
-                        String[] tableNames = tablesStr.split(",");
-                        Set<String> tables = new HashSet<>();
-                        for (String tableName : tableNames) {
-                            tables.add(tableName.trim());
-                        }
-                        publication = new Publication(publicationName, tables, strategy);
-                    } else {
-                        publication = new Publication(publicationName, strategy);
-                    }
-                    
-                    getReplicationRegistry().createPublication(publication);
-                    System.out.println("DEBUG: Loaded publication " + publicationName);
-                    
-                } else if ("SUBSCRIPTION".equals(type)) {
-                    String subscriptionName = name;
-                    String publicationName = (String) row.get("PUBLICATION_NAME");
-                    String masterHost = (String) row.get("MASTER_HOST");
-                    int masterPort = Integer.parseInt((String) row.get("MASTER_PORT"));
-                    Subscription.ConflictResolutionStrategy strategy = Subscription.ConflictResolutionStrategy.valueOf(conflictResolution.toUpperCase());
-                    
-                    Subscription subscription = new Subscription(subscriptionName, publicationName, masterHost, masterPort, strategy, enabled);
-                    getReplicationRegistry().createSubscription(subscription);
-                    System.out.println("DEBUG: Loaded subscription " + subscriptionName);
-                }
+                loadReplicationRegistryRow(row);
             }
         }
+    }
+
+    private void loadReplicationRegistryRow(Map<String, Object> row) {
+        String type = (String) row.get("TYPE");
+        String name = (String) row.get("NAME");
+        String conflictResolution = (String) row.get("CONFLICT_RESOLUTION");
+        Boolean enabled = (Boolean) row.get("ENABLED");
+        if (enabled == null) {
+            enabled = true;
+        }
+        System.out.println("DEBUG: Loading replication registry entry: type=" + type + ", name=" + name
+                + ", conflictResolution=" + conflictResolution + ", enabled=" + enabled);
+        if ("PUBLICATION".equals(type)) {
+            loadPublicationRegistryEntry(name, conflictResolution, (String) row.get("PUBLICATION_NAME"));
+        } else if ("SUBSCRIPTION".equals(type)) {
+            loadSubscriptionRegistryEntry(name, conflictResolution, enabled, row);
+        }
+    }
+
+    private void loadPublicationRegistryEntry(String publicationName, String conflictResolution,
+                                              String tablesStr) {
+        Publication.ConflictResolutionStrategy strategy =
+                Publication.ConflictResolutionStrategy.valueOf(conflictResolution.toUpperCase());
+        Publication publication;
+        if (tablesStr != null && !tablesStr.trim().isEmpty()) {
+            String[] tableNames = tablesStr.split(",");
+            Set<String> tables = new HashSet<>();
+            for (String tableName : tableNames) {
+                tables.add(tableName.trim());
+            }
+            publication = new Publication(publicationName, tables, strategy);
+        } else {
+            publication = new Publication(publicationName, strategy);
+        }
+        getReplicationRegistry().createPublication(publication);
+        System.out.println("DEBUG: Loaded publication " + publicationName);
+    }
+
+    private void loadSubscriptionRegistryEntry(String subscriptionName, String conflictResolution,
+                                               Boolean enabled, Map<String, Object> row) {
+        String publicationName = (String) row.get("PUBLICATION_NAME");
+        String masterHost = (String) row.get("MASTER_HOST");
+        int masterPort = Integer.parseInt((String) row.get("MASTER_PORT"));
+        Subscription.ConflictResolutionStrategy strategy =
+                Subscription.ConflictResolutionStrategy.valueOf(conflictResolution.toUpperCase());
+        Subscription subscription = new Subscription(subscriptionName, publicationName,
+                masterHost, masterPort, strategy, enabled);
+        getReplicationRegistry().createSubscription(subscription);
+        System.out.println("DEBUG: Loaded subscription " + subscriptionName);
     }
 
     /** CREATE TENANT — stores the SNI→keystore mapping (prompt4 #36). */
@@ -6545,24 +7054,10 @@ catalog.createTableSchema(
         String tableName = query.getTableName();
 
         if (tableName == null) {
-            List<String> matches = new ArrayList<>();
-            for (Table candidate : getTables()) {
-                if (candidate.hasIndexNamed(indexName)) {
-                    matches.add(candidate.getName());
-                }
+            tableName = resolveIndexTableForDrop(indexName, query.isIfExists());
+            if (tableName == null) {
+                return "Index '" + indexName + "' does not exist, skipping DROP";
             }
-            if (matches.isEmpty()) {
-                if (query.isIfExists()) {
-                    return "Index '" + indexName + "' does not exist, skipping DROP";
-                }
-                throw new IllegalArgumentException("Index '" + indexName + "' not found");
-            }
-            if (matches.size() > 1) {
-                throw new IllegalArgumentException("Index '" + indexName
-                        + "' exists on multiple tables (" + matches + "); use DROP INDEX "
-                        + indexName + " ON <table>");
-            }
-            tableName = matches.get(0);
         }
 
         Table table = getTable(tableName);
@@ -6571,30 +7066,82 @@ catalog.createTableSchema(
                     ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
         }
 
-        String resolvedKey;
-        Table.IndexStateSnapshot snapshot;
+        IndexDropState state;
         table.getTableLock().writeLock().lock();
         try {
-            resolvedKey = table.resolveIndexName(indexName);
-            if (resolvedKey == null) {
-                if (query.isIfExists()) {
-                    return "Index '" + indexName + "' does not exist, skipping DROP";
-                }
-                throw new IllegalArgumentException(
-                        "Index '" + indexName + "' not found on table " + tableName);
+            state = resolveAndDropIndex(table, indexName, tableName, query.isIfExists());
+            if (state == null) {
+                return "Index '" + indexName + "' does not exist, skipping DROP";
             }
-            snapshot = table.captureIndexState();
-            table.dropIndexByName(indexName);
         } finally {
             table.getTableLock().writeLock().unlock();
         }
+        String resolvedKey = state.resolvedKey;
 
         if (currentTransaction != null && currentTransaction.isActive()) {
             currentTransaction.getUndoLog().addUndoRecord(
-                    new UndoLog.DropIndexUndo(table.getName(), snapshot));
+                    new UndoLog.DropIndexUndo(table.getName(), state.snapshot));
             currentTransaction.updateTable(tableName, table);
         }
 
+        finalizeDropIndex(tableName, indexName, resolvedKey, currentTransaction, table);
+        invalidateCaches();
+        return "Index '" + indexName + "' dropped successfully from " + tableName;
+    }
+
+    private static final class IndexDropState {
+        final String resolvedKey;
+        final Table.IndexStateSnapshot snapshot;
+
+        IndexDropState(String resolvedKey, Table.IndexStateSnapshot snapshot) {
+            this.resolvedKey = resolvedKey;
+            this.snapshot = snapshot;
+        }
+    }
+
+    private String resolveIndexTableForDrop(String indexName, boolean ifExists) {
+        List<String> matches = findTablesWithIndex(indexName);
+        if (matches.isEmpty()) {
+            if (ifExists) {
+                return null;
+            }
+            throw new IllegalArgumentException("Index '" + indexName + "' not found");
+        }
+        if (matches.size() > 1) {
+            throw new IllegalArgumentException("Index '" + indexName
+                    + "' exists on multiple tables (" + matches + "); use DROP INDEX "
+                    + indexName + " ON <table>");
+        }
+        return matches.get(0);
+    }
+
+    private IndexDropState resolveAndDropIndex(Table table, String indexName,
+                                               String tableName, boolean ifExists) {
+        String resolvedKey = table.resolveIndexName(indexName);
+        if (resolvedKey == null) {
+            if (ifExists) {
+                return null;
+            }
+            throw new IllegalArgumentException(
+                    "Index '" + indexName + "' not found on table " + tableName);
+        }
+        Table.IndexStateSnapshot snapshot = table.captureIndexState();
+        table.dropIndexByName(indexName);
+        return new IndexDropState(resolvedKey, snapshot);
+    }
+
+    private List<String> findTablesWithIndex(String indexName) {
+        List<String> matches = new ArrayList<>();
+        for (Table candidate : getTables()) {
+            if (candidate.hasIndexNamed(indexName)) {
+                matches.add(candidate.getName());
+            }
+        }
+        return matches;
+    }
+
+    private void finalizeDropIndex(String tableName, String indexName, String resolvedKey,
+                                   Transaction currentTransaction, Table table) {
         CatalogTable catalog = getCatalog();
         if (catalog != null) {
             catalog.dropIndex(tableName, indexName);
@@ -6602,15 +7149,12 @@ catalog.createTableSchema(
                 catalog.dropIndex(tableName, resolvedKey);
             }
         }
-
         // Inside a transaction the commit path persists the modified table;
         // writing here would make a rolled-back DROP durable on disk.
         if (currentTransaction == null || !currentTransaction.isActive()) {
             table.saveToFile(tableName);
             table.saveToSerializedFile(tableName);
         }
-        invalidateCaches();
-        return "Index '" + indexName + "' dropped successfully from " + tableName;
     }
 
     Object dropSequence(DropSequenceQuery query, Transaction currentTransaction) {
@@ -6622,14 +7166,7 @@ catalog.createTableSchema(
             throw new IllegalArgumentException("Sequence '" + name + "' not found");
         }
 
-        List<SequenceDependent> candidates = new ArrayList<>();
-        for (Table candidate : getTables()) {
-            for (Map.Entry<String, String> entry : candidate.getColumnDefaults().entrySet()) {
-                candidates.add(new SequenceDependent(candidate.getName(), entry.getKey(), entry.getValue()));
-            }
-        }
-        List<SequenceDependent> dependents =
-                SequenceDependencyChecker.collectDependents(candidates, name);
+        List<SequenceDependent> dependents = collectSequenceDependents(name);
         if (!dependents.isEmpty() && !query.isCascade()) {
             throw new ConstraintDependencyException("Cannot drop sequence " + name
                     + ": dependent objects " + SequenceDependencyChecker.describe(dependents)
@@ -6643,25 +7180,40 @@ catalog.createTableSchema(
                     new UndoLog.DropSequenceUndo(name, snapshot, dependents));
         }
         if (query.isCascade()) {
-            for (SequenceDependent dependent : dependents) {
-                Table table = getTable(dependent.tableName());
-                if (table == null) {
-                    continue;
-                }
-                table.setColumnDefault(dependent.column(), null);
-                publishAlterCatalog(dependent.tableName(), table);
-                if (inTransaction) {
-                    table.markAlterPersistDirty();
-                    currentTransaction.registerModifiedTable(dependent.tableName(), table);
-                } else {
-                    table.saveToFile(dependent.tableName());
-                    table.saveToSerializedFile(dependent.tableName());
-                }
-            }
+            removeSequenceDefaults(dependents, inTransaction, currentTransaction);
         }
         sequenceManager.drop(name, !inTransaction);
         invalidateCaches();
         return "Sequence '" + name + "' dropped successfully";
+    }
+
+    private List<SequenceDependent> collectSequenceDependents(String name) {
+        List<SequenceDependent> candidates = new ArrayList<>();
+        for (Table candidate : getTables()) {
+            for (Map.Entry<String, String> entry : candidate.getColumnDefaults().entrySet()) {
+                candidates.add(new SequenceDependent(candidate.getName(), entry.getKey(), entry.getValue()));
+            }
+        }
+        return SequenceDependencyChecker.collectDependents(candidates, name);
+    }
+
+    private void removeSequenceDefaults(List<SequenceDependent> dependents,
+                                        boolean inTransaction, Transaction currentTransaction) {
+        for (SequenceDependent dependent : dependents) {
+            Table table = getTable(dependent.tableName());
+            if (table == null) {
+                continue;
+            }
+            table.setColumnDefault(dependent.column(), null);
+            publishAlterCatalog(dependent.tableName(), table);
+            if (inTransaction) {
+                table.markAlterPersistDirty();
+                currentTransaction.registerModifiedTable(dependent.tableName(), table);
+            } else {
+                table.saveToFile(dependent.tableName());
+                table.saveToSerializedFile(dependent.tableName());
+            }
+        }
     }
 
     void restoreDroppedSequence(UndoLog.DropSequenceUndo undo) {
@@ -6824,28 +7376,8 @@ catalog.createTableSchema(
                 CteRegistry.pop();
             }
         }
-        PlanCacheKey explainPlanKey = null;
-        if (CboSettings.enabled() && inner instanceof SelectQuery select) {
-            try {
-                QueryCache.NormalizedSql normalized = QueryCache.normalize(explainQuery.getInnerSql());
-                explainPlanKey = PlanCacheKey.of(normalized.key, normalized.literals,
-                        StatisticsCollector.currentVersion());
-                select.setPlanCacheKey(explainPlanKey);
-                select.setCachedPlan(planCache.get(explainPlanKey));
-            } catch (IllegalArgumentException ignored) {
-                explainPlanKey = null;
-            }
-        }
-        Table table;
-        if (inner instanceof SelectQuery sq && sq.getDerivedMainTable() != null) {
-            table = sq.getDerivedMainTable();
-        } else {
-            String tableName = extractTableName(explainQuery.getInnerSql());
-            table = getTableForQuery(tableName, currentTransaction);
-            if (table == null) {
-                throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
-            }
-        }
+        PlanCacheKey explainPlanKey = prepareExplainPlanCache(explainQuery, inner);
+        Table table = resolveExplainTable(explainQuery, inner, currentTransaction);
         Object result = explainQuery.execute(table);
         if (explainPlanKey != null && inner instanceof SelectQuery select) {
             PlanDecision decision = select.getPlanDecision();
@@ -6854,6 +7386,35 @@ catalog.createTableSchema(
             }
         }
         return result;
+    }
+
+    private PlanCacheKey prepareExplainPlanCache(ExplainQuery explainQuery, Query<?> inner) {
+        if (!CboSettings.enabled() || !(inner instanceof SelectQuery select)) {
+            return null;
+        }
+        try {
+            QueryCache.NormalizedSql normalized = QueryCache.normalize(explainQuery.getInnerSql());
+            PlanCacheKey explainPlanKey = PlanCacheKey.of(normalized.key, normalized.literals,
+                    StatisticsCollector.currentVersion());
+            select.setPlanCacheKey(explainPlanKey);
+            select.setCachedPlan(planCache.get(explainPlanKey));
+            return explainPlanKey;
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    private Table resolveExplainTable(ExplainQuery explainQuery, Query<?> inner,
+                                      Transaction currentTransaction) {
+        if (inner instanceof SelectQuery sq && sq.getDerivedMainTable() != null) {
+            return sq.getDerivedMainTable();
+        }
+        String tableName = extractTableName(explainQuery.getInnerSql());
+        Table table = getTableForQuery(tableName, currentTransaction);
+        if (table == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
+        }
+        return table;
     }
 
     /**
@@ -6923,17 +7484,9 @@ catalog.createTableSchema(
                     branchSql -> executeSetOperationBranchIterator(branchSql, currentTransaction, null, branchMaxRows),
                     branchMaxRows == null ? SelectQuery.getMaxResultRows() : branchMaxRows);
         }
-        String tableName = null;
-        Table table;
-        if (parsedQuery instanceof SelectQuery sq && sq.getDerivedMainTable() != null) {
-            table = sq.getDerivedMainTable();
-        } else {
-            tableName = parsedQuery instanceof SelectQuery select ? select.getTableName() : extractTableName(query);
-            table = getTableForQuery(tableName, currentTransaction);
-            if (table == null) {
-                throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
-            }
-        }
+        DataQueryTarget target = resolveDataQueryTarget(parsedQuery, query, currentTransaction);
+        String tableName = target.tableName;
+        Table table = target.table;
 
         boolean isDml = parsedQuery instanceof InsertQuery
                 || parsedQuery instanceof UpdateQuery
@@ -6943,6 +7496,30 @@ catalog.createTableSchema(
             return executeDmlQuery(parsedQuery, table, tableName, currentTransaction);
         }
         return parsedQuery.execute(table);
+    }
+
+    private static final class DataQueryTarget {
+        final Table table;
+        final String tableName;
+
+        DataQueryTarget(Table table, String tableName) {
+            this.table = table;
+            this.tableName = tableName;
+        }
+    }
+
+    private DataQueryTarget resolveDataQueryTarget(Query<?> parsedQuery, String query,
+                                                   Transaction currentTransaction) {
+        if (parsedQuery instanceof SelectQuery sq && sq.getDerivedMainTable() != null) {
+            return new DataQueryTarget(sq.getDerivedMainTable(), null);
+        }
+        String tableName = parsedQuery instanceof SelectQuery select
+                ? select.getTableName() : extractTableName(query);
+        Table table = getTableForQuery(tableName, currentTransaction);
+        if (table == null) {
+            throw new TableNotFoundException(ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
+        }
+        return new DataQueryTarget(table, tableName);
     }
 
     /**
@@ -7105,18 +7682,26 @@ catalog.createTableSchema(
                 return modifiedTable;
             }
             if (currentTransaction.getIsolationLevel() == IsolationLevel.READ_UNCOMMITTED) {
-                for (Transaction otherTransaction : activeTransactions.values()) {
-                    if (otherTransaction != currentTransaction && otherTransaction.isActive()) {
-                        Table otherModifiedTable = otherTransaction.getModifiedTables().get(tableName);
-                        if (otherModifiedTable != null) {
-                            return otherModifiedTable;
-                        }
-                    }
+                Table dirtyRead = findTableInOtherTransactions(tableName, currentTransaction);
+                if (dirtyRead != null) {
+                    return dirtyRead;
                 }
             }
             return currentTransaction.getOriginalTables().get(tableName);
         }
         return tables.get(tableName);
+    }
+
+    private Table findTableInOtherTransactions(String tableName, Transaction currentTransaction) {
+        for (Transaction otherTransaction : activeTransactions.values()) {
+            if (otherTransaction != currentTransaction && otherTransaction.isActive()) {
+                Table otherModifiedTable = otherTransaction.getModifiedTables().get(tableName);
+                if (otherModifiedTable != null) {
+                    return otherModifiedTable;
+                }
+            }
+        }
+        return null;
     }
 
     private static final Pattern CREATE_TRIGGER_TARGET = Pattern.compile(
@@ -7138,6 +7723,10 @@ catalog.createTableSchema(
         // return null; wrap in Optional to avoid NPE.
         String normalized = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
+        return extractTableFromDmlKeywords(normalized);
+    }
+
+    private String extractTableFromDmlKeywords(String normalized) {
         if (normalized.startsWith(SqlKeywords.SELECT)) {
             return extractTableFromSelect(normalized);
         }
@@ -7150,6 +7739,10 @@ catalog.createTableSchema(
         if (normalized.startsWith(SqlKeywords.DELETE_FROM)) {
             return extractTableFromDelete(normalized);
         }
+        return extractTableFromViewKeywords(normalized);
+    }
+
+    private String extractTableFromViewKeywords(String normalized) {
         if (normalized.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW)) {
             return extractMaterializedViewName(normalized, SqlKeywords.CREATE_OR_REPLACE_VIEW);
         }
@@ -7171,6 +7764,10 @@ catalog.createTableSchema(
             return matcher.find() && matcher.group(2) != null
                     ? unquoteTriggerName(matcher.group(2)) : null;
         }
+        return extractTableFromPolicyKeywords(normalized);
+    }
+
+    private String extractTableFromPolicyKeywords(String normalized) {
         if (normalized.startsWith(SqlKeywords.CREATE_SHARDED_TABLE)) {
             Matcher matcher = Pattern.compile("(?i)^CREATE\\s+SHARDED\\s+TABLE\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)")
                     .matcher(normalized);
@@ -7189,6 +7786,10 @@ catalog.createTableSchema(
                     Pattern.CASE_INSENSITIVE).matcher(normalized);
             return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
         }
+        return extractTableFromRlsKeywords(normalized);
+    }
+
+    private String extractTableFromRlsKeywords(String normalized) {
         if (normalized.startsWith(SqlKeywords.CREATE_MASKING_POLICY)) {
             Matcher matcher = Pattern.compile(
                     "^CREATE\\s+MASKING\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)",
@@ -7208,6 +7809,10 @@ catalog.createTableSchema(
                     Pattern.CASE_INSENSITIVE).matcher(normalized);
             return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
         }
+        return extractTableFromDdlKeywords(normalized);
+    }
+
+    private String extractTableFromDdlKeywords(String normalized) {
         if (normalized.startsWith(SqlKeywords.CREATE_TABLE)) {
             return extractTableFromCreateTable(normalized);
         }
@@ -7228,6 +7833,10 @@ catalog.createTableSchema(
             }
             return firstIdentifier(rest.split("\\s+")[0]);
         }
+        return extractTableFromSystemKeywords(normalized);
+    }
+
+    private String extractTableFromSystemKeywords(String normalized) {
         if (normalized.startsWith(SqlKeywords.CREATE_INDEX) || normalized.startsWith(SqlKeywords.CREATE_HASH_INDEX)
                 || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_INDEX)                 || normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX)
                 || normalized.startsWith(SqlKeywords.CREATE_FTS_INDEX)
@@ -7432,42 +8041,56 @@ catalog.createTableSchema(
         }
     }
 
+    private static final Set<String> JOIN_MODIFIERS =
+            Set.of("JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "LATERAL", "APPLY");
+
     private void extractJoinTables(String remaining, Set<String> tables) {
-        Set<String> joinModifiers = Set.of("JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "LATERAL", "APPLY");
         int pos = 0;
         while ((pos = remaining.toUpperCase(Locale.ROOT).indexOf(" JOIN", pos)) != -1) {
-            int joinStart = pos;
-            while (joinStart > 0 && !Character.isWhitespace(remaining.charAt(joinStart - 1))) {
-                joinStart--;
-            }
-            while (true) {
-                int tokenEnd = joinStart;
-                while (tokenEnd < remaining.length() && !Character.isWhitespace(remaining.charAt(tokenEnd))) {
-                    tokenEnd++;
-                }
-                String token = remaining.substring(joinStart, tokenEnd).toUpperCase(Locale.ROOT);
-                if (!joinModifiers.contains(token)) {
-                    break;
-                }
-                joinStart = tokenEnd;
-                while (joinStart < remaining.length() && Character.isWhitespace(remaining.charAt(joinStart))) {
-                    joinStart++;
-                }
-            }
-            int tableEnd = joinStart;
-            while (tableEnd < remaining.length() && 
-                   !Character.isWhitespace(remaining.charAt(tableEnd)) &&
-                   remaining.charAt(tableEnd) != '(' &&
-                   remaining.charAt(tableEnd) != ')') {
-                tableEnd++;
-            }
-            String tableName = remaining.substring(joinStart, tableEnd).trim();
-            if (!tableName.isEmpty()) {
-                String cleanTableName = firstIdentifier(tableName.split("\\s+")[0]);
-                tables.add(cleanTableName);
-            }
-            pos = tableEnd;
+            int joinStart = skipPreJoinWhitespace(remaining, pos);
+            joinStart = skipJoinModifiers(remaining, joinStart);
+            pos = readAndAddJoinTable(remaining, joinStart, tables);
         }
+    }
+
+    private int skipPreJoinWhitespace(String remaining, int pos) {
+        int joinStart = pos;
+        while (joinStart > 0 && !Character.isWhitespace(remaining.charAt(joinStart - 1))) {
+            joinStart--;
+        }
+        return joinStart;
+    }
+
+    private int skipJoinModifiers(String remaining, int joinStart) {
+        while (true) {
+            int tokenEnd = joinStart;
+            while (tokenEnd < remaining.length() && !Character.isWhitespace(remaining.charAt(tokenEnd))) {
+                tokenEnd++;
+            }
+            String token = remaining.substring(joinStart, tokenEnd).toUpperCase(Locale.ROOT);
+            if (!JOIN_MODIFIERS.contains(token)) {
+                return joinStart;
+            }
+            joinStart = tokenEnd;
+            while (joinStart < remaining.length() && Character.isWhitespace(remaining.charAt(joinStart))) {
+                joinStart++;
+            }
+        }
+    }
+
+    private int readAndAddJoinTable(String remaining, int joinStart, Set<String> tables) {
+        int tableEnd = joinStart;
+        while (tableEnd < remaining.length() &&
+               !Character.isWhitespace(remaining.charAt(tableEnd)) &&
+               remaining.charAt(tableEnd) != '(' &&
+               remaining.charAt(tableEnd) != ')') {
+            tableEnd++;
+        }
+        String tableName = remaining.substring(joinStart, tableEnd).trim();
+        if (!tableName.isEmpty()) {
+            tables.add(firstIdentifier(tableName.split("\\s+")[0]));
+        }
+        return tableEnd;
     }
 
     private void extractInsertTables(String normalized, Set<String> tables) {
@@ -7730,15 +8353,7 @@ catalog.createTableSchema(
         materializedViewManager.remove(tableName);
         materializedViewRefreshScheduler.unschedule(tableName);
         triggerManager.clearTable(tableName);
-        if (policyRegistry.hasTable(tableName)) {
-            policyRegistry.dropTable(tableName);
-            persistRlsPolicies();
-            persistRlsEnabled();
-        }
-        if (maskingPolicyRegistry.hasTable(tableName)) {
-            maskingPolicyRegistry.dropTable(tableName);
-            persistMaskingPolicies();
-        }
+        dropTableSecurityMetadata(tableName);
         invalidateCaches();
         // A write-behind persist may still be in flight on the shared
         // diesel-persist-flusher daemon when the table is removed from the
@@ -7763,6 +8378,18 @@ catalog.createTableSchema(
             catalog.dropTableSchema(tableName);
         } catch (IllegalStateException e) {
             LOGGER.warn("Failed to update catalog for dropped table " + tableName, e);
+        }
+    }
+
+    private void dropTableSecurityMetadata(String tableName) {
+        if (policyRegistry.hasTable(tableName)) {
+            policyRegistry.dropTable(tableName);
+            persistRlsPolicies();
+            persistRlsEnabled();
+        }
+        if (maskingPolicyRegistry.hasTable(tableName)) {
+            maskingPolicyRegistry.dropTable(tableName);
+            persistMaskingPolicies();
         }
     }
 
@@ -7840,6 +8467,12 @@ catalog.createTableSchema(
                 rowNum++;
             }
         }
+        seedSequenceColumns(table, maxBySequenceColumn);
+        table.rebuildAllIndexes();
+        queryResultCache.invalidateTable(tableName);
+    }
+
+    private void seedSequenceColumns(Table table, Map<String, Long> maxBySequenceColumn) {
         for (Map.Entry<String, Sequence> e : table.getSequences().entrySet()) {
             Long max = maxBySequenceColumn.get(e.getKey());
             if (max != null) {
@@ -7848,8 +8481,6 @@ catalog.createTableSchema(
                 e.getValue().seedAtLeast(max + e.getValue().getIncrement());
             }
         }
-        table.rebuildAllIndexes();
-        queryResultCache.invalidateTable(tableName);
     }
 
     @SuppressWarnings("unchecked")
@@ -7888,68 +8519,58 @@ catalog.createTableSchema(
             return;
         }
         for (File file : files) {
-            String tableName = file.getName().substring(0, file.getName().length() - ErrorMessages.TABLE_EXTENSION.length());
+            String tableName = file.getName().substring(0,
+                    file.getName().length() - ErrorMessages.TABLE_EXTENSION.length());
             try {
-                Table table = Table.loadFromFile(this, tableName);
-                if (table != null) {
-                    Table existing = tables.get(tableName);
-                    if (existing != null && table.getSequences().isEmpty() && !existing.getSequences().isEmpty()) {
-                        table.getSequences().putAll(existing.getSequences());
-                        LOGGER.debug("Preserved {} sequences from in-memory table {}",
-                                existing.getSequences().size(), tableName);
-                    }
-                    tables.put(tableName, table);
-                    LOGGER.info("Loaded table {} from disk with {} rows",
-                            tableName, table.getLiveRowCount());
-                    
-                    // Restore schema version from catalog if available
-                    if (catalog != null) {
-                        long catalogVersion = catalog.getSchemaVersion(tableName);
-                        if (catalogVersion > 1) { // 1 is default for tables without version
-                            // Create a new version in the table's registry based on the catalog version
-                            // This preserves the current table structure but marks it as restored from catalog
-                            table.getSchemaVersions().createNewVersion(
-                                table.getColumns(), 
-                                table.getColumnTypes(), 
-                                "Restored from catalog version " + catalogVersion
-                            );
-                            LOGGER.debug("Restored schema version {} for table {}", catalogVersion, tableName);
-                        }
-                    }
-                }
+                loadTableFile(file, tableName);
             } catch (Exception e) {
                 LOGGER.warn("Failed to load table {} from disk, skipping: {}",
                         tableName, e.getMessage());
             }
         }
+        finishLoadTablesFromDisk();
+    }
+
+    private void loadTableFile(File file, String tableName) {
+        Table table = Table.loadFromFile(this, tableName);
+        if (table == null) {
+            return;
+        }
+        Table existing = tables.get(tableName);
+        if (existing != null && table.getSequences().isEmpty() && !existing.getSequences().isEmpty()) {
+            table.getSequences().putAll(existing.getSequences());
+            LOGGER.debug("Preserved {} sequences from in-memory table {}",
+                    existing.getSequences().size(), tableName);
+        }
+        tables.put(tableName, table);
+        LOGGER.info("Loaded table {} from disk with {} rows",
+                tableName, table.getLiveRowCount());
+        restoreCatalogSchemaVersion(tableName, table);
+    }
+
+    // Restore schema version from catalog if available
+    private void restoreCatalogSchemaVersion(String tableName, Table table) {
+        if (catalog == null) {
+            return;
+        }
+        long catalogVersion = catalog.getSchemaVersion(tableName);
+        if (catalogVersion > 1) { // 1 is default for tables without version
+            // Create a new version in the table's registry based on the catalog version
+            // This preserves the current table structure but marks it as restored from catalog
+            table.getSchemaVersions().createNewVersion(
+                table.getColumns(),
+                table.getColumnTypes(),
+                "Restored from catalog version " + catalogVersion
+            );
+            LOGGER.debug("Restored schema version {} for table {}", catalogVersion, tableName);
+        }
+    }
+
+    private void finishLoadTablesFromDisk() {
         loadEncryptionFromSystemTable();
         loadTypesFromSystemTable();
         loadFunctionsFromSystemTable();
-        if (catalog != null) {
-            for (CatalogSchema schema : catalog.getAllSchemas()) {
-                for (CatalogSchema.ColumnSchema column : schema.getColumns()) {
-                    if (column.getType() != null && hasEnumType(column.getType())) {
-                        registerEnumColumn(schema.getTableName(), column.getName(), column.getType());
-                    }
-                }
-                if (schema.isMaterializedView() && schema.getMaterializedViewDefinition() != null) {
-                    MaterializedViewDefinition definition = new MaterializedViewDefinition(
-                            schema.getTableName(), schema.getMaterializedViewDefinition(),
-                            RefreshPolicy.fromCatalog(schema.getMaterializedViewRefreshPolicy()),
-                            schema.getMaterializedViewRefreshInterval());
-                    definition.setLastRefreshCsn(schema.getMaterializedViewLastRefreshCsn());
-                    materializedViewManager.register(definition);
-                    if (definition.getPolicy() == RefreshPolicy.EVERY
-                            && definition.getRefreshInterval() != null) {
-                        materializedViewRefreshScheduler.schedule(
-                                definition.getViewName(), definition.getRefreshInterval());
-                    }
-                }
-                for (CatalogSchema.TriggerSchema triggerSchema : schema.getTriggers()) {
-                    triggerManager.register(triggerSchema.toTrigger(schema.getTableName()));
-                }
-            }
-        }
+        restoreCatalogMetadata();
         loadViewsFromSystemTable();
         loadRlsFromSystemTables();
         loadMaskingPoliciesFromSystemTable();
@@ -7962,6 +8583,44 @@ catalog.createTableSchema(
             LOGGER.warn("2PC coordinator recovery failed: {}", e.getMessage());
         }
         invalidateCaches();
+    }
+
+    private void restoreCatalogMetadata() {
+        if (catalog == null) {
+            return;
+        }
+        for (CatalogSchema schema : catalog.getAllSchemas()) {
+            restoreEnumColumns(schema);
+            restoreMaterializedView(schema);
+            for (CatalogSchema.TriggerSchema triggerSchema : schema.getTriggers()) {
+                triggerManager.register(triggerSchema.toTrigger(schema.getTableName()));
+            }
+        }
+    }
+
+    private void restoreEnumColumns(CatalogSchema schema) {
+        for (CatalogSchema.ColumnSchema column : schema.getColumns()) {
+            if (column.getType() != null && hasEnumType(column.getType())) {
+                registerEnumColumn(schema.getTableName(), column.getName(), column.getType());
+            }
+        }
+    }
+
+    private void restoreMaterializedView(CatalogSchema schema) {
+        if (!schema.isMaterializedView() || schema.getMaterializedViewDefinition() == null) {
+            return;
+        }
+        MaterializedViewDefinition definition = new MaterializedViewDefinition(
+                schema.getTableName(), schema.getMaterializedViewDefinition(),
+                RefreshPolicy.fromCatalog(schema.getMaterializedViewRefreshPolicy()),
+                schema.getMaterializedViewRefreshInterval());
+        definition.setLastRefreshCsn(schema.getMaterializedViewLastRefreshCsn());
+        materializedViewManager.register(definition);
+        if (definition.getPolicy() == RefreshPolicy.EVERY
+                && definition.getRefreshInterval() != null) {
+            materializedViewRefreshScheduler.schedule(
+                    definition.getViewName(), definition.getRefreshInterval());
+        }
     }
 
     private void deleteTableFiles(String tableName) {
@@ -8121,37 +8780,7 @@ catalog.createTableSchema(
         if (localCoordinator != null) {
             localCoordinator.log().close();
         }
-        // Cancel any online ALTER COPY first (prompt4 #38): rollback semantics
-        // leave the tables in their pre-ALTER state, so the final persist below
-        // writes the old schema/data.
-        java.util.concurrent.ExecutorService alters = alterCopyExecutor;
-        if (alters != null) {
-            for (AlterTableCopyAlgorithm algorithm : activeAlters.values()) {
-                algorithm.requestCancel();
-            }
-            alters.shutdownNow();
-            try {
-                if (!alters.awaitTermination(5, TimeUnit.SECONDS)) {
-                    LOGGER.warn("ALTER COPY workers did not terminate within 5s");
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            activeAlters.clear();
-        }
-
-        java.util.concurrent.ExecutorService validations = constraintValidationExecutor;
-        if (validations != null) {
-            validations.shutdownNow();
-            try {
-                if (!validations.awaitTermination(5, TimeUnit.SECONDS)) {
-                    LOGGER.warn("Constraint validation workers did not terminate within 5s");
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            activeConstraintValidations.clear();
-        }
+        shutdownAlterAndValidationExecutors();
 
         // Stop the SQL audit consumer first (prompt4 #33): its final drain
         // appends any queued records to DIESEL_AUDIT_LOG before the tables
@@ -8163,7 +8792,6 @@ catalog.createTableSchema(
 
         // Stop page scrubber first
         stopPageScrubber();
-        
         // Stop page flusher (final flush)
         stopPageFlusher();
 
@@ -8175,45 +8803,95 @@ catalog.createTableSchema(
         }
 
         // Close WAL subsystem to ensure all commits are flushed
-        if (recoveryManager != null) {
-            recoveryManager.close();
-        }
-        if (asyncWALWriter != null) {
-            try {
-                asyncWALWriter.close();
-            } catch (IOException e) {
-                LOGGER.warn("Failed to close WAL writer: " + e.getMessage(), e);
-            }
-        }
-        if (walScheduler != null) {
-            walScheduler.shutdown();
-            try {
-                if (!walScheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-                    walScheduler.shutdownNow();
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                walScheduler.shutdownNow();
-            }
-        }
-        
+        closeWalSubsystem(5);
+
         vacuumManager.stop();
         materializedViewRefreshScheduler.stop();
-        if (tablespaceRegistry != null) {
-            try {
-                tablespaceRegistry.flush();
-                tablespaceRegistry.close();
-            } catch (IOException e) {
-                LOGGER.warn("Failed to close tablespace registry: " + e.getMessage(), e);
-            }
-            tablespaceRegistry = null;
-        }
+        closeTablespaceRegistryQuietly("");
         saveTablesToDisk();
-        
+
         // Close catalog page manager if available
         if (catalog != null) {
             catalog.close();
         }
+    }
+
+    private void shutdownAlterAndValidationExecutors() {
+        // Cancel any online ALTER COPY first (prompt4 #38): rollback semantics
+        // leave the tables in their pre-ALTER state, so the final persist below
+        // writes the old schema/data.
+        java.util.concurrent.ExecutorService alters = alterCopyExecutor;
+        if (alters != null) {
+            for (AlterTableCopyAlgorithm algorithm : activeAlters.values()) {
+                algorithm.requestCancel();
+            }
+            shutdownExecutor(alters, "ALTER COPY workers", "ALTER COPY");
+            activeAlters.clear();
+        }
+        java.util.concurrent.ExecutorService validations = constraintValidationExecutor;
+        if (validations != null) {
+            shutdownExecutor(validations, "Constraint validation workers", "Constraint validation");
+            activeConstraintValidations.clear();
+        }
+    }
+
+    private void shutdownExecutor(java.util.concurrent.ExecutorService executor,
+                                  String warnLabel, String logPrefix) {
+        executor.shutdownNow();
+        try {
+            if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+                LOGGER.warn("{} did not terminate within 5s", warnLabel);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void closeWalSubsystem(int timeoutSeconds) {
+        if (recoveryManager != null) {
+            recoveryManager.close();
+        }
+        closeAsyncWalWriter("");
+        shutdownWalScheduler(timeoutSeconds);
+    }
+
+    private void shutdownWalScheduler(int timeoutSeconds) {
+        if (walScheduler == null) {
+            return;
+        }
+        walScheduler.shutdown();
+        try {
+            if (!walScheduler.awaitTermination(timeoutSeconds, TimeUnit.SECONDS)) {
+                walScheduler.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            walScheduler.shutdownNow();
+        }
+    }
+
+    private void closeAsyncWalWriter(String context) {
+        if (asyncWALWriter == null) {
+            return;
+        }
+        try {
+            asyncWALWriter.close();
+        } catch (IOException e) {
+            LOGGER.warn("Failed to close WAL writer" + context + ": " + e.getMessage(), e);
+        }
+    }
+
+    private void closeTablespaceRegistryQuietly(String context) {
+        if (tablespaceRegistry == null) {
+            return;
+        }
+        try {
+            tablespaceRegistry.flush();
+            tablespaceRegistry.close();
+        } catch (IOException e) {
+            LOGGER.warn("Failed to close tablespace registry" + context + ": " + e.getMessage(), e);
+        }
+        tablespaceRegistry = null;
     }
 
     /**
@@ -8239,32 +8917,9 @@ catalog.createTableSchema(
         }
         // Drain queued DML appends first: shutdown() lets submitted tasks
         // reach the WAL writer, then the writer itself is flushed and closed.
-        if (walScheduler != null) {
-            walScheduler.shutdown();
-            try {
-                if (!walScheduler.awaitTermination(10, TimeUnit.SECONDS)) {
-                    walScheduler.shutdownNow();
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                walScheduler.shutdownNow();
-            }
-        }
-        if (asyncWALWriter != null) {
-            try {
-                asyncWALWriter.close();
-            } catch (IOException e) {
-                LOGGER.warn("Failed to close WAL writer during crash simulation: " + e.getMessage(), e);
-            }
-        }
-        if (tablespaceRegistry != null) {
-            try {
-                tablespaceRegistry.close();
-            } catch (IOException e) {
-                LOGGER.warn("Failed to close tablespace registry during crash simulation: " + e.getMessage(), e);
-            }
-            tablespaceRegistry = null;
-        }
+        shutdownWalScheduler(10);
+        closeAsyncWalWriter(" during crash simulation");
+        closeTablespaceRegistryQuietly(" during crash simulation");
         if (pageManager != null) {
             try {
                 pageManager.closeDiscardingDirty();
@@ -8279,20 +8934,11 @@ catalog.createTableSchema(
      * inside one wave in parallel. Queries in different waves share a table,
      * so running the waves concurrently would race on that table's rows.
      */
-    private void executeBatchQueries(List<List<Integer>> batches, List<String> queries, 
+    private void executeBatchQueries(List<List<Integer>> batches, List<String> queries,
                                    List<Object> results, ExecutorService executor, UUID transactionId) {
         try {
             for (List<Integer> batch : batches) {
-                List<Future<?>> futures = new ArrayList<>(batch.size());
-                for (Integer queryIdx : batch) {
-                    futures.add(executor.submit(() -> {
-                        Object result = executeBatchQuery(queries.get(queryIdx), transactionId);
-                        results.set(queryIdx, result);
-                    }));
-                }
-                for (Future<?> future : futures) {
-                    future.get();
-                }
+                executeBatchWave(batch, queries, results, executor, transactionId);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -8301,6 +8947,21 @@ catalog.createTableSchema(
             throw new QuerySyntaxException("", "Error executing batch queries");
         } finally {
             executor.shutdownNow();
+        }
+    }
+
+    private void executeBatchWave(List<Integer> batch, List<String> queries,
+                                  List<Object> results, ExecutorService executor,
+                                  UUID transactionId) throws InterruptedException, ExecutionException {
+        List<Future<?>> futures = new ArrayList<>(batch.size());
+        for (Integer queryIdx : batch) {
+            futures.add(executor.submit(() -> {
+                Object result = executeBatchQuery(queries.get(queryIdx), transactionId);
+                results.set(queryIdx, result);
+            }));
+        }
+        for (Future<?> future : futures) {
+            future.get();
         }
     }
     
@@ -8370,26 +9031,14 @@ catalog.createTableSchema(
         if (holderTxid <= 0) {
             return false;
         }
-        Transaction holder = null;
-        for (Transaction candidate : activeTransactions.values()) {
-            if (candidate.getTxid() == holderTxid && candidate.isActive()) {
-                holder = candidate;
-                break;
-            }
-        }
+        Transaction holder = findActiveHolder(holderTxid);
         if (holder == null) {
             return false;
         }
         try {
             txStatusTracker.markAborted(holderTxid);
             refreshVisibilityMapOnAbort(holder);
-            if (isWALEnabled() && asyncWALWriter != null) {
-                try {
-                    asyncWALWriter.appendAsync(holderTxid, WALOpcode.ABORT, null, null).get();
-                } catch (Exception e) {
-                    LOGGER.warn("WAL ABORT record failed (wound holder rollback continues): " + e.getMessage());
-                }
-            }
+            appendWalAbort(holderTxid);
             holder.rollback();
             if (holder.getIsolationLevel() == IsolationLevel.SERIALIZABLE) {
                 conflictDetector.noteRollback(holderTxid);
@@ -8398,6 +9047,26 @@ catalog.createTableSchema(
         } catch (RuntimeException e) {
             LOGGER.warn("Could not wound holder transaction " + holderTxid + ": " + e.getMessage());
             return false;
+        }
+    }
+
+    private Transaction findActiveHolder(long holderTxid) {
+        for (Transaction candidate : activeTransactions.values()) {
+            if (candidate.getTxid() == holderTxid && candidate.isActive()) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private void appendWalAbort(long holderTxid) {
+        if (!isWALEnabled() || asyncWALWriter == null) {
+            return;
+        }
+        try {
+            asyncWALWriter.appendAsync(holderTxid, WALOpcode.ABORT, null, null).get();
+        } catch (Exception e) {
+            LOGGER.warn("WAL ABORT record failed (wound holder rollback continues): " + e.getMessage());
         }
     }
 
@@ -8796,101 +9465,133 @@ catalog.createTableSchema(
         if (!parentTable.isPartitioned()) {
             throw new IllegalArgumentException("Table " + parentTableName + " is not partitioned");
         }
-        
-        if (!parentTable.isPartitioned()) {
-            throw new IllegalArgumentException("Table " + parentTableName + " is not partitioned");
-        }
-        
+
         // Create a new table for this partition
         String partitionTableName = parentTableName + "_" + partitionName;
         List<String> columns = parentTable.getColumns();
         Map<String, Class<?>> columnTypes = parentTable.getColumnTypes();
         String primaryKeyColumn = parentTable.getPrimaryKeyColumn();
-        
+
         createTable(partitionTableName, columns, columnTypes, primaryKeyColumn);
-        
-        // Create the appropriate partition object
-        PartitionManager.Partition partition;
-        PartitionManager.PartitionType partitionType = 
+
+        PartitionManager.PartitionType partitionType =
             PartitionManager.PartitionType.valueOf(parentTable.getPartitionType().toUpperCase());
-        
-        switch (partitionType) {
-            case RANGE:
-                if (minValue == null || maxValue == null) {
-                    throw new IllegalArgumentException("Range partition requires both minValue and maxValue");
-                }
-                // Find a suitable comparator for the partition column
-                Comparable<Object> comparator = createComparator(parentTable.getPartitionColumn(), columnTypes);
-                partition = new RangePartition(partitionName, getTable(partitionTableName), 
-                                            minValue, maxValue, comparator);
-                break;
-                
-            case LIST:
-                if (partitionValues == null || partitionValues.isEmpty()) {
-                    if (isDefault) {
-                        // For default partitions, create a partition that accepts any value
-                        partition = new ListPartition(partitionName, getTable(partitionTableName), null);
-                    } else {
-                        throw new IllegalArgumentException("List partition requires partition values");
-                    }
-                } else {
-                    partition = new ListPartition(partitionName, getTable(partitionTableName), partitionValues);
-                }
-                break;
-                
-            case HASH:
-                if (partitionNumber == null) {
-                    throw new IllegalArgumentException("Hash partition requires partitionNumber");
-                }
-                int totalPartitions = estimateTotalPartitions(parentTable);
-                partition = new HashPartition(partitionName, getTable(partitionTableName), 
-                                          partitionNumber, totalPartitions);
-                break;
-                
-            default:
-                throw new IllegalArgumentException("Unsupported partition type: " + partitionType);
+        PartitionCreationSpec spec = new PartitionCreationSpec(parentTable, partitionName,
+                partitionTableName, partitionType, columnTypes, partitionValues,
+                minValue, maxValue, partitionNumber, isDefault);
+        PartitionManager.Partition partition = buildRequestedPartition(spec);
+        registerRequestedPartition(parentTable, parentTableName, partitionType, partition, isDefault);
+
+        LOGGER.info("Created partition {} for table {} with values {}", partitionName, parentTableName,
+                   partitionValues != null ? partitionValues : (minValue + " - " + maxValue));
+    }
+
+    private static final class PartitionCreationSpec {
+        final Table parentTable;
+        final String partitionName;
+        final String partitionTableName;
+        final PartitionManager.PartitionType partitionType;
+        final Map<String, Class<?>> columnTypes;
+        final List<Object> partitionValues;
+        final Object minValue;
+        final Object maxValue;
+        final Integer partitionNumber;
+        final boolean isDefault;
+
+        PartitionCreationSpec(Table parentTable, String partitionName, String partitionTableName,
+                              PartitionManager.PartitionType partitionType,
+                              Map<String, Class<?>> columnTypes, List<Object> partitionValues,
+                              Object minValue, Object maxValue, Integer partitionNumber,
+                              boolean isDefault) {
+            this.parentTable = parentTable;
+            this.partitionName = partitionName;
+            this.partitionTableName = partitionTableName;
+            this.partitionType = partitionType;
+            this.columnTypes = columnTypes;
+            this.partitionValues = partitionValues;
+            this.minValue = minValue;
+            this.maxValue = maxValue;
+            this.partitionNumber = partitionNumber;
+            this.isDefault = isDefault;
         }
-        
+    }
+
+    private PartitionManager.Partition buildRequestedPartition(PartitionCreationSpec spec) {
+        return switch (spec.partitionType) {
+            case RANGE -> buildRangePartition(spec);
+            case LIST -> buildListPartition(spec);
+            case HASH -> buildHashPartition(spec);
+            default -> throw new IllegalArgumentException("Unsupported partition type: " + spec.partitionType);
+        };
+    }
+
+    private PartitionManager.Partition buildRangePartition(PartitionCreationSpec spec) {
+        if (spec.minValue == null || spec.maxValue == null) {
+            throw new IllegalArgumentException("Range partition requires both minValue and maxValue");
+        }
+        // Find a suitable comparator for the partition column
+        Comparable<Object> comparator = createComparator(spec.parentTable.getPartitionColumn(), spec.columnTypes);
+        return new RangePartition(spec.partitionName, getTable(spec.partitionTableName),
+                spec.minValue, spec.maxValue, comparator);
+    }
+
+    private PartitionManager.Partition buildListPartition(PartitionCreationSpec spec) {
+        if (spec.partitionValues == null || spec.partitionValues.isEmpty()) {
+            if (spec.isDefault) {
+                // For default partitions, create a partition that accepts any value
+                return new ListPartition(spec.partitionName, getTable(spec.partitionTableName), null);
+            }
+            throw new IllegalArgumentException("List partition requires partition values");
+        }
+        return new ListPartition(spec.partitionName, getTable(spec.partitionTableName), spec.partitionValues);
+    }
+
+    private PartitionManager.Partition buildHashPartition(PartitionCreationSpec spec) {
+        if (spec.partitionNumber == null) {
+            throw new IllegalArgumentException("Hash partition requires partitionNumber");
+        }
+        int totalPartitions = estimateTotalPartitions(spec.parentTable);
+        return new HashPartition(spec.partitionName, getTable(spec.partitionTableName),
+                spec.partitionNumber, totalPartitions);
+    }
+
+    private void registerRequestedPartition(Table parentTable, String parentTableName,
+                                            PartitionManager.PartitionType partitionType,
+                                            PartitionManager.Partition partition, boolean isDefault) {
         // Set up the partition manager if it doesn't exist
         if (parentTable.getPartitionManager() == null) {
             List<PartitionManager.Partition> partitions = new ArrayList<>();
             if (!isDefault) {
                 partitions.add(partition);
             }
-            
-            PartitionManager.Partition defaultPartition = null;
-            if (isDefault) {
-                defaultPartition = partition;
-            }
-            
+            PartitionManager.Partition defaultPartition = isDefault ? partition : null;
             PartitionManager partitionManager = new PartitionManager(
                 this, parentTableName, partitionType, parentTable.getPartitionColumn(),
                 partitions, defaultPartition);
-            
             parentTable.setPartitionManager(partitionManager);
-        } else {
-            // Add partition to existing manager
-            PartitionManager partitionManager = parentTable.getPartitionManager();
-            if (isDefault) {
-                // For default partitions, replace the existing default partition
-                // Create a new list without the existing default partition
-                List<PartitionManager.Partition> newPartitions = new ArrayList<>();
-                for (PartitionManager.Partition p : partitionManager.getPartitions()) {
-                    if (partitionManager.getDefaultPartition() == null || 
-                        !partitionManager.getDefaultPartition().getName().equals(p.getName())) {
-                        newPartitions.add(p);
-                    }
-                }
-                // Set the new default partition
-                partitionManager.setDefaultPartition(partition);
-                // Replace the partitions list
-                partitionManager.setPartitions(newPartitions);
-            }
-            partitionManager.addPartition(partition);
+            return;
         }
-        
-        LOGGER.info("Created partition {} for table {} with values {}", partitionName, parentTableName, 
-                   partitionValues != null ? partitionValues : (minValue + " - " + maxValue));
+        // Add partition to existing manager
+        PartitionManager partitionManager = parentTable.getPartitionManager();
+        if (isDefault) {
+            replaceExistingDefaultPartition(partitionManager, partition);
+        }
+        partitionManager.addPartition(partition);
+    }
+
+    private void replaceExistingDefaultPartition(PartitionManager partitionManager,
+                                                 PartitionManager.Partition partition) {
+        // For default partitions, replace the existing default partition
+        // Create a new list without the existing default partition
+        List<PartitionManager.Partition> newPartitions = new ArrayList<>();
+        for (PartitionManager.Partition p : partitionManager.getPartitions()) {
+            if (partitionManager.getDefaultPartition() == null ||
+                !partitionManager.getDefaultPartition().getName().equals(p.getName())) {
+                newPartitions.add(p);
+            }
+        }
+        partitionManager.setDefaultPartition(partition);
+        partitionManager.setPartitions(newPartitions);
     }
     
     /**
@@ -8925,22 +9626,31 @@ catalog.createTableSchema(
         }
         
         // Create a comparator based on the column type
-        if (columnType == Long.class || columnType == Integer.class || columnType == Short.class || columnType == Byte.class) {
+        if (INTEGER_COLUMN_TYPES.contains(columnType)) {
             return (Comparable<Object>) value -> ((Number) value).intValue();
-        } else if (columnType == Double.class || columnType == Float.class) {
-            return (Comparable<Object>) value -> (int) ((Number) value).doubleValue();
-        } else if (columnType == BigDecimal.class) {
-            return (Comparable<Object>) value -> ((BigDecimal) value).compareTo(BigDecimal.ZERO);
-        } else if (columnType == String.class) {
-            return (Comparable<Object>) value -> ((String) value).compareTo("");
-        } else if (columnType == LocalDate.class) {
-            return (Comparable<Object>) value -> ((LocalDate) value).compareTo(LocalDate.now());
-        } else if (columnType == LocalDateTime.class) {
-            return (Comparable<Object>) value -> ((LocalDateTime) value).compareTo(LocalDateTime.now());
-        } else {
-            throw new UnsupportedOperationException("Unsupported column type for partitioning: " + columnType.getSimpleName());
         }
+        if (FLOATING_COLUMN_TYPES.contains(columnType)) {
+            return (Comparable<Object>) value -> (int) ((Number) value).doubleValue();
+        }
+        if (columnType == BigDecimal.class) {
+            return (Comparable<Object>) value -> ((BigDecimal) value).compareTo(BigDecimal.ZERO);
+        }
+        if (columnType == String.class) {
+            return (Comparable<Object>) value -> ((String) value).compareTo("");
+        }
+        if (columnType == LocalDate.class) {
+            return (Comparable<Object>) value -> ((LocalDate) value).compareTo(LocalDate.now());
+        }
+        if (columnType == LocalDateTime.class) {
+            return (Comparable<Object>) value -> ((LocalDateTime) value).compareTo(LocalDateTime.now());
+        }
+        throw new UnsupportedOperationException("Unsupported column type for partitioning: " + columnType.getSimpleName());
     }
+
+    private static final Set<Class<?>> INTEGER_COLUMN_TYPES =
+            Set.of(Long.class, Integer.class, Short.class, Byte.class);
+    private static final Set<Class<?>> FLOATING_COLUMN_TYPES =
+            Set.of(Double.class, Float.class);
     
     /**
      * Helper method to compare two objects of the same type.
@@ -8955,22 +9665,29 @@ catalog.createTableSchema(
         if (obj2 == null) {
             return 1;
         }
-        
+        return compareSameTypeObjects(obj1, obj2);
+    }
+
+    private static int compareSameTypeObjects(Object obj1, Object obj2) {
         if (obj1 instanceof Number && obj2 instanceof Number) {
             return Double.compare(((Number) obj1).doubleValue(), ((Number) obj2).doubleValue());
-        } else if (obj1 instanceof String && obj2 instanceof String) {
-            return ((String) obj1).compareTo((String) obj2);
-        } else if (obj1 instanceof LocalDate && obj2 instanceof LocalDate) {
-            return ((LocalDate) obj1).compareTo((LocalDate) obj2);
-        } else if (obj1 instanceof LocalDateTime && obj2 instanceof LocalDateTime) {
-            return ((LocalDateTime) obj1).compareTo((LocalDateTime) obj2);
-        } else if (obj1 instanceof Integer && obj2 instanceof Integer) {
-            return ((Integer) obj1).compareTo((Integer) obj2);
-        } else if (obj1 instanceof Long && obj2 instanceof Long) {
-            return ((Long) obj1).compareTo((Long) obj2);
-} else {
-            throw new IllegalArgumentException("Cannot compare objects of different types: " + 
-                obj1.getClass() + " and " + obj2.getClass());
         }
+        if (obj1 instanceof String && obj2 instanceof String) {
+            return ((String) obj1).compareTo((String) obj2);
+        }
+        if (obj1 instanceof LocalDate && obj2 instanceof LocalDate) {
+            return ((LocalDate) obj1).compareTo((LocalDate) obj2);
+        }
+        if (obj1 instanceof LocalDateTime && obj2 instanceof LocalDateTime) {
+            return ((LocalDateTime) obj1).compareTo((LocalDateTime) obj2);
+        }
+        if (obj1 instanceof Integer && obj2 instanceof Integer) {
+            return ((Integer) obj1).compareTo((Integer) obj2);
+        }
+        if (obj1 instanceof Long && obj2 instanceof Long) {
+            return ((Long) obj1).compareTo((Long) obj2);
+        }
+        throw new IllegalArgumentException("Cannot compare objects of different types: " +
+            obj1.getClass() + " and " + obj2.getClass());
     }
 }

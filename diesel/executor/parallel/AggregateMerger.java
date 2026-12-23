@@ -28,51 +28,77 @@ public final class AggregateMerger {
         if (specs == null || specs.isEmpty() || (!groupOutputs.isEmpty() && parts.isEmpty())) {
             return List.of();
         }
-        boolean grouped = !groupOutputs.isEmpty();
-        if (!grouped) {
-            Map<String, List<Object>> values = new LinkedHashMap<>();
-            Map<String, Object> sample = null;
-            for (PartialAggregate part : parts) {
-                collect(part.ungroupedPartials(), values);
-                if (sample == null && part.ungroupedSample() != null) {
-                    sample = part.ungroupedSample();
-                }
-            }
-            Map<String, Object> row = new LinkedHashMap<>();
-            if (sample != null) {
-                fillSelected(row, sample, selectedColumns);
-            }
-            for (int i = 0; i < specs.size(); i++) {
-                PartialAggregate.Spec spec = specs.get(i);
-                row.put(spec.resultKey(), finalize(spec, i, values));
-            }
-            return List.of(row);
+        if (groupOutputs.isEmpty()) {
+            return mergeUngrouped(parts, specs, selectedColumns);
         }
+        return mergeGrouped(parts, specs, groupOutputs, selectedColumns);
+    }
 
+    private static List<Map<String, Object>> mergeUngrouped(List<PartialAggregate> parts,
+                                                            List<PartialAggregate.Spec> specs,
+                                                            List<String> selectedColumns) {
+        Map<String, List<Object>> values = new LinkedHashMap<>();
+        Map<String, Object> sample = null;
+        for (PartialAggregate part : parts) {
+            collect(part.ungroupedPartials(), values);
+            if (sample == null && part.ungroupedSample() != null) {
+                sample = part.ungroupedSample();
+            }
+        }
+        Map<String, Object> row = new LinkedHashMap<>();
+        if (sample != null) {
+            fillSelected(row, sample, selectedColumns);
+        }
+        appendAggregates(row, specs, values);
+        return List.of(row);
+    }
+
+    private static List<Map<String, Object>> mergeGrouped(List<PartialAggregate> parts,
+                                                          List<PartialAggregate.Spec> specs,
+                                                          List<String> groupOutputs,
+                                                          List<String> selectedColumns) {
         Map<List<Object>, Map<String, List<Object>>> buckets = new java.util.HashMap<>();
         Map<List<Object>, Map<String, Object>> samples = new LinkedHashMap<>();
         for (PartialAggregate part : parts) {
-            part.groupedPartials().forEach((key, partials) -> collectInto(
-                    buckets.computeIfAbsent(key, ignored -> new LinkedHashMap<>()), partials));
-            part.samples().forEach((key, sample) -> samples.putIfAbsent(key, sample));
+            collectGroupedPartials(part, buckets, samples);
         }
         List<Map<String, Object>> rows = new ArrayList<>(buckets.size());
         for (Map.Entry<List<Object>, Map<String, List<Object>>> entry : buckets.entrySet()) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            for (int i = 0; i < groupOutputs.size(); i++) {
-                row.put(groupOutputs.get(i), entry.getKey().get(i));
-            }
-            for (int i = 0; i < specs.size(); i++) {
-                PartialAggregate.Spec spec = specs.get(i);
-                row.put(spec.resultKey(), finalize(spec, i, entry.getValue()));
-            }
-            Map<String, Object> sample = samples.get(entry.getKey());
-            if (sample != null) {
-                fillSelected(row, sample, selectedColumns);
-            }
-            rows.add(row);
+            rows.add(buildGroupedRow(entry, specs, groupOutputs, samples.get(entry.getKey()), selectedColumns));
         }
         return rows;
+    }
+
+    private static void collectGroupedPartials(PartialAggregate part,
+                                               Map<List<Object>, Map<String, List<Object>>> buckets,
+                                               Map<List<Object>, Map<String, Object>> samples) {
+        part.groupedPartials().forEach((key, partials) -> collectInto(
+                buckets.computeIfAbsent(key, ignored -> new LinkedHashMap<>()), partials));
+        part.samples().forEach((key, sample) -> samples.putIfAbsent(key, sample));
+    }
+
+    private static Map<String, Object> buildGroupedRow(
+            Map.Entry<List<Object>, Map<String, List<Object>>> entry,
+            List<PartialAggregate.Spec> specs, List<String> groupOutputs,
+            Map<String, Object> sample, List<String> selectedColumns) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (int i = 0; i < groupOutputs.size(); i++) {
+            row.put(groupOutputs.get(i), entry.getKey().get(i));
+        }
+        appendAggregates(row, specs, entry.getValue());
+        if (sample != null) {
+            fillSelected(row, sample, selectedColumns);
+        }
+        return row;
+    }
+
+    private static void appendAggregates(Map<String, Object> row,
+                                         List<PartialAggregate.Spec> specs,
+                                         Map<String, List<Object>> values) {
+        for (int i = 0; i < specs.size(); i++) {
+            PartialAggregate.Spec spec = specs.get(i);
+            row.put(spec.resultKey(), finalize(spec, i, values));
+        }
     }
 
     private static void collect(Map<String, Object> partials, Map<String, List<Object>> values) {
@@ -99,10 +125,14 @@ public final class AggregateMerger {
             case "SUM" -> coerce(sumDecimals(values.getOrDefault(spec.sumKey(index), List.of())),
                     spec.columnType());
             case "AVG" -> mergeAvg(spec, index, values);
-            case "MIN" -> extreme(values.getOrDefault(spec.partialKey(index), List.of()), true);
-            case "MAX" -> extreme(values.getOrDefault(spec.partialKey(index), List.of()), false);
-            default -> throw new IllegalArgumentException("Unsupported parallel aggregate: " + spec.function());
+            case "MIN", "MAX" -> extreme(values.getOrDefault(spec.partialKey(index), List.of()),
+                    "MIN".equals(spec.function()));
+            default -> unsupportedAggregate(spec.function());
         };
+    }
+
+    private static Object unsupportedAggregate(String function) {
+        throw new IllegalArgumentException("Unsupported parallel aggregate: " + function);
     }
 
     private static long sumCounts(List<Object> partials) {

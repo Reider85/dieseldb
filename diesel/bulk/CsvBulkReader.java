@@ -159,24 +159,50 @@ public final class CsvBulkReader implements BulkFileReader {
     }
 
     private List<Field> parseFields(String record, int line) throws IOException {
-        List<Field> fields = new ArrayList<>();
-        StringBuilder value = new StringBuilder();
-        boolean inQuotes = false;
-        boolean quoted = false;
-        for (int i = 0; i < record.length(); i++) {
-            char c = record.charAt(i);
+        return new FieldParser(record, line).parse();
+    }
+
+    private final class FieldParser {
+        private final String record;
+        private final int line;
+        private final List<Field> fields = new ArrayList<>();
+        private final StringBuilder value = new StringBuilder();
+        private boolean inQuotes;
+        private boolean quoted;
+
+        FieldParser(String record, int line) {
+            this.record = record;
+            this.line = line;
+        }
+
+        List<Field> parse() throws IOException {
+            for (int i = 0; i < record.length(); i++) {
+                i = inQuotes ? consumeQuoted(i) : consumeUnquoted(i);
+            }
             if (inQuotes) {
-                if (c == '"') {
-                    if (i + 1 < record.length() && record.charAt(i + 1) == '"') {
-                        value.append('"');
-                        i++;
-                    } else {
-                        inQuotes = false;
-                    }
-                } else {
-                    value.append(c);
+                throw new IOException(path + ":" + line + ": unterminated quoted field");
+            }
+            fields.add(new Field(value.toString(), quoted));
+            return fields;
+        }
+
+        private int consumeQuoted(int i) {
+            char c = record.charAt(i);
+            if (c == '"') {
+                if (i + 1 < record.length() && record.charAt(i + 1) == '"') {
+                    value.append('"');
+                    return i + 1;
                 }
-            } else if (c == '"' && value.length() == 0) {
+                inQuotes = false;
+                return i;
+            }
+            value.append(c);
+            return i;
+        }
+
+        private int consumeUnquoted(int i) {
+            char c = record.charAt(i);
+            if (c == '"' && value.length() == 0) {
                 inQuotes = true;
                 quoted = true;
             } else if (c == delimiter) {
@@ -186,12 +212,8 @@ public final class CsvBulkReader implements BulkFileReader {
             } else {
                 value.append(c);
             }
+            return i;
         }
-        if (inQuotes) {
-            throw new IOException(path + ":" + line + ": unterminated quoted field");
-        }
-        fields.add(new Field(value.toString(), quoted));
-        return fields;
     }
 
     private record Field(String text, boolean quoted) {

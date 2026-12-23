@@ -39,6 +39,16 @@ public final class AdminUiSupport implements AdminApi {
 
     private static final int HISTORY_LIMIT = 100;
     private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    private static final Map<Class<?>, String> SQL_TYPES = Map.ofEntries(
+            Map.entry(String.class, "STRING"),
+            Map.entry(Integer.class, "INTEGER"), Map.entry(int.class, "INTEGER"),
+            Map.entry(Long.class, "LONG"), Map.entry(long.class, "LONG"),
+            Map.entry(Boolean.class, "BOOLEAN"), Map.entry(boolean.class, "BOOLEAN"),
+            Map.entry(Double.class, "DOUBLE"), Map.entry(double.class, "DOUBLE"),
+            Map.entry(Float.class, "FLOAT"), Map.entry(float.class, "FLOAT"),
+            Map.entry(java.math.BigDecimal.class, "BIGDECIMAL"),
+            Map.entry(java.time.LocalDate.class, "DATE"),
+            Map.entry(java.util.UUID.class, "UUID"));
 
     private final Database database;
     private final Authenticator authenticator;
@@ -143,7 +153,13 @@ public final class AdminUiSupport implements AdminApi {
         }
         JsonObject body = new JsonObject();
         body.addProperty("table", table.getName());
+        body.add("columns", schemaColumns(table));
+        body.add("indexes", schemaIndexes(table));
+        body.add("foreignKeys", schemaForeignKeys(table));
+        return body;
+    }
 
+    private static JsonArray schemaColumns(Table table) {
         JsonArray columns = new JsonArray();
         Set<String> notNull = table.getNotNullColumns();
         for (String column : table.getColumns()) {
@@ -154,31 +170,39 @@ public final class AdminUiSupport implements AdminApi {
             entry.addProperty("nullable", !notNull.contains(column));
             columns.add(entry);
         }
-        body.add("columns", columns);
+        return columns;
+    }
 
+    private static JsonArray schemaIndexes(Table table) {
         JsonArray indexes = new JsonArray();
         Map<String, String> definitions = table.getIndexDefinitions();
         for (Map.Entry<String, String> definition : definitions.entrySet()) {
             JsonObject entry = new JsonObject();
             entry.addProperty("name", definition.getKey());
             entry.addProperty("type", definition.getValue());
-            String column = indexColumn(table, definition.getKey());
-            JsonArray indexedColumns = new JsonArray();
-            if (column != null) {
-                indexedColumns.add(column);
-            }
-            List<String> covered = table.getCoverColumnDefinitions().get(column);
-            if (covered != null) {
-                for (String cover : covered) {
-                    indexedColumns.add(cover);
-                }
-            }
-            entry.add("columns", indexedColumns);
+            entry.add("columns", schemaIndexColumns(table, definition.getKey()));
             entry.addProperty("unique", definition.getValue().contains("UNIQUE"));
             indexes.add(entry);
         }
-        body.add("indexes", indexes);
+        return indexes;
+    }
 
+    private static JsonArray schemaIndexColumns(Table table, String indexName) {
+        JsonArray indexedColumns = new JsonArray();
+        String column = indexColumn(table, indexName);
+        if (column != null) {
+            indexedColumns.add(column);
+        }
+        List<String> covered = table.getCoverColumnDefinitions().get(column);
+        if (covered != null) {
+            for (String cover : covered) {
+                indexedColumns.add(cover);
+            }
+        }
+        return indexedColumns;
+    }
+
+    private static JsonArray schemaForeignKeys(Table table) {
         JsonArray foreignKeys = new JsonArray();
         List<ForeignKeyConstraint> constraints = table.getForeignKeys();
         if (constraints != null) {
@@ -193,8 +217,7 @@ public final class AdminUiSupport implements AdminApi {
                 foreignKeys.add(entry);
             }
         }
-        body.add("foreignKeys", foreignKeys);
-        return body;
+        return foreignKeys;
     }
 
     @Override
@@ -207,22 +230,24 @@ public final class AdminUiSupport implements AdminApi {
             return error("Missing sql parameter");
         }
         long start = System.nanoTime();
-        JsonObject body;
-        try {
-            Object result = database.executeQuery(sql, null, session);
-            if (result instanceof String text && text.startsWith(ErrorMessages.ERROR_PREFIX)) {
-                body = error(text);
-            } else {
-                body = shape(result);
-            }
-        } catch (RuntimeException e) {
-            body = error(e.getMessage() == null ? "Query failed" : e.getMessage());
-        }
+        JsonObject body = runQuery(sql, session);
         double durationMs = (System.nanoTime() - start) / 1_000_000.0;
         body.addProperty("durationMs", durationMs);
         record("query", sql, body.has("error") ? "error" : body.get("status").getAsString(),
                 body.has("rowCount") ? body.get("rowCount").getAsInt() : 0, durationMs);
         return body;
+    }
+
+    private JsonObject runQuery(String sql, Session session) {
+        try {
+            Object result = database.executeQuery(sql, null, session);
+            if (result instanceof String text && text.startsWith(ErrorMessages.ERROR_PREFIX)) {
+                return error(text);
+            }
+            return shape(result);
+        } catch (RuntimeException e) {
+            return error(e.getMessage() == null ? "Query failed" : e.getMessage());
+        }
     }
 
     @Override
@@ -315,19 +340,28 @@ public final class AdminUiSupport implements AdminApi {
         }
         try {
             executeAdmin("CREATE USER " + userName + " PASSWORD '" + password + "'", session);
-            if (roles != null && !roles.isBlank()) {
-                for (String role : roles.split(",")) {
-                    String name = role.trim();
-                    if (!safeName(name)) {
-                        return error("Invalid role name: " + name);
-                    }
-                    executeAdmin("GRANT " + name + " TO " + userName, session);
-                }
+            JsonObject grantError = grantRoles(userName, roles, session);
+            if (grantError != null) {
+                return grantError;
             }
         } catch (RuntimeException e) {
             return error(e.getMessage() == null ? "User creation failed" : e.getMessage());
         }
         return ok("name", userName);
+    }
+
+    private JsonObject grantRoles(String userName, String roles, Session session) {
+        if (roles == null || roles.isBlank()) {
+            return null;
+        }
+        for (String role : roles.split(",")) {
+            String name = role.trim();
+            if (!safeName(name)) {
+                return error("Invalid role name: " + name);
+            }
+            executeAdmin("GRANT " + name + " TO " + userName, session);
+        }
+        return null;
     }
 
     @Override
@@ -546,42 +580,63 @@ public final class AdminUiSupport implements AdminApi {
         }
         if (result instanceof List<?> list) {
             body.addProperty("status", "rows");
-            if (!list.isEmpty() && list.get(0) instanceof Map<?, ?> first) {
-                List<String> names = new ArrayList<>();
-                for (Object name : first.keySet()) {
-                    names.add(String.valueOf(name));
-                    columns.add(String.valueOf(name));
-                }
-                for (Object item : list) {
-                    if (!(item instanceof Map<?, ?> row)) {
-                        continue;
-                    }
-                    JsonArray values = new JsonArray();
-                    for (String name : names) {
-                        addValue(values, row.get(name));
-                    }
-                    rows.add(values);
-                }
-            }
+            shapeRows(list, columns, rows);
         } else if (result instanceof Map<?, ?> map) {
             body.addProperty("status", "rows");
-            JsonArray values = new JsonArray();
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                columns.add(String.valueOf(entry.getKey()));
-                addValue(values, entry.getValue());
-            }
-            rows.add(values);
+            shapeMap(map, columns, rows);
         } else {
             body.addProperty("status", "scalar");
-            columns.add("result");
-            JsonArray values = new JsonArray();
-            addValue(values, result);
-            rows.add(values);
+            shapeScalar(result, columns, rows);
         }
         body.add("columns", columns);
         body.add("rows", rows);
         body.addProperty("rowCount", rows.size());
         return body;
+    }
+
+    private static void shapeRows(List<?> list, JsonArray columns, JsonArray rows) {
+        if (list.isEmpty() || !(list.get(0) instanceof Map<?, ?> first)) {
+            return;
+        }
+        List<String> names = collectColumnNames(first, columns);
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> row) {
+                shapeRowValues(row, names, rows);
+            }
+        }
+    }
+
+    private static List<String> collectColumnNames(Map<?, ?> first, JsonArray columns) {
+        List<String> names = new ArrayList<>();
+        for (Object name : first.keySet()) {
+            names.add(String.valueOf(name));
+            columns.add(String.valueOf(name));
+        }
+        return names;
+    }
+
+    private static void shapeRowValues(Map<?, ?> row, List<String> names, JsonArray rows) {
+        JsonArray values = new JsonArray();
+        for (String name : names) {
+            addValue(values, row.get(name));
+        }
+        rows.add(values);
+    }
+
+    private static void shapeMap(Map<?, ?> map, JsonArray columns, JsonArray rows) {
+        JsonArray values = new JsonArray();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            columns.add(String.valueOf(entry.getKey()));
+            addValue(values, entry.getValue());
+        }
+        rows.add(values);
+    }
+
+    private static void shapeScalar(Object result, JsonArray columns, JsonArray rows) {
+        columns.add("result");
+        JsonArray values = new JsonArray();
+        addValue(values, result);
+        rows.add(values);
     }
 
     private static void addValue(JsonArray values, Object value) {
@@ -624,33 +679,6 @@ public final class AdminUiSupport implements AdminApi {
         if (type == null) {
             return "UNKNOWN";
         }
-        if (type == String.class) {
-            return "STRING";
-        }
-        if (type == Integer.class || type == int.class) {
-            return "INTEGER";
-        }
-        if (type == Long.class || type == long.class) {
-            return "LONG";
-        }
-        if (type == Boolean.class || type == boolean.class) {
-            return "BOOLEAN";
-        }
-        if (type == Double.class || type == double.class) {
-            return "DOUBLE";
-        }
-        if (type == Float.class || type == float.class) {
-            return "FLOAT";
-        }
-        if (type == java.math.BigDecimal.class) {
-            return "BIGDECIMAL";
-        }
-        if (type == java.time.LocalDate.class) {
-            return "DATE";
-        }
-        if (type == java.util.UUID.class) {
-            return "UUID";
-        }
-        return type.getSimpleName().toUpperCase(Locale.ROOT);
+        return SQL_TYPES.getOrDefault(type, type.getSimpleName().toUpperCase(Locale.ROOT));
     }
 }

@@ -61,63 +61,91 @@ public final class RecursiveCteIterator implements Iterator<List<Map<String, Obj
     }
 
     public static List<Term> splitTerms(String body) {
-        List<Term> terms = new ArrayList<>();
-        int depth = 0;
-        boolean singleQuote = false;
-        boolean doubleQuote = false;
-        boolean nextDistinct = false;
-        int start = 0;
-        int i = 0;
-        while (i < body.length()) {
-            char c = body.charAt(i);
-            if (c == '\'' && !doubleQuote) {
-                singleQuote = !singleQuote;
-                i++;
-                continue;
+        return new TermSplitter(body).split();
+    }
+
+    private static final class TermSplitter {
+
+        private final String body;
+        private final List<Term> terms = new ArrayList<>();
+        private int depth;
+        private boolean singleQuote;
+        private boolean doubleQuote;
+        private boolean nextDistinct;
+        private int start;
+        private int i;
+
+        private TermSplitter(String body) {
+            this.body = body;
+        }
+
+        private List<Term> split() {
+            while (i < body.length()) {
+                consumeChar();
             }
-            if (c == '"' && !singleQuote) {
-                doubleQuote = !doubleQuote;
-                i++;
-                continue;
+            String last = body.substring(start).trim();
+            if (last.isEmpty()) {
+                throw new IllegalArgumentException("Empty CTE term after UNION in " + body);
+            }
+            terms.add(new Term(last, nextDistinct));
+            return List.copyOf(terms);
+        }
+
+        private void consumeChar() {
+            char c = body.charAt(i);
+            if (toggleQuotes(c)) {
+                return;
             }
             if (singleQuote || doubleQuote) {
                 i++;
-                continue;
+                return;
             }
             if (c == '(') {
                 depth++;
                 i++;
-                continue;
+                return;
             }
             if (c == ')') {
                 depth--;
                 i++;
-                continue;
+                return;
             }
             if (depth == 0 && matchesKeyword(body, i, SqlKeywords.UNION)) {
-                int after = skipWhitespace(body, i + SqlKeywords.UNION.length());
-                boolean all = matchesKeyword(body, after, SqlKeywords.ALL);
-                if (all) {
-                    after += SqlKeywords.ALL.length();
-                }
-                String sql = body.substring(start, i).trim();
-                if (sql.isEmpty()) {
-                    throw new IllegalArgumentException("Empty CTE term before UNION in " + body);
-                }
-                terms.add(new Term(sql, nextDistinct));
-                nextDistinct = !all;
-                start = after;
-                i = after;
-                continue;
+                consumeUnion();
+                return;
             }
             i++;
         }
-        String last = body.substring(start).trim();
-        if (last.isEmpty()) {
-            throw new IllegalArgumentException("Empty CTE term after UNION in " + body);
+
+        private boolean toggleQuotes(char c) {
+            if (c == '\'' && !doubleQuote) {
+                singleQuote = !singleQuote;
+                i++;
+                return true;
+            }
+            if (c == '"' && !singleQuote) {
+                doubleQuote = !doubleQuote;
+                i++;
+                return true;
+            }
+            return false;
         }
-        terms.add(new Term(last, nextDistinct));
-        return List.copyOf(terms);
+
+        private void consumeUnion() {
+            int after = skipWhitespace(body, i + SqlKeywords.UNION.length());
+            boolean all = matchesKeyword(body, after, SqlKeywords.ALL);
+            if (all) {
+                after += SqlKeywords.ALL.length();
+            }
+            String sql = body.substring(start, i).trim();
+            if (sql.isEmpty()) {
+                throw new IllegalArgumentException("Empty CTE term before UNION in " + body);
+            }
+            terms.add(new Term(sql, nextDistinct));
+            nextDistinct = !all;
+            start = after;
+            i = after;
+        }
     }
 
     private static int skipWhitespace(String sql, int pos) {

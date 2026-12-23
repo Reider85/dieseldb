@@ -72,78 +72,113 @@ public final class SqlExpressionParser {
     private SqlExpression parseComparison() {
         SqlExpression left = parseAdditive();
         skipWhitespace();
-        if (keyword("IS")) {
-            boolean negated = keyword("NOT");
-            if (!keyword("NULL")) {
-                throw new IllegalArgumentException("Expected NULL after IS in: " + text);
-            }
-            SqlExpression a = left;
-            return (row, ctx) -> {
-                boolean isNull = a.evaluate(row, ctx) == null;
-                return negated != isNull;
-            };
+        SqlExpression isNull = parseIsNull(left);
+        if (isNull != null) {
+            return isNull;
         }
-        boolean negated = false;
         int save = pos;
-        if (keyword("NOT")) {
-            negated = true;
+        boolean isNegated = keyword("NOT");
+        SqlExpression in = parseIn(left, isNegated);
+        if (in != null) {
+            return in;
         }
-        final boolean isNegated = negated;
-        if (keyword("IN")) {
-            List<SqlExpression> values = parseExpressionList();
-            SqlExpression a = left;
-            return (row, ctx) -> {
-                Object value = a.evaluate(row, ctx);
-                if (value == null) {
-                    return null;
-                }
-                boolean found = false;
-                for (SqlExpression item : values) {
-                    Object candidate = item.evaluate(row, ctx);
-                    if (candidate != null && compare(value, candidate) == 0) {
-                        found = true;
-                        break;
-                    }
-                }
-                return isNegated != found;
-            };
-        }
-        if (keyword("LIKE")) {
-            SqlExpression pattern = parseAdditive();
-            SqlExpression a = left;
-            return (row, ctx) -> {
-                Object value = a.evaluate(row, ctx);
-                Object p = pattern.evaluate(row, ctx);
-                if (value == null || p == null) {
-                    return null;
-                }
-                boolean matched = like(value.toString(), p.toString());
-                return isNegated != matched;
-            };
+        SqlExpression like = parseLike(left, isNegated);
+        if (like != null) {
+            return like;
         }
         pos = save;
-        if (keyword("BETWEEN")) {
-            int lowStart = pos;
-            int lowEnd = findKeyword(lowStart, "AND");
-            if (lowEnd < 0) {
-                throw new IllegalArgumentException("BETWEEN without AND in: " + text);
+        SqlExpression between = parseBetween(left);
+        if (between != null) {
+            return between;
+        }
+        pos = save;
+        return parseRelational(left);
+    }
+
+    private SqlExpression parseIsNull(SqlExpression left) {
+        if (!keyword("IS")) {
+            return null;
+        }
+        boolean negated = keyword("NOT");
+        if (!keyword("NULL")) {
+            throw new IllegalArgumentException("Expected NULL after IS in: " + text);
+        }
+        SqlExpression a = left;
+        return (row, ctx) -> {
+            boolean isNull = a.evaluate(row, ctx) == null;
+            return negated != isNull;
+        };
+    }
+
+    private SqlExpression parseIn(SqlExpression left, boolean isNegated) {
+        if (!keyword("IN")) {
+            return null;
+        }
+        List<SqlExpression> values = parseExpressionList();
+        SqlExpression a = left;
+        return (row, ctx) -> {
+            Object value = a.evaluate(row, ctx);
+            if (value == null) {
+                return null;
             }
-            SqlExpression low = new SqlExpressionParser(text.substring(lowStart, lowEnd)).parseOr();
-            pos = lowEnd;
-            keyword("AND");
-            SqlExpression high = parseAdditive();
-            SqlExpression a = left;
-            return (row, ctx) -> {
-                Object value = a.evaluate(row, ctx);
-                Object lo = low.evaluate(row, ctx);
-                Object hi = high.evaluate(row, ctx);
-                if (value == null || lo == null || hi == null) {
-                    return null;
-                }
-                return compare(value, lo) >= 0 && compare(value, hi) <= 0;
-            };
+            return isNegated != containsValue(values, value, row, ctx);
+        };
+    }
+
+    private static boolean containsValue(List<SqlExpression> values, Object value,
+                                         Map<String, Object> row, SqlEvalContext ctx) {
+        for (SqlExpression item : values) {
+            Object candidate = item.evaluate(row, ctx);
+            if (candidate != null && compare(value, candidate) == 0) {
+                return true;
+            }
         }
-        pos = save;
+        return false;
+    }
+
+    private SqlExpression parseLike(SqlExpression left, boolean isNegated) {
+        if (!keyword("LIKE")) {
+            return null;
+        }
+        SqlExpression pattern = parseAdditive();
+        SqlExpression a = left;
+        return (row, ctx) -> {
+            Object value = a.evaluate(row, ctx);
+            Object p = pattern.evaluate(row, ctx);
+            if (value == null || p == null) {
+                return null;
+            }
+            boolean matched = like(value.toString(), p.toString());
+            return isNegated != matched;
+        };
+    }
+
+    private SqlExpression parseBetween(SqlExpression left) {
+        if (!keyword("BETWEEN")) {
+            return null;
+        }
+        int lowStart = pos;
+        int lowEnd = findKeyword(lowStart, "AND");
+        if (lowEnd < 0) {
+            throw new IllegalArgumentException("BETWEEN without AND in: " + text);
+        }
+        SqlExpression low = new SqlExpressionParser(text.substring(lowStart, lowEnd)).parseOr();
+        pos = lowEnd;
+        keyword("AND");
+        SqlExpression high = parseAdditive();
+        SqlExpression a = left;
+        return (row, ctx) -> {
+            Object value = a.evaluate(row, ctx);
+            Object lo = low.evaluate(row, ctx);
+            Object hi = high.evaluate(row, ctx);
+            if (value == null || lo == null || hi == null) {
+                return null;
+            }
+            return compare(value, lo) >= 0 && compare(value, hi) <= 0;
+        };
+    }
+
+    private SqlExpression parseRelational(SqlExpression left) {
         skipWhitespace();
         String op = null;
         for (String candidate : List.of("<=", ">=", "<>", "!=", "=", "<", ">")) {
@@ -165,17 +200,27 @@ public final class SqlExpressionParser {
             if (x == null || y == null) {
                 return null;
             }
-            int c = compare(x, y);
-            return switch (comparison) {
-                case "=" -> c == 0;
-                case "<>", "!=" -> c != 0;
-                case "<" -> c < 0;
-                case "<=" -> c <= 0;
-                case ">" -> c > 0;
-                case ">=" -> c >= 0;
-                default -> false;
-            };
+            return compareByOperator(comparison, compare(x, y));
         };
+    }
+
+    private static boolean compareByOperator(String comparison, int c) {
+        if ("=".equals(comparison)) {
+            return c == 0;
+        }
+        if ("<>".equals(comparison) || "!=".equals(comparison)) {
+            return c != 0;
+        }
+        if ("<".equals(comparison)) {
+            return c < 0;
+        }
+        if ("<=".equals(comparison)) {
+            return c <= 0;
+        }
+        if (">".equals(comparison)) {
+            return c > 0;
+        }
+        return ">=".equals(comparison) && c >= 0;
     }
 
     private List<SqlExpression> parseExpressionList() {
@@ -260,6 +305,26 @@ public final class SqlExpressionParser {
             expect(")");
             return inner;
         }
+        SqlExpression keywordExpr = parseKeywordPrimary();
+        if (keywordExpr != null) {
+            return keywordExpr;
+        }
+        SqlExpression literal = parseLiteralPrimary();
+        if (literal != null) {
+            return literal;
+        }
+        return parseIdentifierPrimary();
+    }
+
+    private SqlExpression parseKeywordPrimary() {
+        SqlExpression simple = parseSimpleKeywordPrimary();
+        if (simple != null) {
+            return simple;
+        }
+        return parseSpecialKeywordPrimary();
+    }
+
+    private SqlExpression parseSimpleKeywordPrimary() {
         if (keyword("NULL")) {
             return (row, ctx) -> null;
         }
@@ -273,47 +338,75 @@ public final class SqlExpressionParser {
             return parseCase();
         }
         if (keyword("NOT")) {
-            SqlExpression inner = parsePrimary();
-            return (row, ctx) -> {
-                Object value = inner.evaluate(row, ctx);
-                return value == null ? null : !truth(value);
-            };
+            return parseNotPrimary();
         }
+        return null;
+    }
+
+    private SqlExpression parseNotPrimary() {
+        SqlExpression inner = parsePrimary();
+        return (row, ctx) -> {
+            Object value = inner.evaluate(row, ctx);
+            return value == null ? null : !truth(value);
+        };
+    }
+
+    private SqlExpression parseSpecialKeywordPrimary() {
         if (keyword("EXISTS")) {
-            skipWhitespace();
-            expect("(");
-            int start = pos;
-            int end = findMatchingParen(start);
-            String subquery = text.substring(start, end).trim();
-            pos = end + 1;
-            return (row, ctx) -> exists(subquery, row, ctx);
+            return parseExists();
         }
         if (keyword("DATE")) {
-            skipWhitespace();
-            String literal = readQuoted();
-            LocalDate date = LocalDate.parse(literal);
-            return (row, ctx) -> date;
+            return parseDateLiteral();
         }
         if (keyword("INTERVAL")) {
-            skipWhitespace();
-            String amount = readQuoted();
-            skipWhitespace();
-            String unit = readIdentifier();
-            return (row, ctx) -> interval(amount, unit);
+            return parseIntervalLiteral();
         }
         if (keyword("EXTRACT")) {
-            skipWhitespace();
-            expect("(");
-            String field = readIdentifier().toUpperCase(Locale.ROOT);
-            skipWhitespace();
-            keyword("FROM");
-            int start = pos;
-            int end = findKeyword(start, ")");
-            SqlExpression value = new SqlExpressionParser(text.substring(start, end)).parseOr();
-            pos = end;
-            expect(")");
-            return (row, ctx) -> extract(value.evaluate(row, ctx), field);
+            return parseExtract();
         }
+        return null;
+    }
+
+    private SqlExpression parseExists() {
+        skipWhitespace();
+        expect("(");
+        int start = pos;
+        int end = findMatchingParen(start);
+        String subquery = text.substring(start, end).trim();
+        pos = end + 1;
+        return (row, ctx) -> exists(subquery, row, ctx);
+    }
+
+    private SqlExpression parseDateLiteral() {
+        skipWhitespace();
+        String literal = readQuoted();
+        LocalDate date = LocalDate.parse(literal);
+        return (row, ctx) -> date;
+    }
+
+    private SqlExpression parseIntervalLiteral() {
+        skipWhitespace();
+        String amount = readQuoted();
+        skipWhitespace();
+        String unit = readIdentifier();
+        return (row, ctx) -> interval(amount, unit);
+    }
+
+    private SqlExpression parseExtract() {
+        skipWhitespace();
+        expect("(");
+        String field = readIdentifier().toUpperCase(Locale.ROOT);
+        skipWhitespace();
+        keyword("FROM");
+        int start = pos;
+        int end = findKeyword(start, ")");
+        SqlExpression value = new SqlExpressionParser(text.substring(start, end)).parseOr();
+        pos = end;
+        expect(")");
+        return (row, ctx) -> extract(value.evaluate(row, ctx), field);
+    }
+
+    private SqlExpression parseLiteralPrimary() {
         char c = text.charAt(pos);
         if (c == '\'') {
             String literal = readQuoted();
@@ -326,26 +419,34 @@ public final class SqlExpressionParser {
             BigDecimal value = new BigDecimal(raw);
             return (row, ctx) -> value.stripTrailingZeros();
         }
+        return null;
+    }
+
+    private SqlExpression parseIdentifierPrimary() {
         Matcher ident = IDENT.matcher(text).region(pos, text.length());
-        if (ident.lookingAt()) {
-            String name = ident.group();
-            pos = ident.end();
-            skipWhitespace();
-            if (pos < text.length() && text.charAt(pos) == '(') {
-                return parseFunction(name);
-            }
-            skipWhitespace();
-            if (pos + 1 < text.length() && text.charAt(pos) == '.') {
-                int dot = pos;
-                Matcher second = IDENT.matcher(text).region(dot + 1, text.length());
-                if (second.lookingAt()) {
-                    name = name + "." + second.group();
-                    pos = second.end();
-                }
-            }
-            return column(name);
+        if (!ident.lookingAt()) {
+            throw new IllegalArgumentException("Unexpected token in SQL expression: " + text.substring(pos));
         }
-        throw new IllegalArgumentException("Unexpected token in SQL expression: " + text.substring(pos));
+        String name = ident.group();
+        pos = ident.end();
+        skipWhitespace();
+        if (pos < text.length() && text.charAt(pos) == '(') {
+            return parseFunction(name);
+        }
+        return column(readQualifiedName(name));
+    }
+
+    private String readQualifiedName(String first) {
+        skipWhitespace();
+        if (pos + 1 < text.length() && text.charAt(pos) == '.') {
+            int dot = pos;
+            Matcher second = IDENT.matcher(text).region(dot + 1, text.length());
+            if (second.lookingAt()) {
+                pos = second.end();
+                return first + "." + second.group();
+            }
+        }
+        return first;
     }
 
     private SqlExpression parseCase() {
@@ -355,28 +456,11 @@ public final class SqlExpressionParser {
         while (true) {
             skipWhitespace();
             if (keyword("WHEN")) {
-                int condEnd = findKeyword(pos, "THEN");
-                if (condEnd < 0) {
-                    throw new IllegalArgumentException("CASE WHEN without THEN: " + text);
-                }
-                conditions.add(new SqlExpressionParser(text.substring(pos, condEnd)).parseOr());
-                pos = condEnd;
-                keyword("THEN");
-                int valueEnd = findAnyKeyword(pos, "WHEN", "ELSE", "END");
-                if (valueEnd < 0) {
-                    throw new IllegalArgumentException("CASE THEN without END: " + text);
-                }
-                values.add(new SqlExpressionParser(text.substring(pos, valueEnd)).parseOr());
-                pos = valueEnd;
+                parseCaseWhen(conditions, values);
                 continue;
             }
             if (keyword("ELSE")) {
-                int elseEnd = findKeyword(pos, "END");
-                if (elseEnd < 0) {
-                    throw new IllegalArgumentException("CASE ELSE without END: " + text);
-                }
-                elseValue = new SqlExpressionParser(text.substring(pos, elseEnd)).parseOr();
-                pos = elseEnd;
+                elseValue = parseCaseElse();
                 continue;
             }
             if (keyword("END")) {
@@ -387,19 +471,69 @@ public final class SqlExpressionParser {
         List<SqlExpression> c = List.copyOf(conditions);
         List<SqlExpression> v = List.copyOf(values);
         SqlExpression fallback = elseValue;
-        return (row, ctx) -> {
-            for (int i = 0; i < c.size(); i++) {
-                Object condition = c.get(i).evaluate(row, ctx);
-                if (condition != null && truth(condition)) {
-                    return v.get(i).evaluate(row, ctx);
-                }
+        return (row, ctx) -> evaluateCase(c, v, fallback, row, ctx);
+    }
+
+    private void parseCaseWhen(List<SqlExpression> conditions, List<SqlExpression> values) {
+        int condEnd = findKeyword(pos, "THEN");
+        if (condEnd < 0) {
+            throw new IllegalArgumentException("CASE WHEN without THEN: " + text);
+        }
+        conditions.add(new SqlExpressionParser(text.substring(pos, condEnd)).parseOr());
+        pos = condEnd;
+        keyword("THEN");
+        int valueEnd = findAnyKeyword(pos, "WHEN", "ELSE", "END");
+        if (valueEnd < 0) {
+            throw new IllegalArgumentException("CASE THEN without END: " + text);
+        }
+        values.add(new SqlExpressionParser(text.substring(pos, valueEnd)).parseOr());
+        pos = valueEnd;
+    }
+
+    private SqlExpression parseCaseElse() {
+        int elseEnd = findKeyword(pos, "END");
+        if (elseEnd < 0) {
+            throw new IllegalArgumentException("CASE ELSE without END: " + text);
+        }
+        SqlExpression result = new SqlExpressionParser(text.substring(pos, elseEnd)).parseOr();
+        pos = elseEnd;
+        return result;
+    }
+
+    private static Object evaluateCase(List<SqlExpression> conditions, List<SqlExpression> values,
+                                       SqlExpression fallback, Map<String, Object> row, SqlEvalContext ctx) {
+        for (int i = 0; i < conditions.size(); i++) {
+            Object condition = conditions.get(i).evaluate(row, ctx);
+            if (condition != null && truth(condition)) {
+                return values.get(i).evaluate(row, ctx);
             }
-            return fallback == null ? null : fallback.evaluate(row, ctx);
-        };
+        }
+        return fallback == null ? null : fallback.evaluate(row, ctx);
     }
 
     private SqlExpression parseFunction(String name) {
         expect("(");
+        List<String> argTexts = splitFunctionArgs();
+        List<SqlExpression> args = new ArrayList<>();
+        for (String arg : argTexts) {
+            args.add(new SqlExpressionParser(arg).parseOr());
+        }
+        String upper = name.toUpperCase(Locale.ROOT);
+        if (isAggregateFunction(upper)) {
+            String argName = argTexts.isEmpty() ? "*" : argTexts.get(0);
+            String key = upper + "(" + argName + ")";
+            return (row, ctx) -> resolve(row, ctx, key);
+        }
+        return (row, ctx) -> {
+            Object[] values = new Object[args.size()];
+            for (int i = 0; i < args.size(); i++) {
+                values[i] = args.get(i).evaluate(row, ctx);
+            }
+            return applyFunction(upper, values, argTexts, row, ctx);
+        };
+    }
+
+    private List<String> splitFunctionArgs() {
         List<String> argTexts = new ArrayList<>();
         int start = pos;
         int depth = 0;
@@ -429,85 +563,115 @@ public final class SqlExpressionParser {
                 start = i + 1;
             }
         }
-        List<SqlExpression> args = new ArrayList<>();
-        for (String arg : argTexts) {
-            args.add(new SqlExpressionParser(arg).parseOr());
-        }
-        String upper = name.toUpperCase(Locale.ROOT);
-        if (upper.equals("SUM") || upper.equals("AVG") || upper.equals("COUNT")
-                || upper.equals("MIN") || upper.equals("MAX")) {
-            String argName = argTexts.isEmpty() ? "*" : argTexts.get(0);
-            String key = upper + "(" + argName + ")";
-            return (row, ctx) -> resolve(row, ctx, key);
-        }
-        return (row, ctx) -> {
-            Object[] values = new Object[args.size()];
-            for (int i = 0; i < args.size(); i++) {
-                values[i] = args.get(i).evaluate(row, ctx);
-            }
-            return applyFunction(upper, values, argTexts, row, ctx);
-        };
+        return argTexts;
+    }
+
+    private static boolean isAggregateFunction(String upper) {
+        return upper.equals("SUM") || upper.equals("AVG") || upper.equals("COUNT")
+                || upper.equals("MIN") || upper.equals("MAX");
     }
 
     private Object applyFunction(String name, Object[] args, List<String> argTexts,
                                  Map<String, Object> row, SqlEvalContext ctx) {
-        return switch (name) {
-            case "ROUND" -> {
-                if (args.length < 1 || args[0] == null) {
-                    yield null;
-                }
-                int scale = args.length > 1 && args[1] instanceof Number n ? n.intValue() : 2;
-                yield decimal(args[0]).setScale(scale, RoundingMode.HALF_UP);
+        if (isNumericFunction(name)) {
+            return applyNumericFunction(name, args);
+        }
+        if (isStringFunction(name)) {
+            return applyStringFunction(name, args);
+        }
+        if ("COALESCE".equals(name)) {
+            return coalesce(args);
+        }
+        if ("NULLIF".equals(name)) {
+            return nullIf(args);
+        }
+        if ("YEAR".equals(name) || "MONTH".equals(name) || "DAY".equals(name)) {
+            return extract(args.length == 0 ? null : args[0], name);
+        }
+        if ("NEXTVAL".equals(name) || "CURRVAL".equals(name)) {
+            return sequenceFunction(name, args, argTexts, ctx);
+        }
+        return resolve(row, ctx, name + "(" + (argTexts.isEmpty() ? "*" : argTexts.get(0)) + ")");
+    }
+
+    private static boolean isNumericFunction(String name) {
+        return "ROUND".equals(name) || "ABS".equals(name);
+    }
+
+    private static boolean isStringFunction(String name) {
+        return "SUBSTR".equals(name) || "SUBSTRING".equals(name)
+                || "TRIM".equals(name) || "LOWER".equals(name) || "UPPER".equals(name);
+    }
+
+    private static Object applyNumericFunction(String name, Object[] args) {
+        if ("ROUND".equals(name)) {
+            if (args.length < 1 || args[0] == null) {
+                return null;
             }
-            case "SUBSTR", "SUBSTRING" -> {
-                if (args.length < 1 || args[0] == null) {
-                    yield null;
-                }
-                int start = args.length > 1 && args[1] instanceof Number n ? n.intValue() : 1;
-                int length = args.length > 2 && args[2] instanceof Number n ? n.intValue() : -1;
-                String s = args[0].toString();
-                int from = Math.max(0, start - 1);
-                int to = length < 0 ? s.length() : Math.min(s.length(), from + length);
-                yield from > s.length() ? "" : s.substring(from, Math.max(from, to));
+            int scale = args.length > 1 && args[1] instanceof Number n ? n.intValue() : 2;
+            return decimal(args[0]).setScale(scale, RoundingMode.HALF_UP);
+        }
+        return args.length == 0 || args[0] == null ? null : decimal(args[0]).abs();
+    }
+
+    private static Object applyStringFunction(String name, Object[] args) {
+        if ("SUBSTR".equals(name) || "SUBSTRING".equals(name)) {
+            return substring(args);
+        }
+        if (args.length == 0 || args[0] == null) {
+            return null;
+        }
+        if ("TRIM".equals(name)) {
+            return args[0].toString().trim();
+        }
+        if ("LOWER".equals(name)) {
+            return args[0].toString().toLowerCase(Locale.ROOT);
+        }
+        return "UPPER".equals(name) ? args[0].toString().toUpperCase(Locale.ROOT) : null;
+    }
+
+    private static Object substring(Object[] args) {
+        if (args.length < 1 || args[0] == null) {
+            return null;
+        }
+        int start = args.length > 1 && args[1] instanceof Number n ? n.intValue() : 1;
+        int length = args.length > 2 && args[2] instanceof Number n ? n.intValue() : -1;
+        String s = args[0].toString();
+        int from = Math.max(0, start - 1);
+        int to = length < 0 ? s.length() : Math.min(s.length(), from + length);
+        return from > s.length() ? "" : s.substring(from, Math.max(from, to));
+    }
+
+    private static Object coalesce(Object[] args) {
+        for (Object value : args) {
+            if (value != null) {
+                return value;
             }
-            case "TRIM" -> args.length == 0 || args[0] == null ? null : args[0].toString().trim();
-            case "LOWER" -> args.length == 0 || args[0] == null ? null : args[0].toString().toLowerCase(Locale.ROOT);
-            case "UPPER" -> args.length == 0 || args[0] == null ? null : args[0].toString().toUpperCase(Locale.ROOT);
-            case "ABS" -> args.length == 0 || args[0] == null ? null : decimal(args[0]).abs();
-            case "COALESCE" -> {
-                Object found = null;
-                for (Object value : args) {
-                    if (value != null) {
-                        found = value;
-                        break;
-                    }
-                }
-                yield found;
-            }
-            case "NULLIF" -> {
-                if (args.length < 2) {
-                    yield null;
-                }
-                if (args[0] == null || args[1] == null) {
-                    yield args[0];
-                }
-                yield compare(args[0], args[1]) == 0 ? null : args[0];
-            }
-            case "YEAR", "MONTH", "DAY" -> extract(args.length == 0 ? null : args[0], name);
-            case "NEXTVAL", "CURRVAL" -> {
-                if (ctx.database() == null) {
-                    yield null;
-                }
-                String sequenceName = sequenceName(args, argTexts);
-                if (sequenceName == null || sequenceName.isEmpty()) {
-                    yield null;
-                }
-                SequenceManager manager = ctx.database().getSequenceManager();
-                yield "CURRVAL".equals(name)
-                        ? manager.currVal(sequenceName) : manager.nextVal(sequenceName);
-            }
-            default -> resolve(row, ctx, name + "(" + (argTexts.isEmpty() ? "*" : argTexts.get(0)) + ")");
-        };
+        }
+        return null;
+    }
+
+    private static Object nullIf(Object[] args) {
+        if (args.length < 2) {
+            return null;
+        }
+        if (args[0] == null || args[1] == null) {
+            return args[0];
+        }
+        return compare(args[0], args[1]) == 0 ? null : args[0];
+    }
+
+    private static Object sequenceFunction(String name, Object[] args, List<String> argTexts, SqlEvalContext ctx) {
+        if (ctx.database() == null) {
+            return null;
+        }
+        String sequenceName = sequenceName(args, argTexts);
+        if (sequenceName == null || sequenceName.isEmpty()) {
+            return null;
+        }
+        SequenceManager manager = ctx.database().getSequenceManager();
+        return "CURRVAL".equals(name)
+                ? manager.currVal(sequenceName) : manager.nextVal(sequenceName);
     }
 
     private static String sequenceName(Object[] args, List<String> argTexts) {
@@ -535,34 +699,46 @@ public final class SqlExpressionParser {
         if (row == null) {
             return null;
         }
-        String upper = name.toUpperCase(Locale.ROOT);
-        for (Map.Entry<String, Object> entry : row.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(name)) {
-                return entry.getValue();
-            }
+        Map.Entry<String, Object> match = findEntry(row, name);
+        if (match != null) {
+            return match.getValue();
         }
         int dot = name.lastIndexOf('.');
         if (dot >= 0) {
-            String suffix = name.substring(dot + 1);
-            for (Map.Entry<String, Object> entry : row.entrySet()) {
-                if (entry.getKey().equalsIgnoreCase(suffix)) {
-                    return entry.getValue();
-                }
-            }
-            if (ctx != null && ctx.tableAliases() != null) {
-                String table = ctx.tableAliases().get(name.substring(0, dot).toUpperCase(Locale.ROOT));
-                if (table != null) {
-                    for (Map.Entry<String, Object> entry : row.entrySet()) {
-                        if (entry.getKey().equalsIgnoreCase(table + "." + suffix)) {
-                            return entry.getValue();
-                        }
-                    }
-                }
+            match = resolveQualified(row, ctx, name, dot);
+            if (match != null) {
+                return match.getValue();
             }
         }
+        String upper = name.toUpperCase(Locale.ROOT);
         for (Map.Entry<String, Object> entry : row.entrySet()) {
             if (entry.getKey().toUpperCase(Locale.ROOT).endsWith("." + upper)) {
                 return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static Map.Entry<String, Object> findEntry(Map<String, Object> row, String key) {
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(key)) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    private static Map.Entry<String, Object> resolveQualified(Map<String, Object> row, SqlEvalContext ctx,
+                                                              String name, int dot) {
+        String suffix = name.substring(dot + 1);
+        Map.Entry<String, Object> match = findEntry(row, suffix);
+        if (match != null) {
+            return match;
+        }
+        if (ctx != null && ctx.tableAliases() != null) {
+            String table = ctx.tableAliases().get(name.substring(0, dot).toUpperCase(Locale.ROOT));
+            if (table != null) {
+                return findEntry(row, table + "." + suffix);
             }
         }
         return null;
@@ -572,20 +748,23 @@ public final class SqlExpressionParser {
         if (value == null) {
             return null;
         }
-        LocalDate date;
-        if (value instanceof LocalDate d) {
-            date = d;
-        } else if (value instanceof LocalDateTime dt) {
-            date = dt.toLocalDate();
-        } else {
-            date = LocalDate.parse(value.toString());
-        }
+        LocalDate date = toLocalDate(value);
         return switch (field) {
             case "YEAR" -> (long) date.getYear();
             case "MONTH" -> (long) date.getMonthValue();
             case "DAY" -> (long) date.getDayOfMonth();
             default -> throw new IllegalArgumentException("Unsupported EXTRACT field: " + field);
         };
+    }
+
+    private static LocalDate toLocalDate(Object value) {
+        if (value instanceof LocalDate d) {
+            return d;
+        }
+        if (value instanceof LocalDateTime dt) {
+            return dt.toLocalDate();
+        }
+        return LocalDate.parse(value.toString());
     }
 
     private static IntervalValue interval(String amount, String unit) {
@@ -624,29 +803,41 @@ public final class SqlExpressionParser {
         if (left instanceof IntervalValue interval && right instanceof LocalDate date) {
             return date.plusMonths(interval.months()).plusDays(add ? interval.days() : -interval.days());
         }
-        if (right instanceof IntervalValue interval && left instanceof LocalDate date) {
-            return date.plusMonths(add ? interval.months() : -interval.months())
-                    .plusDays(add ? interval.days() : -interval.days());
-        }
-        if (right instanceof IntervalValue interval && left instanceof String s && isIsoDate(s)) {
-            LocalDate date = LocalDate.parse(s);
-            return date.plusMonths(add ? interval.months() : -interval.months())
-                    .plusDays(add ? interval.days() : -interval.days()).toString();
-        }
-        if (right instanceof IntervalValue interval && left instanceof LocalDateTime dateTime) {
-            return dateTime.plusMonths(add ? interval.months() : -interval.months())
-                    .plusDays(add ? interval.days() : -interval.days());
+        if (right instanceof IntervalValue interval) {
+            Object intervalResult = addRightInterval(left, interval, add);
+            if (intervalResult != null) {
+                return intervalResult;
+            }
         }
         BigDecimal a = decimal(left);
         BigDecimal b = decimal(right);
         if (divide) {
-            if (b.compareTo(BigDecimal.ZERO) == 0) {
-                return null;
-            }
-            return a.divide(b, 8, RoundingMode.HALF_UP);
+            return divideDecimals(a, b);
         }
         BigDecimal result = add ? a.add(b) : a.subtract(b);
         return result.stripTrailingZeros();
+    }
+
+    private static BigDecimal divideDecimals(BigDecimal a, BigDecimal b) {
+        if (b.compareTo(BigDecimal.ZERO) == 0) {
+            return null;
+        }
+        return a.divide(b, 8, RoundingMode.HALF_UP);
+    }
+
+    private static Object addRightInterval(Object left, IntervalValue interval, boolean add) {
+        long months = add ? interval.months() : -interval.months();
+        long days = add ? interval.days() : -interval.days();
+        if (left instanceof LocalDate date) {
+            return date.plusMonths(months).plusDays(days);
+        }
+        if (left instanceof String s && isIsoDate(s)) {
+            return LocalDate.parse(s).plusMonths(months).plusDays(days).toString();
+        }
+        if (left instanceof LocalDateTime dateTime) {
+            return dateTime.plusMonths(months).plusDays(days);
+        }
+        return null;
     }
 
     private static boolean isIsoDate(String value) {
@@ -743,34 +934,38 @@ public final class SqlExpressionParser {
         Matcher matcher = TABLE_COLUMN.matcher(sql);
         StringBuilder out = new StringBuilder();
         while (matcher.find()) {
-            String prefix = matcher.group(1);
-            String column = matcher.group(2);
-            Object value = null;
-            String table = ctx.tableAliases() == null ? null : ctx.tableAliases().get(prefix.toUpperCase(Locale.ROOT));
-            if (table != null) {
-                value = row.get(table + "." + column);
-            }
-            if (value == null) {
-                value = resolve(row, ctx, prefix + "." + column);
-            }
-            if (value == null) {
-                value = resolve(row, ctx, column);
-            }
+            Object value = resolveTableColumn(row, ctx, matcher.group(1), matcher.group(2));
             String replacement = value == null ? "NULL" : literal(value);
             matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
         }
         matcher.appendTail(out);
-        String substituted = out.toString();
+        return substituteBareIdentifiers(out.toString(), row, ctx);
+    }
+
+    private static Object resolveTableColumn(Map<String, Object> row, SqlEvalContext ctx,
+                                             String prefix, String column) {
+        Object value = null;
+        String table = ctx.tableAliases() == null ? null : ctx.tableAliases().get(prefix.toUpperCase(Locale.ROOT));
+        if (table != null) {
+            value = row.get(table + "." + column);
+        }
+        if (value == null) {
+            value = resolve(row, ctx, prefix + "." + column);
+        }
+        if (value == null) {
+            value = resolve(row, ctx, column);
+        }
+        return value;
+    }
+
+    private static String substituteBareIdentifiers(String substituted, Map<String, Object> row, SqlEvalContext ctx) {
         Matcher bare = IDENT.matcher(substituted);
         StringBuilder bareOut = new StringBuilder();
         int last = 0;
         while (bare.find()) {
             String name = bare.group();
             int start = bare.start();
-            boolean dotted = start > 0 && substituted.charAt(start - 1) == '.';
-            boolean followedByDot = bare.end() < substituted.length() && substituted.charAt(bare.end()) == '.';
-            if (dotted || followedByDot || name.equalsIgnoreCase("SELECT") || name.equalsIgnoreCase("FROM")
-                    || name.equalsIgnoreCase("WHERE") || name.equalsIgnoreCase("AND") || name.equalsIgnoreCase("OR")) {
+            if (isSubstitutionKeywordOrDotted(substituted, name, start, bare.end())) {
                 continue;
             }
             Object value = resolve(row, ctx, name);
@@ -781,6 +976,13 @@ public final class SqlExpressionParser {
         }
         bareOut.append(substituted.substring(last));
         return bareOut.toString();
+    }
+
+    private static boolean isSubstitutionKeywordOrDotted(String sql, String name, int start, int end) {
+        boolean dotted = start > 0 && sql.charAt(start - 1) == '.';
+        boolean followedByDot = end < sql.length() && sql.charAt(end) == '.';
+        return dotted || followedByDot || name.equalsIgnoreCase("SELECT") || name.equalsIgnoreCase("FROM")
+                || name.equalsIgnoreCase("WHERE") || name.equalsIgnoreCase("AND") || name.equalsIgnoreCase("OR");
     }
 
     private static String literal(Object value) {

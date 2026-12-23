@@ -41,34 +41,8 @@ public final class PartitionAwareParallelScan {
             return ParallelScanExecutor.scan(table, workers);
         }
 
-        List<Partition> partitions = new ArrayList<>(manager.getPartitions());
-        Partition defaultPartition = manager.getDefaultPartition();
-        if (defaultPartition != null && !partitions.contains(defaultPartition)) {
-            partitions.add(defaultPartition);
-        }
-        Map<Partition, Integer> partitionIndexes = new IdentityHashMap<>();
-        for (int i = 0; i < partitions.size(); i++) {
-            partitionIndexes.put(partitions.get(i), i);
-        }
-        List<List<Integer>> rowIds = new ArrayList<>(partitions.size());
-        for (int i = 0; i < partitions.size(); i++) {
-            rowIds.add(new ArrayList<>());
-        }
-
-        table.withReadLock(() -> {
-            for (int row = 0; row < table.getRawRowCount(); row++) {
-                if (!table.isRowVisibleToReader(row)) {
-                    continue;
-                }
-                Partition partition = resolvePartition(manager, table.getVisibleRowForReader(row));
-                Integer index = partition == null ? null : partitionIndexes.get(partition);
-                if (index != null) {
-                    rowIds.get(index).add(row);
-                }
-            }
-        });
-
-        List<Integer> nonEmpty = new ArrayList<>(partitions.size());
+        List<List<Integer>> rowIds = assignRowsToPartitions(table, manager);
+        List<Integer> nonEmpty = new ArrayList<>(rowIds.size());
         for (int i = 0; i < rowIds.size(); i++) {
             if (!rowIds.get(i).isEmpty()) {
                 nonEmpty.add(i);
@@ -85,6 +59,44 @@ public final class PartitionAwareParallelScan {
             List<Integer> assigned = rowIds.get(partitionIndex);
             futures.add(executor.submit(() -> scanPartition(table, assigned, readerContext)));
         }
+        return collectFutures(futures);
+    }
+
+    private static List<List<Integer>> assignRowsToPartitions(Table table, PartitionManager manager) {
+        List<Partition> partitions = new ArrayList<>(manager.getPartitions());
+        Partition defaultPartition = manager.getDefaultPartition();
+        if (defaultPartition != null && !partitions.contains(defaultPartition)) {
+            partitions.add(defaultPartition);
+        }
+        Map<Partition, Integer> partitionIndexes = new IdentityHashMap<>();
+        for (int i = 0; i < partitions.size(); i++) {
+            partitionIndexes.put(partitions.get(i), i);
+        }
+        List<List<Integer>> rowIds = new ArrayList<>(partitions.size());
+        for (int i = 0; i < partitions.size(); i++) {
+            rowIds.add(new ArrayList<>());
+        }
+        table.withReadLock(() -> collectVisibleRowIds(table, manager, partitionIndexes, rowIds));
+        return rowIds;
+    }
+
+    private static void collectVisibleRowIds(Table table, PartitionManager manager,
+                                             Map<Partition, Integer> partitionIndexes,
+                                             List<List<Integer>> rowIds) {
+        for (int row = 0; row < table.getRawRowCount(); row++) {
+            if (!table.isRowVisibleToReader(row)) {
+                continue;
+            }
+            Partition partition = resolvePartition(manager, table.getVisibleRowForReader(row));
+            Integer index = partition == null ? null : partitionIndexes.get(partition);
+            if (index != null) {
+                rowIds.get(index).add(row);
+            }
+        }
+    }
+
+    private static List<List<Map<String, Object>>> collectFutures(
+            List<Future<List<Map<String, Object>>>> futures) {
         List<List<Map<String, Object>>> parts = new ArrayList<>(futures.size());
         try {
             for (Future<List<Map<String, Object>>> future : futures) {
@@ -94,16 +106,20 @@ public final class PartitionAwareParallelScan {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Partition-aware parallel scan interrupted", e);
         } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException runtime) {
-                throw runtime;
-            }
-            if (cause instanceof Error error) {
-                throw error;
-            }
-            throw new IllegalStateException("Partition-aware parallel scan worker failed", cause);
+            throw unwrapExecutionFailure(e);
         }
         return parts;
+    }
+
+    private static RuntimeException unwrapExecutionFailure(ExecutionException e) {
+        Throwable cause = e.getCause();
+        if (cause instanceof RuntimeException runtime) {
+            return runtime;
+        }
+        if (cause instanceof Error error) {
+            throw error;
+        }
+        return new IllegalStateException("Partition-aware parallel scan worker failed", cause);
     }
 
     public static int partitionCount(Table table) {

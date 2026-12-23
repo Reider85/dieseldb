@@ -109,17 +109,41 @@ public abstract class VectorizedExpression {
         if (value == null) {
             return null;
         }
-        if (type == int.class || type == Integer.class || type == short.class || type == Short.class
-                || type == byte.class || type == Byte.class) {
-            return value instanceof Number number ? number.intValue() : Integer.parseInt(value.toString().trim());
+        if (isIntType(type)) {
+            return coerceInt(value);
         }
-        if (type == long.class || type == Long.class) {
-            return value instanceof Number number ? number.longValue() : Long.parseLong(value.toString().trim());
+        if (isLongType(type)) {
+            return coerceLong(value);
         }
-        if (type == double.class || type == Double.class || type == float.class || type == Float.class) {
-            return value instanceof Number number ? number.doubleValue() : Double.parseDouble(value.toString().trim());
+        if (isDoubleType(type)) {
+            return coerceDouble(value);
         }
         return value.toString();
+    }
+
+    private static boolean isIntType(Class<?> type) {
+        return type == int.class || type == Integer.class || type == short.class || type == Short.class
+                || type == byte.class || type == Byte.class;
+    }
+
+    private static boolean isLongType(Class<?> type) {
+        return type == long.class || type == Long.class;
+    }
+
+    private static boolean isDoubleType(Class<?> type) {
+        return type == double.class || type == Double.class || type == float.class || type == Float.class;
+    }
+
+    private static Object coerceInt(Object value) {
+        return value instanceof Number number ? number.intValue() : Integer.parseInt(value.toString().trim());
+    }
+
+    private static Object coerceLong(Object value) {
+        return value instanceof Number number ? number.longValue() : Long.parseLong(value.toString().trim());
+    }
+
+    private static Object coerceDouble(Object value) {
+        return value instanceof Number number ? number.doubleValue() : Double.parseDouble(value.toString().trim());
     }
 
     @FunctionalInterface
@@ -181,23 +205,47 @@ public abstract class VectorizedExpression {
         public Column evaluate(Batch batch) {
             Column source = left.evaluate(batch);
             int size = source.size();
-            if (source instanceof IntColumn ints && right instanceof LiteralExpression literal) {
-                int[] values = SimdAccelerator.addConstant(ints.values(),
-                        ((Number) coerce(literal.value, int.class)).intValue(), size);
-                return fill("sum", int.class, size, row -> source.isNull(row) ? null : values[row]);
-            }
-            if (source instanceof LongColumn longs && right instanceof LiteralExpression literal) {
-                long[] values = SimdAccelerator.addConstant(longs.values(),
-                        ((Number) coerce(literal.value, long.class)).longValue(), size);
-                return fill("sum", long.class, size, row -> source.isNull(row) ? null : values[row]);
-            }
-            if (source instanceof DoubleColumn doubles && right instanceof LiteralExpression literal) {
-                double[] values = SimdAccelerator.addConstant(doubles.values(),
-                        ((Number) coerce(literal.value, double.class)).doubleValue(), size);
-                return fill("sum", double.class, size, row -> source.isNull(row) ? null : values[row]);
+            Column constantResult = addConstant(source, size);
+            if (constantResult != null) {
+                return constantResult;
             }
             Column operand = right.evaluate(batch);
             Class<?> type = source instanceof StringColumn ? String.class : double.class;
+            return addGeneral(source, operand, type, size);
+        }
+
+        private Column addConstant(Column source, int size) {
+            if (source instanceof IntColumn ints && right instanceof LiteralExpression literal) {
+                return addIntConstant(ints, literal, size);
+            }
+            if (source instanceof LongColumn longs && right instanceof LiteralExpression literal) {
+                return addLongConstant(longs, literal, size);
+            }
+            if (source instanceof DoubleColumn doubles && right instanceof LiteralExpression literal) {
+                return addDoubleConstant(doubles, literal, size);
+            }
+            return null;
+        }
+
+        private Column addIntConstant(IntColumn ints, LiteralExpression literal, int size) {
+            int[] values = SimdAccelerator.addConstant(ints.values(),
+                    ((Number) coerce(literal.value, int.class)).intValue(), size);
+            return fill("sum", int.class, size, row -> ints.isNull(row) ? null : values[row]);
+        }
+
+        private Column addLongConstant(LongColumn longs, LiteralExpression literal, int size) {
+            long[] values = SimdAccelerator.addConstant(longs.values(),
+                    ((Number) coerce(literal.value, long.class)).longValue(), size);
+            return fill("sum", long.class, size, row -> longs.isNull(row) ? null : values[row]);
+        }
+
+        private Column addDoubleConstant(DoubleColumn doubles, LiteralExpression literal, int size) {
+            double[] values = SimdAccelerator.addConstant(doubles.values(),
+                    ((Number) coerce(literal.value, double.class)).doubleValue(), size);
+            return fill("sum", double.class, size, row -> doubles.isNull(row) ? null : values[row]);
+        }
+
+        private static Column addGeneral(Column source, Column operand, Class<?> type, int size) {
             return fill("sum", type, size, row -> {
                 Object a = source.getObject(row);
                 Object b = operand.getObject(row);
@@ -240,46 +288,74 @@ public abstract class VectorizedExpression {
             Column operand = literal == null ? right.evaluate(batch) : null;
 
             if (source instanceof IntColumn ints) {
-                int threshold = literal == null ? 0 : ((Number) coerce(literal, int.class)).intValue();
-                int[] values = new int[size];
-                int[] rows = new int[size];
-                int count = gather(ints.values(), source, active, size, values, rows);
-                boolean[] computed = compare(SimdAccelerator.greaterThan(values, threshold, count),
-                        values, threshold, count, true);
-                scatter(result, computed, rows, count);
+                compareInts(result, ints, source, active, size, literal);
             } else if (source instanceof LongColumn longs) {
-                long threshold = literal == null ? 0L : ((Number) coerce(literal, long.class)).longValue();
-                long[] values = new long[size];
-                int[] rows = new int[size];
-                int count = gather(longs.values(), source, active, size, values, rows);
-                boolean[] computed = compare(SimdAccelerator.greaterThan(values, threshold, count),
-                        values, threshold, count, false);
-                scatter(result, computed, rows, count);
+                compareLongs(result, longs, source, active, size, literal);
             } else if (source instanceof DoubleColumn doubles) {
-                double threshold = literal == null ? 0.0d : ((Number) coerce(literal, double.class)).doubleValue();
-                double[] values = new double[size];
-                int[] rows = new int[size];
-                int count = gather(doubles.values(), source, active, size, values, rows);
-                boolean[] computed = compare(SimdAccelerator.greaterThan(values, threshold, count),
-                        values, threshold, count, false);
-                scatter(result, computed, rows, count);
+                compareDoubles(result, doubles, source, active, size, literal);
             } else {
-                for (int row = 0; row < size; row++) {
-                    if (!isActive(active, row) || source.isNull(row)) {
-                        continue;
-                    }
-                    Object a = source.getObject(row);
-                    Object b = literal != null ? literal : operand.getObject(row);
-                    if (a == null || b == null) {
-                        continue;
-                    }
-                    int cmp = a instanceof Number && b instanceof Number
-                            ? Double.compare(((Number) a).doubleValue(), ((Number) b).doubleValue())
-                            : a.toString().compareTo(b.toString());
-                    result[row] = matches(cmp);
-                }
+                compareObjects(result, source, operand, literal, active, size);
             }
             return result;
+        }
+
+        private void compareInts(boolean[] result, IntColumn ints, Column source, boolean[] active,
+                                 int size, Object literal) {
+            int threshold = literal == null ? 0 : ((Number) coerce(literal, int.class)).intValue();
+            int[] values = new int[size];
+            int[] rows = new int[size];
+            int count = gather(ints.values(), source, active, size, values, rows);
+            boolean[] computed = compare(SimdAccelerator.greaterThan(values, threshold, count),
+                    values, threshold, count, true);
+            scatter(result, computed, rows, count);
+        }
+
+        private void compareLongs(boolean[] result, LongColumn longs, Column source, boolean[] active,
+                                  int size, Object literal) {
+            long threshold = literal == null ? 0L : ((Number) coerce(literal, long.class)).longValue();
+            long[] values = new long[size];
+            int[] rows = new int[size];
+            int count = gather(longs.values(), source, active, size, values, rows);
+            boolean[] computed = compare(SimdAccelerator.greaterThan(values, threshold, count),
+                    values, threshold, count, false);
+            scatter(result, computed, rows, count);
+        }
+
+        private void compareDoubles(boolean[] result, DoubleColumn doubles, Column source, boolean[] active,
+                                    int size, Object literal) {
+            double threshold = literal == null ? 0.0d : ((Number) coerce(literal, double.class)).doubleValue();
+            double[] values = new double[size];
+            int[] rows = new int[size];
+            int count = gather(doubles.values(), source, active, size, values, rows);
+            boolean[] computed = compare(SimdAccelerator.greaterThan(values, threshold, count),
+                    values, threshold, count, false);
+            scatter(result, computed, rows, count);
+        }
+
+        private void compareObjects(boolean[] result, Column source, Column operand,
+                                    Object literal, boolean[] active, int size) {
+            for (int row = 0; row < size; row++) {
+                if (!isActive(active, row) || source.isNull(row)) {
+                    continue;
+                }
+                Object a = source.getObject(row);
+                Object b = rightOperand(operand, literal, row);
+                if (a == null || b == null) {
+                    continue;
+                }
+                result[row] = matches(compareValues(a, b));
+            }
+        }
+
+        private static Object rightOperand(Column operand, Object literal, int row) {
+            return literal != null ? literal : operand.getObject(row);
+        }
+
+        private static int compareValues(Object a, Object b) {
+            if (a instanceof Number && b instanceof Number) {
+                return Double.compare(((Number) a).doubleValue(), ((Number) b).doubleValue());
+            }
+            return a.toString().compareTo(b.toString());
         }
 
         private boolean matches(int comparison) {
@@ -333,63 +409,75 @@ public abstract class VectorizedExpression {
                                   boolean isInt) {
             return switch (operator) {
                 case GREATER_THAN -> greater;
-                case LESS_THAN -> {
-                    int[] negated = new int[count];
-                    for (int i = 0; i < count; i++) {
-                        negated[i] = -values[i];
-                    }
-                    yield SimdAccelerator.greaterThan(negated, -threshold, count);
-                }
-                case EQUALS -> {
-                    boolean[] equal = new boolean[count];
-                    for (int i = 0; i < count; i++) {
-                        equal[i] = values[i] == threshold;
-                    }
-                    yield equal;
-                }
+                case LESS_THAN -> SimdAccelerator.greaterThan(negate(values, count), -threshold, count);
+                case EQUALS -> equalTo(values, threshold, count);
             };
+        }
+
+        private static int[] negate(int[] values, int count) {
+            int[] negated = new int[count];
+            for (int i = 0; i < count; i++) {
+                negated[i] = -values[i];
+            }
+            return negated;
+        }
+
+        private static boolean[] equalTo(int[] values, int threshold, int count) {
+            boolean[] equal = new boolean[count];
+            for (int i = 0; i < count; i++) {
+                equal[i] = values[i] == threshold;
+            }
+            return equal;
         }
 
         private boolean[] compare(boolean[] greater, long[] values, long threshold, int count,
                                   boolean unused) {
             return switch (operator) {
                 case GREATER_THAN -> greater;
-                case LESS_THAN -> {
-                    long[] negated = new long[count];
-                    for (int i = 0; i < count; i++) {
-                        negated[i] = -values[i];
-                    }
-                    yield SimdAccelerator.greaterThan(negated, -threshold, count);
-                }
-                case EQUALS -> {
-                    boolean[] equal = new boolean[count];
-                    for (int i = 0; i < count; i++) {
-                        equal[i] = values[i] == threshold;
-                    }
-                    yield equal;
-                }
+                case LESS_THAN -> SimdAccelerator.greaterThan(negate(values, count), -threshold, count);
+                case EQUALS -> equalTo(values, threshold, count);
             };
+        }
+
+        private static long[] negate(long[] values, int count) {
+            long[] negated = new long[count];
+            for (int i = 0; i < count; i++) {
+                negated[i] = -values[i];
+            }
+            return negated;
+        }
+
+        private static boolean[] equalTo(long[] values, long threshold, int count) {
+            boolean[] equal = new boolean[count];
+            for (int i = 0; i < count; i++) {
+                equal[i] = values[i] == threshold;
+            }
+            return equal;
         }
 
         private boolean[] compare(boolean[] greater, double[] values, double threshold, int count,
                                   boolean unused) {
             return switch (operator) {
                 case GREATER_THAN -> greater;
-                case LESS_THAN -> {
-                    double[] negated = new double[count];
-                    for (int i = 0; i < count; i++) {
-                        negated[i] = -values[i];
-                    }
-                    yield SimdAccelerator.greaterThan(negated, -threshold, count);
-                }
-                case EQUALS -> {
-                    boolean[] equal = new boolean[count];
-                    for (int i = 0; i < count; i++) {
-                        equal[i] = values[i] == threshold;
-                    }
-                    yield equal;
-                }
+                case LESS_THAN -> SimdAccelerator.greaterThan(negate(values, count), -threshold, count);
+                case EQUALS -> equalTo(values, threshold, count);
             };
+        }
+
+        private static double[] negate(double[] values, int count) {
+            double[] negated = new double[count];
+            for (int i = 0; i < count; i++) {
+                negated[i] = -values[i];
+            }
+            return negated;
+        }
+
+        private static boolean[] equalTo(double[] values, double threshold, int count) {
+            boolean[] equal = new boolean[count];
+            for (int i = 0; i < count; i++) {
+                equal[i] = values[i] == threshold;
+            }
+            return equal;
         }
 
         private static void scatter(boolean[] result, boolean[] computed, int[] rows, int count) {

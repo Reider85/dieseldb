@@ -209,6 +209,10 @@ if (config.isEmpty()) {
         }
     }
     
+    private static final List<String> SENSITIVE_KEY_PARTS = List.of(
+            "password", "passwd", "secret", "token", "privatekey",
+            "keystore.password", "truststore.password", "archive.dir");
+
     /**
      * Checks if a configuration key is safe to log (not containing sensitive information).
      */
@@ -224,17 +228,17 @@ if (config.isEmpty()) {
                 return true;
             }
         }
-        
         // Additional blacklist check for known sensitive keys
-        String lowerKey = key.toLowerCase();
-        return !lowerKey.contains("password") &&
-               !lowerKey.contains("passwd") &&
-               !lowerKey.contains("secret") &&
-               !lowerKey.contains("token") &&
-               !lowerKey.contains("privatekey") &&
-               !lowerKey.contains("keystore.password") &&
-               !lowerKey.contains("truststore.password") &&
-               !lowerKey.contains("archive.dir");
+        return !isSensitiveKey(key.toLowerCase());
+    }
+
+    private static boolean isSensitiveKey(String lowerKey) {
+        for (String part : SENSITIVE_KEY_PARTS) {
+            if (lowerKey.contains(part)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Get isolation level from Properties
@@ -288,22 +292,8 @@ if (config.isEmpty()) {
         // its catalog/tables load, otherwise it would boot an empty directory.
         String replicationRole = config.getProperty("replication.role", "off").trim()
                 .toLowerCase(java.util.Locale.ROOT);
-        if ("standby".equals(replicationRole)) {
-            String upstreamHost = config.getProperty("replication.upstream.host", "localhost");
-            int upstreamPort = Integer.parseInt(
-                    config.getProperty("replication.upstream.port", "5433"));
-            try {
-                long bootstrapped = ReplicationCoordinator.bootstrapStandbyIfEmpty(
-                        upstreamHost, upstreamPort, java.nio.file.Path.of(database.getDataDir()));
-if (bootstrapped >= 0) {
-    LOGGER.info("Standby base backup complete from {}: {}, resume LSN {}", 
-            upstreamHost, upstreamPort, bootstrapped);
-}
-} catch (IOException e) {
-    startupError = e;
-    LOGGER.error("Standby base backup failed: {}", e.getMessage());
-                return;
-            }
+        if ("standby".equals(replicationRole) && !bootstrapStandby(config)) {
+            return;
         }
         database.loadCatalog();
         database.loadTablesFromDisk();
@@ -314,26 +304,9 @@ if (bootstrapped >= 0) {
         // prompt4 #58: wire replication endpoints after recovery, before the
         // accept loop — a master starts streaming, a standby starts applying
         // and flips to hot-standby (read-only) mode for every client below.
-        if ("master".equals(replicationRole) || "standby".equals(replicationRole)) {
-            try {
-                if ("master".equals(replicationRole)) {
-                    int replPort = Integer.parseInt(config.getProperty("replication.port", "5433"));
-                    replicationCoordinator = ReplicationCoordinator.startMaster(database, replPort);
-                    LOGGER.info("Replication master streaming on port {}", replPort);
-                } else {
-                    String upstreamHost = config.getProperty("replication.upstream.host", "localhost");
-                    int upstreamPort = Integer.parseInt(
-                            config.getProperty("replication.upstream.port", "5433"));
-                    replicationCoordinator = ReplicationCoordinator.startStandby(
-                            database, upstreamHost, upstreamPort);
-LOGGER.info("Replication standby streaming from {}:{} (hot standby)", 
-        upstreamHost, upstreamPort);
-                }
-} catch (IOException e) {
-    startupError = e;
-    LOGGER.error("Replication startup failed: {}", e.getMessage());
-                return;
-            }
+        if (("master".equals(replicationRole) || "standby".equals(replicationRole))
+                && !startReplication(config, replicationRole)) {
+            return;
         }
         // Start background page flusher (prompt4 #20)
         database.startPageFlusher();
@@ -350,19 +323,7 @@ LOGGER.info("Replication standby streaming from {}:{} (hot standby)",
         // TLS transport (prompt4 #34): initialise before binding so a broken
         // keystore fails fast at startup instead of silently serving plain TCP.
         // mTLS + SNI (prompt4 #36): client-auth mode and per-tenant keystores.
-        try {
-            java.util.List<diesel.security.Tenant> sniTenants =
-                    Boolean.parseBoolean(config.getProperty("tls.enabled", "false"))
-                            ? database.getTenantStore().loadAllTenants()
-                            : java.util.List.of();
-            tlsHandler = TlsHandshakeHandler.fromConfig(config, sniTenants);
-if (tlsHandler != null) {
-    LOGGER.info("TLS enabled on port {} (whitelisted protocols/ciphers)", port);
-}
-} catch (IOException | GeneralSecurityException e) {
-    LOGGER.error("TLS is enabled but cannot be initialised, aborting startup: {}", e.getMessage());
-            startupError = (e instanceof IOException) ? (IOException) e
-                    : new IOException("TLS init failed: " + e.getMessage(), e);
+        if (!initTls(config)) {
             return;
         }
         // Prometheus /metrics endpoint (prompt4 #45) + /health endpoints (#46):
@@ -370,6 +331,83 @@ if (tlsHandler != null) {
         // server is up. Bind failures are non-fatal (logged inside
         // MetricsHttpServer) — observability must not keep the database from
         // serving clients.
+        startMetrics();
+        if (!bindServerSocket()) {
+            return;
+        }
+        // Start legacy server if enabled
+        if (legacyPort > 0) {
+            startLegacyServer(database, effectiveSocketTimeout, config);
+        }
+        // Start libpq server if enabled
+        int libpqPort = Integer.parseInt(config.getProperty("libpq.port", "0"));
+        if (libpqPort > 0) {
+            startLibpqServer(database, libpqPort, config.getProperty("libpq.auth.method", "scram-sha-256"));
+        }
+        runAcceptLoop(effectiveSocketTimeout, config);
+    }
+
+    private boolean bootstrapStandby(Properties config) {
+        String upstreamHost = config.getProperty("replication.upstream.host", "localhost");
+        int upstreamPort = Integer.parseInt(config.getProperty("replication.upstream.port", "5433"));
+        try {
+            long bootstrapped = ReplicationCoordinator.bootstrapStandbyIfEmpty(
+                    upstreamHost, upstreamPort, java.nio.file.Path.of(database.getDataDir()));
+            if (bootstrapped >= 0) {
+                LOGGER.info("Standby base backup complete from {}: {}, resume LSN {}",
+                        upstreamHost, upstreamPort, bootstrapped);
+            }
+            return true;
+        } catch (IOException e) {
+            startupError = e;
+            LOGGER.error("Standby base backup failed: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean startReplication(Properties config, String replicationRole) {
+        try {
+            if ("master".equals(replicationRole)) {
+                int replPort = Integer.parseInt(config.getProperty("replication.port", "5433"));
+                replicationCoordinator = ReplicationCoordinator.startMaster(database, replPort);
+                LOGGER.info("Replication master streaming on port {}", replPort);
+            } else {
+                String upstreamHost = config.getProperty("replication.upstream.host", "localhost");
+                int upstreamPort = Integer.parseInt(
+                        config.getProperty("replication.upstream.port", "5433"));
+                replicationCoordinator = ReplicationCoordinator.startStandby(
+                        database, upstreamHost, upstreamPort);
+                LOGGER.info("Replication standby streaming from {}:{} (hot standby)",
+                        upstreamHost, upstreamPort);
+            }
+            return true;
+        } catch (IOException e) {
+            startupError = e;
+            LOGGER.error("Replication startup failed: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean initTls(Properties config) {
+        try {
+            java.util.List<diesel.security.Tenant> sniTenants =
+                    Boolean.parseBoolean(config.getProperty("tls.enabled", "false"))
+                            ? database.getTenantStore().loadAllTenants()
+                            : java.util.List.of();
+            tlsHandler = TlsHandshakeHandler.fromConfig(config, sniTenants);
+            if (tlsHandler != null) {
+                LOGGER.info("TLS enabled on port {} (whitelisted protocols/ciphers)", port);
+            }
+            return true;
+        } catch (IOException | GeneralSecurityException e) {
+            LOGGER.error("TLS is enabled but cannot be initialised, aborting startup: {}", e.getMessage());
+            startupError = (e instanceof IOException) ? (IOException) e
+                    : new IOException("TLS init failed: " + e.getMessage(), e);
+            return false;
+        }
+    }
+
+    private void startMetrics() {
         if (ConfigLoader.getMetricsEnabled()) {
             AdminUiSupport adminApi = ConfigLoader.getAdminUiEnabled()
                     ? AdminUiSupport.forDatabase(database, getAuthenticator(), replicationCoordinator)
@@ -380,6 +418,9 @@ if (tlsHandler != null) {
             metrics.start();
             metricsHttpServer = metrics;
         }
+    }
+
+    private boolean bindServerSocket() {
         try {
             if (preBoundSocket != null) {
                 serverSocket = preBoundSocket;
@@ -393,98 +434,107 @@ if (tlsHandler != null) {
                 serverSocket = ss;
             }
             LOGGER.info("Database server started on port {}", serverSocket.getLocalPort());
-
-            // Start legacy server if enabled
-            if (legacyPort > 0) {
-                startLegacyServer(database, effectiveSocketTimeout, config);
-            }
-            
-            // Start libpq server if enabled
-            int libpqPort = Integer.parseInt(config.getProperty("libpq.port", "0"));
-            String libpqAuthMethod = config.getProperty("libpq.auth.method", "scram-sha-256");
-            if (libpqPort > 0) {
-                try {
-                    libpqServer = new LibpqServer(database, libpqPort, libpqAuthMethod);
-                    new Thread(() -> {
-                        try {
-                            libpqServer.start();
-} catch (IOException e) {
-    LOGGER.warn("libpq server failed to start on port {}: {}", libpqPort, e.getMessage());
-}
-                    }, "libpq-server").start();
-LOGGER.info("libpq server started on port {} with auth method {}", libpqPort, libpqAuthMethod);
-} catch (Exception e) {
-    LOGGER.warn("Failed to start libpq server: {}", e.getMessage());
-}
-            }
-
-            while (running) {
-                try {
-                    Socket clientSocket = serverSocket.accept();
-                    MetricsRegistry.getInstance()
-                            .counter(MetricsRegistry.CONNECTIONS_ACCEPTED).increment();
-                    if (tlsHandler != null) {
-                        // Wrap only; the handshake runs lazily on the first
-                        // read in the worker thread (anti handshake-DoS).
-                        clientSocket = tlsHandler.wrap(clientSocket);
-                    }
-                    LOGGER.info("New client connected: {}", clientSocket.getInetAddress());
-                    // Set socket timeout after accepting the connection (prompt 31)
-                    try {
-                        clientSocket.setSoTimeout(effectiveSocketTimeout);
-} catch (SocketException e) {
-    LOGGER.warn("Failed to set socket timeout: {}", e.getMessage());
-}
-                    handleClientConnection(clientSocket, executor, database, effectiveSocketTimeout, config);
-} catch (IOException e) {
-    if (running) {
-        LOGGER.error("Error accepting client connection: {}", e.getMessage());
+            return true;
+        } catch (IOException e) {
+            startupError = e;
+            LOGGER.error("Failed to start server: {}", e.getMessage());
+            return false;
+        }
     }
-}
+
+    private void startLibpqServer(Database database, int libpqPort, String libpqAuthMethod) {
+        try {
+            libpqServer = new LibpqServer(database, libpqPort, libpqAuthMethod);
+            new Thread(() -> {
+                try {
+                    libpqServer.start();
+                } catch (IOException e) {
+                    LOGGER.warn("libpq server failed to start on port {}: {}", libpqPort, e.getMessage());
+                }
+            }, "libpq-server").start();
+            LOGGER.info("libpq server started on port {} with auth method {}", libpqPort, libpqAuthMethod);
+        } catch (Exception e) {
+            LOGGER.warn("Failed to start libpq server: {}", e.getMessage());
+        }
+    }
+
+    private void runAcceptLoop(int effectiveSocketTimeout, Properties config) {
+        while (running) {
+            try {
+                acceptClientConnection(effectiveSocketTimeout, config);
+            } catch (IOException e) {
+                if (running) {
+                    LOGGER.error("Error accepting client connection: {}", e.getMessage());
+                }
             }
-} catch (IOException e) {
-    startupError = e;
-    LOGGER.error("Failed to start server: {}", e.getMessage());
-}
+        }
+    }
+
+    private void acceptClientConnection(int effectiveSocketTimeout, Properties config) throws IOException {
+        Socket clientSocket = serverSocket.accept();
+        MetricsRegistry.getInstance().counter(MetricsRegistry.CONNECTIONS_ACCEPTED).increment();
+        if (tlsHandler != null) {
+            // Wrap only; the handshake runs lazily on the first
+            // read in the worker thread (anti handshake-DoS).
+            clientSocket = tlsHandler.wrap(clientSocket);
+        }
+        LOGGER.info("New client connected: {}", clientSocket.getInetAddress());
+        // Set socket timeout after accepting the connection (prompt 31)
+        try {
+            clientSocket.setSoTimeout(effectiveSocketTimeout);
+        } catch (SocketException e) {
+            LOGGER.warn("Failed to set socket timeout: {}", e.getMessage());
+        }
+        handleClientConnection(clientSocket, executor, database, effectiveSocketTimeout, config);
     }
 
     /**
      * Starts the legacy server on the specified port.
      */
     private void startLegacyServer(Database database, int effectiveSocketTimeout, Properties config) {
-        Thread legacyThread = new Thread(() -> {
-            try {
-legacyServerSocket = new ServerSocket(legacyPort, backlog);
-LOGGER.warn("Legacy protocol server started on deprecated port {} - use v2 protocol instead", legacyPort);
-
-                while (running) {
-                    try {
-Socket clientSocket = legacyServerSocket.accept();
-LOGGER.warn("New legacy client connected: {}", clientSocket.getInetAddress());
-                        
-                        // Handle legacy connection in a separate thread
-                        Thread legacyHandlerThread = new Thread(() -> {
-                            try {
-                                LegacyProtocolAdapter adapter = new LegacyProtocolAdapter(database, config);
-                                adapter.handleConnection(clientSocket, effectiveSocketTimeout);
-} catch (IOException e) {
-    LOGGER.error("Client handler error: {}", e.getMessage());
-}
-                        });
-                        legacyHandlerThread.setDaemon(true);
-                        legacyHandlerThread.start();
-} catch (IOException e) {
-    if (running) {
-        LOGGER.error("Error accepting legacy client connection: {}", e.getMessage());
-    }
-}
-                }
-} catch (IOException e) {
-    LOGGER.error("Failed to start legacy server: {}", e.getMessage());
-}
-        });
+        Thread legacyThread = new Thread(
+                () -> runLegacyAcceptLoop(database, effectiveSocketTimeout, config));
         legacyThread.setDaemon(true);
         legacyThread.start();
+    }
+
+    private void runLegacyAcceptLoop(Database database, int effectiveSocketTimeout, Properties config) {
+        try {
+            legacyServerSocket = new ServerSocket(legacyPort, backlog);
+            LOGGER.warn("Legacy protocol server started on deprecated port {} - use v2 protocol instead", legacyPort);
+            while (running) {
+                acceptLegacyClient(database, effectiveSocketTimeout, config);
+            }
+        } catch (IOException e) {
+            LOGGER.error("Failed to start legacy server: {}", e.getMessage());
+        }
+    }
+
+    private void acceptLegacyClient(Database database, int effectiveSocketTimeout, Properties config) {
+        try {
+            Socket clientSocket = legacyServerSocket.accept();
+            LOGGER.warn("New legacy client connected: {}", clientSocket.getInetAddress());
+            // Handle legacy connection in a separate thread
+            startLegacyConnectionHandler(clientSocket, database, effectiveSocketTimeout, config);
+        } catch (IOException e) {
+            if (running) {
+                LOGGER.error("Error accepting legacy client connection: {}", e.getMessage());
+            }
+        }
+    }
+
+    private void startLegacyConnectionHandler(Socket clientSocket, Database database,
+                                              int effectiveSocketTimeout, Properties config) {
+        Thread legacyHandlerThread = new Thread(() -> {
+            try {
+                LegacyProtocolAdapter adapter = new LegacyProtocolAdapter(database, config);
+                adapter.handleConnection(clientSocket, effectiveSocketTimeout);
+            } catch (IOException e) {
+                LOGGER.error("Client handler error: {}", e.getMessage());
+            }
+        });
+        legacyHandlerThread.setDaemon(true);
+        legacyHandlerThread.start();
     }
 
     /**
@@ -493,85 +543,107 @@ LOGGER.warn("New legacy client connected: {}", clientSocket.getInetAddress());
      */
     public void stop() {
         running = false;
-
         // Stop the Prometheus /metrics endpoint (prompt4 #45; idempotent, and
         // freeing 9090 matters for tests that restart servers back to back).
+        stopMetricsEndpoint();
+        // Stop legacy server
+        stopLegacyServerSocket();
+        // Stop libpq server
+        stopLibpqEndpoint();
+        // Stop replication endpoints (prompt4 #58): sender stops streaming to
+        // standbys, receiver closes its upstream connection and persists the
+        // resume marker with the final row files.
+        stopReplicationEndpoint();
+        database.getVacuumManager().stop();
+        // Stop background checkpoint manager (prompt4 #21), page scrubber (#53)
+        // and page flusher (#20)
+        stopDatabaseBackgroundServices();
+        closeMainServerSocket();
+        // Shut down the worker pool: give workers up to 2 seconds to finish, then force terminate
+        shutdownExecutor();
+    }
+
+    private void stopMetricsEndpoint() {
         try {
             MetricsHttpServer metrics = metricsHttpServer;
             if (metrics != null) {
                 metrics.stop();
             }
-} catch (Exception e) {
-    LOGGER.warn("Error stopping metrics endpoint: {}", e.getMessage());
-}
+        } catch (Exception e) {
+            LOGGER.warn("Error stopping metrics endpoint: {}", e.getMessage());
+        }
+    }
 
-        // Stop legacy server
+    private void stopLegacyServerSocket() {
         if (legacyServerSocket != null && !legacyServerSocket.isClosed()) {
             try {
-legacyServerSocket.close();
-LOGGER.info("Legacy server socket closed");
-} catch (IOException e) {
-    LOGGER.error("Error closing legacy server socket: {}", e.getMessage());
-}
+                legacyServerSocket.close();
+                LOGGER.info("Legacy server socket closed");
+            } catch (IOException e) {
+                LOGGER.error("Error closing legacy server socket: {}", e.getMessage());
+            }
         }
-        
-        // Stop libpq server
+    }
+
+    private void stopLibpqEndpoint() {
         if (libpqServer != null && libpqServer.isRunning()) {
             try {
-libpqServer.stop();
-LOGGER.info("libpq server stopped");
-} catch (Exception e) {
-    LOGGER.warn("Error stopping libpq server: {}", e.getMessage());
-}
+                libpqServer.stop();
+                LOGGER.info("libpq server stopped");
+            } catch (Exception e) {
+                LOGGER.warn("Error stopping libpq server: {}", e.getMessage());
+            }
         }
+    }
 
-        // Stop replication endpoints (prompt4 #58): sender stops streaming to
-        // standbys, receiver closes its upstream connection and persists the
-        // resume marker with the final row files.
+    private void stopReplicationEndpoint() {
         ReplicationCoordinator repl = replicationCoordinator;
         if (repl != null) {
             try {
-repl.close();
-LOGGER.info("Replication endpoints stopped");
-} catch (Exception e) {
-    LOGGER.warn("Error stopping replication: {}", e.getMessage());
-}
+                repl.close();
+                LOGGER.info("Replication endpoints stopped");
+            } catch (Exception e) {
+                LOGGER.warn("Error stopping replication: {}", e.getMessage());
+            }
         }
-        
-        database.getVacuumManager().stop();
-        // Stop background checkpoint manager (prompt4 #21)
+    }
+
+    private void stopDatabaseBackgroundServices() {
         try {
             database.stopCheckpointManager();
-} catch (Exception e) {
-    LOGGER.warn("Error stopping checkpoint manager: {}", e.getMessage());
-}
-        // Stop background page scrubber (prompt4 #53)
+        } catch (Exception e) {
+            LOGGER.warn("Error stopping checkpoint manager: {}", e.getMessage());
+        }
         try {
             database.stopPageScrubber();
-} catch (Exception e) {
-    LOGGER.warn("Error stopping page scrubber: {}", e.getMessage());
-}
-        // Stop background page flusher
+        } catch (Exception e) {
+            LOGGER.warn("Error stopping page scrubber: {}", e.getMessage());
+        }
         try {
             database.stopPageFlusher();
-} catch (Exception e) {
-    LOGGER.warn("Error stopping page flusher: {}", e.getMessage());
-}
+        } catch (Exception e) {
+            LOGGER.warn("Error stopping page flusher: {}", e.getMessage());
+        }
+    }
+
+    private void closeMainServerSocket() {
         try {
             if (serverSocket != null && !serverSocket.isClosed()) {
                 serverSocket.close();
             }
             LOGGER.info("Database server stopped");
-} catch (IOException e) {
-    LOGGER.error("Error stopping server: {}", e.getMessage());
-}
-        // Shut down the worker pool: give workers up to 2 seconds to finish, then force terminate
+        } catch (IOException e) {
+            LOGGER.error("Error stopping server: {}", e.getMessage());
+        }
+    }
+
+    private void shutdownExecutor() {
         executor.shutdown();
         try {
-if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
-    LOGGER.warn("Worker threads did not finish within 2 seconds, forcing shutdown");
-    executor.shutdownNow();
-}
+            if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
+                LOGGER.warn("Worker threads did not finish within 2 seconds, forcing shutdown");
+                executor.shutdownNow();
+            }
         } catch (InterruptedException e) {
             executor.shutdownNow();
             Thread.currentThread().interrupt();
@@ -993,27 +1065,32 @@ LOGGER.error("  Query context: rows produced={}, peak memory used={} bytes at {}
 
             try {
                 Object result = database.executeQuery(query, transactionId, session);
-                
-                // Invalidate privilege cache after any GRANT or REVOKE (prompt4 #32)
-                if (session != null && result instanceof String) {
-                    String resultStr = (String) result;
-                    if (resultStr.startsWith("Privilege granted:") || resultStr.startsWith("Privilege revoked:") ||
-                        resultStr.startsWith("Role granted:")) {
-                        database.getAuthorizer().invalidateAll();
-                    }
-                }
-                
-                if (session != null && AlterUserQuery.isAlterUser(query)
-                        && !(result instanceof String error && error.startsWith(ErrorMessages.ERROR_PREFIX))) {
-                    session.setMustChangePassword(false);
-                }
+                invalidatePrivilegeCacheIfNeeded(result);
+                clearMustChangePasswordIfNeeded(query, result);
                 sendSerializedResult(result);
             } catch (OutOfMemoryError e) {
                 handleOutOfMemory(query, e);
-} catch (Exception e) {
-    sendSerializedResult(ErrorMessages.ERROR_PREFIX + e.getMessage());
-    LOGGER.error("Query execution failed: {}, Error: {}", query, e.getMessage());
-}
+            } catch (Exception e) {
+                sendSerializedResult(ErrorMessages.ERROR_PREFIX + e.getMessage());
+                LOGGER.error("Query execution failed: {}, Error: {}", query, e.getMessage());
+            }
+        }
+
+        private void invalidatePrivilegeCacheIfNeeded(Object result) {
+            if (session != null && result instanceof String) {
+                String resultStr = (String) result;
+                if (resultStr.startsWith("Privilege granted:") || resultStr.startsWith("Privilege revoked:")
+                        || resultStr.startsWith("Role granted:")) {
+                    database.getAuthorizer().invalidateAll();
+                }
+            }
+        }
+
+        private void clearMustChangePasswordIfNeeded(String query, Object result) {
+            if (session != null && AlterUserQuery.isAlterUser(query)
+                    && !(result instanceof String error && error.startsWith(ErrorMessages.ERROR_PREFIX))) {
+                session.setMustChangePassword(false);
+            }
         }
 
         /**
@@ -1022,53 +1099,42 @@ LOGGER.error("  Query context: rows produced={}, peak memory used={} bytes at {}
         private void sendSerializedResult(Object result) throws IOException {
             // Convert the raw result into the shape its status announces, so the
             // client can rebuild the exact object the legacy protocol delivered.
-            String status;
             long duration = 0; // TODO: track actual execution duration
-            
-            // Convert result to appropriate format
             List<String> columnNames = new ArrayList<>();
             List<List<Object>> rows = new ArrayList<>();
-            
+            String status = convertResult(result, columnNames, rows);
+
+            diesel.net.messages.QueryResultMessage response = new diesel.net.messages.QueryResultMessage(
+                    status, duration, columnNames, rows, transactionId);
+            MessageCodec codec = MessageCodecRegistry.getCodec(MessageType.QUERY_RESULT);
+
+            // Encode the message payload
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (DataOutputStream payloadOut = new DataOutputStream(baos)) {
+                codec.encode(response, payloadOut);
+            }
+            byte[] payload = baos.toByteArray();
+
+            // Compress only when the negotiated handler asks for it and the
+            // result actually gets smaller: the frame header flag tells the peer
+            // which of the two happened.
+            byte[] compressed = compressIfBeneficial(payload);
+            boolean isCompressed = compressed.length != payload.length;
+            WireProtocol.encodeFrame(MessageType.QUERY_RESULT, compressed, isCompressed, out);
+            out.flush();
+        }
+
+        private String convertResult(Object result, List<String> columnNames, List<List<Object>> rows) {
             if (result instanceof String errorMessage && errorMessage.startsWith(ErrorMessages.ERROR_PREFIX)) {
-                status = diesel.net.messages.QueryResultMessage.STATUS_ERROR;
                 columnNames.add("error");
                 rows.add(Collections.singletonList(errorMessage));
-            } else if (result instanceof List) {
-                status = diesel.net.messages.QueryResultMessage.STATUS_ROWS;
-                @SuppressWarnings("unchecked")
-                List<Object> resultList = (List<Object>) result;
-                if (!resultList.isEmpty()) {
-                    if (resultList.get(0) instanceof Map) {
-                        // This is a query result with rows
-                        @SuppressWarnings("unchecked")
-                        List<?> rowList = (List<?>) resultList;
-                        if (!rowList.isEmpty() && rowList.get(0) instanceof Map) {
-                            @SuppressWarnings("unchecked")
-                            List<Map<String, Object>> typedRowList = (List<Map<String, Object>>) rowList;
-                            // Extract column names from first row
-                            Map<String, Object> firstRow = typedRowList.get(0);
-                            columnNames.addAll(firstRow.keySet());
-                            
-                            // Convert rows to list format
-                            for (Map<String, Object> row : typedRowList) {
-                                List<Object> values = new ArrayList<>();
-                                for (String col : columnNames) {
-                                    values.add(row.get(col));
-                                }
-                                rows.add(values);
-                            }
-                        }
-                    } else {
-                        // Simple list result
-                        columnNames.add("result");
-                        for (Object item : resultList) {
-                            rows.add(Collections.singletonList(item));
-                        }
-                    }
-                }
-            } else if (result instanceof Map) {
+                return diesel.net.messages.QueryResultMessage.STATUS_ERROR;
+            }
+            if (result instanceof List) {
+                return convertListResult(result, columnNames, rows);
+            }
+            if (result instanceof Map) {
                 // Single row result
-                status = diesel.net.messages.QueryResultMessage.STATUS_ROWS;
                 @SuppressWarnings("unchecked")
                 Map<String, Object> resultMap = (Map<String, Object>) result;
                 columnNames.addAll(resultMap.keySet());
@@ -1077,43 +1143,66 @@ LOGGER.error("  Query context: rows produced={}, peak memory used={} bytes at {}
                     values.add(resultMap.get(col));
                 }
                 rows.add(values);
+                return diesel.net.messages.QueryResultMessage.STATUS_ROWS;
+            }
+            // Simple scalar result (String status messages, null for DML, ...)
+            columnNames.add("result");
+            rows.add(Collections.singletonList(result));
+            return diesel.net.messages.QueryResultMessage.STATUS_SCALAR;
+        }
+
+        private String convertListResult(Object result, List<String> columnNames, List<List<Object>> rows) {
+            @SuppressWarnings("unchecked")
+            List<Object> resultList = (List<Object>) result;
+            if (resultList.isEmpty()) {
+                return diesel.net.messages.QueryResultMessage.STATUS_ROWS;
+            }
+            if (resultList.get(0) instanceof Map) {
+                appendMapRows(resultList, columnNames, rows);
             } else {
-                // Simple scalar result (String status messages, null for DML, ...)
-                status = diesel.net.messages.QueryResultMessage.STATUS_SCALAR;
+                // Simple list result
                 columnNames.add("result");
-                rows.add(Collections.singletonList(result));
-            }
-            
-            diesel.net.messages.QueryResultMessage response = new diesel.net.messages.QueryResultMessage(status, duration, columnNames, rows, transactionId);
-            MessageCodec codec = MessageCodecRegistry.getCodec(MessageType.QUERY_RESULT);
-            
-            // Encode the message payload
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            try (DataOutputStream payloadOut = new DataOutputStream(baos)) {
-                codec.encode(response, payloadOut);
-            }
-            byte[] payload = baos.toByteArray();
-            
-            // Compress only when the negotiated handler asks for it and the
-            // result actually gets smaller: the frame header flag tells the peer
-            // which of the two happened.
-            byte[] compressed = payload;
-            if (compressionHandler != null && compressionHandler.shouldCompress(payload.length)) {
-                long compressStart = System.nanoTime();
-                byte[] candidate = compressionHandler.compress(payload);
-                totalCompressionTimeNanos += System.nanoTime() - compressStart;
-                if (candidate.length < payload.length) {
-                    compressed = candidate;
-                    totalOriginalBytes += payload.length;
-                    totalCompressedBytes += candidate.length;
-compressionCount++;
-LOGGER.debug("Compressed query result: {} -> {} bytes", payload.length, compressed.length);
+                for (Object item : resultList) {
+                    rows.add(Collections.singletonList(item));
                 }
             }
-            
-            boolean isCompressed = compressed.length != payload.length;
-            WireProtocol.encodeFrame(MessageType.QUERY_RESULT, compressed, isCompressed, out);
-            out.flush();
+            return diesel.net.messages.QueryResultMessage.STATUS_ROWS;
+        }
+
+        @SuppressWarnings("unchecked")
+        private void appendMapRows(List<Object> resultList, List<String> columnNames, List<List<Object>> rows) {
+            List<?> rowList = resultList;
+            if (!rowList.isEmpty() && rowList.get(0) instanceof Map) {
+                List<Map<String, Object>> typedRowList = (List<Map<String, Object>>) rowList;
+                // Extract column names from first row
+                Map<String, Object> firstRow = typedRowList.get(0);
+                columnNames.addAll(firstRow.keySet());
+                // Convert rows to list format
+                for (Map<String, Object> row : typedRowList) {
+                    List<Object> values = new ArrayList<>();
+                    for (String col : columnNames) {
+                        values.add(row.get(col));
+                    }
+                    rows.add(values);
+                }
+            }
+        }
+
+        private byte[] compressIfBeneficial(byte[] payload) {
+            if (compressionHandler == null || !compressionHandler.shouldCompress(payload.length)) {
+                return payload;
+            }
+            long compressStart = System.nanoTime();
+            byte[] candidate = compressionHandler.compress(payload);
+            totalCompressionTimeNanos += System.nanoTime() - compressStart;
+            if (candidate.length < payload.length) {
+                totalOriginalBytes += payload.length;
+                totalCompressedBytes += candidate.length;
+                compressionCount++;
+                LOGGER.debug("Compressed query result: {} -> {} bytes", payload.length, candidate.length);
+                return candidate;
+            }
+            return payload;
         }
 
         /**
@@ -1277,6 +1366,35 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
      */
     public static void main(String[] args) {
         System.setProperty("diesel.inmemory.persist", "true");
+        int localPort = parsePortArg(args);
+        String localDataDir = args.length > 1 ? args[1] : "data";
+        Database database = new Database(localDataDir);
+
+        // Load config to check legacy port
+        Properties config = ConfigLoader.load();
+        int legacyPort = ConfigLoader.getInt("legacy.port", 0);
+
+        DatabaseServer server = new DatabaseServer(localPort, -1, legacyPort, database);
+        AtomicBoolean shutdownStarted = new AtomicBoolean(false);
+        CountDownLatch shutdownFinished = new CountDownLatch(1);
+        Runnable gracefulStop = createGracefulStop(server, shutdownStarted, shutdownFinished);
+        Runtime.getRuntime().addShutdownHook(new Thread(gracefulStop, "shutdown-hook"));
+        // On Unix, catch SIGTERM so a graceful stop exits with status 0. Relying
+        // on the JVM's default SIGTERM disposition runs the shutdown hook but
+        // still reports 128+15=143, which GracefulShutdownTest/Prompt70 treat as
+        // a hard failure. The handler stops the server while logging is still
+        // alive (so "Database server stopped" is flushed) and then exits 0; the
+        // shutdown hook is a no-op because the flag is already set.
+        registerSigtermHandler(gracefulStop);
+        server.start();
+        // Closing the ServerSocket in stop() makes the accept loop in start()
+        // return, so main() can fall out and the JVM can halt before the signal
+        // handler finishes stop() and flushes "Database server stopped". When a
+        // stop is already in flight, wait for it to complete before returning.
+        awaitShutdownIfStarted(shutdownStarted, shutdownFinished);
+    }
+
+    private static int parsePortArg(String[] args) {
         int localPort = 3306;
         if (args.length > 0) {
             try {
@@ -1285,33 +1403,18 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
                 LOGGER.error("Invalid port {}, using default {}", args[0], localPort);
             }
         }
-        String localDataDir = "data";
-        if (args.length > 1) {
-            localDataDir = args[1];
-        }
-        Database database = new Database(localDataDir);
-        
-        // Load config to check legacy port
-        Properties config = ConfigLoader.load();
-        int legacyPort = ConfigLoader.getInt("legacy.port", 0);
-        
-        DatabaseServer server = new DatabaseServer(localPort, -1, legacyPort, database);
-        AtomicBoolean shutdownStarted = new AtomicBoolean(false);
-        CountDownLatch shutdownFinished = new CountDownLatch(1);
-        Runnable gracefulStop = () -> {
+        return localPort;
+    }
+
+    private static Runnable createGracefulStop(DatabaseServer server, AtomicBoolean shutdownStarted,
+                                               CountDownLatch shutdownFinished) {
+        return () -> {
             if (!shutdownStarted.compareAndSet(false, true)) {
                 return;
             }
             try {
                 LOGGER.info("Shutdown hook triggered, stopping server gracefully");
-                try {
-                    if (server.serverSocket != null && !server.serverSocket.isClosed()) {
-                        server.serverSocket.close();
-                        LOGGER.info("ServerSocket closed, no longer accepting new connections");
-                    }
-                } catch (IOException e) {
-                    LOGGER.error("Error closing ServerSocket in shutdown hook: {}", e.getMessage());
-                }
+                closeServerSocketInShutdownHook(server);
                 server.stop();
             } finally {
                 // Unblock main()'s post-start() await, whether we came from the
@@ -1319,13 +1422,20 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
                 shutdownFinished.countDown();
             }
         };
-        Runtime.getRuntime().addShutdownHook(new Thread(gracefulStop, "shutdown-hook"));
-        // On Unix, catch SIGTERM so a graceful stop exits with status 0. Relying
-        // on the JVM's default SIGTERM disposition runs the shutdown hook but
-        // still reports 128+15=143, which GracefulShutdownTest/Prompt70 treat as
-        // a hard failure. The handler stops the server while logging is still
-        // alive (so "Database server stopped" is flushed) and then exits 0; the
-        // shutdown hook is a no-op because the flag is already set.
+    }
+
+    private static void closeServerSocketInShutdownHook(DatabaseServer server) {
+        try {
+            if (server.serverSocket != null && !server.serverSocket.isClosed()) {
+                server.serverSocket.close();
+                LOGGER.info("ServerSocket closed, no longer accepting new connections");
+            }
+        } catch (IOException e) {
+            LOGGER.error("Error closing ServerSocket in shutdown hook: {}", e.getMessage());
+        }
+    }
+
+    private static void registerSigtermHandler(Runnable gracefulStop) {
         try {
             sun.misc.Signal.handle(new sun.misc.Signal("TERM"), sig -> {
                 try {
@@ -1337,11 +1447,9 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
         } catch (IllegalArgumentException | UnsupportedOperationException | LinkageError e) {
             LOGGER.debug("SIGTERM handler unavailable on this platform: {}", e.getMessage());
         }
-        server.start();
-        // Closing the ServerSocket in stop() makes the accept loop in start()
-        // return, so main() can fall out and the JVM can halt before the signal
-        // handler finishes stop() and flushes "Database server stopped". When a
-        // stop is already in flight, wait for it to complete before returning.
+    }
+
+    private static void awaitShutdownIfStarted(AtomicBoolean shutdownStarted, CountDownLatch shutdownFinished) {
         if (shutdownStarted.get()) {
             try {
                 shutdownFinished.await(10, TimeUnit.SECONDS);

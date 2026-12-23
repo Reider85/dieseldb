@@ -25,6 +25,9 @@ public final class CanonicalSqlRewriter {
             "(?i)\\s*([-+])\\s*INTERVAL\\s+'([^']*)'\\s*(DAY|WEEK|MONTH|YEAR)\\b");
 
     private static final Map<String, Class<?>> MARKER_TYPES = new ConcurrentHashMap<>();
+    private static final Map<String, String> TABLE_PREFIXES = Map.of(
+            "PS_", "PARTSUPP", "L_", "LINEITEM", "O_", "ORDERS", "C_", "CUSTOMER",
+            "P_", "PART", "S_", "SUPPLIER", "N_", "NATION", "R_", "REGION");
 
     private final List<SqlMarker> markers = new ArrayList<>();
     private final List<String> hiddenAggregates = new ArrayList<>();
@@ -300,17 +303,18 @@ public final class CanonicalSqlRewriter {
                 return out.toString();
             }
             String arg = sql.substring(open + 1, close).trim();
-            String replacement;
-            if (arg.isEmpty() || arg.equals("*") || isMarker(arg) || isSimpleColumn(arg)
-                    || upper(arg).startsWith("SELECT") || upper(arg).startsWith("DISTINCT ")) {
-                replacement = sql.substring(matcher.start(), close + 1);
-            } else {
-                replacement = matcher.group(1) + "(" + marker(arg, false) + ")";
-            }
+            String replacement = isPlainAggregateArg(arg)
+                    ? sql.substring(matcher.start(), close + 1)
+                    : matcher.group(1) + "(" + marker(arg, false) + ")";
             out.append(sql, pos, matcher.start());
             out.append(replacement);
             pos = close + 1;
         }
+    }
+
+    private static boolean isPlainAggregateArg(String arg) {
+        return arg.isEmpty() || arg.equals("*") || isMarker(arg) || isSimpleColumn(arg)
+                || upper(arg).startsWith("SELECT") || upper(arg).startsWith("DISTINCT ");
     }
 
     private String rewriteSelectItems(String sql) {
@@ -498,41 +502,28 @@ public final class CanonicalSqlRewriter {
     private static String tableOf(String column, List<String> tables) {
         int dot = column.indexOf('.');
         if (dot >= 0) {
-            String qualifier = column.substring(0, dot);
-            for (String table : tables) {
-                String normalized = table.trim();
-                String[] tokens = normalized.split("\\s+");
-                if (qualifier.equalsIgnoreCase(tokens[0])
-                        || (tokens.length > 1 && qualifier.equalsIgnoreCase(tokens[1]))) {
-                    return tokens[0];
-                }
+            return tableOfQualified(column.substring(0, dot), tables);
+        }
+        return tableOfPrefix(column.toUpperCase(Locale.ROOT));
+    }
+
+    private static String tableOfQualified(String qualifier, List<String> tables) {
+        for (String table : tables) {
+            String normalized = table.trim();
+            String[] tokens = normalized.split("\\s+");
+            if (qualifier.equalsIgnoreCase(tokens[0])
+                    || (tokens.length > 1 && qualifier.equalsIgnoreCase(tokens[1]))) {
+                return tokens[0];
             }
-            return "";
         }
-        String upper = column.toUpperCase(Locale.ROOT);
-        if (upper.startsWith("PS_")) {
-            return "PARTSUPP";
-        }
-        if (upper.startsWith("L_")) {
-            return "LINEITEM";
-        }
-        if (upper.startsWith("O_")) {
-            return "ORDERS";
-        }
-        if (upper.startsWith("C_")) {
-            return "CUSTOMER";
-        }
-        if (upper.startsWith("P_")) {
-            return "PART";
-        }
-        if (upper.startsWith("S_")) {
-            return "SUPPLIER";
-        }
-        if (upper.startsWith("N_")) {
-            return "NATION";
-        }
-        if (upper.startsWith("R_")) {
-            return "REGION";
+        return "";
+    }
+
+    private static String tableOfPrefix(String upper) {
+        for (Map.Entry<String, String> entry : TABLE_PREFIXES.entrySet()) {
+            if (upper.startsWith(entry.getKey())) {
+                return entry.getValue();
+            }
         }
         return "";
     }
@@ -741,38 +732,66 @@ public final class CanonicalSqlRewriter {
             i--;
         }
         int end = i + 1;
-        int depth = 0;
-        boolean quoted = false;
-        while (i >= 0) {
-            char c = sql.charAt(i);
-            if (c == '\'') {
-                quoted = !quoted;
-            }
-            if (!quoted) {
-                if (c == ')') {
-                    depth++;
-                } else if (c == '(') {
-                    if (depth == 0) {
-                        break;
-                    }
-                    depth--;
-                } else if (depth == 0 && (c == ',' || c == '=' || c == '<' || c == '>' || c == '!')) {
-                    break;
-                } else if (depth == 0 && Character.isWhitespace(c)) {
-                    String word = sql.substring(Math.max(0, i - 4), i).trim();
-                    if (upper(word).equals("AND") || upper(word).equals("OR")) {
-                        i++;
-                        break;
-                    }
-                }
-            }
-            i--;
-        }
+        i = backtrackExpressionStart(sql, i);
         int start = i + 1;
         while (start < end && Character.isWhitespace(sql.charAt(start))) {
             start++;
         }
         return start;
+    }
+
+    private static int backtrackExpressionStart(String sql, int from) {
+        int depth = 0;
+        for (int i = from; i >= 0; i--) {
+            char c = sql.charAt(i);
+            if (c == '\'') {
+                int open = findOpeningQuote(sql, i);
+                if (open < 0) {
+                    return -1;
+                }
+                i = open;
+                continue;
+            }
+            if (c == ')') {
+                depth++;
+                continue;
+            }
+            if (c == '(') {
+                if (depth == 0) {
+                    return i;
+                }
+                depth--;
+                continue;
+            }
+            int stop = boundaryStop(sql, i, c, depth);
+            if (stop >= 0) {
+                return stop;
+            }
+        }
+        return -1;
+    }
+
+    private static int findOpeningQuote(String sql, int from) {
+        for (int i = from - 1; i >= 0; i--) {
+            if (sql.charAt(i) == '\'') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int boundaryStop(String sql, int i, char c, int depth) {
+        if (depth != 0) {
+            return -1;
+        }
+        if (c == ',' || c == '=' || c == '<' || c == '>' || c == '!') {
+            return i;
+        }
+        if (!Character.isWhitespace(c)) {
+            return -1;
+        }
+        String word = sql.substring(Math.max(0, i - 4), i).trim();
+        return upper(word).equals("AND") || upper(word).equals("OR") ? i + 1 : -1;
     }
 
     private static int findClauseEnd(String sql, int from) {

@@ -38,6 +38,14 @@ public final class VectorizedGroupBy {
 
     public Batch apply(Iterator<Batch> batches) {
         Map<List<Object>, GroupState> groups = new LinkedHashMap<>();
+        Map<String, Class<?>> inputTypes = accumulateBatches(batches, groups);
+        Batch result = createResultBatch(groups, inputTypes);
+        fillResultRows(result, groups);
+        return result;
+    }
+
+    private Map<String, Class<?>> accumulateBatches(Iterator<Batch> batches,
+                                                    Map<List<Object>, GroupState> groups) {
         Map<String, Class<?>> inputTypes = null;
         while (batches.hasNext()) {
             Batch batch = batches.next();
@@ -45,15 +53,23 @@ public final class VectorizedGroupBy {
                 inputTypes = VectorizedFilter.types(batch);
             }
             for (int row = 0; row < batch.rowCount(); row++) {
-                List<Object> key = new ArrayList<>(groupColumns.size());
-                for (String column : groupColumns) {
-                    key.add(batch.column(column).getObject(row));
-                }
-                groups.computeIfAbsent(key, ignored -> new GroupState(specs))
+                groups.computeIfAbsent(groupKey(batch, row), ignored -> new GroupState(specs))
                         .consume(batch, row);
             }
         }
+        return inputTypes;
+    }
 
+    private List<Object> groupKey(Batch batch, int row) {
+        List<Object> key = new ArrayList<>(groupColumns.size());
+        for (String column : groupColumns) {
+            key.add(batch.column(column).getObject(row));
+        }
+        return key;
+    }
+
+    private Batch createResultBatch(Map<List<Object>, GroupState> groups,
+                                    Map<String, Class<?>> inputTypes) {
         List<String> names = new ArrayList<>(groupColumns);
         Map<String, Class<?>> types = new LinkedHashMap<>();
         for (String column : groupColumns) {
@@ -61,17 +77,20 @@ public final class VectorizedGroupBy {
             types.put(column, type == null ? String.class : type);
         }
         for (int i = 0; i < specs.size(); i++) {
-            VectorizedAggregate.Spec spec = specs.get(i);
-            names.add(spec.alias);
-            Class<?> aggregateType = double.class;
-            for (GroupState state : groups.values()) {
-                aggregateType = state.accumulators[i].resultType();
-                break;
-            }
-            types.put(spec.alias, aggregateType);
+            names.add(specs.get(i).alias);
+            types.put(specs.get(i).alias, resultType(groups, i));
         }
+        return new Batch(Math.max(1, groups.size()), names, types);
+    }
 
-        Batch result = new Batch(Math.max(1, groups.size()), names, types);
+    private static Class<?> resultType(Map<List<Object>, GroupState> groups, int index) {
+        for (GroupState state : groups.values()) {
+            return state.accumulators[index].resultType();
+        }
+        return double.class;
+    }
+
+    private void fillResultRows(Batch result, Map<List<Object>, GroupState> groups) {
         for (Map.Entry<List<Object>, GroupState> entry : groups.entrySet()) {
             Map<String, Object> row = new LinkedHashMap<>();
             for (int i = 0; i < groupColumns.size(); i++) {
@@ -84,7 +103,6 @@ public final class VectorizedGroupBy {
                 throw new IllegalStateException("Group-by result batch has no room for another group");
             }
         }
-        return result;
     }
 
     private static final class GroupState {

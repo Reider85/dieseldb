@@ -180,45 +180,80 @@ public final class CopyDelimitedReader implements BulkFileReader {
     }
 
     private List<Field> parseFields(String record, int line) throws IOException {
-        List<Field> fields = new ArrayList<>();
-        StringBuilder value = new StringBuilder();
-        boolean inQuotes = false;
-        boolean quoted = false;
-        for (int i = 0; i < record.length(); i++) {
-            char c = record.charAt(i);
-            if (!options.isCsv()) {
-                if (c == options.escape() && i + 1 < record.length()) {
-                    char next = record.charAt(++i);
-                    String nullString = options.nullString();
-                    if (nullString.length() >= 2 && nullString.charAt(0) == options.escape()
-                            && nullString.charAt(1) == next) {
-                        value.append(nullString);
-                    } else {
-                        value.append(unescapeText(next));
-                    }
-                } else if (c == options.delimiter()) {
-                    fields.add(new Field(value.toString(), false));
-                    value.setLength(0);
+        return new FieldParser(record, line).parse();
+    }
+
+    private final class FieldParser {
+        private final String record;
+        private final int line;
+        private final List<Field> fields = new ArrayList<>();
+        private final StringBuilder value = new StringBuilder();
+        private boolean inQuotes;
+        private boolean quoted;
+
+        FieldParser(String record, int line) {
+            this.record = record;
+            this.line = line;
+        }
+
+        List<Field> parse() throws IOException {
+            for (int i = 0; i < record.length(); i++) {
+                if (!options.isCsv()) {
+                    i = consumeText(i);
+                } else if (inQuotes) {
+                    i = consumeQuoted(i);
                 } else {
-                    value.append(c);
+                    i = consumeUnquoted(i);
                 }
-                continue;
             }
             if (inQuotes) {
-                if (c == options.escape() && options.escape() != options.quote()
-                        && i + 1 < record.length()) {
-                    value.append(record.charAt(++i));
-                } else if (c == options.quote()) {
-                    if (i + 1 < record.length() && record.charAt(i + 1) == options.quote()) {
-                        value.append(options.quote());
-                        i++;
-                    } else {
-                        inQuotes = false;
-                    }
+                throw new IOException(location + ":" + line + ": unterminated quoted field");
+            }
+            fields.add(new Field(value.toString(), quoted));
+            return fields;
+        }
+
+        private int consumeText(int i) {
+            char c = record.charAt(i);
+            if (c == options.escape() && i + 1 < record.length()) {
+                char next = record.charAt(++i);
+                String nullString = options.nullString();
+                if (nullString.length() >= 2 && nullString.charAt(0) == options.escape()
+                        && nullString.charAt(1) == next) {
+                    value.append(nullString);
                 } else {
-                    value.append(c);
+                    value.append(unescapeText(next));
                 }
-            } else if (c == options.quote() && value.length() == 0) {
+            } else if (c == options.delimiter()) {
+                fields.add(new Field(value.toString(), false));
+                value.setLength(0);
+            } else {
+                value.append(c);
+            }
+            return i;
+        }
+
+        private int consumeQuoted(int i) {
+            char c = record.charAt(i);
+            if (c == options.escape() && options.escape() != options.quote()
+                    && i + 1 < record.length()) {
+                value.append(record.charAt(++i));
+            } else if (c == options.quote()) {
+                if (i + 1 < record.length() && record.charAt(i + 1) == options.quote()) {
+                    value.append(options.quote());
+                    i++;
+                } else {
+                    inQuotes = false;
+                }
+            } else {
+                value.append(c);
+            }
+            return i;
+        }
+
+        private int consumeUnquoted(int i) {
+            char c = record.charAt(i);
+            if (c == options.quote() && value.length() == 0) {
                 inQuotes = true;
                 quoted = true;
             } else if (c == options.escape() && options.escape() != options.quote()
@@ -231,12 +266,8 @@ public final class CopyDelimitedReader implements BulkFileReader {
             } else {
                 value.append(c);
             }
+            return i;
         }
-        if (inQuotes) {
-            throw new IOException(location + ":" + line + ": unterminated quoted field");
-        }
-        fields.add(new Field(value.toString(), quoted));
-        return fields;
     }
 
     private static char unescapeText(char c) {

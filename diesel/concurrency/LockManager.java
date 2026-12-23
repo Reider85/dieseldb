@@ -135,128 +135,173 @@ public final class LockManager {
 
         while (true) {
             ResourceState state = resourceStates.computeIfAbsent(resource, k -> new ResourceState());
-            boolean waited = false;
-            List<Long> woundHolders = null;
-            String woundPolicy = null;
-
+            PolicyWound wound;
             synchronized (state) {
                 // Check if this state is still mapped (not orphaned)
                 if (resourceStates.get(resource) != state) {
                     continue; // State was removed - retry with fresh state
                 }
-                while (true) {
-                // Check if this tx was killed by deadlock detector
-                if (killedWaiters.containsKey(txid)) {
-                    // Clean up waiting state and throw exception
-                    removeWaiterForTx(txid, state);
-                    List<Long> cycle = killedWaiters.remove(txid);
-                    MetricsRegistry.getInstance()
-                            .counter(MetricsRegistry.DEADLOCKS_TOTAL).increment();
-                    throw new DeadlockVictimException(txid, cycle);
-                }
-
-                // Check if this tx was wounded by Wound-wait
-                String woundedBy = woundedTx.get(txid);
-                if (woundedBy != null) {
-                    removeWaiterForTx(txid, state);
-                    timeoutManager.onWaitEnd(txid);
-                    throw new TransactionAbortedException(txid, woundedBy);
-                }
-
-                // Check if we already hold a compatible lock (or can upgrade)
-                Lock existingLock = state.getLockForTx(txid);
-                if (existingLock != null) {
-                    Lock merged = existingLock.merge(new Lock(resource, mode, txid));
-                    if (merged.getMode() == mode) {
-                        // Already hold the requested mode (idempotent)
-                        return;
-                    }
-                    // Check if upgrade is possible
-                    if (canUpgrade(existingLock.getMode(), mode, state.holders, txid)) {
-                        state.replaceLock(txid, merged);
-                        return;
-                    }
-                    // Need to wait for upgrade
-                } else if (LockCompatibility.isCompatibleWithAll(mode, state.getHeldModes())) {
-                    // Grant the lock immediately
-                    state.addLock(new Lock(resource, mode, txid));
-                    txResources.computeIfAbsent(txid, k -> ConcurrentHashMap.newKeySet()).add(resource);
-                    // Clean up timeout manager state if we were waiting
-                    if (waited) {
-                        timeoutManager.onWaitEnd(txid);
-                    }
-                    return;
-                }
-
-                DeadlockPreventionPolicy policy = preventionPolicy;
-                List<Long> conflicts = policy == null ? List.of() : conflictingHolders(state, mode, txid);
-                if (policy != null && !conflicts.isEmpty()) {
-                    List<Long> victims = new ArrayList<>();
-                    for (long holderTxid : conflicts) {
-                        DeadlockPreventionPolicy.Decision decision = policy.onConflict(txid, holderTxid);
-                        if (decision == DeadlockPreventionPolicy.Decision.ABORT_REQUESTER) {
-                            timeoutManager.onWaitEnd(txid);
-                            throw new TransactionAbortedException(txid, policy.name());
-                        }
-                        if (decision == DeadlockPreventionPolicy.Decision.ABORT_HOLDER) {
-                            victims.add(holderTxid);
-                        }
-                    }
-                    if (!victims.isEmpty()) {
-                        woundHolders = victims;
-                        woundPolicy = policy.name();
-                        break;
-                    }
-                }
-
-                // Check if this tx timed out
-                String timedOutResource = timedOutWaiters.remove(txid);
-                if (timedOutResource != null) {
-                    // Clean up waiter already done by loop
-                    MetricsRegistry.getInstance()
-                            .counter(MetricsRegistry.LOCK_TIMEOUTS_TOTAL).increment();
-                    throw new LockTimeoutException(txid, timedOutResource, timeoutManager.getTimeoutMs());
-                }
-
-                // Need to wait: register with timeout manager if first wait
-                if (!waited) {
-                    timeoutManager.onWaitStart(txid, resource);
-                    waited = true;
-                }
-
-                // Add to waiters and wait for notification
-                Waiter waiter = new Waiter(txid, mode, Thread.currentThread());
-                state.addWaiter(waiter);
-                waitingTx.put(txid, state); // Track where this tx is waiting
-                try {
-                    state.wait();
-                } catch (InterruptedException e) {
-                    state.removeWaiter(waiter);
-                    waitingTx.remove(txid);
-                    throw e;
-                }
-                // Woken up: leave the wait queue before re-checking,
-                // otherwise a granted waiter stays in the graph as a phantom edge
-                state.removeWaiter(waiter);
-                waitingTx.remove(txid);
-                }
+                wound = acquireWithinState(resource, mode, txid, state);
             }
+            if (wound == null) {
+                return;
+            }
+            woundHolders(wound.holders, wound.policy);
+            timeoutManager.onWaitEnd(txid);
+        }
+    }
 
-            if (woundHolders != null) {
-                for (long holderTxid : woundHolders) {
-                    ResourceState holderWait = waitingTx.get(holderTxid);
-                    release(holderTxid);
-                    woundedTx.putIfAbsent(holderTxid, woundPolicy);
-                    if (holderWait != null) {
-                        synchronized (holderWait) {
-                            holderWait.notifyAll();
-                        }
-                    }
-                }
+    /** Returns null when the lock was granted, or the holders wounded by the prevention policy. */
+    private PolicyWound acquireWithinState(String resource, LockMode mode, long txid, ResourceState state)
+            throws InterruptedException {
+        boolean waited = false;
+        while (true) {
+            checkAbortedBeforeWait(txid, state);
+            if (tryGrantOrUpgrade(resource, mode, txid, state, waited)) {
+                return null;
+            }
+            PolicyWound wound = evaluatePreventionPolicy(state, mode, txid);
+            if (wound != null) {
+                return wound;
+            }
+            checkTimedOut(txid);
+            waitForLock(resource, mode, txid, state, waited);
+            waited = true;
+        }
+    }
+
+    private void checkAbortedBeforeWait(long txid, ResourceState state) {
+        // Check if this tx was killed by deadlock detector
+        if (killedWaiters.containsKey(txid)) {
+            // Clean up waiting state and throw exception
+            removeWaiterForTx(txid, state);
+            List<Long> cycle = killedWaiters.remove(txid);
+            MetricsRegistry.getInstance()
+                    .counter(MetricsRegistry.DEADLOCKS_TOTAL).increment();
+            throw new DeadlockVictimException(txid, cycle);
+        }
+
+        // Check if this tx was wounded by Wound-wait
+        String woundedBy = woundedTx.get(txid);
+        if (woundedBy != null) {
+            removeWaiterForTx(txid, state);
+            timeoutManager.onWaitEnd(txid);
+            throw new TransactionAbortedException(txid, woundedBy);
+        }
+    }
+
+    private boolean tryGrantOrUpgrade(String resource, LockMode mode, long txid,
+                                      ResourceState state, boolean waited) {
+        Lock existingLock = state.getLockForTx(txid);
+        if (existingLock != null) {
+            return tryUpgradeExisting(resource, mode, txid, state, existingLock);
+        }
+        if (!LockCompatibility.isCompatibleWithAll(mode, state.getHeldModes())) {
+            return false;
+        }
+        // Grant the lock immediately
+        state.addLock(new Lock(resource, mode, txid));
+        txResources.computeIfAbsent(txid, k -> ConcurrentHashMap.newKeySet()).add(resource);
+        // Clean up timeout manager state if we were waiting
+        if (waited) {
+            timeoutManager.onWaitEnd(txid);
+        }
+        return true;
+    }
+
+    private boolean tryUpgradeExisting(String resource, LockMode mode, long txid,
+                                       ResourceState state, Lock existingLock) {
+        Lock merged = existingLock.merge(new Lock(resource, mode, txid));
+        if (merged.getMode() == mode) {
+            // Already hold the requested mode (idempotent)
+            return true;
+        }
+        // Check if upgrade is possible
+        if (!canUpgrade(existingLock.getMode(), mode, state.holders, txid)) {
+            return false;
+        }
+        state.replaceLock(txid, merged);
+        return true;
+    }
+
+    private PolicyWound evaluatePreventionPolicy(ResourceState state, LockMode mode, long txid) {
+        DeadlockPreventionPolicy policy = preventionPolicy;
+        if (policy == null) {
+            return null;
+        }
+        List<Long> conflicts = conflictingHolders(state, mode, txid);
+        if (conflicts.isEmpty()) {
+            return null;
+        }
+        List<Long> victims = new ArrayList<>();
+        for (long holderTxid : conflicts) {
+            DeadlockPreventionPolicy.Decision decision = policy.onConflict(txid, holderTxid);
+            if (decision == DeadlockPreventionPolicy.Decision.ABORT_REQUESTER) {
                 timeoutManager.onWaitEnd(txid);
-                waited = false;
-                continue;
+                throw new TransactionAbortedException(txid, policy.name());
             }
+            if (decision == DeadlockPreventionPolicy.Decision.ABORT_HOLDER) {
+                victims.add(holderTxid);
+            }
+        }
+        return victims.isEmpty() ? null : new PolicyWound(victims, policy.name());
+    }
+
+    private void checkTimedOut(long txid) {
+        String timedOutResource = timedOutWaiters.remove(txid);
+        if (timedOutResource == null) {
+            return;
+        }
+        // Clean up waiter already done by loop
+        MetricsRegistry.getInstance()
+                .counter(MetricsRegistry.LOCK_TIMEOUTS_TOTAL).increment();
+        throw new LockTimeoutException(txid, timedOutResource, timeoutManager.getTimeoutMs());
+    }
+
+    private void waitForLock(String resource, LockMode mode, long txid, ResourceState state, boolean waited)
+            throws InterruptedException {
+        // Need to wait: register with timeout manager if first wait
+        if (!waited) {
+            timeoutManager.onWaitStart(txid, resource);
+        }
+
+        // Add to waiters and wait for notification
+        Waiter waiter = new Waiter(txid, mode, Thread.currentThread());
+        state.addWaiter(waiter);
+        waitingTx.put(txid, state); // Track where this tx is waiting
+        try {
+            state.wait();
+        } catch (InterruptedException e) {
+            state.removeWaiter(waiter);
+            waitingTx.remove(txid);
+            throw e;
+        }
+        // Woken up: leave the wait queue before re-checking,
+        // otherwise a granted waiter stays in the graph as a phantom edge
+        state.removeWaiter(waiter);
+        waitingTx.remove(txid);
+    }
+
+    private void woundHolders(List<Long> woundHolders, String woundPolicy) {
+        for (long holderTxid : woundHolders) {
+            ResourceState holderWait = waitingTx.get(holderTxid);
+            release(holderTxid);
+            woundedTx.putIfAbsent(holderTxid, woundPolicy);
+            if (holderWait != null) {
+                synchronized (holderWait) {
+                    holderWait.notifyAll();
+                }
+            }
+        }
+    }
+
+    private static final class PolicyWound {
+        final List<Long> holders;
+        final String policy;
+
+        PolicyWound(List<Long> holders, String policy) {
+            this.holders = holders;
+            this.policy = policy;
         }
     }
 
@@ -285,29 +330,32 @@ public final class LockManager {
                 if (resourceStates.get(resource) != state) {
                     continue; // State was removed - retry with fresh state
                 }
-            // Check if we already hold a compatible lock
-            Lock existingLock = state.getLockForTx(txid);
-            if (existingLock != null) {
-                Lock merged = existingLock.merge(new Lock(resource, mode, txid));
-                
-                // Check if upgrade is possible
-                if (canUpgrade(existingLock.getMode(), mode, state.holders, txid)) {
-                    state.replaceLock(txid, merged);
-                    return true;
-                }
-                return false;
-            }
-
-            // Check compatibility with other holders
-            if (LockCompatibility.isCompatibleWithAll(mode, state.getHeldModes())) {
-                state.addLock(new Lock(resource, mode, txid));
-                txResources.computeIfAbsent(txid, k -> ConcurrentHashMap.newKeySet()).add(resource);
-                    return true;
-                }
-
-                return false;
+                return tryAcquireWithinState(resource, mode, txid, state);
             }
         }
+    }
+
+    private boolean tryAcquireWithinState(String resource, LockMode mode, long txid, ResourceState state) {
+        // Check if we already hold a compatible lock
+        Lock existingLock = state.getLockForTx(txid);
+        if (existingLock != null) {
+            Lock merged = existingLock.merge(new Lock(resource, mode, txid));
+
+            // Check if upgrade is possible
+            if (canUpgrade(existingLock.getMode(), mode, state.holders, txid)) {
+                state.replaceLock(txid, merged);
+                return true;
+            }
+            return false;
+        }
+
+        // Check compatibility with other holders
+        if (LockCompatibility.isCompatibleWithAll(mode, state.getHeldModes())) {
+            state.addLock(new Lock(resource, mode, txid));
+            txResources.computeIfAbsent(txid, k -> ConcurrentHashMap.newKeySet()).add(resource);
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -420,26 +468,38 @@ public final class LockManager {
         for (Map.Entry<String, ResourceState> entry : resourceStates.entrySet()) {
             ResourceState state = entry.getValue();
             if (state == null) continue;
-            
+
             synchronized (state) {
-                for (Waiter waiter : state.waiters) {
-                    if (waiter == null) continue;
-                    
-                    // Find all holders that conflict with this waiter
-                    for (Lock holder : state.holders) {
-                        if (holder == null) continue;
-                        
-                        if (holder.getTxid() != waiter.txid && 
-                            !LockCompatibility.isCompatible(holder.getMode(), waiter.mode)) {
-                            // Waiter is blocked by holder
-                            edges.computeIfAbsent(waiter.txid, k -> ConcurrentHashMap.newKeySet())
-                                 .add(holder.getTxid());
-                        }
-                    }
-                }
+                collectWaitForEdges(state, edges);
             }
         }
         return edges;
+    }
+
+    private static void collectWaitForEdges(ResourceState state, Map<Long, Set<Long>> edges) {
+        for (Waiter waiter : state.waiters) {
+            if (waiter == null) continue;
+
+            // Find all holders that conflict with this waiter
+            for (Lock holder : state.holders) {
+                if (holder == null) continue;
+
+                if (blocksWaiter(holder, waiter)) {
+                    // Waiter is blocked by holder
+                    addBlockingEdge(waiter, holder, edges);
+                }
+            }
+        }
+    }
+
+    private static boolean blocksWaiter(Lock holder, Waiter waiter) {
+        return holder.getTxid() != waiter.txid
+                && !LockCompatibility.isCompatible(holder.getMode(), waiter.mode);
+    }
+
+    private static void addBlockingEdge(Waiter waiter, Lock holder, Map<Long, Set<Long>> edges) {
+        edges.computeIfAbsent(waiter.txid, k -> ConcurrentHashMap.newKeySet())
+             .add(holder.getTxid());
     }
 
     /**

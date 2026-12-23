@@ -190,7 +190,17 @@ public final class ConflictDetector {
             throw new IllegalStateException("Transaction " + txid + " not being tracked during commit");
         }
 
-        // Union of writeSet parameter and thisTxn.writeSet (covers both Database-provided writeSet and noteWrite-tracked writes)
+        Set<RowRef> writes = collectWriteRefs(thisTxn, writeSet);
+        checkReadWriteConflicts(txid, writes);
+
+        // Success: cleanup this transaction's reader registrations and remove from active transactions
+        cleanupReaderEntries(thisTxn);
+        activeTxns.remove(txid);
+    }
+
+    // Union of writeSet parameter and thisTxn.writeSet (covers both Database-provided writeSet and noteWrite-tracked writes)
+    private Set<RowRef> collectWriteRefs(TxnTracking thisTxn,
+                                         java.util.Map<String, java.util.Set<Integer>> writeSet) {
         Set<RowRef> writes = new HashSet<>(thisTxn.writeSet);
         if (writeSet != null) {
             writeSet.forEach((table, indices) -> {
@@ -199,28 +209,28 @@ public final class ConflictDetector {
                 }
             });
         }
+        return writes;
+    }
 
-        // Check if any of our writes intersect with active transactions' reads using rowReaders index
+    // Check if any of our writes intersect with active transactions' reads using rowReaders index
+    private void checkReadWriteConflicts(long txid, Set<RowRef> writes) {
         for (RowRef writeRef : writes) {
             Set<Long> readers = rowReaders.get(writeRef);
             if (readers != null) {
                 for (long readerTxid : readers) {
-                    if (readerTxid != txid) {
-                        // rw-conflict: readerTxid read row that we are writing
-                        if (applyPreventionPolicy(txid, readerTxid)) {
-                            continue;
-                        }
-                        // Victim policy: writer detection loser — this transaction (committer) loses
-                        throw new SerializationFailureException(
-                                "Serialization failure: rw-conflict detected at commit. Transaction " + readerTxid + " read table " + writeRef.table() + " row " + writeRef.rowIndex() + " before this transaction's commit. Committing transaction is the victim.");
-                    }
+                    checkReaderConflict(txid, writeRef, readerTxid);
                 }
             }
         }
+    }
 
-        // Success: cleanup this transaction's reader registrations and remove from active transactions
-        cleanupReaderEntries(thisTxn);
-        activeTxns.remove(txid);
+    private void checkReaderConflict(long txid, RowRef writeRef, long readerTxid) {
+        if (readerTxid == txid || applyPreventionPolicy(txid, readerTxid)) {
+            return;
+        }
+        // Victim policy: writer detection loser — this transaction (committer) loses
+        throw new SerializationFailureException(
+                "Serialization failure: rw-conflict detected at commit. Transaction " + readerTxid + " read table " + writeRef.table() + " row " + writeRef.rowIndex() + " before this transaction's commit. Committing transaction is the victim.");
     }
 
 /**

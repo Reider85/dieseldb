@@ -33,25 +33,32 @@ public final class BenchmarkReportGenerator {
         Map<String, Map<Integer, Integer>> rows = new LinkedHashMap<>();
         Map<String, Boolean> matches = new LinkedHashMap<>();
         if (Files.exists(comparison)) {
-            JsonArray array = JsonParser.parseString(Files.readString(comparison, StandardCharsets.UTF_8))
-                    .getAsJsonArray();
-            for (JsonElement element : array) {
-                JsonObject row = element.getAsJsonObject();
-                String engine = row.get("engine").getAsString();
-                int query = row.get("query").getAsInt();
-                boolean matched = row.get("matches_reference").getAsBoolean();
-                matches.put(engine + ".q" + query, matched);
-                rows.computeIfAbsent(engine, k -> new LinkedHashMap<>()).put(query,
-                        row.get("rows").getAsInt());
-                if (matched) {
-                    latency.computeIfAbsent(engine, k -> new LinkedHashMap<>()).put(query,
-                            row.get("latency_ms").getAsDouble());
-                }
-            }
+            readComparison(comparison, latency, rows, matches);
         }
         writeTpcH(docsDir, scenario, latency, rows, matches);
         writeTpcC(docsDir, scenario, entries);
         writeComparison(docsDir, scenario, latency, entries);
+    }
+
+    private static void readComparison(Path comparison,
+                                       Map<String, Map<Integer, Double>> latency,
+                                       Map<String, Map<Integer, Integer>> rows,
+                                       Map<String, Boolean> matches) throws IOException {
+        JsonArray array = JsonParser.parseString(Files.readString(comparison, StandardCharsets.UTF_8))
+                .getAsJsonArray();
+        for (JsonElement element : array) {
+            JsonObject row = element.getAsJsonObject();
+            String engine = row.get("engine").getAsString();
+            int query = row.get("query").getAsInt();
+            boolean matched = row.get("matches_reference").getAsBoolean();
+            matches.put(engine + ".q" + query, matched);
+            rows.computeIfAbsent(engine, k -> new LinkedHashMap<>()).put(query,
+                    row.get("rows").getAsInt());
+            if (matched) {
+                latency.computeIfAbsent(engine, k -> new LinkedHashMap<>()).put(query,
+                        row.get("latency_ms").getAsDouble());
+            }
+        }
     }
 
     private static void writeTpcH(Path docsDir, String scenario,
@@ -110,44 +117,52 @@ public final class BenchmarkReportGenerator {
             Double tpmC = latest(entries, "tpcc", scenario, "tpmC", engine);
             Double p99 = latest(entries, "tpcc", scenario, "p99_ms", engine);
             Double tps = latest(entries, "tpcc", scenario, "throughput_tps", engine);
-            String failures = "n/a";
-            if (!BenchmarkMetrics.SOURCE_CLICKHOUSE.equals(engine)) {
-                for (int i = entries.size() - 1; i >= 0; i--) {
-                    BenchmarkMetrics.Entry e = entries.get(i);
-                    if ("tpcc".equals(e.workload()) && scenario.equals(e.scenario())
-                            && "tpmC".equals(e.metric()) && engine.equals(e.source())) {
-                        failures = e.detail().isEmpty() ? "n/a" : e.detail();
-                        break;
-                    }
-                }
-            }
+            String failures = BenchmarkMetrics.SOURCE_CLICKHOUSE.equals(engine)
+                    ? "n/a" : latestFailure(entries, scenario, engine);
             md.append("| ").append(engine).append(" | ").append(fmt(tpmC)).append(" | ")
                     .append(fmt(p99)).append(" | ").append(fmt(tps)).append(" | ")
                     .append(failures).append(" |\n");
         }
         Double diesel = latest(entries, "tpcc", scenario, "tpmC", BenchmarkMetrics.SOURCE_DIESEL);
         if (diesel != null) {
-            List<String> labels = new ArrayList<>();
-            List<Double> values = new ArrayList<>();
-            Map<Integer, Double> chartValues = new LinkedHashMap<>();
-            addChartValue(labels, values, chartValues, "DieselDB", diesel);
-            addChartValue(labels, values, chartValues, "PostgreSQL16",
-                    latest(entries, "tpcc", scenario, "tpmC", BenchmarkMetrics.SOURCE_POSTGRES));
-            addChartValue(labels, values, chartValues, "MySQL8",
-                    latest(entries, "tpcc", scenario, "tpmC", BenchmarkMetrics.SOURCE_MYSQL));
-            md.append("\n```mermaid\nxychart-beta\n    title \"tpmC by engine\"\n")
-                    .append("    x-axis [").append(String.join(", ", labels)).append("]\n")
-                    .append("    y-axis \"tpmC\" 0 --> ").append(axisMax(chartValues)).append("\n")
-                    .append("    bar [");
-            List<String> bars = new ArrayList<>();
-            for (Double value : values) {
-                bars.add(fmt(value));
-            }
-            md.append(String.join(", ", bars)).append("]\n```\n");
+            appendTpmCChart(md, entries, scenario, diesel);
         }
         md.append("\nMethodology: same warehouse count and transaction mix for every engine; ")
                 .append("the timing window excludes schema creation and data loading.\n");
         write(docsDir.resolve("tpc-c-results.md"), md.toString());
+    }
+
+    private static String latestFailure(List<BenchmarkMetrics.Entry> entries,
+                                        String scenario, String engine) {
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            BenchmarkMetrics.Entry e = entries.get(i);
+            if ("tpcc".equals(e.workload()) && scenario.equals(e.scenario())
+                    && "tpmC".equals(e.metric()) && engine.equals(e.source())) {
+                return e.detail().isEmpty() ? "n/a" : e.detail();
+            }
+        }
+        return "n/a";
+    }
+
+    private static void appendTpmCChart(StringBuilder md, List<BenchmarkMetrics.Entry> entries,
+                                        String scenario, Double diesel) {
+        List<String> labels = new ArrayList<>();
+        List<Double> values = new ArrayList<>();
+        Map<Integer, Double> chartValues = new LinkedHashMap<>();
+        addChartValue(labels, values, chartValues, "DieselDB", diesel);
+        addChartValue(labels, values, chartValues, "PostgreSQL16",
+                latest(entries, "tpcc", scenario, "tpmC", BenchmarkMetrics.SOURCE_POSTGRES));
+        addChartValue(labels, values, chartValues, "MySQL8",
+                latest(entries, "tpcc", scenario, "tpmC", BenchmarkMetrics.SOURCE_MYSQL));
+        md.append("\n```mermaid\nxychart-beta\n    title \"tpmC by engine\"\n")
+                .append("    x-axis [").append(String.join(", ", labels)).append("]\n")
+                .append("    y-axis \"tpmC\" 0 --> ").append(axisMax(chartValues)).append("\n")
+                .append("    bar [");
+        List<String> bars = new ArrayList<>();
+        for (Double value : values) {
+            bars.add(fmt(value));
+        }
+        md.append(String.join(", ", bars)).append("]\n```\n");
     }
 
     private static void writeComparison(Path docsDir, String scenario,

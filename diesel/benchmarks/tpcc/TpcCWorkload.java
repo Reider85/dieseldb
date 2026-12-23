@@ -117,58 +117,75 @@ public final class TpcCWorkload {
         customersByDistrict.clear();
         stockIds.clear();
 
+        loadItems(rnd);
+        for (int w = 1; w <= config.warehouses(); w++) {
+            loadWarehouse(w, rnd);
+        }
+        createLookupIndexes();
+    }
+
+    private void loadItems(Random rnd) {
         for (int i = 1; i <= config.items(); i++) {
             db.executeQuery("INSERT INTO TPCC_ITEM (I_ID, I_NAME, I_PRICE, I_DATA) VALUES ("
                     + i + ", 'item-" + i + "', " + money(BigDecimal.valueOf(1 + rnd.nextInt(100)))
                     + ", 'data-" + i + "')", null);
         }
+    }
 
-        for (int w = 1; w <= config.warehouses(); w++) {
-            db.executeQuery("INSERT INTO TPCC_WAREHOUSE (W_ID, W_NAME, W_STREET_1, W_STREET_2, "
-                    + "W_CITY, W_STATE, W_ZIP, W_TAX, W_YTD) VALUES (" + w + ", 'warehouse-" + w
-                    + "', 'street-1', 'street-2', 'city', 'ST', '00000', 0.1000, 0.00)", null);
+    private void loadWarehouse(int w, Random rnd) {
+        db.executeQuery("INSERT INTO TPCC_WAREHOUSE (W_ID, W_NAME, W_STREET_1, W_STREET_2, "
+                + "W_CITY, W_STATE, W_ZIP, W_TAX, W_YTD) VALUES (" + w + ", 'warehouse-" + w
+                + "', 'street-1', 'street-2', 'city', 'ST', '00000', 0.1000, 0.00)", null);
 
-            for (int d = 1; d <= config.districtsPerWarehouse(); d++) {
-                long district = next();
-                districtIds.put(districtKey(w, d), district);
-                db.executeQuery("INSERT INTO TPCC_DISTRICT (D_ID, D_W_ID, D_LOCAL_ID, D_NAME, "
-                        + "D_STREET_1, D_STREET_2, D_CITY, D_STATE, D_ZIP, D_TAX, D_YTD, "
-                        + "D_NEXT_O_ID) VALUES (" + district + ", " + w + ", " + d
-                        + ", 'district-" + d + "', 'street-1', 'street-2', 'city', 'ST', "
-                        + "'00000', 0.1000, 0.00, 1)", null);
-
-                List<Long> customerIds = new ArrayList<>();
-                for (int c = 1; c <= config.customersPerDistrict(); c++) {
-                    long customer = next();
-                    customerIds.add(customer);
-                    db.executeQuery("INSERT INTO TPCC_CUSTOMER (C_ID, C_W_ID, C_D_ID, C_FIRST, "
-                            + "C_MIDDLE, C_LAST, C_STREET_1, C_STREET_2, C_CITY, C_STATE, "
-                            + "C_ZIP, C_PHONE, C_SINCE, C_CREDIT, C_DISCOUNT, C_YTD_PAYMENT, "
-                            + "C_PAYMENT_CNT, C_BALANCE) VALUES (" + customer + ", " + w + ", "
-                            + d + ", 'first-" + c + "', 'OE', 'last-" + c + "', 'street-1', "
-                            + "'street-2', 'city', 'ST', '00000', '1234567890', '2026-01-01', "
-                            + "'GC', 0.0500, 0.00, 0, -10.00)", null);
-                }
-                customersByDistrict.put(customerKey(w, d), customerIds);
-            }
-
-            for (int i = 1; i <= config.items(); i++) {
-                long stock = next();
-                stockIds.put(stockKey(w, i), stock);
-                StringBuilder dist = new StringBuilder();
-                for (int x = 1; x <= 10; x++) {
-                    if (x > 1) {
-                        dist.append(", ");
-                    }
-                    dist.append("S_DIST_").append(String.format("%02d", x));
-                }
-                db.executeQuery("INSERT INTO TPCC_STOCK (S_ID, S_W_ID, S_I_ID, S_QUANTITY, "
-                        + dist + ", S_YTD, S_ORDER_CNT, S_REMOTE_CNT, S_DATA) VALUES ("
-                        + stock + ", " + w + ", " + i + ", " + (10 + rnd.nextInt(91))
-                        + ", " + buildDistValues() + ", 0, 0, 0, 'stock-" + i + "')", null);
-            }
+        for (int d = 1; d <= config.districtsPerWarehouse(); d++) {
+            loadDistrict(w, d);
         }
+        loadStock(w, rnd);
+    }
 
+    private void loadDistrict(int w, int d) {
+        long district = next();
+        districtIds.put(districtKey(w, d), district);
+        db.executeQuery("INSERT INTO TPCC_DISTRICT (D_ID, D_W_ID, D_LOCAL_ID, D_NAME, "
+                + "D_STREET_1, D_STREET_2, D_CITY, D_STATE, D_ZIP, D_TAX, D_YTD, "
+                + "D_NEXT_O_ID) VALUES (" + district + ", " + w + ", " + d
+                + ", 'district-" + d + "', 'street-1', 'street-2', 'city', 'ST', "
+                + "'00000', 0.1000, 0.00, 1)", null);
+
+        List<Long> customerIds = new ArrayList<>();
+        for (int c = 1; c <= config.customersPerDistrict(); c++) {
+            long customer = next();
+            customerIds.add(customer);
+            db.executeQuery("INSERT INTO TPCC_CUSTOMER (C_ID, C_W_ID, C_D_ID, C_FIRST, "
+                    + "C_MIDDLE, C_LAST, C_STREET_1, C_STREET_2, C_CITY, C_STATE, "
+                    + "C_ZIP, C_PHONE, C_SINCE, C_CREDIT, C_DISCOUNT, C_YTD_PAYMENT, "
+                    + "C_PAYMENT_CNT, C_BALANCE) VALUES (" + customer + ", " + w + ", "
+                    + d + ", 'first-" + c + "', 'OE', 'last-" + c + "', 'street-1', "
+                    + "'street-2', 'city', 'ST', '00000', '1234567890', '2026-01-01', "
+                    + "'GC', 0.0500, 0.00, 0, -10.00)", null);
+        }
+        customersByDistrict.put(customerKey(w, d), customerIds);
+    }
+
+    private void loadStock(int w, Random rnd) {
+        StringBuilder dist = new StringBuilder();
+        for (int x = 1; x <= 10; x++) {
+            if (x > 1) {
+                dist.append(", ");
+            }
+            dist.append("S_DIST_").append(String.format("%02d", x));
+        }
+        for (int i = 1; i <= config.items(); i++) {
+            long stock = next();
+            stockIds.put(stockKey(w, i), stock);
+            db.executeQuery("INSERT INTO TPCC_STOCK (S_ID, S_W_ID, S_I_ID, S_QUANTITY, "
+                    + dist + ", S_YTD, S_ORDER_CNT, S_REMOTE_CNT, S_DATA) VALUES ("
+                    + stock + ", " + w + ", " + i + ", " + (10 + rnd.nextInt(91))
+                    + ", " + buildDistValues() + ", 0, 0, 0, 'stock-" + i + "')", null);
+        }
+    }
+
+    private void createLookupIndexes() {
         for (String sql : List.of(
                 "CREATE INDEX TPCC_IDX_DISTRICT ON TPCC_DISTRICT (D_W_ID, D_LOCAL_ID)",
                 "CREATE INDEX TPCC_IDX_CUSTOMER ON TPCC_CUSTOMER (C_W_ID, C_D_ID)",
@@ -211,13 +228,7 @@ public final class TpcCWorkload {
             long txStart = System.nanoTime();
             UUID tx = db.beginTransaction(isolation);
             try {
-                switch (type) {
-                    case NEW_ORDER -> newOrder(tx, rnd);
-                    case PAYMENT -> payment(tx, rnd);
-                    case ORDER_STATUS -> orderStatus(tx, rnd);
-                    case DELIVERY -> delivery(tx, rnd);
-                    case STOCK_LEVEL -> stockLevel(tx, rnd);
-                }
+                executeTransaction(type, tx, rnd);
                 db.executeQuery("COMMIT", tx);
                 latencyNanos.add(System.nanoTime() - txStart);
                 perType.merge(type, 1, Integer::sum);
@@ -226,11 +237,7 @@ public final class TpcCWorkload {
                 }
             } catch (RuntimeException e) {
                 failures++;
-                try {
-                    db.executeQuery("ROLLBACK", tx);
-                } catch (RuntimeException ignored) {
-                    // The transaction may already have been aborted by SSI.
-                }
+                rollbackQuietly(tx);
                 latencyNanos.add(System.nanoTime() - txStart);
             }
         }
@@ -239,6 +246,24 @@ public final class TpcCWorkload {
         double tpmC = elapsedSeconds > 0 ? newOrders * 60.0 / elapsedSeconds : 0;
         return new TpcCResult(config.warehouses(), transactionCount, newOrders, tpmC,
                 elapsedSeconds, failures, Map.copyOf(perType), latencyNanos);
+    }
+
+    private void executeTransaction(TpcCTransaction type, UUID tx, Random rnd) {
+        switch (type) {
+            case NEW_ORDER -> newOrder(tx, rnd);
+            case PAYMENT -> payment(tx, rnd);
+            case ORDER_STATUS -> orderStatus(tx, rnd);
+            case DELIVERY -> delivery(tx, rnd);
+            case STOCK_LEVEL -> stockLevel(tx, rnd);
+        }
+    }
+
+    private void rollbackQuietly(UUID tx) {
+        try {
+            db.executeQuery("ROLLBACK", tx);
+        } catch (RuntimeException ignored) {
+            // The transaction may already have been aborted by SSI.
+        }
     }
 
     public TpcCResult run(int transactionCount) {

@@ -83,39 +83,33 @@ public final class CacheInvalidator {
     }
 
     private static int collectFromList(List<String> tokens, int start, Set<String> tables) {
-        int i = start;
-        boolean expectTable = true;
+        int i = skipFromListPrefixes(tokens, start);
+        if (i >= tokens.size() || !addTable(tokens, i, tables)) {
+            return i;
+        }
+        i++;
         while (i < tokens.size()) {
             String token = tokens.get(i);
-            if (token.startsWith("(")) {
+            if (!",".equals(token) && !token.endsWith(",")) {
                 return i;
             }
-            String upper = token.toUpperCase(Locale.ROOT);
-            if (expectTable) {
-                if (FROM_LIST_TERMINATORS.contains(upper)) {
-                    return i;
-                }
-                if ("LATERAL".equals(upper) || "ONLY".equals(upper)) {
-                    i++;
-                    continue;
-                }
-                if (",".equals(upper)) {
-                    i++;
-                    continue;
-                }
-                if (!addTable(tokens, i, tables)) {
-                    return i;
-                }
-                expectTable = false;
-                i++;
-                continue;
+            i = skipFromListPrefixes(tokens, i + 1);
+            if (i >= tokens.size() || !addTable(tokens, i, tables)) {
+                return i;
             }
-            if (",".equals(upper) || token.endsWith(",")) {
-                expectTable = true;
-                i++;
-                continue;
+            i++;
+        }
+        return i;
+    }
+
+    private static int skipFromListPrefixes(List<String> tokens, int start) {
+        int i = start;
+        while (i < tokens.size()) {
+            String upper = tokens.get(i).toUpperCase(Locale.ROOT);
+            if (!("LATERAL".equals(upper) || "ONLY".equals(upper) || ",".equals(upper))) {
+                return i;
             }
-            return i;
+            i++;
         }
         return i;
     }
@@ -168,21 +162,28 @@ public final class CacheInvalidator {
                 break;
             }
             int start = i;
-            boolean inQuote = false;
-            while (i < length) {
-                char c = sql.charAt(i);
-                if (c == '"') {
-                    inQuote = !inQuote;
-                    i++;
-                    continue;
-                }
-                if (!inQuote && Character.isWhitespace(c)) {
-                    break;
-                }
-                i++;
-            }
+            i = tokenEnd(sql, i);
             tokens.add(sql.substring(start, i));
         }
         return tokens;
+    }
+
+    private static int tokenEnd(String sql, int start) {
+        int length = sql.length();
+        int i = start;
+        boolean inQuote = false;
+        while (i < length) {
+            char c = sql.charAt(i);
+            if (c == '"') {
+                inQuote = !inQuote;
+                i++;
+                continue;
+            }
+            if (!inQuote && Character.isWhitespace(c)) {
+                return i;
+            }
+            i++;
+        }
+        return i;
     }
 }

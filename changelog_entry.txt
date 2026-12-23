@@ -1,1 +1,1 @@
-3.6.72 Fix SonarQube S2189: explicit end condition in libpq decodeMessages loop
+3.6.73 Fix SonarQube S3776 part 1/4: reduce cognitive complexity in 83 methods across 32 files

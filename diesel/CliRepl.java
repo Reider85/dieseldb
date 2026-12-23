@@ -288,8 +288,20 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
                     break;
             }
         }
-        
-        // Validate TLS flags
+
+        validateTlsFlags(networkBuilder, local);
+        if (local || resetAdmin) {
+            if (!positional.isEmpty()) {
+                dataDir = positional.get(0);
+            }
+        } else {
+            applyRemotePositionals(networkBuilder, positional);
+        }
+        NetworkConfig network = networkBuilder.build();
+        return new CliArgs(network, dataDir, local, resetAdmin, database);
+    }
+
+    private static void validateTlsFlags(NetworkConfig.Builder networkBuilder, boolean local) {
         if (networkBuilder.tls && local) {
             throw new IllegalArgumentException("--tls requires remote mode, not --local");
         }
@@ -305,25 +317,19 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
         if (networkBuilder.tlsKey != null && networkBuilder.tlsCert == null) {
             throw new IllegalArgumentException("--tls-key requires --tls-cert");
         }
-        
-        if (local || resetAdmin) {
-            if (!positional.isEmpty()) {
-                dataDir = positional.get(0);
-            }
-        } else {
-            if (positional.size() > 0) {
-                networkBuilder.host(positional.get(0));
-            }
-            if (positional.size() > 1) {
-                try {
-                    networkBuilder.port(Integer.parseInt(positional.get(1)));
-                } catch (NumberFormatException e) {
-                    LOGGER.warn("Invalid port {}, using default {}", positional.get(1), networkBuilder.port);
-                }
+    }
+
+    private static void applyRemotePositionals(NetworkConfig.Builder networkBuilder, List<String> positional) {
+        if (positional.size() > 0) {
+            networkBuilder.host(positional.get(0));
+        }
+        if (positional.size() > 1) {
+            try {
+                networkBuilder.port(Integer.parseInt(positional.get(1)));
+            } catch (NumberFormatException e) {
+                LOGGER.warn("Invalid port {}, using default {}", positional.get(1), networkBuilder.port);
             }
         }
-        NetworkConfig network = networkBuilder.build();
-        return new CliArgs(network, dataDir, local, resetAdmin, database);
     }
 
     private static String requireFlagValue(String[] args, int index, String flag) {
@@ -373,92 +379,99 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
         
         // Load client config and merge with CLI flags
         Properties clientConfig = loadClientConfig();
-        boolean tls = cli.network().tls();
-        if (!tls && Boolean.parseBoolean(clientConfig.getProperty("tls.enabled", "false"))) {
-            tls = true;
+        boolean tls = cli.network().tls()
+                || Boolean.parseBoolean(clientConfig.getProperty("tls.enabled", "false"));
+
+        if (tls && !connectTls(cli, clientConfig, user, password)) {
+            return;
         }
-        
-        if (tls) {
-            // Build TLS configuration
-            Properties tlsConfig = new Properties();
-            tlsConfig.setProperty("tls.enabled", "true");
-            if (cli.network().tlsCa() != null) {
-                tlsConfig.setProperty("tls.ca.path", cli.network().tlsCa());
-            } else {
-                String caPath = clientConfig.getProperty("tls.ca.path");
-                if (caPath != null) {
-                    tlsConfig.setProperty("tls.ca.path", caPath);
-                }
-            }
-            if (cli.network().tlsCert() != null) {
-                tlsConfig.setProperty("tls.cert.path", cli.network().tlsCert());
-            } else {
-                String certPath = clientConfig.getProperty("tls.cert.path");
-                if (certPath != null) {
-                    tlsConfig.setProperty("tls.cert.path", certPath);
-                }
-            }
-            if (cli.network().tlsKey() != null) {
-                tlsConfig.setProperty("tls.key.path", cli.network().tlsKey());
-            } else {
-                String keyPath = clientConfig.getProperty("tls.key.path");
-                if (keyPath != null) {
-                    tlsConfig.setProperty("tls.key.path", keyPath);
-                }
-            }
-            // Optional passwords from config
-            String trustPass = clientConfig.getProperty("tls.truststore.password");
-            if (trustPass != null) {
-                tlsConfig.setProperty("tls.truststore.password", trustPass);
-            }
-            String keyPass = clientConfig.getProperty("tls.keystore.password");
-            if (keyPass != null) {
-                tlsConfig.setProperty("tls.keystore.password", keyPass);
-            }
-            
-            try {
-                javax.net.ssl.SSLContext context = diesel.net.SslContextFactory.createClient(tlsConfig);
-                javax.net.ssl.SSLSocketFactory factory = context.getSocketFactory();
-                DatabaseClient client = user != null
-                        ? new DatabaseClient(cli.network().host(), cli.network().port(), user, password, cli.database())
-                        : new DatabaseClient(cli.network().host(), cli.network().port());
-                client.setSslSocketFactory(factory);
-                client.connect();
-            } catch (Exception e) {
-                LOGGER.error("TLS connection failed: {}", e.getMessage());
-                if (e.getCause() != null) {
-                    LOGGER.debug("Cause: {}", e.getCause().getMessage());
-                }
-                return;
-            }
+
+        DatabaseClient client = tls
+                ? createClient(cli, user, password)
+                : connectPlain(cli, user, password);
+        if (client == null) {
+            return;
         }
-        
-        DatabaseClient client;
-        if (tls) {
-            client = user != null
-                    ? new DatabaseClient(cli.network().host(), cli.network().port(), user, password, cli.database())
-                    : new DatabaseClient(cli.network().host(), cli.network().port());
-            // TLS connection already done above
-        } else {
-            client = user != null
-                    ? new DatabaseClient(cli.network().host(), cli.network().port(), user, password, cli.database())
-                    : new DatabaseClient(cli.network().host(), cli.network().port());
-            try {
-                client.connect();
-            } catch (RuntimeException e) {
-                LOGGER.error("Connection failed: {}", e.getMessage());
-                return;
-            }
+
+        if (!finishLogin(client, user)) {
+            return;
         }
-        
+        new CliRepl(client).run();
+    }
+
+    private static boolean finishLogin(DatabaseClient client, String user) {
         if (client.isMustChangePassword()) {
             boolean changed = forcePasswordChange(client, user);
             if (!changed) {
                 client.disconnect();
-                return;
+                return false;
             }
         }
-        new CliRepl(client).run();
+        return true;
+    }
+
+    private static boolean connectTls(CliArgs cli, Properties clientConfig, String user, String password) {
+        Properties tlsConfig = buildTlsConfig(cli, clientConfig);
+        try {
+            javax.net.ssl.SSLContext context = diesel.net.SslContextFactory.createClient(tlsConfig);
+            javax.net.ssl.SSLSocketFactory factory = context.getSocketFactory();
+            DatabaseClient client = createClient(cli, user, password);
+            client.setSslSocketFactory(factory);
+            client.connect();
+            return true;
+        } catch (Exception e) {
+            LOGGER.error("TLS connection failed: {}", e.getMessage());
+            if (e.getCause() != null) {
+                LOGGER.debug("Cause: {}", e.getCause().getMessage());
+            }
+            return false;
+        }
+    }
+
+    private static Properties buildTlsConfig(CliArgs cli, Properties clientConfig) {
+        Properties tlsConfig = new Properties();
+        tlsConfig.setProperty("tls.enabled", "true");
+        putTlsPath(tlsConfig, clientConfig, "tls.ca.path", cli.network().tlsCa());
+        putTlsPath(tlsConfig, clientConfig, "tls.cert.path", cli.network().tlsCert());
+        putTlsPath(tlsConfig, clientConfig, "tls.key.path", cli.network().tlsKey());
+        // Optional passwords from config
+        String trustPass = clientConfig.getProperty("tls.truststore.password");
+        if (trustPass != null) {
+            tlsConfig.setProperty("tls.truststore.password", trustPass);
+        }
+        String keyPass = clientConfig.getProperty("tls.keystore.password");
+        if (keyPass != null) {
+            tlsConfig.setProperty("tls.keystore.password", keyPass);
+        }
+        return tlsConfig;
+    }
+
+    private static void putTlsPath(Properties tlsConfig, Properties clientConfig, String key, String cliValue) {
+        if (cliValue != null) {
+            tlsConfig.setProperty(key, cliValue);
+        } else {
+            String configValue = clientConfig.getProperty(key);
+            if (configValue != null) {
+                tlsConfig.setProperty(key, configValue);
+            }
+        }
+    }
+
+    private static DatabaseClient createClient(CliArgs cli, String user, String password) {
+        return user != null
+                ? new DatabaseClient(cli.network().host(), cli.network().port(), user, password, cli.database())
+                : new DatabaseClient(cli.network().host(), cli.network().port());
+    }
+
+    private static DatabaseClient connectPlain(CliArgs cli, String user, String password) {
+        DatabaseClient client = createClient(cli, user, password);
+        try {
+            client.connect();
+        } catch (RuntimeException e) {
+            LOGGER.error("Connection failed: {}", e.getMessage());
+            return null;
+        }
+        return client;
     }
 
     /**
@@ -476,16 +489,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
                 try (var in = java.nio.file.Files.newBufferedReader(path)) {
                     String line;
                     while ((line = in.readLine()) != null) {
-                        line = line.trim();
-                        if (line.isEmpty() || line.startsWith("#")) {
-                            continue;
-                        }
-                        int eq = line.indexOf('=');
-                        if (eq > 0) {
-                            String key = line.substring(0, eq).trim();
-                            String value = line.substring(eq + 1).trim();
-                            config.setProperty(key, value);
-                        }
+                        parseClientConfigLine(config, line.trim());
                     }
                 }
             }
@@ -493,6 +497,18 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             LOGGER.warn("Could not read client config {}: {}", configPath, e.getMessage());
         }
         return config;
+    }
+
+    private static void parseClientConfigLine(Properties config, String line) {
+        if (line.isEmpty() || line.startsWith("#")) {
+            return;
+        }
+        int eq = line.indexOf('=');
+        if (eq > 0) {
+            String key = line.substring(0, eq).trim();
+            String value = line.substring(eq + 1).trim();
+            config.setProperty(key, value);
+        }
     }
 
     /**
@@ -622,22 +638,26 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
             if (query.endsWith(";")) {
                 query = query.substring(0, query.length() - 1).trim();
             }
-            if (query.equalsIgnoreCase("HELP")) {
-                printHelp();
-            } else if (query.toUpperCase().startsWith("DUMP ")) {
-                executeDump(query.substring(5).trim());
-            } else if (query.toUpperCase().startsWith("BACKUP ")) {
-                executeBackup(query.substring(7).trim());
-            } else if (query.toUpperCase().startsWith("PHYSICAL-RESTORE ")) {
-                executePhysicalRestore(query.substring(16).trim());
-            } else if (query.toUpperCase().startsWith("RESTORE ")) {
-                executeRestore(query.substring(9).trim());
-            } else {
-                execute(query);
-            }
+            dispatchCommand(query);
             line = readCliLine(reader);
         }
         disconnect();
+    }
+
+    private void dispatchCommand(String query) {
+        if (query.equalsIgnoreCase("HELP")) {
+            printHelp();
+        } else if (query.toUpperCase().startsWith("DUMP ")) {
+            executeDump(query.substring(5).trim());
+        } else if (query.toUpperCase().startsWith("BACKUP ")) {
+            executeBackup(query.substring(7).trim());
+        } else if (query.toUpperCase().startsWith("PHYSICAL-RESTORE ")) {
+            executePhysicalRestore(query.substring(16).trim());
+        } else if (query.toUpperCase().startsWith("RESTORE ")) {
+            executeRestore(query.substring(9).trim());
+        } else {
+            execute(query);
+        }
     }
 
     private String readCliLine(BufferedReader reader) {
@@ -756,6 +776,17 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
         out.println(sb);
     }
 
+    private static abstract class CommandOptions {
+        DumpFormat format = DumpFormat.SQL;
+        int batchSize = 1000;
+    }
+
+    private static final class DumpOptions extends CommandOptions {
+        Path outputPath;
+        boolean includeSchema;
+        boolean includeIndexes;
+    }
+
     private void executeDump(String args) {
         try {
             // Parse arguments
@@ -765,63 +796,58 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
                 out.println("Usage: DUMP <path> [FORMAT sql|csv|jsonl|avro] [SCHEMA] [INDEXES] [BATCH-SIZE N]");
                 return;
             }
-            
-            Path outputPath = Path.of(parts[0]);
-            DumpFormat format = DumpFormat.SQL; // default
-            boolean includeSchema = false;
-            boolean includeIndexes = false;
-            int batchSize = 1000; // default
-            
-            // Parse options
-            for (int i = 1; i < parts.length; i++) {
-                String part = parts[i].toUpperCase();
-                if (part.equals("FORMAT") && i + 1 < parts.length) {
-                    String formatStr = parts[i + 1].toUpperCase();
-                    try {
-                        format = DumpFormat.valueOf(formatStr);
-                        i++; // skip next token
-                    } catch (IllegalArgumentException e) {
-                        out.println("Error: Invalid format '" + parts[i + 1] + "'. Valid formats: sql, csv, jsonl, avro");
-                        return;
-                    }
-                } else if (part.equals("SCHEMA")) {
-                    includeSchema = true;
-                } else if (part.equals("INDEXES")) {
-                    includeIndexes = true;
-                } else if (part.equals("BATCH-SIZE") && i + 1 < parts.length) {
-                    try {
-                        batchSize = Integer.parseInt(parts[i + 1]);
-                        if (batchSize <= 0) {
-                            out.println("Error: Batch size must be positive");
-                            return;
-                        }
-                        i++; // skip next token
-                    } catch (NumberFormatException e) {
-                        out.println("Error: Invalid batch size '" + parts[i + 1] + "'");
-                        return;
-                    }
-                } else {
-                    out.println("Error: Unknown option '" + parts[i] + "'");
-                    out.println("Usage: DUMP <path> [FORMAT sql|csv|jsonl|avro] [SCHEMA] [INDEXES] [BATCH-SIZE N]");
-                    return;
-                }
+            DumpOptions options = parseDumpOptions(parts);
+            if (options == null) {
+                return;
             }
-            
             // Get database instance
             Database db = database;
             if (db == null) {
                 out.println("Error: No database connection available");
                 return;
             }
-            
             // Execute dump
-            LogicalDump dump = new LogicalDump(db, format, outputPath, includeSchema, includeIndexes, batchSize);
+            LogicalDump dump = new LogicalDump(db, options.format, options.outputPath,
+                    options.includeSchema, options.includeIndexes, options.batchSize);
             dump.execute();
-            out.println("Dump completed successfully to: " + outputPath);
-            
+            out.println("Dump completed successfully to: " + options.outputPath);
         } catch (Exception e) {
             out.println("Error: " + e.getMessage());
         }
+    }
+
+    private DumpOptions parseDumpOptions(String[] parts) {
+        DumpOptions options = new DumpOptions();
+        options.outputPath = Path.of(parts[0]);
+        for (int i = 1; i < parts.length; i++) {
+            int next = applyDumpOption(parts, i, options);
+            if (next < 0) {
+                return null;
+            }
+            i = next;
+        }
+        return options;
+    }
+
+    private int applyDumpOption(String[] parts, int i, DumpOptions options) {
+        String part = parts[i].toUpperCase();
+        if (part.equals("FORMAT") && i + 1 < parts.length) {
+            return parseDumpFormat(parts, i, options) ? i + 1 : -1;
+        }
+        if (part.equals("SCHEMA")) {
+            options.includeSchema = true;
+            return i;
+        }
+        if (part.equals("INDEXES")) {
+            options.includeIndexes = true;
+            return i;
+        }
+        if (part.equals("BATCH-SIZE") && i + 1 < parts.length) {
+            return parseBatchSize(parts, i, options) ? i + 1 : -1;
+        }
+        out.println("Error: Unknown option '" + parts[i] + "'");
+        out.println("Usage: DUMP <path> [FORMAT sql|csv|jsonl|avro] [SCHEMA] [INDEXES] [BATCH-SIZE N]");
+        return -1;
     }
 
     private void executeBackup(String args) {
@@ -883,6 +909,13 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
         }
     }
 
+    private static final class RestoreOptions extends CommandOptions {
+        Path inputPath;
+        LogicalRestore.OnConflictStrategy conflictStrategy = LogicalRestore.OnConflictStrategy.ERROR;
+        boolean createTables;
+        boolean validateData;
+    }
+
     private void executeRestore(String args) {
         try {
             // Parse arguments
@@ -892,72 +925,105 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
                 out.println("Usage: RESTORE <path> [FORMAT sql|csv|jsonl|avro] [ON-CONFLICT error|replace|skip] [CREATE-TABLES] [BATCH-SIZE N] [VALIDATE]");
                 return;
             }
-            
-            Path inputPath = Path.of(parts[0]);
-            DumpFormat format = DumpFormat.SQL; // default
-            LogicalRestore.OnConflictStrategy conflictStrategy = LogicalRestore.OnConflictStrategy.ERROR; // default
-            boolean createTables = false;
-            int batchSize = 1000; // default
-            boolean validateData = false;
-            
-            // Parse options
-            for (int i = 1; i < parts.length; i++) {
-                String part = parts[i].toUpperCase();
-                if (part.equals("FORMAT") && i + 1 < parts.length) {
-                    String formatStr = parts[i + 1].toUpperCase();
-                    try {
-                        format = DumpFormat.valueOf(formatStr);
-                        i++; // skip next token
-                    } catch (IllegalArgumentException e) {
-                        out.println("Error: Invalid format '" + parts[i + 1] + "'. Valid formats: sql, csv, jsonl, avro");
-                        return;
-                    }
-                } else if (part.equals("ON-CONFLICT") && i + 1 < parts.length) {
-                    String strategyStr = parts[i + 1].toUpperCase();
-                    try {
-                        conflictStrategy = LogicalRestore.OnConflictStrategy.valueOf(strategyStr);
-                        i++; // skip next token
-                    } catch (IllegalArgumentException e) {
-                        out.println("Error: Invalid conflict strategy '" + parts[i + 1] + "'. Valid strategies: error, replace, skip");
-                        return;
-                    }
-                } else if (part.equals("CREATE-TABLES")) {
-                    createTables = true;
-                } else if (part.equals("BATCH-SIZE") && i + 1 < parts.length) {
-                    try {
-                        batchSize = Integer.parseInt(parts[i + 1]);
-                        if (batchSize <= 0) {
-                            out.println("Error: Batch size must be positive");
-                            return;
-                        }
-                        i++; // skip next token
-                    } catch (NumberFormatException e) {
-                        out.println("Error: Invalid batch size '" + parts[i + 1] + "'");
-                        return;
-                    }
-                } else if (part.equals("VALIDATE")) {
-                    validateData = true;
-                } else {
-                    out.println("Error: Unknown option '" + parts[i] + "'");
-                    out.println("Usage: RESTORE <path> [FORMAT sql|csv|jsonl|avro] [ON-CONFLICT error|replace|skip] [CREATE-TABLES] [BATCH-SIZE N] [VALIDATE]");
-                    return;
-                }
+            RestoreOptions options = parseRestoreOptions(parts);
+            if (options == null) {
+                return;
             }
-            
             // Get database instance
             Database db = database;
             if (db == null) {
                 out.println("Error: No database connection available");
                 return;
             }
-            
             // Execute restore
-            LogicalRestore restore = new LogicalRestore(db, inputPath, format, conflictStrategy, createTables, batchSize, validateData);
+            LogicalRestore restore = new LogicalRestore(db, options.inputPath, options.format,
+                    options.conflictStrategy, options.createTables, options.batchSize, options.validateData);
             restore.execute();
-            out.println("Restore completed successfully from: " + inputPath);
-            
+            out.println("Restore completed successfully from: " + options.inputPath);
         } catch (Exception e) {
             out.println("Error: " + e.getMessage());
+        }
+    }
+
+    private RestoreOptions parseRestoreOptions(String[] parts) {
+        RestoreOptions options = new RestoreOptions();
+        options.inputPath = Path.of(parts[0]);
+        for (int i = 1; i < parts.length; i++) {
+            int next = applyRestoreOption(parts, i, options);
+            if (next < 0) {
+                return null;
+            }
+            i = next;
+        }
+        return options;
+    }
+
+    private int applyRestoreOption(String[] parts, int i, RestoreOptions options) {
+        String part = parts[i].toUpperCase();
+        Integer next = applyRestoreValueOption(parts, i, options, part);
+        if (next != null) {
+            return next;
+        }
+        if (part.equals("CREATE-TABLES")) {
+            options.createTables = true;
+            return i;
+        }
+        if (part.equals("VALIDATE")) {
+            options.validateData = true;
+            return i;
+        }
+        out.println("Error: Unknown option '" + parts[i] + "'");
+        out.println("Usage: RESTORE <path> [FORMAT sql|csv|jsonl|avro] [ON-CONFLICT error|replace|skip] [CREATE-TABLES] [BATCH-SIZE N] [VALIDATE]");
+        return -1;
+    }
+
+    private Integer applyRestoreValueOption(String[] parts, int i, RestoreOptions options, String part) {
+        if (part.equals("FORMAT") && i + 1 < parts.length) {
+            return parseDumpFormat(parts, i, options) ? i + 1 : -1;
+        }
+        if (part.equals("ON-CONFLICT") && i + 1 < parts.length) {
+            return parseConflictStrategy(parts, i, options) ? i + 1 : -1;
+        }
+        if (part.equals("BATCH-SIZE") && i + 1 < parts.length) {
+            return parseBatchSize(parts, i, options) ? i + 1 : -1;
+        }
+        return null;
+    }
+
+    private boolean parseDumpFormat(String[] parts, int i, CommandOptions options) {
+        String formatStr = parts[i + 1].toUpperCase();
+        try {
+            options.format = DumpFormat.valueOf(formatStr);
+            return true;
+        } catch (IllegalArgumentException e) {
+            out.println("Error: Invalid format '" + parts[i + 1] + "'. Valid formats: sql, csv, jsonl, avro");
+            return false;
+        }
+    }
+
+    private boolean parseConflictStrategy(String[] parts, int i, RestoreOptions options) {
+        String strategyStr = parts[i + 1].toUpperCase();
+        try {
+            options.conflictStrategy = LogicalRestore.OnConflictStrategy.valueOf(strategyStr);
+            return true;
+        } catch (IllegalArgumentException e) {
+            out.println("Error: Invalid conflict strategy '" + parts[i + 1] + "'. Valid strategies: error, replace, skip");
+            return false;
+        }
+    }
+
+    private boolean parseBatchSize(String[] parts, int i, CommandOptions options) {
+        try {
+            int batchSize = Integer.parseInt(parts[i + 1]);
+            if (batchSize <= 0) {
+                out.println("Error: Batch size must be positive");
+                return false;
+            }
+            options.batchSize = batchSize;
+            return true;
+        } catch (NumberFormatException e) {
+            out.println("Error: Invalid batch size '" + parts[i + 1] + "'");
+            return false;
         }
     }
 

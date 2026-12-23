@@ -52,36 +52,114 @@ public final class TpcHReferenceCalculator {
         Ctx c = new Ctx(dataset);
         Map<Integer, List<String>> results = new LinkedHashMap<>();
         for (int q = 1; q <= 22; q++) {
-            List<Map<String, Object>> rows = switch (q) {
-                case 1 -> q01(c);
-                case 2 -> q02(c);
-                case 3 -> q03(c);
-                case 4 -> q04(c);
-                case 5 -> q05(c);
-                case 6 -> q06(c);
-                case 7 -> q07(c);
-                case 8 -> q08(c);
-                case 9 -> q09(c);
-                case 10 -> q10(c);
-                case 11 -> q11(c);
-                case 12 -> q12(c);
-                case 13 -> q13(c);
-                case 14 -> q14(c);
-                case 15 -> q15(c);
-                case 16 -> q16(c);
-                case 17 -> q17(c);
-                case 18 -> q18(c);
-                case 19 -> q19(c);
-                case 20 -> q20(c);
-                case 21 -> q21(c);
-                case 22 -> q22(c);
-                default -> throw new IllegalStateException("No TPC-H query " + q);
-            };
+            List<Map<String, Object>> rows = executeQuery(c, q);
             List<String> canonical = TpcHResultsVerifier.normalize(rows);
             Collections.sort(canonical);
             results.put(q, Collections.unmodifiableList(canonical));
         }
         return Collections.unmodifiableMap(results);
+    }
+
+    private static List<Map<String, Object>> executeQuery(Ctx c, int q) {
+        if (q <= 5) {
+            return query01To05(c, q);
+        }
+        if (q <= 10) {
+            return query06To10(c, q);
+        }
+        if (q <= 15) {
+            return query11To15(c, q);
+        }
+        if (q <= 20) {
+            return query16To20(c, q);
+        }
+        return query21To22(c, q);
+    }
+
+    private static List<Map<String, Object>> query01To05(Ctx c, int q) {
+        if (q == 1) {
+            return q01(c);
+        }
+        if (q == 2) {
+            return q02(c);
+        }
+        if (q == 3) {
+            return q03(c);
+        }
+        if (q == 4) {
+            return q04(c);
+        }
+        if (q == 5) {
+            return q05(c);
+        }
+        throw new IllegalStateException("No TPC-H query " + q);
+    }
+
+    private static List<Map<String, Object>> query06To10(Ctx c, int q) {
+        if (q == 6) {
+            return q06(c);
+        }
+        if (q == 7) {
+            return q07(c);
+        }
+        if (q == 8) {
+            return q08(c);
+        }
+        if (q == 9) {
+            return q09(c);
+        }
+        if (q == 10) {
+            return q10(c);
+        }
+        throw new IllegalStateException("No TPC-H query " + q);
+    }
+
+    private static List<Map<String, Object>> query11To15(Ctx c, int q) {
+        if (q == 11) {
+            return q11(c);
+        }
+        if (q == 12) {
+            return q12(c);
+        }
+        if (q == 13) {
+            return q13(c);
+        }
+        if (q == 14) {
+            return q14(c);
+        }
+        if (q == 15) {
+            return q15(c);
+        }
+        throw new IllegalStateException("No TPC-H query " + q);
+    }
+
+    private static List<Map<String, Object>> query16To20(Ctx c, int q) {
+        if (q == 16) {
+            return q16(c);
+        }
+        if (q == 17) {
+            return q17(c);
+        }
+        if (q == 18) {
+            return q18(c);
+        }
+        if (q == 19) {
+            return q19(c);
+        }
+        if (q == 20) {
+            return q20(c);
+        }
+        throw new IllegalStateException("No TPC-H query " + q);
+    }
+
+    private static List<Map<String, Object>> query21To22(Ctx c, int q) {
+        if (q == 21) {
+            return q21(c);
+        }
+        if (q == 22) {
+            return q22(c);
+        }
+        throw new IllegalStateException("No TPC-H query " + q);
     }
 
     private static List<Map<String, Object>> q01(Ctx c) {
@@ -127,33 +205,61 @@ public final class TpcHReferenceCalculator {
     }
 
     private static List<Map<String, Object>> q02(Ctx c) {
-        Set<Long> europeNations = new HashSet<>();
+        Set<Long> europeNations = nationsInRegion(c, "EUROPE");
+        Map<Long, BigDecimal> minCost = q02MinCost(c, europeNations);
+        List<Map<String, Object>> out = q02Rows(c, europeNations, minCost);
+        out.sort(Comparator
+                .comparingDouble((Map<String, Object> m) -> dec(m, "S_ACCTBAL").doubleValue()).reversed()
+                .thenComparing(m -> text(m, "N_NAME"))
+                .thenComparing(m -> text(m, "S_NAME"))
+                .thenComparingLong(m -> key(m, "P_PARTKEY")));
+        return limit(out, 100);
+    }
+
+    private static Set<Long> nationsInRegion(Ctx c, String regionName) {
+        Set<Long> nations = new HashSet<>();
         for (Map<String, Object> n : c.nation) {
             Map<String, Object> region = c.regionByKey.get(key(n, "N_REGIONKEY"));
-            if (region != null && "EUROPE".equals(text(region, "R_NAME"))) {
-                europeNations.add(key(n, "N_NATIONKEY"));
+            if (region != null && regionName.equals(text(region, "R_NAME"))) {
+                nations.add(key(n, "N_NATIONKEY"));
             }
         }
+        return nations;
+    }
+
+    private static Map<Long, BigDecimal> q02MinCost(Ctx c, Set<Long> europeNations) {
         Map<Long, BigDecimal> minCost = new HashMap<>();
         for (Map<String, Object> p : c.part) {
             if (key(p, "P_SIZE") != 15 || !text(p, "P_TYPE").endsWith("BRASS")) {
                 continue;
             }
-            BigDecimal best = null;
-            for (Map<String, Object> ps : c.partsuppsByPart.getOrDefault(key(p, "P_PARTKEY"), List.of())) {
-                Map<String, Object> s = c.supplierByKey.get(key(ps, "PS_SUPPKEY"));
-                if (s == null || !europeNations.contains(key(s, "S_NATIONKEY"))) {
-                    continue;
-                }
-                BigDecimal cost = dec(ps, "PS_SUPPLYCOST");
-                if (best == null || cost.compareTo(best) < 0) {
-                    best = cost;
-                }
-            }
+            BigDecimal best = minEuropeanCost(c, europeNations,
+                    c.partsuppsByPart.getOrDefault(key(p, "P_PARTKEY"), List.of()));
             if (best != null) {
                 minCost.put(key(p, "P_PARTKEY"), best);
             }
         }
+        return minCost;
+    }
+
+    private static BigDecimal minEuropeanCost(Ctx c, Set<Long> europeNations,
+                                              List<Map<String, Object>> partsupps) {
+        BigDecimal best = null;
+        for (Map<String, Object> ps : partsupps) {
+            Map<String, Object> s = c.supplierByKey.get(key(ps, "PS_SUPPKEY"));
+            if (s == null || !europeNations.contains(key(s, "S_NATIONKEY"))) {
+                continue;
+            }
+            BigDecimal cost = dec(ps, "PS_SUPPLYCOST");
+            if (best == null || cost.compareTo(best) < 0) {
+                best = cost;
+            }
+        }
+        return best;
+    }
+
+    private static List<Map<String, Object>> q02Rows(Ctx c, Set<Long> europeNations,
+                                                     Map<Long, BigDecimal> minCost) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map.Entry<Long, BigDecimal> e : minCost.entrySet()) {
             Map<String, Object> p = c.partByKey.get(e.getKey());
@@ -165,24 +271,23 @@ public final class TpcHReferenceCalculator {
                 if (s == null || !europeNations.contains(key(s, "S_NATIONKEY"))) {
                     continue;
                 }
-                Map<String, Object> n = c.nationByKey.get(key(s, "S_NATIONKEY"));
-                out.add(r(
-                        "S_ACCTBAL", s.get("S_ACCTBAL"),
-                        "S_NAME", s.get("S_NAME"),
-                        "N_NAME", n == null ? null : n.get("N_NAME"),
-                        "P_PARTKEY", p.get("P_PARTKEY"),
-                        "P_MFGR", p.get("P_MFGR"),
-                        "S_ADDRESS", s.get("S_ADDRESS"),
-                        "S_PHONE", s.get("S_PHONE"),
-                        "S_COMMENT", s.get("S_COMMENT")));
+                out.add(q02Row(c, p, s));
             }
         }
-        out.sort(Comparator
-                .comparingDouble((Map<String, Object> m) -> dec(m, "S_ACCTBAL").doubleValue()).reversed()
-                .thenComparing(m -> text(m, "N_NAME"))
-                .thenComparing(m -> text(m, "S_NAME"))
-                .thenComparingLong(m -> key(m, "P_PARTKEY")));
-        return limit(out, 100);
+        return out;
+    }
+
+    private static Map<String, Object> q02Row(Ctx c, Map<String, Object> p, Map<String, Object> s) {
+        Map<String, Object> n = c.nationByKey.get(key(s, "S_NATIONKEY"));
+        return r(
+                "S_ACCTBAL", s.get("S_ACCTBAL"),
+                "S_NAME", s.get("S_NAME"),
+                "N_NAME", n == null ? null : n.get("N_NAME"),
+                "P_PARTKEY", p.get("P_PARTKEY"),
+                "P_MFGR", p.get("P_MFGR"),
+                "S_ADDRESS", s.get("S_ADDRESS"),
+                "S_PHONE", s.get("S_PHONE"),
+                "S_COMMENT", s.get("S_COMMENT"));
     }
 
     private static List<Map<String, Object>> q03(Ctx c) {
@@ -198,9 +303,8 @@ public final class TpcHReferenceCalculator {
             if (!day(l, "L_SHIPDATE").isAfter(D_1995_03_15)) {
                 continue;
             }
-            Map<String, Object> o = c.orderByKey.get(key(l, "L_ORDERKEY"));
-            if (o == null || !day(o, "O_ORDERDATE").isBefore(D_1995_03_15)
-                    || !building.contains(key(o, "O_CUSTKEY"))) {
+            Map<String, Object> o = q03Order(c, l, building);
+            if (o == null) {
                 continue;
             }
             String k = String.valueOf(key(l, "L_ORDERKEY"));
@@ -220,6 +324,15 @@ public final class TpcHReferenceCalculator {
                 .comparing((Map<String, Object> m) -> dec(m, "REVENUE")).reversed()
                 .thenComparing(m -> day(m, "O_ORDERDATE")));
         return limit(out, 10);
+    }
+
+    private static Map<String, Object> q03Order(Ctx c, Map<String, Object> l, Set<Long> building) {
+        Map<String, Object> o = c.orderByKey.get(key(l, "L_ORDERKEY"));
+        if (o == null || !day(o, "O_ORDERDATE").isBefore(D_1995_03_15)
+                || !building.contains(key(o, "O_CUSTKEY"))) {
+            return null;
+        }
+        return o;
     }
 
     private static List<Map<String, Object>> q04(Ctx c) {
@@ -247,15 +360,20 @@ public final class TpcHReferenceCalculator {
     }
 
     private static List<Map<String, Object>> q05(Ctx c) {
-        Set<Long> asia = new HashSet<>();
-        for (Map<String, Object> n : c.nation) {
-            Map<String, Object> region = c.regionByKey.get(key(n, "N_REGIONKEY"));
-            if (region != null && "ASIA".equals(text(region, "R_NAME"))) {
-                asia.add(key(n, "N_NATIONKEY"));
-            }
-        }
+        Set<Long> asia = nationsInRegion(c, "ASIA");
         Map<String, BigDecimal> revenue = new HashMap<>();
         Map<String, Object> nameByNation = new HashMap<>();
+        q05Accumulate(c, asia, revenue, nameByNation);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map.Entry<String, BigDecimal> e : revenue.entrySet()) {
+            out.add(r("N_NAME", nameByNation.get(e.getKey()), "REVENUE", e.getValue()));
+        }
+        out.sort(Comparator.comparing((Map<String, Object> m) -> dec(m, "REVENUE")).reversed());
+        return out;
+    }
+
+    private static void q05Accumulate(Ctx c, Set<Long> asia, Map<String, BigDecimal> revenue,
+                                      Map<String, Object> nameByNation) {
         for (Map<String, Object> o : c.orders) {
             LocalDate d = day(o, "O_ORDERDATE");
             if (d.isBefore(D_1994_01_01) || !d.isBefore(D_1995_01_01)) {
@@ -265,25 +383,24 @@ public final class TpcHReferenceCalculator {
             if (cu == null || !asia.contains(key(cu, "C_NATIONKEY"))) {
                 continue;
             }
-            for (Map<String, Object> l : c.linesByOrder.getOrDefault(key(o, "O_ORDERKEY"), List.of())) {
-                Map<String, Object> s = c.supplierByKey.get(key(l, "L_SUPPKEY"));
-                if (s == null || key(s, "S_NATIONKEY") != key(cu, "C_NATIONKEY")) {
-                    continue;
-                }
-                Map<String, Object> n = c.nationByKey.get(key(cu, "C_NATIONKEY"));
-                if (n == null) {
-                    continue;
-                }
-                revenue.merge(text(n, "N_NAME"), extDisc(l), BigDecimal::add);
-                nameByNation.put(text(n, "N_NAME"), n.get("N_NAME"));
+            q05OrderLines(c, o, cu, revenue, nameByNation);
+        }
+    }
+
+    private static void q05OrderLines(Ctx c, Map<String, Object> o, Map<String, Object> cu,
+                                      Map<String, BigDecimal> revenue, Map<String, Object> nameByNation) {
+        for (Map<String, Object> l : c.linesByOrder.getOrDefault(key(o, "O_ORDERKEY"), List.of())) {
+            Map<String, Object> s = c.supplierByKey.get(key(l, "L_SUPPKEY"));
+            if (s == null || key(s, "S_NATIONKEY") != key(cu, "C_NATIONKEY")) {
+                continue;
             }
+            Map<String, Object> n = c.nationByKey.get(key(cu, "C_NATIONKEY"));
+            if (n == null) {
+                continue;
+            }
+            revenue.merge(text(n, "N_NAME"), extDisc(l), BigDecimal::add);
+            nameByNation.put(text(n, "N_NAME"), n.get("N_NAME"));
         }
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (Map.Entry<String, BigDecimal> e : revenue.entrySet()) {
-            out.add(r("N_NAME", nameByNation.get(e.getKey()), "REVENUE", e.getValue()));
-        }
-        out.sort(Comparator.comparing((Map<String, Object> m) -> dec(m, "REVENUE")).reversed());
-        return out;
     }
 
     private static List<Map<String, Object>> q06(Ctx c) {
@@ -307,41 +424,8 @@ public final class TpcHReferenceCalculator {
     private static List<Map<String, Object>> q07(Ctx c) {
         Map<String, BigDecimal> revenue = new HashMap<>();
         Map<String, Object[]> names = new HashMap<>();
-        for (Map<String, Object> l : c.lineitem) {
-            LocalDate ship = day(l, "L_SHIPDATE");
-            if (ship.isBefore(D_1995_01_01) || ship.isAfter(D_1996_12_31)) {
-                continue;
-            }
-            Map<String, Object> s = c.supplierByKey.get(key(l, "L_SUPPKEY"));
-            Map<String, Object> o = c.orderByKey.get(key(l, "L_ORDERKEY"));
-            if (s == null || o == null) {
-                continue;
-            }
-            Map<String, Object> cu = c.customerByKey.get(key(o, "O_CUSTKEY"));
-            if (cu == null) {
-                continue;
-            }
-            Map<String, Object> n1 = c.nationByKey.get(key(s, "S_NATIONKEY"));
-            Map<String, Object> n2 = c.nationByKey.get(key(cu, "C_NATIONKEY"));
-            if (n1 == null || n2 == null) {
-                continue;
-            }
-            String supp = text(n1, "N_NAME");
-            String cust = text(n2, "N_NAME");
-            boolean pair = ("FRANCE".equals(supp) && "GERMANY".equals(cust))
-                    || ("GERMANY".equals(supp) && "FRANCE".equals(cust));
-            if (!pair) {
-                continue;
-            }
-            String k = supp + "|" + cust + "|" + ship.getYear();
-            revenue.merge(k, extDisc(l), BigDecimal::add);
-            names.put(k, new Object[]{supp, cust, (long) ship.getYear()});
-        }
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (Map.Entry<String, BigDecimal> e : revenue.entrySet()) {
-            Object[] n = names.get(e.getKey());
-            out.add(r("SUPP_NATION", n[0], "CUST_NATION", n[1], "L_YEAR", n[2], "REVENUE", e.getValue()));
-        }
+        q07Accumulate(c, revenue, names);
+        List<Map<String, Object>> out = q07Rows(revenue, names);
         out.sort(Comparator
                 .comparing((Map<String, Object> m) -> text(m, "SUPP_NATION"))
                 .thenComparing(m -> text(m, "CUST_NATION"))
@@ -349,8 +433,69 @@ public final class TpcHReferenceCalculator {
         return out;
     }
 
+    private static void q07Accumulate(Ctx c, Map<String, BigDecimal> revenue, Map<String, Object[]> names) {
+        for (Map<String, Object> l : c.lineitem) {
+            LocalDate ship = day(l, "L_SHIPDATE");
+            if (ship.isBefore(D_1995_01_01) || ship.isAfter(D_1996_12_31)) {
+                continue;
+            }
+            String[] pair = q07NationPair(c, l);
+            if (pair == null || !isFranceGermanyPair(pair[0], pair[1])) {
+                continue;
+            }
+            String supp = pair[0];
+            String cust = pair[1];
+            String k = supp + "|" + cust + "|" + ship.getYear();
+            revenue.merge(k, extDisc(l), BigDecimal::add);
+            names.put(k, new Object[]{supp, cust, (long) ship.getYear()});
+        }
+    }
+
+    private static String[] q07NationPair(Ctx c, Map<String, Object> l) {
+        Map<String, Object> s = c.supplierByKey.get(key(l, "L_SUPPKEY"));
+        Map<String, Object> o = c.orderByKey.get(key(l, "L_ORDERKEY"));
+        if (s == null || o == null) {
+            return null;
+        }
+        Map<String, Object> cu = c.customerByKey.get(key(o, "O_CUSTKEY"));
+        if (cu == null) {
+            return null;
+        }
+        Map<String, Object> n1 = c.nationByKey.get(key(s, "S_NATIONKEY"));
+        Map<String, Object> n2 = c.nationByKey.get(key(cu, "C_NATIONKEY"));
+        if (n1 == null || n2 == null) {
+            return null;
+        }
+        return new String[]{text(n1, "N_NAME"), text(n2, "N_NAME")};
+    }
+
+    private static boolean isFranceGermanyPair(String supp, String cust) {
+        return ("FRANCE".equals(supp) && "GERMANY".equals(cust))
+                || ("GERMANY".equals(supp) && "FRANCE".equals(cust));
+    }
+
+    private static List<Map<String, Object>> q07Rows(Map<String, BigDecimal> revenue,
+                                                     Map<String, Object[]> names) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map.Entry<String, BigDecimal> e : revenue.entrySet()) {
+            Object[] n = names.get(e.getKey());
+            out.add(r("SUPP_NATION", n[0], "CUST_NATION", n[1], "L_YEAR", n[2], "REVENUE", e.getValue()));
+        }
+        return out;
+    }
+
     private static List<Map<String, Object>> q08(Ctx c) {
         Map<Long, BigDecimal> volume = new HashMap<>();
+        q08Accumulate(c, volume);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map.Entry<Long, BigDecimal> e : volume.entrySet()) {
+            out.add(r("O_YEAR", e.getKey(), "VOLUME", e.getValue()));
+        }
+        out.sort(Comparator.comparingLong(m -> key(m, "O_YEAR")));
+        return out;
+    }
+
+    private static void q08Accumulate(Ctx c, Map<Long, BigDecimal> volume) {
         for (Map<String, Object> l : c.lineitem) {
             Map<String, Object> p = c.partByKey.get(key(l, "L_PARTKEY"));
             Map<String, Object> o = c.orderByKey.get(key(l, "L_ORDERKEY"));
@@ -361,27 +506,29 @@ public final class TpcHReferenceCalculator {
             if (orderDate.isBefore(D_1995_01_01) || orderDate.isAfter(D_1996_12_31)) {
                 continue;
             }
-            Map<String, Object> cu = c.customerByKey.get(key(o, "O_CUSTKEY"));
-            if (cu == null) {
-                continue;
-            }
-            Map<String, Object> n = c.nationByKey.get(key(cu, "C_NATIONKEY"));
+            Map<String, Object> n = q08AmericaNation(c, o);
             if (n == null) {
-                continue;
-            }
-            Map<String, Object> region = c.regionByKey.get(key(n, "N_REGIONKEY"));
-            if (region == null || !"AMERICA".equals(text(region, "R_NAME"))) {
                 continue;
             }
             BigDecimal value = "BRAZIL".equals(text(n, "N_NAME")) ? extDisc(l) : ZERO;
             volume.merge((long) orderDate.getYear(), value, BigDecimal::add);
         }
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (Map.Entry<Long, BigDecimal> e : volume.entrySet()) {
-            out.add(r("O_YEAR", e.getKey(), "VOLUME", e.getValue()));
+    }
+
+    private static Map<String, Object> q08AmericaNation(Ctx c, Map<String, Object> o) {
+        Map<String, Object> cu = c.customerByKey.get(key(o, "O_CUSTKEY"));
+        if (cu == null) {
+            return null;
         }
-        out.sort(Comparator.comparingLong(m -> key(m, "O_YEAR")));
-        return out;
+        Map<String, Object> n = c.nationByKey.get(key(cu, "C_NATIONKEY"));
+        if (n == null) {
+            return null;
+        }
+        Map<String, Object> region = c.regionByKey.get(key(n, "N_REGIONKEY"));
+        if (region == null || !"AMERICA".equals(text(region, "R_NAME"))) {
+            return null;
+        }
+        return n;
     }
 
     private static List<Map<String, Object>> q09(Ctx c) {
@@ -426,27 +573,7 @@ public final class TpcHReferenceCalculator {
             if (d.isBefore(D_1993_01_01) || !d.isBefore(D_1993_04_01)) {
                 continue;
             }
-            for (Map<String, Object> l : c.linesByOrder.getOrDefault(key(o, "O_ORDERKEY"), List.of())) {
-                if (!"R".equals(text(l, "L_RETURNFLAG"))) {
-                    continue;
-                }
-                Map<String, Object> cu = c.customerByKey.get(key(o, "O_CUSTKEY"));
-                if (cu == null) {
-                    continue;
-                }
-                Map<String, Object> n = c.nationByKey.get(key(cu, "C_NATIONKEY"));
-                long id = key(cu, "C_CUSTKEY");
-                revenue.merge(id, extDisc(l), BigDecimal::add);
-                rows.put(id, r(
-                        "C_CUSTKEY", cu.get("C_CUSTKEY"),
-                        "C_NAME", cu.get("C_NAME"),
-                        "REVENUE", ZERO,
-                        "C_ACCTBAL", cu.get("C_ACCTBAL"),
-                        "N_NAME", n == null ? null : n.get("N_NAME"),
-                        "C_ADDRESS", cu.get("C_ADDRESS"),
-                        "C_PHONE", cu.get("C_PHONE"),
-                        "C_COMMENT", cu.get("C_COMMENT")));
-            }
+            q10OrderLines(c, o, revenue, rows);
         }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map.Entry<Long, BigDecimal> e : revenue.entrySet()) {
@@ -456,6 +583,35 @@ public final class TpcHReferenceCalculator {
         }
         out.sort(Comparator.comparing((Map<String, Object> m) -> dec(m, "REVENUE")).reversed());
         return limit(out, 20);
+    }
+
+    private static void q10OrderLines(Ctx c, Map<String, Object> o, Map<Long, BigDecimal> revenue,
+                                      Map<Long, Map<String, Object>> rows) {
+        for (Map<String, Object> l : c.linesByOrder.getOrDefault(key(o, "O_ORDERKEY"), List.of())) {
+            if (!"R".equals(text(l, "L_RETURNFLAG"))) {
+                continue;
+            }
+            Map<String, Object> cu = c.customerByKey.get(key(o, "O_CUSTKEY"));
+            if (cu == null) {
+                continue;
+            }
+            Map<String, Object> n = c.nationByKey.get(key(cu, "C_NATIONKEY"));
+            long id = key(cu, "C_CUSTKEY");
+            revenue.merge(id, extDisc(l), BigDecimal::add);
+            rows.put(id, q10Row(cu, n));
+        }
+    }
+
+    private static Map<String, Object> q10Row(Map<String, Object> cu, Map<String, Object> n) {
+        return r(
+                "C_CUSTKEY", cu.get("C_CUSTKEY"),
+                "C_NAME", cu.get("C_NAME"),
+                "REVENUE", ZERO,
+                "C_ACCTBAL", cu.get("C_ACCTBAL"),
+                "N_NAME", n == null ? null : n.get("N_NAME"),
+                "C_ADDRESS", cu.get("C_ADDRESS"),
+                "C_PHONE", cu.get("C_PHONE"),
+                "C_COMMENT", cu.get("C_COMMENT"));
     }
 
     private static List<Map<String, Object>> q11(Ctx c) {
@@ -489,25 +645,7 @@ public final class TpcHReferenceCalculator {
 
     private static List<Map<String, Object>> q12(Ctx c) {
         Map<String, long[]> counts = new LinkedHashMap<>();
-        for (Map<String, Object> l : c.lineitem) {
-            String mode = text(l, "L_SHIPMODE");
-            if (!("MAIL".equals(mode) || "SHIP".equals(mode))
-                    || !day(l, "L_COMMITDATE").isBefore(day(l, "L_RECEIPTDATE"))
-                    || !day(l, "L_SHIPDATE").isBefore(day(l, "L_COMMITDATE"))
-                    || day(l, "L_RECEIPTDATE").isBefore(D_1994_01_01)
-                    || !day(l, "L_RECEIPTDATE").isBefore(D_1995_01_01)) {
-                continue;
-            }
-            Map<String, Object> o = c.orderByKey.get(key(l, "L_ORDERKEY"));
-            if (o == null) {
-                continue;
-            }
-            String priority = text(o, "O_ORDERPRIORITY");
-            boolean high = "1-URGENT".equals(priority) || "2-HIGH".equals(priority);
-            long[] pair = counts.computeIfAbsent(mode, k -> new long[2]);
-            pair[0] += high ? 1 : 0;
-            pair[1] += high ? 0 : 1;
-        }
+        q12Accumulate(c, counts);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map.Entry<String, long[]> e : counts.entrySet()) {
             out.add(r("L_SHIPMODE", e.getKey(), "HIGH_LINE_COUNT", e.getValue()[0],
@@ -515,6 +653,36 @@ public final class TpcHReferenceCalculator {
         }
         out.sort(Comparator.comparing(m -> text(m, "L_SHIPMODE")));
         return out;
+    }
+
+    private static void q12Accumulate(Ctx c, Map<String, long[]> counts) {
+        for (Map<String, Object> l : c.lineitem) {
+            if (!isQ12Line(l)) {
+                continue;
+            }
+            Map<String, Object> o = c.orderByKey.get(key(l, "L_ORDERKEY"));
+            if (o == null) {
+                continue;
+            }
+            q12Count(counts, text(l, "L_SHIPMODE"), o);
+        }
+    }
+
+    private static boolean isQ12Line(Map<String, Object> l) {
+        String mode = text(l, "L_SHIPMODE");
+        return ("MAIL".equals(mode) || "SHIP".equals(mode))
+                && day(l, "L_COMMITDATE").isBefore(day(l, "L_RECEIPTDATE"))
+                && day(l, "L_SHIPDATE").isBefore(day(l, "L_COMMITDATE"))
+                && !day(l, "L_RECEIPTDATE").isBefore(D_1994_01_01)
+                && day(l, "L_RECEIPTDATE").isBefore(D_1995_01_01);
+    }
+
+    private static void q12Count(Map<String, long[]> counts, String mode, Map<String, Object> o) {
+        String priority = text(o, "O_ORDERPRIORITY");
+        boolean high = "1-URGENT".equals(priority) || "2-HIGH".equals(priority);
+        long[] pair = counts.computeIfAbsent(mode, k -> new long[2]);
+        pair[0] += high ? 1 : 0;
+        pair[1] += high ? 0 : 1;
     }
 
     private static List<Map<String, Object>> q13(Ctx c) {
@@ -590,16 +758,18 @@ public final class TpcHReferenceCalculator {
         for (Map<String, Object> ps : c.partsupp) {
             Map<String, Object> p = c.partByKey.get(key(ps, "PS_PARTKEY"));
             long supp = key(ps, "PS_SUPPKEY");
-            if (p == null || "BRAND#45".equals(text(p, "P_BRAND"))
-                    || text(p, "P_TYPE").startsWith("MEDIUM POLISHED")
-                    || !Q16_SIZES.contains(String.valueOf(key(p, "P_SIZE")))
-                    || complainers.contains(supp)) {
+            if (!isQ16Candidate(p, supp, complainers)) {
                 continue;
             }
             String k = text(p, "P_BRAND") + "|" + text(p, "P_TYPE") + "|" + key(p, "P_SIZE");
             suppliers.computeIfAbsent(k, x -> new HashSet<>()).add(supp);
             values.put(k, new Object[]{p.get("P_BRAND"), p.get("P_TYPE"), p.get("P_SIZE")});
         }
+        return q16Rows(suppliers, values);
+    }
+
+    private static List<Map<String, Object>> q16Rows(Map<String, Set<Long>> suppliers,
+                                                     Map<String, Object[]> values) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map.Entry<String, Set<Long>> e : suppliers.entrySet()) {
             Object[] v = values.get(e.getKey());
@@ -614,6 +784,14 @@ public final class TpcHReferenceCalculator {
         return out;
     }
 
+    private static boolean isQ16Candidate(Map<String, Object> p, long supp, Set<Long> complainers) {
+        return p != null
+                && !"BRAND#45".equals(text(p, "P_BRAND"))
+                && !text(p, "P_TYPE").startsWith("MEDIUM POLISHED")
+                && Q16_SIZES.contains(String.valueOf(key(p, "P_SIZE")))
+                && !complainers.contains(supp);
+    }
+
     private static List<Map<String, Object>> q17(Ctx c) {
         BigDecimal sum = ZERO;
         for (Map<String, Object> p : c.part) {
@@ -624,19 +802,25 @@ public final class TpcHReferenceCalculator {
             if (lines.isEmpty()) {
                 continue;
             }
-            BigDecimal qtySum = ZERO;
-            for (Map<String, Object> l : lines) {
-                qtySum = qtySum.add(dec(l, "L_QUANTITY"));
-            }
-            BigDecimal average = qtySum.divide(BigDecimal.valueOf(lines.size()), DIV_SCALE, RoundingMode.HALF_UP);
-            BigDecimal threshold = average.multiply(FACTOR_02);
-            for (Map<String, Object> l : lines) {
-                if (dec(l, "L_QUANTITY").compareTo(threshold) < 0) {
-                    sum = sum.add(dec(l, "L_EXTENDEDPRICE"));
-                }
-            }
+            sum = sum.add(q17PartSum(lines));
         }
         return List.of(r("AVG_YEARLY", sum.divide(new BigDecimal("7.0"), DIV_SCALE, RoundingMode.HALF_UP)));
+    }
+
+    private static BigDecimal q17PartSum(List<Map<String, Object>> lines) {
+        BigDecimal qtySum = ZERO;
+        for (Map<String, Object> l : lines) {
+            qtySum = qtySum.add(dec(l, "L_QUANTITY"));
+        }
+        BigDecimal average = qtySum.divide(BigDecimal.valueOf(lines.size()), DIV_SCALE, RoundingMode.HALF_UP);
+        BigDecimal threshold = average.multiply(FACTOR_02);
+        BigDecimal sum = ZERO;
+        for (Map<String, Object> l : lines) {
+            if (dec(l, "L_QUANTITY").compareTo(threshold) < 0) {
+                sum = sum.add(dec(l, "L_EXTENDEDPRICE"));
+            }
+        }
+        return sum;
     }
 
     private static List<Map<String, Object>> q18(Ctx c) {
@@ -678,59 +862,47 @@ public final class TpcHReferenceCalculator {
         boolean any = false;
         for (Map<String, Object> l : c.lineitem) {
             Map<String, Object> p = c.partByKey.get(key(l, "L_PARTKEY"));
-            if (p == null) {
+            if (p == null || !isQ19Line(l, p)) {
                 continue;
             }
-            String brand = text(p, "P_BRAND");
-            long qty = key(l, "L_QUANTITY");
-            long size = key(p, "P_SIZE");
-            String container = text(p, "P_CONTAINER");
-            boolean mode = "AIR".equals(text(l, "L_SHIPMODE")) || "AIR REG".equals(text(l, "L_SHIPMODE"));
-            boolean instruct = "DELIVER IN PERSON".equals(text(l, "L_SHIPINSTRUCT"));
-            if (!mode || !instruct) {
-                continue;
-            }
-            boolean b1 = "Brand#12".equals(brand)
-                    && in(container, "SM CASE", "SM BOX", "SM PACK", "SM PKG")
-                    && qty >= 1 && qty <= 11 && size >= 1 && size <= 5;
-            boolean b2 = "Brand#23".equals(brand)
-                    && in(container, "MED BAG", "MED BOX", "MED PKG", "MED PACK")
-                    && qty >= 10 && qty <= 20 && size >= 1 && size <= 10;
-            boolean b3 = "Brand#34".equals(brand)
-                    && in(container, "LG CASE", "LG BOX", "LG PACK", "LG PKG")
-                    && qty >= 20 && qty <= 30 && size >= 1 && size <= 15;
-            if (b1 || b2 || b3) {
-                sum = sum.add(extDisc(l));
-                any = true;
-            }
+            sum = sum.add(extDisc(l));
+            any = true;
         }
         return List.of(r("REVENUE", any ? sum : null));
     }
 
-    private static List<Map<String, Object>> q20(Ctx c) {
-        Long canada = null;
-        for (Map<String, Object> n : c.nation) {
-            if ("CANADA".equals(text(n, "N_NAME"))) {
-                canada = key(n, "N_NATIONKEY");
-                break;
-            }
+    private static boolean isQ19Line(Map<String, Object> l, Map<String, Object> p) {
+        boolean mode = "AIR".equals(text(l, "L_SHIPMODE")) || "AIR REG".equals(text(l, "L_SHIPMODE"));
+        boolean instruct = "DELIVER IN PERSON".equals(text(l, "L_SHIPINSTRUCT"));
+        if (!mode || !instruct) {
+            return false;
         }
+        String brand = text(p, "P_BRAND");
+        long qty = key(l, "L_QUANTITY");
+        long size = key(p, "P_SIZE");
+        String container = text(p, "P_CONTAINER");
+        boolean b1 = "Brand#12".equals(brand)
+                && in(container, "SM CASE", "SM BOX", "SM PACK", "SM PKG")
+                && qty >= 1 && qty <= 11 && size >= 1 && size <= 5;
+        boolean b2 = "Brand#23".equals(brand)
+                && in(container, "MED BAG", "MED BOX", "MED PKG", "MED PACK")
+                && qty >= 10 && qty <= 20 && size >= 1 && size <= 10;
+        boolean b3 = "Brand#34".equals(brand)
+                && in(container, "LG CASE", "LG BOX", "LG PACK", "LG PKG")
+                && qty >= 20 && qty <= 30 && size >= 1 && size <= 15;
+        return b1 || b2 || b3;
+    }
+
+    private static List<Map<String, Object>> q20(Ctx c) {
+        Long canada = q20Canada(c);
         Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
         for (Map<String, Object> ps : c.partsupp) {
             Map<String, Object> p = c.partByKey.get(key(ps, "PS_PARTKEY"));
             Map<String, Object> s = c.supplierByKey.get(key(ps, "PS_SUPPKEY"));
-            if (p == null || s == null || !text(p, "P_NAME").startsWith("forest")
-                    || canada == null || key(s, "S_NATIONKEY") != canada) {
+            if (!isQ20PartSupp(p, s, canada)) {
                 continue;
             }
-            BigDecimal qty = ZERO;
-            for (Map<String, Object> l : c.linesByPartSupp.getOrDefault(
-                    psKey(ps, "PS_PARTKEY", "PS_SUPPKEY"), List.of())) {
-                LocalDate ship = day(l, "L_SHIPDATE");
-                if (!ship.isBefore(D_1994_01_01) && ship.isBefore(D_1995_01_01)) {
-                    qty = qty.add(dec(l, "L_QUANTITY"));
-                }
-            }
+            BigDecimal qty = q20ShippedQuantity(c, ps);
             if (dec(ps, "PS_AVAILQTY").compareTo(qty.multiply(FACTOR_05)) > 0) {
                 String name = text(s, "S_NAME");
                 byName.putIfAbsent(name, r("S_NAME", s.get("S_NAME"), "S_ADDRESS", s.get("S_ADDRESS")));
@@ -741,14 +913,34 @@ public final class TpcHReferenceCalculator {
         return out;
     }
 
-    private static List<Map<String, Object>> q21(Ctx c) {
-        Set<Long> saudi = new HashSet<>();
-        for (Map<String, Object> s : c.supplier) {
-            Map<String, Object> n = c.nationByKey.get(key(s, "S_NATIONKEY"));
-            if (n != null && "SAUDI ARABIA".equals(text(n, "N_NAME"))) {
-                saudi.add(key(s, "S_SUPPKEY"));
+    private static Long q20Canada(Ctx c) {
+        for (Map<String, Object> n : c.nation) {
+            if ("CANADA".equals(text(n, "N_NAME"))) {
+                return key(n, "N_NATIONKEY");
             }
         }
+        return null;
+    }
+
+    private static boolean isQ20PartSupp(Map<String, Object> p, Map<String, Object> s, Long canada) {
+        return p != null && s != null && text(p, "P_NAME").startsWith("forest")
+                && canada != null && key(s, "S_NATIONKEY") == canada;
+    }
+
+    private static BigDecimal q20ShippedQuantity(Ctx c, Map<String, Object> ps) {
+        BigDecimal qty = ZERO;
+        for (Map<String, Object> l : c.linesByPartSupp.getOrDefault(
+                psKey(ps, "PS_PARTKEY", "PS_SUPPKEY"), List.of())) {
+            LocalDate ship = day(l, "L_SHIPDATE");
+            if (!ship.isBefore(D_1994_01_01) && ship.isBefore(D_1995_01_01)) {
+                qty = qty.add(dec(l, "L_QUANTITY"));
+            }
+        }
+        return qty;
+    }
+
+    private static List<Map<String, Object>> q21(Ctx c) {
+        Set<Long> saudi = q21SaudiSuppliers(c);
         Map<String, Long> counts = new LinkedHashMap<>();
         Map<String, Object> names = new HashMap<>();
         for (Map<String, Object> l : c.lineitem) {
@@ -761,19 +953,7 @@ public final class TpcHReferenceCalculator {
                 continue;
             }
             List<Map<String, Object>> siblings = c.linesByOrder.getOrDefault(key(l, "L_ORDERKEY"), List.of());
-            boolean other = false;
-            boolean otherLate = false;
-            for (Map<String, Object> otherLine : siblings) {
-                if (key(otherLine, "L_SUPPKEY") == supp) {
-                    continue;
-                }
-                other = true;
-                if (day(otherLine, "L_RECEIPTDATE").isAfter(day(otherLine, "L_COMMITDATE"))) {
-                    otherLate = true;
-                    break;
-                }
-            }
-            if (!other || otherLate) {
+            if (!q21HasOtherNonLateSibling(siblings, supp)) {
                 continue;
             }
             Map<String, Object> s = c.supplierByKey.get(supp);
@@ -781,6 +961,35 @@ public final class TpcHReferenceCalculator {
             counts.merge(name, 1L, Long::sum);
             names.put(name, s.get("S_NAME"));
         }
+        return q21Rows(counts, names);
+    }
+
+    private static Set<Long> q21SaudiSuppliers(Ctx c) {
+        Set<Long> saudi = new HashSet<>();
+        for (Map<String, Object> s : c.supplier) {
+            Map<String, Object> n = c.nationByKey.get(key(s, "S_NATIONKEY"));
+            if (n != null && "SAUDI ARABIA".equals(text(n, "N_NAME"))) {
+                saudi.add(key(s, "S_SUPPKEY"));
+            }
+        }
+        return saudi;
+    }
+
+    private static boolean q21HasOtherNonLateSibling(List<Map<String, Object>> siblings, long supp) {
+        boolean other = false;
+        for (Map<String, Object> otherLine : siblings) {
+            if (key(otherLine, "L_SUPPKEY") == supp) {
+                continue;
+            }
+            other = true;
+            if (day(otherLine, "L_RECEIPTDATE").isAfter(day(otherLine, "L_COMMITDATE"))) {
+                return false;
+            }
+        }
+        return other;
+    }
+
+    private static List<Map<String, Object>> q21Rows(Map<String, Long> counts, Map<String, Object> names) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map.Entry<String, Long> e : counts.entrySet()) {
             out.add(r("S_NAME", names.get(e.getKey()), "NUMWAIT", e.getValue()));
@@ -792,9 +1001,14 @@ public final class TpcHReferenceCalculator {
     }
 
     private static List<Map<String, Object>> q22(Ctx c) {
+        BigDecimal average = q22PositiveAverage(c.customer);
+        return q22Rows(c, average);
+    }
+
+    private static BigDecimal q22PositiveAverage(List<Map<String, Object>> customers) {
         BigDecimal sumPositive = ZERO;
         long countPositive = 0;
-        for (Map<String, Object> cu : c.customer) {
+        for (Map<String, Object> cu : customers) {
             String code = countryCode(text(cu, "C_PHONE"));
             BigDecimal bal = dec(cu, "C_ACCTBAL");
             if (Q22_CODES.contains(code) && bal.compareTo(ZERO) > 0) {
@@ -802,8 +1016,11 @@ public final class TpcHReferenceCalculator {
                 countPositive++;
             }
         }
-        BigDecimal average = countPositive == 0 ? ZERO
+        return countPositive == 0 ? ZERO
                 : sumPositive.divide(BigDecimal.valueOf(countPositive), DIV_SCALE, RoundingMode.HALF_UP);
+    }
+
+    private static List<Map<String, Object>> q22Rows(Ctx c, BigDecimal average) {
         Set<Long> withOrders = new HashSet<>();
         for (Map<String, Object> o : c.orders) {
             withOrders.add(key(o, "O_CUSTKEY"));

@@ -94,90 +94,119 @@ class ExplainQuery implements Query<String> {
             PlanFeedbackStore.setCurrentQuery(database, feedbackHash);
         }
         try {
-        StringBuilder sb = new StringBuilder(select.describePlan(table, verbose));
-        String shardRouting = ShardRouter.currentExplainRouting();
-        if (shardRouting != null) {
-            sb.append('\n').append(shardRouting);
-        }
-        CatalogSchema schema = table.getDatabase().getCatalog().getTableSchema(table.getName());
-        if (schema != null && schema.isMaterializedView()) {
-            int scan = sb.indexOf("  Scan ");
-            if (scan >= 0) {
-                int end = sb.indexOf("\n", scan);
-                if (end < 0) {
-                    end = sb.length();
-                }
-                sb.replace(scan, end, "  MaterializedView Scan " + table.getName()
-                        + " (estimated rows: " + table.rowCount() + ")");
+            StringBuilder sb = new StringBuilder(select.describePlan(table, verbose));
+            appendPlanDecorations(sb, table, select);
+            if (analyze) {
+                appendAnalyzeMetrics(sb, select, table, database);
             }
-        }
-
-        // Add partition pruning information if the table is partitioned
-        addPartitionPruningInfo(sb, table, select);
-        
-        if (analyze) {
-            long start = System.nanoTime();
-            RuntimeStatisticsCollector.beginQuery();
-            List<Map<String, Object>> rows;
-            try {
-                rows = select.execute(table);
-            } finally {
-                List<RuntimeStats> runtimeSamples = RuntimeStatisticsCollector.endQuery();
-                RuntimeStatisticsCollector.process(database, runtimeSamples);
-                if (!runtimeSamples.isEmpty()) {
-                    sb.append('\n').append("Runtime statistics:").append('\n');
-                    for (RuntimeStats sample : runtimeSamples) {
-                        sb.append(sample.describe()).append('\n');
-                    }
-                }
+            if ((verbose || analyze) && database != null) {
+                appendQueryResultCacheInfo(sb, database);
             }
-            long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-            sb.append('\n').append("Actual metrics (ANALYZE):").append('\n');
-            sb.append("  rows: ").append(rows.size()).append('\n');
-            sb.append("  elapsed: ").append(elapsedMs).append(" ms").append('\n');
-            if (!select.getJoins().isEmpty()) {
-                sb.append("  hash join table size: ").append(select.getLastHashJoinTableSize()).append('\n');
-                sb.append("  hash join build time: ").append(select.getLastHashJoinBuildTimeMs()).append(" ms").append('\n');
-                sb.append("  hash join probe time: ").append(select.getLastHashJoinProbeTimeMs()).append(" ms").append('\n');
-                sb.append("  hash join partitioned: ").append(select.isLastJoinUsedPartitioning()).append('\n');
-                AdaptiveJoinExecutor.Decision decision = select.getLastAdaptiveJoinDecision();
-                if (decision != null) {
-                    sb.append("  adaptive join: build rows=").append(decision.buildRows())
-                            .append(", threshold=").append(decision.threshold())
-                            .append(", algorithm=").append(decision.algorithm())
-                            .append(", switched=").append(decision.switchedToNestedLoop()).append('\n');
-                }
-            }
-            ParallelCostModel.Decision parallelDecision = select.getLastParallelDecision();
-            if (parallelDecision != null) {
-                sb.append("  parallel plan: rows=").append(parallelDecision.rows())
-                        .append(", threshold=").append(parallelDecision.threshold())
-                        .append(", workers=").append(parallelDecision.workers())
-                        .append(", sequential cost=")
-                        .append(String.format(java.util.Locale.ROOT, "%.3f", parallelDecision.sequentialCost()))
-                        .append(", parallel cost=")
-                        .append(String.format(java.util.Locale.ROOT, "%.3f", parallelDecision.parallelCost()))
-                        .append(", chosen=").append(parallelDecision.parallel() ? "parallel" : "sequential")
-                        .append('\n');
-            }
-            sb.append("  index lookups: ").append(select.getLastIndexLookupCount()).append('\n');
-            sb.append("  index-only scans: ").append(select.getLastIndexOnlyScanCount()).append('\n');
-            sb.append("  heap row reads: ").append(select.getLastHeapRowReads()).append('\n');
-        }
-        if ((verbose || analyze) && database != null) {
-            diesel.cache.QueryResultCache resultCache = database.getQueryResultCache();
-            if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') {
-                sb.append('\n');
-            }
-            sb.append("Query result cache: hits=").append(resultCache.getHitCount())
-                    .append(", misses=").append(resultCache.getMissCount()).append('\n');
-        }
-        return sb.toString();
+            return sb.toString();
         } finally {
             if (feedbackHash != null) {
                 PlanFeedbackStore.clearCurrentQuery();
             }
         }
+    }
+
+    private void appendPlanDecorations(StringBuilder sb, Table table, SelectQuery select) {
+        String shardRouting = ShardRouter.currentExplainRouting();
+        if (shardRouting != null) {
+            sb.append('\n').append(shardRouting);
+        }
+        replaceMaterializedViewScan(sb, table);
+        // Add partition pruning information if the table is partitioned
+        addPartitionPruningInfo(sb, table, select);
+    }
+
+    private void replaceMaterializedViewScan(StringBuilder sb, Table table) {
+        CatalogSchema schema = table.getDatabase().getCatalog().getTableSchema(table.getName());
+        if (schema == null || !schema.isMaterializedView()) {
+            return;
+        }
+        int scan = sb.indexOf("  Scan ");
+        if (scan < 0) {
+            return;
+        }
+        int end = sb.indexOf("\n", scan);
+        if (end < 0) {
+            end = sb.length();
+        }
+        sb.replace(scan, end, "  MaterializedView Scan " + table.getName()
+                + " (estimated rows: " + table.rowCount() + ")");
+    }
+
+    private void appendAnalyzeMetrics(StringBuilder sb, SelectQuery select, Table table, Database database) {
+        long start = System.nanoTime();
+        RuntimeStatisticsCollector.beginQuery();
+        List<Map<String, Object>> rows;
+        try {
+            rows = select.execute(table);
+        } finally {
+            appendRuntimeStatistics(sb, database);
+        }
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+        sb.append('\n').append("Actual metrics (ANALYZE):").append('\n');
+        sb.append("  rows: ").append(rows.size()).append('\n');
+        sb.append("  elapsed: ").append(elapsedMs).append(" ms").append('\n');
+        if (!select.getJoins().isEmpty()) {
+            appendJoinMetrics(sb, select);
+        }
+        appendParallelAndIndexMetrics(sb, select);
+    }
+
+    private void appendRuntimeStatistics(StringBuilder sb, Database database) {
+        List<RuntimeStats> runtimeSamples = RuntimeStatisticsCollector.endQuery();
+        RuntimeStatisticsCollector.process(database, runtimeSamples);
+        if (runtimeSamples.isEmpty()) {
+            return;
+        }
+        sb.append('\n').append("Runtime statistics:").append('\n');
+        for (RuntimeStats sample : runtimeSamples) {
+            sb.append(sample.describe()).append('\n');
+        }
+    }
+
+    private void appendJoinMetrics(StringBuilder sb, SelectQuery select) {
+        sb.append("  hash join table size: ").append(select.getLastHashJoinTableSize()).append('\n');
+        sb.append("  hash join build time: ").append(select.getLastHashJoinBuildTimeMs()).append(" ms").append('\n');
+        sb.append("  hash join probe time: ").append(select.getLastHashJoinProbeTimeMs()).append(" ms").append('\n');
+        sb.append("  hash join partitioned: ").append(select.isLastJoinUsedPartitioning()).append('\n');
+        AdaptiveJoinExecutor.Decision decision = select.getLastAdaptiveJoinDecision();
+        if (decision != null) {
+            sb.append("  adaptive join: build rows=").append(decision.buildRows())
+                    .append(", threshold=").append(decision.threshold())
+                    .append(", algorithm=").append(decision.algorithm())
+                    .append(", switched=").append(decision.switchedToNestedLoop()).append('\n');
+        }
+    }
+
+    private void appendParallelAndIndexMetrics(StringBuilder sb, SelectQuery select) {
+        ParallelCostModel.Decision parallelDecision = select.getLastParallelDecision();
+        if (parallelDecision != null) {
+            sb.append("  parallel plan: rows=").append(parallelDecision.rows())
+                    .append(", threshold=").append(parallelDecision.threshold())
+                    .append(", workers=").append(parallelDecision.workers())
+                    .append(", sequential cost=")
+                    .append(String.format(java.util.Locale.ROOT, "%.3f", parallelDecision.sequentialCost()))
+                    .append(", parallel cost=")
+                    .append(String.format(java.util.Locale.ROOT, "%.3f", parallelDecision.parallelCost()))
+                    .append(", chosen=").append(parallelDecision.parallel() ? "parallel" : "sequential")
+                    .append('\n');
+        }
+        sb.append("  index lookups: ").append(select.getLastIndexLookupCount()).append('\n');
+        sb.append("  index-only scans: ").append(select.getLastIndexOnlyScanCount()).append('\n');
+        sb.append("  heap row reads: ").append(select.getLastHeapRowReads()).append('\n');
+    }
+
+    private void appendQueryResultCacheInfo(StringBuilder sb, Database database) {
+        diesel.cache.QueryResultCache resultCache = database.getQueryResultCache();
+        if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') {
+            sb.append('\n');
+        }
+        sb.append("Query result cache: hits=").append(resultCache.getHitCount())
+                .append(", misses=").append(resultCache.getMissCount()).append('\n');
     }
 
     private String executeDml(Query<?> query, Table table) {
@@ -270,17 +299,9 @@ class ExplainQuery implements Query<String> {
         if (table.getPartitionManager() == null) {
             return; // Table is not partitioned
         }
-        
-        PartitionManager partitionManager = table.getPartitionManager();
-        
-        // Extract filter values from the WHERE clause conditions; the raw SQL
-        // fallback covers condition lists that cannot yet be introspected.
-        Map<String, Object> filterValues = PartitionPruningIntegration.extractFilterValuesFromConditions(
-            select.getConditions());
-        if (filterValues.isEmpty() && innerSql != null) {
-            filterValues = PartitionPruningIntegration.extractFilterValues(innerSql);
-        }
 
+        PartitionManager partitionManager = table.getPartitionManager();
+        Map<String, Object> filterValues = extractPartitionFilterValues(select);
         if (filterValues.isEmpty()) {
             sb.append("\n  Partition pruning: No filter conditions on partition column - scanning all ")
               .append(partitionManager.getPartitions().size()).append(" partitions");
@@ -296,6 +317,22 @@ class ExplainQuery implements Query<String> {
             return;
         }
 
+        appendSingleLevelPruningInfo(sb, partitionManager, filterValues);
+    }
+
+    private Map<String, Object> extractPartitionFilterValues(SelectQuery select) {
+        // Extract filter values from the WHERE clause conditions; the raw SQL
+        // fallback covers condition lists that cannot yet be introspected.
+        Map<String, Object> filterValues = PartitionPruningIntegration.extractFilterValuesFromConditions(
+            select.getConditions());
+        if (filterValues.isEmpty() && innerSql != null) {
+            filterValues = PartitionPruningIntegration.extractFilterValues(innerSql);
+        }
+        return filterValues;
+    }
+
+    private void appendSingleLevelPruningInfo(StringBuilder sb, PartitionManager partitionManager,
+                                              Map<String, Object> filterValues) {
         // Apply partition pruning
         PartitionManager.PartitionPruningResult pruningResult =
             partitionManager.routeSelectWithPruning(filterValues);
@@ -303,19 +340,24 @@ class ExplainQuery implements Query<String> {
         sb.append("\n  Partition pruning: ").append(pruningResult.getPruningSummary());
 
         // Show detailed partition information if not too many partitions
-        if (pruningResult.getPartitionsToScan().size() <= 5) {
-            sb.append("\n  Partitions to scan:");
-            for (PartitionManager.Partition partition : pruningResult.getPartitionsToScan()) {
-                sb.append("\n    - ").append(partition.getName());
-                if (partition instanceof RangePartition) {
-                    RangePartition range = (RangePartition) partition;
-                    sb.append(" [").append(range.getMinValue()).append(" - ").append(range.getMaxValue()).append(")");
-                } else if (partition instanceof ListPartition) {
-                    ListPartition list = (ListPartition) partition;
-                    if (list.getPartitionValues() != null) {
-                        sb.append(" ").append(list.getPartitionValues());
-                    }
-                }
+        if (pruningResult.getPartitionsToScan().size() > 5) {
+            return;
+        }
+        sb.append("\n  Partitions to scan:");
+        for (PartitionManager.Partition partition : pruningResult.getPartitionsToScan()) {
+            appendPartitionDetail(sb, partition);
+        }
+    }
+
+    private void appendPartitionDetail(StringBuilder sb, PartitionManager.Partition partition) {
+        sb.append("\n    - ").append(partition.getName());
+        if (partition instanceof RangePartition) {
+            RangePartition range = (RangePartition) partition;
+            sb.append(" [").append(range.getMinValue()).append(" - ").append(range.getMaxValue()).append(")");
+        } else if (partition instanceof ListPartition) {
+            ListPartition list = (ListPartition) partition;
+            if (list.getPartitionValues() != null) {
+                sb.append(" ").append(list.getPartitionValues());
             }
         }
     }

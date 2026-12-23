@@ -57,38 +57,18 @@ public class DieselRestore {
 
         String backupDirPath = args[1];
         String targetDirPath = args[2];
-
-        String pitrTimestamp = null;
-        String walDirPath = null;
-        boolean assumeYes = false;
+        RestoreOptions options = new RestoreOptions();
         for (int i = 3; i < args.length; i++) {
-            switch (args[i]) {
-                case "--pitr" -> {
-                    if (i + 1 >= args.length) {
-                        System.err.println("Error: --pitr requires a timestamp argument");
-                        return 1;
-                    }
-                    pitrTimestamp = args[++i];
-                }
-                case "--wal-dir" -> {
-                    if (i + 1 >= args.length) {
-                        System.err.println("Error: --wal-dir requires a directory argument");
-                        return 1;
-                    }
-                    walDirPath = args[++i];
-                }
-                case "--yes" -> assumeYes = true;
-                default -> {
-                    System.err.println("Unknown restore option: " + args[i]);
-                    printUsage();
-                    return 1;
-                }
+            int next = parseRestoreOption(args, i, options);
+            if (next < 0) {
+                return 1;
             }
+            i = next;
         }
 
         Path backupDir = Paths.get(backupDirPath);
         Path targetDir = Paths.get(targetDirPath);
-        
+
         // Validate backup directory
         if (!PhysicalRestore.validateBackupDirectory(backupDir)) {
             System.err.println("Error: Invalid backup directory: " + backupDirPath);
@@ -98,7 +78,7 @@ public class DieselRestore {
             System.err.println("  - WAL files (.log)");
             return 1;
         }
-        
+
         // Check if target directory is safe
         PhysicalRestore restore = new PhysicalRestore(backupDir, targetDir);
         if (!restore.isTargetSafe()) {
@@ -107,7 +87,50 @@ public class DieselRestore {
             System.err.println("Use a different directory or empty it first.");
             return 1;
         }
-        
+
+        printRestoreHeader(backupDirPath, targetDirPath, options.pitrTimestamp);
+        restore.displayBackupInfo();
+        System.out.println();
+
+        // Confirm restore (skipped with --yes for non-interactive PITR runs)
+        if (!options.assumeYes && !confirmRestore()) {
+            return 0;
+        }
+        return executeRestore(restore, backupDir, targetDir, targetDirPath, options);
+    }
+
+    private static final class RestoreOptions {
+        String pitrTimestamp;
+        String walDirPath;
+        boolean assumeYes;
+    }
+
+    /** Parses the option at {@code index}, returning the last consumed index or -1 on error. */
+    private static int parseRestoreOption(String[] args, int index, RestoreOptions options) {
+        String arg = args[index];
+        if ("--yes".equals(arg)) {
+            options.assumeYes = true;
+            return index;
+        }
+        if ("--pitr".equals(arg) || "--wal-dir".equals(arg)) {
+            if (index + 1 >= args.length) {
+                System.err.println("Error: " + arg + " requires a "
+                        + ("--pitr".equals(arg) ? "timestamp" : "directory") + " argument");
+                return -1;
+            }
+            if ("--pitr".equals(arg)) {
+                options.pitrTimestamp = args[++index];
+            } else {
+                options.walDirPath = args[++index];
+            }
+            return index;
+        }
+        System.err.println("Unknown restore option: " + arg);
+        printUsage();
+        return -1;
+    }
+
+    private static void printRestoreHeader(String backupDirPath, String targetDirPath, String pitrTimestamp) {
         System.out.println("DieselDB Physical Restore Tool");
         System.out.println("===============================");
         System.out.println("Backup: " + backupDirPath);
@@ -116,31 +139,29 @@ public class DieselRestore {
             System.out.println("PITR target: " + pitrTimestamp);
         }
         System.out.println();
-        
-        // Display backup information
-        restore.displayBackupInfo();
-        System.out.println();
-        
-        // Confirm restore (skipped with --yes for non-interactive PITR runs)
-        if (!assumeYes) {
-            System.out.print("Proceed with restore? (yes/no): ");
-            java.util.Scanner scanner = new java.util.Scanner(System.in);
-            String response = scanner.nextLine().trim().toLowerCase();
-            scanner.close();
+    }
 
-            if (!response.equals("yes") && !response.equals("y")) {
-                System.out.println("Restore cancelled.");
-                return 0;
-            }
+    private static boolean confirmRestore() {
+        System.out.print("Proceed with restore? (yes/no): ");
+        java.util.Scanner scanner = new java.util.Scanner(System.in);
+        String response = scanner.nextLine().trim().toLowerCase();
+        scanner.close();
+        if (!response.equals("yes") && !response.equals("y")) {
+            System.out.println("Restore cancelled.");
+            return false;
         }
-        
+        return true;
+    }
+
+    private static int executeRestore(PhysicalRestore restore, Path backupDir, Path targetDir,
+                                      String targetDirPath, RestoreOptions options) {
         try {
-            if (pitrTimestamp != null) {
+            if (options.pitrTimestamp != null) {
                 // Point-in-time restore: chain-restore, then replay the staged
                 // WAL up to the requested timestamp (prompt 4 #43).
-                long targetMs = PitrManager.parseTimestamp(pitrTimestamp);
-                Path walDir = walDirPath != null
-                        ? Paths.get(walDirPath)
+                long targetMs = PitrManager.parseTimestamp(options.pitrTimestamp);
+                Path walDir = options.walDirPath != null
+                        ? Paths.get(options.walDirPath)
                         : backupDir;
                 diesel.recovery.PitrResult result = PitrManager.recoverToTimestamp(
                         backupDir, java.util.List.of(), walDir, targetDir, targetMs);
@@ -161,7 +182,6 @@ public class DieselRestore {
             System.out.println("   diesel_server " + targetDirPath);
             System.out.println("2. Verify the database integrity:");
             System.out.println("   diesel_cli --database " + targetDirPath + " \"SELECT COUNT(*) FROM information_schema.tables\"");
-
         } catch (Exception e) {
             System.err.println("Restore failed: " + e.getMessage());
             e.printStackTrace();

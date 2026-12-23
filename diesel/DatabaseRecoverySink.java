@@ -81,45 +81,52 @@ public final class DatabaseRecoverySink implements MvccRedoSink, MvccUndoSink {
         }
 
         for (Map.Entry<String, int[]> entry : payload.getDeletedRows().entrySet()) {
-            Table table = database.findTable(entry.getKey());
-            if (table == null) {
-                LOGGER.warn("Recovery: unknown table in COMMIT payload: {}", entry.getKey());
-                rowsSkipped.addAndGet(entry.getValue().length);
-                continue;
-            }
-            // The in-memory tombstone set is transient: commit-time deletes
-            // must be re-applied from the payload, mirroring executeCommit.
-            for (int rowIndex : entry.getValue()) {
-                if (rowIndex < 0 || rowIndex >= table.getRawRowCount()) {
-                    LOGGER.warn("Recovery: deleted row index out of range: {} [{}]", entry.getKey(), rowIndex);
-                    rowsSkipped.incrementAndGet();
-                    continue;
-                }
-                table.markDeleted(rowIndex);
-                table.markRowCommitted(rowIndex, csn);
-            }
+            replayDeletedRows(entry.getKey(), entry.getValue(), csn);
         }
-
         for (Map.Entry<String, int[]> entry : payload.getModifiedRows().entrySet()) {
-            Table table = database.findTable(entry.getKey());
-            if (table == null) {
-                LOGGER.warn("Recovery: unknown table in COMMIT payload: {}", entry.getKey());
-                rowsSkipped.addAndGet(entry.getValue().length);
-                continue;
-            }
-            for (int rowIndex : entry.getValue()) {
-                if (rowIndex < 0 || rowIndex >= table.getRawRowCount()) {
-                    // Row never made it to disk (crash before the commit-time
-                    // persist): nothing to stamp, the index no longer exists.
-                    LOGGER.debug("Recovery: modified row index out of range: "
-                            + entry.getKey() + "[" + rowIndex + "]");
-                    rowsSkipped.incrementAndGet();
-                    continue;
-                }
-                table.markRowCommitted(rowIndex, csn);
-            }
+            replayModifiedRows(entry.getKey(), entry.getValue(), csn);
         }
         commitsReplayed.incrementAndGet();
+    }
+
+    private void replayDeletedRows(String tableName, int[] rowIndexes, long csn) {
+        Table table = database.findTable(tableName);
+        if (table == null) {
+            LOGGER.warn("Recovery: unknown table in COMMIT payload: {}", tableName);
+            rowsSkipped.addAndGet(rowIndexes.length);
+            return;
+        }
+        // The in-memory tombstone set is transient: commit-time deletes
+        // must be re-applied from the payload, mirroring executeCommit.
+        for (int rowIndex : rowIndexes) {
+            if (rowIndex < 0 || rowIndex >= table.getRawRowCount()) {
+                LOGGER.warn("Recovery: deleted row index out of range: {} [{}]", tableName, rowIndex);
+                rowsSkipped.incrementAndGet();
+                continue;
+            }
+            table.markDeleted(rowIndex);
+            table.markRowCommitted(rowIndex, csn);
+        }
+    }
+
+    private void replayModifiedRows(String tableName, int[] rowIndexes, long csn) {
+        Table table = database.findTable(tableName);
+        if (table == null) {
+            LOGGER.warn("Recovery: unknown table in COMMIT payload: {}", tableName);
+            rowsSkipped.addAndGet(rowIndexes.length);
+            return;
+        }
+        for (int rowIndex : rowIndexes) {
+            if (rowIndex < 0 || rowIndex >= table.getRawRowCount()) {
+                // Row never made it to disk (crash before the commit-time
+                // persist): nothing to stamp, the index no longer exists.
+                LOGGER.debug("Recovery: modified row index out of range: "
+                        + tableName + "[" + rowIndex + "]");
+                rowsSkipped.incrementAndGet();
+                continue;
+            }
+            table.markRowCommitted(rowIndex, csn);
+        }
     }
 
     // ─── MvccUndoSink ───────────────────────────────────────────────────

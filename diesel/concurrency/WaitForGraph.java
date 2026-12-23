@@ -95,40 +95,11 @@ public final class WaitForGraph {
 
         while (!stack.isEmpty()) {
             DfsNode current = stack.peek();
-            Long node = current.node;
-            int index = current.index;
-
-Integer nodeColor = colors.getOrDefault(node, 0);
-        if (nodeColor == 0) { // WHITE - first visit
-            colors.put(node, 1); // GRAY
-            path.addLast(node);
-
-                // Visit neighbors
-                Set<Long> neighbors = adjacency.getOrDefault(node, Collections.emptySet());
-                List<Long> neighborsList = new ArrayList<>(neighbors);
-                
-                if (index < neighborsList.size()) {
-                    Long neighbor = neighborsList.get(index);
-                    current.index++; // advance to next neighbor for next time
-                    stack.push(new DfsNode(neighbor, 0));
-                    
-                    // Check for cycle: if we see a GRAY node, we found a cycle
-                    Integer neighborColor = colors.getOrDefault(neighbor, 0);
-                    if (neighborColor == 1) { // GRAY
-                        // A GRAY node left by an earlier DFS root is not in the current path
-                        int cycleStart = path.indexOf(neighbor);
-                        if (cycleStart >= 0) {
-                            List<Long> cycle = new ArrayList<>(path.subList(cycleStart, path.size()));
-                            cycle.add(neighbor); // close: ... -> neighbor
-                            return cycle;
-                        }
-                        colors.put(neighbor, 2);
-                    }
-                } else {
-                    // All neighbors visited, finish this node
-                    colors.put(node, 2); // BLACK
-                    path.removeLast();
-                    stack.pop();
+            Integer nodeColor = colors.getOrDefault(current.node, 0);
+            if (nodeColor == 0) { // WHITE - first visit
+                List<Long> cycle = visitWhiteNode(current, colors, path, stack);
+                if (!cycle.isEmpty()) {
+                    return cycle;
                 }
             } else if (nodeColor == 1) { // GRAY - already in stack
                 // Back edge already handled, just pop
@@ -138,7 +109,43 @@ Integer nodeColor = colors.getOrDefault(node, 0);
                 stack.pop();
             }
         }
-        
+
+        return Collections.emptyList();
+    }
+
+    private List<Long> visitWhiteNode(DfsNode current, Map<Long, Integer> colors,
+                                      LinkedList<Long> path, Stack<DfsNode> stack) {
+        Long node = current.node;
+        colors.put(node, 1); // GRAY
+        path.addLast(node);
+
+        Set<Long> neighbors = adjacency.getOrDefault(node, Collections.emptySet());
+        List<Long> neighborsList = new ArrayList<>(neighbors);
+        if (current.index < neighborsList.size()) {
+            Long neighbor = neighborsList.get(current.index);
+            current.index++; // advance to next neighbor for next time
+            stack.push(new DfsNode(neighbor, 0));
+            return checkNeighborForCycle(neighbor, colors, path);
+        }
+        // All neighbors visited, finish this node
+        colors.put(node, 2); // BLACK
+        path.removeLast();
+        stack.pop();
+        return Collections.emptyList();
+    }
+
+    private List<Long> checkNeighborForCycle(Long neighbor, Map<Long, Integer> colors,
+                                             LinkedList<Long> path) {
+        if (colors.getOrDefault(neighbor, 0) == 1) { // GRAY
+            // A GRAY node left by an earlier DFS root is not in the current path
+            int cycleStart = path.indexOf(neighbor);
+            if (cycleStart >= 0) {
+                List<Long> cycle = new ArrayList<>(path.subList(cycleStart, path.size()));
+                cycle.add(neighbor); // close: ... -> neighbor
+                return cycle;
+            }
+            colors.put(neighbor, 2);
+        }
         return Collections.emptyList();
     }
 

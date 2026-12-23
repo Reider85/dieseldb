@@ -113,9 +113,17 @@ public final class VectorizedAggregate {
             return switch (spec.function) {
                 case COUNT -> long.class;
                 case AVG -> double.class;
-                case SUM -> floating ? double.class : long.class;
-                default -> valueType == null ? double.class : valueType;
+                case SUM -> sumResultType();
+                default -> defaultResultType();
             };
+        }
+
+        private Class<?> sumResultType() {
+            return floating ? double.class : long.class;
+        }
+
+        private Class<?> defaultResultType() {
+            return valueType == null ? double.class : valueType;
         }
 
         Object result() {
@@ -125,13 +133,25 @@ public final class VectorizedAggregate {
             if (valueCount == 0) {
                 return null;
             }
+            return nonEmptyResult();
+        }
+
+        private Object nonEmptyResult() {
             return switch (spec.function) {
-                case SUM -> floating ? Double.valueOf(doubleTotal) : Long.valueOf(longTotal);
-                case AVG -> Double.valueOf(floating ? doubleTotal / valueCount : (double) longTotal / valueCount);
+                case SUM -> sumResult();
+                case AVG -> avgResult();
                 case MIN -> minimum;
                 case MAX -> maximum;
                 default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
             };
+        }
+
+        private Object sumResult() {
+            return floating ? Double.valueOf(doubleTotal) : Long.valueOf(longTotal);
+        }
+
+        private Object avgResult() {
+            return Double.valueOf(floating ? doubleTotal / valueCount : (double) longTotal / valueCount);
         }
 
         BigDecimal sumAsDecimal() {
@@ -157,73 +177,101 @@ public final class VectorizedAggregate {
             }
             Column column = batch.column(spec.column);
             if (column instanceof IntColumn ints) {
-                int[] gathered = new int[ints.size()];
-                int n = 0;
-                for (int row = 0; row < ints.size(); row++) {
-                    if (!ints.isNull(row)) {
-                        gathered[n++] = ints.get(row);
-                    }
-                }
-                remember(int.class, n);
-                if (n > 0) {
-                    switch (spec.function) {
-                        case COUNT -> valueCount += n;
-                        case SUM, AVG -> {
-                            longTotal += SimdAccelerator.sumInt(gathered, n);
-                            valueCount += n;
-                        }
-                        case MIN -> updateMin(SimdAccelerator.minInt(gathered, n));
-                        case MAX -> updateMax(SimdAccelerator.maxInt(gathered, n));
-                        default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
-                    }
-                }
+                consumeInts(ints);
             } else if (column instanceof LongColumn longs) {
-                long[] gathered = new long[longs.size()];
-                int n = 0;
-                for (int row = 0; row < longs.size(); row++) {
-                    if (!longs.isNull(row)) {
-                        gathered[n++] = longs.get(row);
-                    }
-                }
-                remember(long.class, n);
-                if (n > 0) {
-                    switch (spec.function) {
-                        case COUNT -> valueCount += n;
-                        case SUM, AVG -> {
-                            longTotal += SimdAccelerator.sumLong(gathered, n);
-                            valueCount += n;
-                        }
-                        case MIN -> updateMin(SimdAccelerator.minLong(gathered, n));
-                        case MAX -> updateMax(SimdAccelerator.maxLong(gathered, n));
-                        default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
-                    }
-                }
+                consumeLongs(longs);
             } else if (column instanceof DoubleColumn doubles) {
-                double[] gathered = new double[doubles.size()];
-                int n = 0;
-                for (int row = 0; row < doubles.size(); row++) {
-                    if (!doubles.isNull(row)) {
-                        gathered[n++] = doubles.get(row);
-                    }
-                }
-                remember(double.class, n);
-                if (n > 0) {
-                    floating = true;
-                    switch (spec.function) {
-                        case COUNT -> valueCount += n;
-                        case SUM, AVG -> {
-                            doubleTotal += SimdAccelerator.sumDouble(gathered, n);
-                            valueCount += n;
-                        }
-                        case MIN -> updateMin(SimdAccelerator.minDouble(gathered, n));
-                        case MAX -> updateMax(SimdAccelerator.maxDouble(gathered, n));
-                        default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
-                    }
-                }
+                consumeDoubles(doubles);
             } else {
-                for (int row = 0; row < batch.rowCount(); row++) {
-                    consumeRow(batch, row);
+                consumeGeneric(batch);
+            }
+        }
+
+        private void consumeInts(IntColumn ints) {
+            int[] gathered = new int[ints.size()];
+            int n = 0;
+            for (int row = 0; row < ints.size(); row++) {
+                if (!ints.isNull(row)) {
+                    gathered[n++] = ints.get(row);
                 }
+            }
+            remember(int.class, n);
+            if (n > 0) {
+                accumulateInts(gathered, n);
+            }
+        }
+
+        private void accumulateInts(int[] gathered, int n) {
+            switch (spec.function) {
+                case COUNT -> valueCount += n;
+                case SUM, AVG -> {
+                    longTotal += SimdAccelerator.sumInt(gathered, n);
+                    valueCount += n;
+                }
+                case MIN -> updateMin(SimdAccelerator.minInt(gathered, n));
+                case MAX -> updateMax(SimdAccelerator.maxInt(gathered, n));
+                default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
+            }
+        }
+
+        private void consumeLongs(LongColumn longs) {
+            long[] gathered = new long[longs.size()];
+            int n = 0;
+            for (int row = 0; row < longs.size(); row++) {
+                if (!longs.isNull(row)) {
+                    gathered[n++] = longs.get(row);
+                }
+            }
+            remember(long.class, n);
+            if (n > 0) {
+                accumulateLongs(gathered, n);
+            }
+        }
+
+        private void accumulateLongs(long[] gathered, int n) {
+            switch (spec.function) {
+                case COUNT -> valueCount += n;
+                case SUM, AVG -> {
+                    longTotal += SimdAccelerator.sumLong(gathered, n);
+                    valueCount += n;
+                }
+                case MIN -> updateMin(SimdAccelerator.minLong(gathered, n));
+                case MAX -> updateMax(SimdAccelerator.maxLong(gathered, n));
+                default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
+            }
+        }
+
+        private void consumeDoubles(DoubleColumn doubles) {
+            double[] gathered = new double[doubles.size()];
+            int n = 0;
+            for (int row = 0; row < doubles.size(); row++) {
+                if (!doubles.isNull(row)) {
+                    gathered[n++] = doubles.get(row);
+                }
+            }
+            remember(double.class, n);
+            if (n > 0) {
+                floating = true;
+                accumulateDoubles(gathered, n);
+            }
+        }
+
+        private void accumulateDoubles(double[] gathered, int n) {
+            switch (spec.function) {
+                case COUNT -> valueCount += n;
+                case SUM, AVG -> {
+                    doubleTotal += SimdAccelerator.sumDouble(gathered, n);
+                    valueCount += n;
+                }
+                case MIN -> updateMin(SimdAccelerator.minDouble(gathered, n));
+                case MAX -> updateMax(SimdAccelerator.maxDouble(gathered, n));
+                default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
+            }
+        }
+
+        private void consumeGeneric(Batch batch) {
+            for (int row = 0; row < batch.rowCount(); row++) {
+                consumeRow(batch, row);
             }
         }
 
@@ -239,35 +287,58 @@ public final class VectorizedAggregate {
                 return;
             }
             if (value instanceof Number number) {
-                Class<?> numericType = number instanceof Double || number instanceof Float ? double.class
-                        : number instanceof Long ? long.class : int.class;
-                remember(numericType, 1);
-                switch (spec.function) {
-                    case COUNT -> valueCount++;
-                    case SUM, AVG -> {
-                        if (floating) {
-                            doubleTotal += number.doubleValue();
-                        } else {
-                            longTotal += number.longValue();
-                        }
-                        valueCount++;
-                    }
-                    case MIN -> updateMin(number);
-                    case MAX -> updateMax(number);
-                    default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
-                }
-            } else if (value instanceof Comparable<?> comparable && (spec.function.equals(MIN) || spec.function.equals(MAX))) {
-                remember(String.class, 1);
-                @SuppressWarnings("unchecked")
-                Comparable<Object> candidate = (Comparable<Object>) comparable;
-                if (spec.function.equals(MIN)) {
-                    updateMin(candidate);
-                } else {
-                    updateMax(candidate);
-                }
+                consumeNumber(number);
+            } else if (consumeComparable(value)) {
+                return;
             } else if (spec.function.equals(COUNT)) {
                 valueCount++;
             }
+        }
+
+        private void consumeNumber(Number number) {
+            remember(numericType(number), 1);
+            switch (spec.function) {
+                case COUNT -> valueCount++;
+                case SUM, AVG -> accumulateNumber(number);
+                case MIN -> updateMin(number);
+                case MAX -> updateMax(number);
+                default -> throw new IllegalArgumentException("Unsupported aggregate function: " + spec.function);
+            }
+        }
+
+        private static Class<?> numericType(Number number) {
+            if (number instanceof Double || number instanceof Float) {
+                return double.class;
+            }
+            if (number instanceof Long) {
+                return long.class;
+            }
+            return int.class;
+        }
+
+        private void accumulateNumber(Number number) {
+            if (floating) {
+                doubleTotal += number.doubleValue();
+            } else {
+                longTotal += number.longValue();
+            }
+            valueCount++;
+        }
+
+        private boolean consumeComparable(Object value) {
+            if (!(value instanceof Comparable<?> comparable)
+                    || !(spec.function.equals(MIN) || spec.function.equals(MAX))) {
+                return false;
+            }
+            remember(String.class, 1);
+            @SuppressWarnings("unchecked")
+            Comparable<Object> candidate = (Comparable<Object>) comparable;
+            if (spec.function.equals(MIN)) {
+                updateMin(candidate);
+            } else {
+                updateMax(candidate);
+            }
+            return true;
         }
 
         private void remember(Class<?> type, int seen) {
