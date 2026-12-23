@@ -1,6 +1,7 @@
 package diesel;
 
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -17,7 +18,7 @@ import java.util.UUID;
 class ExecutePreparedMessage implements Serializable {
     private static final long serialVersionUID = 1L;
     private final String statementId;
-    private final List<Object> params;
+    private final List<Serializable> params;
     private final UUID transactionId;
 
     /**
@@ -29,8 +30,13 @@ class ExecutePreparedMessage implements Serializable {
      */
     public ExecutePreparedMessage(String statementId, List<Object> params, UUID transactionId) {
         this.statementId = statementId;
-        this.params = params;
+        this.params = params == null ? null : serializableList(params);
         this.transactionId = transactionId;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Serializable> serializableList(List<Object> values) {
+        return (List<Serializable>) (List<?>) new ArrayList<>(values);
     }
 
     /**
@@ -48,7 +54,12 @@ class ExecutePreparedMessage implements Serializable {
      * @return the parameters, or null when none were bound
      */
     public List<Object> getParams() {
-        return params;
+        return objectList(params);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> objectList(List<Serializable> values) {
+        return values == null ? null : (List<Object>) (List<?>) values;
     }
 
     /**

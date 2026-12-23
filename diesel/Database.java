@@ -7305,8 +7305,8 @@ public class Database {
             return;
         }
         try {
-            byte[] payload = TruncatePayload.serialize(tableName, snapshot.rows,
-                    snapshot.sequenceValues);
+            byte[] payload = TruncatePayload.serialize(tableName, snapshot.getRows(),
+                    snapshot.getSequenceValues());
             writer.append(txid, WALOpcode.TRUNCATE, null, payload);
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("WAL TRUNCATE append failed (statement continues): " + e.getMessage());

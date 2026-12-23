@@ -58,28 +58,38 @@ public final class TruncatePayload {
         Objects.requireNonNull(bytes, "bytes");
         try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
             Data data = (Data) ois.readObject();
-            return new TruncatePayload(data.tableName, data.rows, data.sequenceValues);
+            return new TruncatePayload(data.tableName, objectRows(data.rows), data.sequenceValues);
         } catch (IOException | ClassNotFoundException | ClassCastException e) {
             throw new IllegalArgumentException("Malformed TRUNCATE payload: " + e.getMessage(), e);
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> objectRows(List<Map<String, Serializable>> rows) {
+        return (List<Map<String, Object>>) (List<?>) rows;
+    }
+
     private static final class Data implements Serializable {
         private static final long serialVersionUID = 1L;
         final String tableName;
-        final List<Map<String, Object>> rows = new ArrayList<>();
-        final Map<String, Long> sequenceValues = new HashMap<>();
+        private final List<Map<String, Serializable>> rows = new ArrayList<>();
+        private final Map<String, Long> sequenceValues = new HashMap<>();
 
         Data(String tableName, List<Map<String, Object>> rows, Map<String, Long> sequenceValues) {
             this.tableName = tableName;
             if (rows != null) {
                 for (Map<String, Object> row : rows) {
-                    this.rows.add(row == null ? null : new LinkedHashMap<>(row));
+                    this.rows.add(row == null ? null : serializableRow(row));
                 }
             }
             if (sequenceValues != null) {
                 this.sequenceValues.putAll(sequenceValues);
             }
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<String, Serializable> serializableRow(Map<String, Object> row) {
+            return (Map<String, Serializable>) (Map<?, ?>) new LinkedHashMap<>(row);
         }
     }
 }

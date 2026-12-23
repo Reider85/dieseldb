@@ -1,5 +1,7 @@
 package diesel.storage.page;
 
+import java.io.Serializable;
+
 /**
  * Page identifier for page-based storage (R3-002).
  * A page address consists of three components: tablespace, file, and page number.
@@ -7,7 +9,8 @@ package diesel.storage.page;
  * <p>Immutable, thread-safe, value semantics via record.
  * Suitable for use as BufferPool keys (hash/equals/Comparable).
  */
-public record PageId(long tablespaceId, long fileId, long pageNum) {
+public record PageId(long tablespaceId, long fileId, long pageNum) implements Serializable {
+    private static final long serialVersionUID = 1L;
 
     /**
      * Computes the file offset for this page, given the page size.

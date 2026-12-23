@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -391,14 +392,14 @@ public abstract class AbstractRowStorage implements RowStorage {
             problems.add("format version " + data.formatVersion + " exceeds supported "
                     + CURRENT_STORAGE_FORMAT_VERSION);
         }
-        if (data.rowCount != data.rows.size()) {
+        if (data.rowCount != data.getRows().size()) {
             problems.add("recorded row count " + data.rowCount
-                    + " does not match loaded rows " + data.rows.size());
+                    + " does not match loaded rows " + data.getRows().size());
         }
-        if (!columnsMatch(this.columns, data.columns)) {
-            problems.add("stored columns " + data.columns + " do not match schema " + this.columns);
+        if (!columnsMatch(this.columns, data.getColumns())) {
+            problems.add("stored columns " + data.getColumns() + " do not match schema " + this.columns);
         }
-        if (!typesMatch(this.columnTypes, data.columnTypes)) {
+        if (!typesMatch(this.columnTypes, data.getColumnTypes())) {
             problems.add("stored column types do not match schema");
         }
         return problems;
@@ -442,18 +443,30 @@ public abstract class AbstractRowStorage implements RowStorage {
     public static final class SerializedTableData implements Serializable {
         private static final long serialVersionUID = 1L;
         public final int formatVersion;
-        public final List<String> columns;
-        public final Map<String, Class<?>> columnTypes;
+        private final List<String> columns;
+        private final Map<String, Class<?>> columnTypes;
         final int rowCount;
-        final List<?> rows;
+        private final List<Serializable> rows;
 
         SerializedTableData(int formatVersion, List<String> columns, Map<String, Class<?>> columnTypes,
                             List<Object[]> rows) {
             this.formatVersion = formatVersion;
-            this.columns = columns;
-            this.columnTypes = columnTypes;
+            this.columns = new ArrayList<>(columns);
+            this.columnTypes = new HashMap<>(columnTypes);
             this.rowCount = rows.size();
-            this.rows = rows;
+            this.rows = new ArrayList<>(rows);
+        }
+
+        public List<String> getColumns() {
+            return columns;
+        }
+
+        public Map<String, Class<?>> getColumnTypes() {
+            return columnTypes;
+        }
+
+        public List<?> getRows() {
+            return rows;
         }
     }
 

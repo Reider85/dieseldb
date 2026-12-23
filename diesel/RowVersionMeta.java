@@ -1,6 +1,7 @@
 package diesel;
 
 import java.io.Serializable;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -28,7 +29,17 @@ public class RowVersionMeta implements Serializable {
     private long xmin; // creator txid; 0 = bootstrap
     private long xmax; // deleter txid; 0 = alive
     private long commandId; // statement ordinal; 0 = unused
-    private Map<String, Object> committedValues; // pre-image of the last change (null = no retained pre-image)
+    private Map<String, Serializable> committedValues; // pre-image of the last change (null = no retained pre-image)
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Serializable> serializableValues(Map<String, Object> values) {
+        return values == null ? null : (Map<String, Serializable>) (Map<?, ?>) values;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> objectValues(Map<String, Serializable> values) {
+        return values == null ? null : (Map<String, Object>) (Map<?, ?>) values;
+    }
     private boolean uncommittedInsert;
     private boolean uncommittedDelete;
     private boolean uncommittedUpdate;
@@ -57,7 +68,7 @@ public class RowVersionMeta implements Serializable {
         this.xmin = xmin;
         this.xmax = 0;
         this.commandId = 0;
-        this.committedValues = committedValues;
+        this.committedValues = serializableValues(committedValues);
         this.uncommittedInsert = true;
         this.uncommittedDelete = false;
         this.uncommittedUpdate = false;
@@ -150,7 +161,7 @@ public class RowVersionMeta implements Serializable {
         this.xmin = xmin;
         this.xmax = xmax;
         this.commandId = commandId;
-        this.committedValues = committedValues;
+        this.committedValues = serializableValues(committedValues);
         this.uncommittedInsert = uncommittedInsert;
         this.uncommittedDelete = uncommittedDelete;
         this.uncommittedUpdate = uncommittedUpdate;
@@ -166,9 +177,9 @@ public class RowVersionMeta implements Serializable {
      * @return a deep copy of the values map with identical flags
      */
     public RowVersionMeta copy() {
-        Map<String, Object> copiedValues =
-                committedValues == null ? null : new java.util.HashMap<>(committedValues);
-        return new RowVersionMeta(xmin, xmax, commandId, copiedValues,
+        Map<String, Serializable> copiedValues =
+                committedValues == null ? null : new HashMap<>(committedValues);
+        return new RowVersionMeta(xmin, xmax, commandId, objectValues(copiedValues),
                 uncommittedInsert, uncommittedDelete, uncommittedUpdate, ownerTxid, lastCommittedCsn);
     }
 
@@ -198,11 +209,11 @@ public class RowVersionMeta implements Serializable {
     }
 
     public Map<String, Object> getCommittedValues() {
-        return committedValues;
+        return objectValues(committedValues);
     }
 
     public void setCommittedValues(Map<String, Object> committedValues) {
-        this.committedValues = committedValues;
+        this.committedValues = serializableValues(committedValues);
     }
 
     public boolean isUncommittedInsert() {

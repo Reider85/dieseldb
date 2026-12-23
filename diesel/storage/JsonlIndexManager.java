@@ -574,8 +574,8 @@ public final class JsonlIndexManager {
             oos.flush();
             afw.commit();
         }
-        LOGGER.info("JsonlIndexManager {} persisted {} index entries to {}", tableName, sidecar.rowIdToPosition.size(),
-                idxFile);
+        LOGGER.info("JsonlIndexManager {} persisted {} index entries to {}", tableName,
+                sidecar.getRowIdToPosition().size(), idxFile);
     }
 
     /**
@@ -605,10 +605,11 @@ public final class JsonlIndexManager {
         IndexSidecar sidecar = readSidecar(new File(idxFile));
         File dataFile = new File(dataPath);
         if (sidecar != null && dataFile.exists()
-                && sidecar.dataMtime == dataFile.lastModified()
-                && sidecar.dataSize == dataFile.length()
-                && columnsMatch(sidecar.columns, columns)
-                && (sidecar.rowIdToPosition == null || sidecar.rowIdToPosition.size() == rows.size())) {
+                && sidecar.getDataMtime() == dataFile.lastModified()
+                && sidecar.getDataSize() == dataFile.length()
+                && columnsMatch(sidecar.getColumns(), columns)
+                && (sidecar.getRowIdToPosition() == null
+                    || sidecar.getRowIdToPosition().size() == rows.size())) {
             adoptSidecar(sidecar);
             loadedFromSidecar = true;
             LOGGER.info("JsonlIndexManager {} loaded {} index entries from sidecar {}", tableName,
@@ -619,7 +620,7 @@ public final class JsonlIndexManager {
         nestedIndexes.clear();
         reindex();
         if (sidecar != null) {
-            for (String column : sidecar.indexedColumns) {
+            for (String column : sidecar.getIndexedColumns()) {
                 createIndex(column);
             }
         }
@@ -966,7 +967,7 @@ public final class JsonlIndexManager {
         try (FileInputStream fis = new FileInputStream(idxFile);
              ObjectInputStream ois = new ObjectInputStream(fis)) {
             Object obj = ois.readObject();
-            if (obj instanceof IndexSidecar sidecar && sidecar.formatVersion <= IndexSidecar.FORMAT_VERSION) {
+            if (obj instanceof IndexSidecar sidecar && sidecar.getFormatVersion() <= IndexSidecar.FORMAT_VERSION) {
                 return sidecar;
             }
             return null;
@@ -983,35 +984,35 @@ public final class JsonlIndexManager {
         secondaryIndexes.clear();
         nestedIndexes.clear();
         deletedRowIds.clear();
-        if (sidecar.primaryKeyRowIds != null) {
-            primaryKeyIndex.putAll(sidecar.primaryKeyRowIds);
+        if (sidecar.getPrimaryKeyRowIds() != null) {
+            primaryKeyIndex.putAll(sidecar.getPrimaryKeyRowIds());
         }
-        if (sidecar.secondaryRowIds != null) {
-            adoptPostings(sidecar.secondaryRowIds, secondaryIndexes);
+        if (sidecar.getSecondaryRowIds() != null) {
+            adoptPostings(sidecar.getSecondaryRowIds(), secondaryIndexes);
         }
-        if (sidecar.nestedRowIds != null) {
-            adoptNestedPostings(sidecar.nestedRowIds);
+        if (sidecar.getNestedRowIds() != null) {
+            adoptNestedPostings(sidecar.getNestedRowIds());
         }
         rowIdToPosition.clear();
-        rowIdToPosition.putAll(sidecar.rowIdToPosition);
+        rowIdToPosition.putAll(sidecar.getRowIdToPosition());
         // o2 JSONL-2: rebuild the exact inverse of the adopted map.
         positionToRowIdMap.clear();
         for (Map.Entry<Long, Integer> e : rowIdToPosition.entrySet()) {
             positionToRowIdMap.put(e.getValue(), e.getKey());
         }
-        nextRowId = Math.max(sidecar.nextRowId,
+        nextRowId = Math.max(sidecar.getNextRowId(),
                 (rowIdToPosition.isEmpty() ? 0L : rowIdToPosition.lastKey()) + 1);
     }
 
-    private void adoptPostings(Map<String, Map<Object, List<Long>>> source,
+    private void adoptPostings(Map<String, ? extends Map<?, ? extends List<Long>>> source,
                                Map<String, NavigableMap<Object, LinkedHashSet<Long>>> target) {
-        for (Map.Entry<String, Map<Object, List<Long>>> e : source.entrySet()) {
+        for (Map.Entry<String, ? extends Map<?, ? extends List<Long>>> e : source.entrySet()) {
             target.put(e.getKey(), convertPostings(e.getValue()));
         }
     }
 
-    private void adoptNestedPostings(Map<String, Map<Object, List<Long>>> source) {
-        for (Map.Entry<String, Map<Object, List<Long>>> e : source.entrySet()) {
+    private void adoptNestedPostings(Map<String, ? extends Map<?, ? extends List<Long>>> source) {
+        for (Map.Entry<String, ? extends Map<?, ? extends List<Long>>> e : source.entrySet()) {
             JsonPathResolver.ResolvedPath path = schemaIndex.resolve(e.getKey());
             if (path.columnIndex() >= 0) {
                 nestedIndexes.put(e.getKey(), new NestedIndex(path, convertPostings(e.getValue())));
@@ -1019,9 +1020,9 @@ public final class JsonlIndexManager {
         }
     }
 
-    private static NavigableMap<Object, LinkedHashSet<Long>> convertPostings(Map<Object, List<Long>> source) {
+    private static NavigableMap<Object, LinkedHashSet<Long>> convertPostings(Map<?, ? extends List<Long>> source) {
         NavigableMap<Object, LinkedHashSet<Long>> tree = new TreeMap<>(KEY_ORDER);
-        for (Map.Entry<Object, List<Long>> k : source.entrySet()) {
+        for (Map.Entry<?, ? extends List<Long>> k : source.entrySet()) {
             tree.put(k.getKey(), new LinkedHashSet<>(k.getValue()));
         }
         return tree;
@@ -1049,18 +1050,18 @@ public final class JsonlIndexManager {
         private static final long serialVersionUID = 1L;
         private static final int FORMAT_VERSION = 1;
 
-        final int formatVersion;
-        final String dataPath;
-        final long dataMtime;
-        final long dataSize;
-        final List<String> columns;
-        final String primaryKeyColumn;
-        final List<String> indexedColumns;
-        final Map<Object, Long> primaryKeyRowIds;
-        final Map<String, Map<Object, List<Long>>> secondaryRowIds;
-        final Map<String, Map<Object, List<Long>>> nestedRowIds;
-        final Map<Long, Integer> rowIdToPosition;
-        final long nextRowId;
+        private final int formatVersion;
+        private final String dataPath;
+        private final long dataMtime;
+        private final long dataSize;
+        private final List<String> columns;
+        private final String primaryKeyColumn;
+        private final List<String> indexedColumns;
+        private final Map<Serializable, Long> primaryKeyRowIds;
+        private final Map<String, Map<Serializable, List<Long>>> secondaryRowIds;
+        private final Map<String, Map<Serializable, List<Long>>> nestedRowIds;
+        private final Map<Long, Integer> rowIdToPosition;
+        private final long nextRowId;
 
         IndexSidecar(int formatVersion, String dataPath, long dataMtime, long dataSize, List<String> columns,
                      String primaryKeyColumn, List<String> indexedColumns,
@@ -1075,11 +1076,35 @@ public final class JsonlIndexManager {
             this.columns = columns;
             this.primaryKeyColumn = primaryKeyColumn;
             this.indexedColumns = indexedColumns;
-            this.primaryKeyRowIds = primaryKeyRowIds;
-            this.secondaryRowIds = secondaryRowIds;
-            this.nestedRowIds = nestedRowIds;
+            this.primaryKeyRowIds = serializableKeys(primaryKeyRowIds);
+            this.secondaryRowIds = serializablePostings(secondaryRowIds);
+            this.nestedRowIds = serializablePostings(nestedRowIds);
             this.rowIdToPosition = rowIdToPosition;
             this.nextRowId = nextRowId;
         }
+
+        @SuppressWarnings("unchecked")
+        private static Map<Serializable, Long> serializableKeys(Map<Object, Long> source) {
+            return source == null ? null : (Map<Serializable, Long>) (Map<?, ?>) source;
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<String, Map<Serializable, List<Long>>> serializablePostings(
+                Map<String, Map<Object, List<Long>>> source) {
+            return source == null ? null : (Map<String, Map<Serializable, List<Long>>>) (Map<?, ?>) source;
+        }
+
+        int getFormatVersion() { return formatVersion; }
+        String getDataPath() { return dataPath; }
+        long getDataMtime() { return dataMtime; }
+        long getDataSize() { return dataSize; }
+        List<String> getColumns() { return columns; }
+        String getPrimaryKeyColumn() { return primaryKeyColumn; }
+        List<String> getIndexedColumns() { return indexedColumns; }
+        Map<Serializable, Long> getPrimaryKeyRowIds() { return primaryKeyRowIds; }
+        Map<String, Map<Serializable, List<Long>>> getSecondaryRowIds() { return secondaryRowIds; }
+        Map<String, Map<Serializable, List<Long>>> getNestedRowIds() { return nestedRowIds; }
+        Map<Long, Integer> getRowIdToPosition() { return rowIdToPosition; }
+        long getNextRowId() { return nextRowId; }
     }
 }

@@ -28,7 +28,7 @@ public final class JsonbValue implements Serializable {
         private static final long serialVersionUID = 1L;
         final NodeKind kind;
         final LinkedHashMap<String, Node> object = new LinkedHashMap<>();
-        final List<Node> array = new ArrayList<>();
+        private final List<Node> array = new ArrayList<>();
         String text;
 
         Node(NodeKind kind) {

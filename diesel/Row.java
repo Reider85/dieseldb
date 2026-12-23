@@ -28,7 +28,7 @@ import java.util.Objects;
 public final class Row implements Serializable {
     private static final long serialVersionUID = 1L;
     
-    private final Map<String, Object> values;
+    private final Map<String, Serializable> values;
     private long xmin;
     private long xmax;
     private long commandId;
@@ -38,7 +38,7 @@ public final class Row implements Serializable {
      * Values are defensively copied.
      */
     public Row(Map<String, Object> values) {
-        this.values = new LinkedHashMap<>(Objects.requireNonNull(values));
+        this.values = serializableCopy(values);
         this.xmin = 0;
         this.xmax = 0;
         this.commandId = 0;
@@ -49,10 +49,15 @@ public final class Row implements Serializable {
      * Values are defensively copied.
      */
     public Row(Map<String, Object> values, long xmin, long xmax, long commandId) {
-        this.values = new LinkedHashMap<>(Objects.requireNonNull(values));
+        this.values = serializableCopy(values);
         this.xmin = xmin;
         this.xmax = xmax;
         this.commandId = commandId;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Serializable> serializableCopy(Map<String, Object> values) {
+        return (Map<String, Serializable>) (Map<?, ?>) new LinkedHashMap<>(Objects.requireNonNull(values));
     }
 
     /**
@@ -60,7 +65,12 @@ public final class Row implements Serializable {
      * Defensive copy not needed — LinkedHashMap is not modifiable via this reference.
      */
     public Map<String, Object> getValues() {
-        return values;
+        return objectView(values);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> objectView(Map<String, Serializable> values) {
+        return (Map<String, Object>) (Map<?, ?>) values;
     }
 
     /** Returns the transaction ID that created this version; 0 = bootstrap. */

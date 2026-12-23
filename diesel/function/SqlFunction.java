@@ -11,7 +11,9 @@ import java.util.Map;
 public final class SqlFunction implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    public record ReturnColumn(String name, Class<?> type) {}
+    public record ReturnColumn(String name, Class<?> type) implements Serializable {
+        private static final long serialVersionUID = 1L;
+    }
 
     public static final String FUNCTIONS_TABLE = "DIESEL_FUNCTIONS";
     public static final String KEY_COLUMN = "FUNCTION_KEY";

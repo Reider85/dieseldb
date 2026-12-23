@@ -3,11 +3,13 @@ package diesel.function;
 import diesel.expression.EvaluationContext;
 import diesel.expression.Expression;
 import diesel.expression.ExpressionParser;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-public final class DefaultArgument {
+public final class DefaultArgument implements Serializable {
+    private static final long serialVersionUID = 1L;
     private static final ConcurrentHashMap<String, Expression> COMPILED = new ConcurrentHashMap<>();
 
     private final String expression;

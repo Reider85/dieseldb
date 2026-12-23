@@ -79,7 +79,7 @@ import diesel.partition.PartitionManager;
  * Contract implemented by every index (secondary and clustered) that maps
  * column keys to row indexes.
  */
-interface Index {
+interface Index extends Serializable {
     /**
      * Associates {@code key} with {@code rowIndex}.
      *
@@ -957,11 +957,11 @@ public class Table implements Serializable {
      */
     static final class IndexStateSnapshot implements Serializable {
         private static final long serialVersionUID = 1L;
-        final Map<String, Index> indexes;
-        final Map<String, String> definitions;
-        final Map<String, List<String>> coverColumns;
-        final Map<String, ExpressionIndexDef> expressionIndexes;
-        final Map<String, String> namedUniqueConstraints;
+        private final Map<String, Index> indexes;
+        private final Map<String, String> definitions;
+        private final Map<String, List<String>> coverColumns;
+        private final Map<String, ExpressionIndexDef> expressionIndexes;
+        private final Map<String, String> namedUniqueConstraints;
 
         IndexStateSnapshot(Map<String, Index> indexes, Map<String, String> definitions,
                            Map<String, List<String>> coverColumns,
@@ -1003,18 +1003,18 @@ public class Table implements Serializable {
 
     static final class TruncateSnapshot implements Serializable {
         private static final long serialVersionUID = 1L;
-        final List<Map<String, Object>> rows;
-        final BitSet deletedRows;
-        final Map<Integer, RowVersionMeta> rowVersions;
-        final Set<Integer> uncommittedMvccRows;
-        final Map<String, Long> sequenceValues;
+        private final List<Map<String, Serializable>> rows;
+        private final BitSet deletedRows;
+        private final Map<Integer, RowVersionMeta> rowVersions;
+        private final Set<Integer> uncommittedMvccRows;
+        private final Map<String, Long> sequenceValues;
 
         TruncateSnapshot(List<Map<String, Object>> rows, BitSet deletedRows,
                          Map<Integer, RowVersionMeta> rowVersions,
                          Set<Integer> uncommittedMvccRows, Map<String, Long> sequenceValues) {
             this.rows = new ArrayList<>();
             for (Map<String, Object> row : rows) {
-                this.rows.add(row == null ? null : new LinkedHashMap<>(row));
+                this.rows.add(row == null ? null : serializableRow(row));
             }
             this.deletedRows = deletedRows == null ? new BitSet() : (BitSet) deletedRows.clone();
             this.rowVersions = rowVersions == null ? new HashMap<>()
@@ -1023,6 +1023,20 @@ public class Table implements Serializable {
                     : new HashSet<>(uncommittedMvccRows);
             this.sequenceValues = sequenceValues == null ? new HashMap<>()
                     : new HashMap<>(sequenceValues);
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<String, Serializable> serializableRow(Map<String, Object> row) {
+            return (Map<String, Serializable>) (Map<?, ?>) new LinkedHashMap<>(row);
+        }
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> getRows() {
+            return (List<Map<String, Object>>) (List<?>) rows;
+        }
+
+        Map<String, Long> getSequenceValues() {
+            return sequenceValues;
         }
     }
 
@@ -1085,7 +1099,7 @@ public class Table implements Serializable {
     void restoreTruncateSnapshot(TruncateSnapshot snapshot) {
         tableLock.writeLock().lock();
         try {
-            replaceRowsFromSnapshot(snapshot.rows);
+            replaceRowsFromSnapshot(snapshot.getRows());
             deletedRows = (BitSet) snapshot.deletedRows.clone();
             rowVersions = new ConcurrentHashMap<>(snapshot.rowVersions);
             uncommittedMvccRows = new HashSet<>(snapshot.uncommittedMvccRows);
@@ -1094,7 +1108,7 @@ public class Table implements Serializable {
                 visibilityMap.reset();
             }
             if (sequences != null) {
-                for (Map.Entry<String, Long> entry : snapshot.sequenceValues.entrySet()) {
+                for (Map.Entry<String, Long> entry : snapshot.getSequenceValues().entrySet()) {
                     Sequence sequence = sequences.get(entry.getKey());
                     if (sequence != null) {
                         sequence.resetTo(entry.getValue());
@@ -6121,7 +6135,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                 LOGGER.info("Table {} .table contains storage mirror (SerializedTableData), "
                         + "loading via storage auto_mtime path", tableName);
                 Table table = new Table(database, tableName,
-                        new ArrayList<>(data.columns), new TreeMap<>(data.columnTypes),
+                        new ArrayList<>(data.getColumns()), new TreeMap<>(data.getColumnTypes()),
                         null, new HashMap<String, Sequence>());
                 table.formatVersion = CURRENT_FORMAT_VERSION;
                 if (table.getStorage() instanceof AbstractRowStorage ars) {

@@ -583,11 +583,11 @@ public class JsonlRowStorage extends AbstractRowStorage {
         List<Object[]> previous = new ArrayList<>(rows);
         List<boolean[]> previousPresence = new ArrayList<>(rowPresence);
         try {
-            setSchema(data.columns, data.columnTypes);
-            this.rowColumns = new RowArrays(data.columns);
+            setSchema(data.getColumns(), data.getColumnTypes());
+            this.rowColumns = new RowArrays(data.getColumns());
             rows.clear();
             rowPresence.clear();
-            for (Object row : data.rows) {
+            for (Object row : data.getRows()) {
                 rows.add((Object[]) row);
                 rowPresence.add(allPresent(rowColumns.size()));
             }

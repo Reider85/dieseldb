@@ -39,8 +39,8 @@ public final class MaterializedViewDeltaJournal {
         private final String table;
         private final String operation;
         private final String rowKey;
-        private final Map<String, Object> before;
-        private final Map<String, Object> after;
+        private final Map<String, Serializable> before;
+        private final Map<String, Serializable> after;
 
         public Record(long seq, long csn, String table, String operation,
                       String rowKey, Map<String, Object> before, Map<String, Object> after) {
@@ -49,8 +49,18 @@ public final class MaterializedViewDeltaJournal {
             this.table = table;
             this.operation = operation;
             this.rowKey = rowKey;
-            this.before = before;
-            this.after = after;
+            this.before = serializableMap(before);
+            this.after = serializableMap(after);
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<String, Serializable> serializableMap(Map<String, Object> values) {
+            return values == null ? null : (Map<String, Serializable>) (Map<?, ?>) values;
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Map<String, Object> objectMap(Map<String, Serializable> values) {
+            return values == null ? null : (Map<String, Object>) (Map<?, ?>) values;
         }
 
         public long getSeq() { return seq; }
@@ -58,8 +68,8 @@ public final class MaterializedViewDeltaJournal {
         public String getTable() { return table; }
         public String getOperation() { return operation; }
         public String getRowKey() { return rowKey; }
-        public Map<String, Object> getBefore() { return before; }
-        public Map<String, Object> getAfter() { return after; }
+        public Map<String, Object> getBefore() { return objectMap(before); }
+        public Map<String, Object> getAfter() { return objectMap(after); }
     }
 
     private final Database database;

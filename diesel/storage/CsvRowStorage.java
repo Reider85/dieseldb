@@ -330,7 +330,7 @@ public class CsvRowStorage extends AbstractRowStorage {
      */
     private List<Object[]> convertSerializedRows(SerializedTableData data) {
         List<Object[]> converted = new ArrayList<>(data.rowCount);
-        for (Object element : data.rows) {
+        for (Object element : data.getRows()) {
             if (element instanceof Object[] arr) {
                 converted.add(arr);
             } else if (element == null) {
