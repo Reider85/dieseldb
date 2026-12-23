@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 /** SQL INET support: IPv4/IPv6 literals, CIDR prefixes and containment operators. */
 public final class InetType {
     public static final String TYPE_NAME = "INET";
+    private static final String INVALID_LITERAL_PREFIX = "Invalid INET literal: ";
 
     private static final Pattern IPV4 = Pattern.compile("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})");
     private static final Pattern IPV6_CHARS = Pattern.compile("[0-9a-fA-F:.]+");
@@ -35,7 +36,7 @@ public final class InetType {
         String prefixText = slash < 0 ? null : source.substring(slash + 1).trim();
         if (source.indexOf('/', slash + 1) >= 0 || addressText.isEmpty()
                 || (prefixText != null && prefixText.isEmpty())) {
-            throw new IllegalArgumentException("Invalid INET literal: " + text);
+            throw new IllegalArgumentException(INVALID_LITERAL_PREFIX + text);
         }
         boolean ipv4 = addressText.indexOf(':') < 0;
         validateAddressSyntax(addressText, ipv4, text);
@@ -43,7 +44,7 @@ public final class InetType {
         try {
             bytes = InetAddress.getByName(addressText).getAddress();
         } catch (UnknownHostException e) {
-            throw new IllegalArgumentException("Invalid INET literal: " + text, e);
+            throw new IllegalArgumentException(INVALID_LITERAL_PREFIX + text, e);
         }
         boolean isIpv4 = ipv4 || bytes.length == 4;
         BigInteger value = toBits(bytes, isIpv4);
@@ -65,15 +66,15 @@ public final class InetType {
         if (ipv4) {
             java.util.regex.Matcher matcher = IPV4.matcher(addressText);
             if (!matcher.matches()) {
-                throw new IllegalArgumentException("Invalid INET literal: " + text);
+                throw new IllegalArgumentException(INVALID_LITERAL_PREFIX + text);
             }
             for (int i = 1; i <= 4; i++) {
                 if (Integer.parseInt(matcher.group(i)) > 255) {
-                    throw new IllegalArgumentException("Invalid INET literal: " + text);
+                    throw new IllegalArgumentException(INVALID_LITERAL_PREFIX + text);
                 }
             }
         } else if (!IPV6_CHARS.matcher(addressText).matches()) {
-            throw new IllegalArgumentException("Invalid INET literal: " + text);
+            throw new IllegalArgumentException(INVALID_LITERAL_PREFIX + text);
         }
     }
 

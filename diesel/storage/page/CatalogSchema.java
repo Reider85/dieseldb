@@ -26,6 +26,9 @@ import java.util.StringJoiner;
  */
 public final class CatalogSchema {
 
+    private static final String FIELD_COLUMNS = "columns";
+    private static final String FIELD_UNIQUE = "unique";
+
     private String tableName;
     private final List<ColumnSchema> columns = new ArrayList<>();
     private String primaryKey;
@@ -241,7 +244,7 @@ public final class CatalogSchema {
         writeNullableString(gen, "primaryKey", primaryKey);
         writeNullableString(gen, "storageType", storageType == null ? null : storageType.getTypeName());
 
-        gen.writeFieldName("columns");
+        gen.writeFieldName(FIELD_COLUMNS);
         gen.writeStartArray();
         for (ColumnSchema column : columns) {
             column.write(gen);
@@ -310,7 +313,7 @@ public final class CatalogSchema {
                 case "schemaVersion" -> schema.schemaVersion = nullableLong(parser, value);
                 case "primaryKey" -> schema.primaryKey = nullableText(parser, value, field);
                 case "storageType" -> schema.storageType = nullableStorageType(parser, value, field);
-                case "columns" -> readColumns(parser, value, schema.columns);
+                case FIELD_COLUMNS -> readColumns(parser, value, schema.columns);
                 case "sequences" -> readStrings(parser, value, schema.sequences);
                 case "indices" -> readIndices(parser, value, schema.indices);
                 case "foreignKeys" -> readForeignKeys(parser, value, schema.foreignKeys);
@@ -536,7 +539,7 @@ public final class CatalogSchema {
             gen.writeString(type);
             gen.writeFieldName("nullable");
             gen.writeBoolean(nullable);
-            gen.writeFieldName("unique");
+            gen.writeFieldName(FIELD_UNIQUE);
             gen.writeBoolean(unique);
             if (defaultExpression != null) {
                 gen.writeFieldName("defaultExpression");
@@ -562,7 +565,7 @@ public final class CatalogSchema {
                     case "name" -> column.name = text(parser, value, field);
                     case "type" -> column.type = text(parser, value, field);
                     case "nullable" -> column.nullable = bool(parser, value, field);
-                    case "unique" -> column.unique = bool(parser, value, field);
+                    case FIELD_UNIQUE -> column.unique = bool(parser, value, field);
                     case "defaultExpression" -> {
                         if (value != JsonEvent.VALUE_NULL) {
                             column.defaultExpression = text(parser, value, field);
@@ -626,9 +629,9 @@ public final class CatalogSchema {
             gen.writeStartObject();
             gen.writeFieldName("name");
             gen.writeString(name);
-            gen.writeFieldName("unique");
+            gen.writeFieldName(FIELD_UNIQUE);
             gen.writeBoolean(unique);
-            gen.writeFieldName("columns");
+            gen.writeFieldName(FIELD_COLUMNS);
             gen.writeStartArray();
             for (String column : columns) {
                 gen.writeString(column);
@@ -644,8 +647,8 @@ public final class CatalogSchema {
                 JsonEvent value = parser.nextToken();
                 switch (field) {
                     case "name" -> index.name = text(parser, value, field);
-                    case "unique" -> index.unique = bool(parser, value, field);
-                    case "columns" -> readStrings(parser, value, index.columns);
+                    case FIELD_UNIQUE -> index.unique = bool(parser, value, field);
+                    case FIELD_COLUMNS -> readStrings(parser, value, index.columns);
                     default -> parser.skipChildren();
                 }
             }

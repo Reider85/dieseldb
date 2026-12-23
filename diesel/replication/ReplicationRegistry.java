@@ -10,7 +10,10 @@ import java.util.concurrent.CopyOnWriteArraySet;
  * Provides thread-safe access to replication metadata.
  */
 public class ReplicationRegistry {
-    
+
+    private static final String PUBLICATION_PREFIX = "Publication '";
+    private static final String DOES_NOT_EXIST = "' does not exist";
+
     private final Map<String, Publication> publications = new ConcurrentHashMap<>();
     private final Map<String, Subscription> subscriptions = new ConcurrentHashMap<>();
     
@@ -22,7 +25,7 @@ public class ReplicationRegistry {
      */
     public void createPublication(Publication publication) {
         if (publications.containsKey(publication.getName())) {
-            throw new IllegalStateException("Publication '" + publication.getName() + "' already exists");
+            throw new IllegalStateException(PUBLICATION_PREFIX + publication.getName() + "' already exists");
         }
         publications.put(publication.getName(), publication);
     }
@@ -36,7 +39,7 @@ public class ReplicationRegistry {
     public void dropPublication(String publicationName) {
         Publication publication = publications.remove(publicationName);
         if (publication == null) {
-            throw new IllegalStateException("Publication '" + publicationName + "' does not exist");
+            throw new IllegalStateException(PUBLICATION_PREFIX + publicationName + DOES_NOT_EXIST);
         }
         
         // Drop all subscriptions associated with this publication
@@ -87,7 +90,7 @@ public class ReplicationRegistry {
         // Verify that the publication exists
         Publication publication = publications.get(subscription.getPublicationName());
         if (publication == null) {
-            throw new IllegalStateException("Publication '" + subscription.getPublicationName() + "' does not exist");
+            throw new IllegalStateException(PUBLICATION_PREFIX + subscription.getPublicationName() + DOES_NOT_EXIST);
         }
         
         subscriptions.put(subscription.getName(), subscription);
@@ -102,7 +105,7 @@ public class ReplicationRegistry {
     public void dropSubscription(String subscriptionName) {
         Subscription subscription = subscriptions.remove(subscriptionName);
         if (subscription == null) {
-            throw new IllegalStateException("Subscription '" + subscriptionName + "' does not exist");
+            throw new IllegalStateException("Subscription '" + subscriptionName + DOES_NOT_EXIST);
         }
     }
     

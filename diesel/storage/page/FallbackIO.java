@@ -10,7 +10,9 @@ import java.nio.file.StandardOpenOption;
  * Fallback I/O implementation using regular FileChannel when O_DIRECT is not available.
  */
 public class FallbackIO implements AutoCloseable, PageLoader, PageFlusher {
-    
+
+    private static final String CLOSED_MESSAGE = "FallbackIO is closed";
+
     private final FileChannel channel;
     private final int pageSize;
     private boolean isOpen;
@@ -51,7 +53,7 @@ public class FallbackIO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public ByteBuffer readPage(PageId pageId) throws IOException {
         if (!isOpen) {
-            throw new IOException("FallbackIO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         
         ByteBuffer buffer = ByteBuffer.allocate(pageSize);
@@ -74,7 +76,7 @@ public class FallbackIO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public void writePage(Page page) throws IOException {
         if (!isOpen) {
-            throw new IOException("FallbackIO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         
         ByteBuffer buffer = page.getBuffer();
@@ -96,7 +98,7 @@ public class FallbackIO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public void writePage(PageId pageId, ByteBuffer buffer) throws IOException {
         if (!isOpen) {
-            throw new IOException("FallbackIO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         
         buffer.rewind(); // Reset position to 0
@@ -144,7 +146,7 @@ public class FallbackIO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public void extendTo(long size) throws IOException {
         if (!isOpen) {
-            throw new IOException("FallbackIO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         if (size < 0) {
             throw new IllegalArgumentException("Size must be non-negative: " + size);
@@ -161,7 +163,7 @@ public class FallbackIO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public long size() throws IOException {
         if (!isOpen) {
-            throw new IOException("FallbackIO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         
         return channel.size();
@@ -174,7 +176,7 @@ public class FallbackIO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public void force() throws IOException {
         if (!isOpen) {
-            throw new IOException("FallbackIO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         
         channel.force(true);

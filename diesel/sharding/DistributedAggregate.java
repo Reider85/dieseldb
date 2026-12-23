@@ -7,6 +7,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class DistributedAggregate {
+
+    private static final String AS_SUFFIX = ") AS ";
+
     public enum Function {
         COUNT, SUM, MIN, MAX, AVG
     }
@@ -69,10 +72,10 @@ public final class DistributedAggregate {
     public List<String> renderPartialItems() {
         String argument = column == null ? "*" : column;
         if (function == Function.AVG) {
-            return List.of("SUM(" + argument + ") AS " + partialKey + "_SUM",
-                    "COUNT(" + argument + ") AS " + partialKey + "_CNT");
+            return List.of("SUM(" + argument + AS_SUFFIX + partialKey + "_SUM",
+                    "COUNT(" + argument + AS_SUFFIX + partialKey + "_CNT");
         }
-        return List.of(function.name() + "(" + argument + ") AS " + partialKey);
+        return List.of(function.name() + "(" + argument + AS_SUFFIX + partialKey);
     }
 
     public String describe() {

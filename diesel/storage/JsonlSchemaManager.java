@@ -60,6 +60,20 @@ public class JsonlSchemaManager {
     /** The sidecar file suffix (dots included), e.g. {@code USERS.schema.json}. */
     public static final String SCHEMA_FILE_SUFFIX = ".schema.json";
 
+    /** Sidecar type names shared by {@link #typeName} and {@link #typeClass}. */
+    private static final String TYPE_LONG = "Long";
+    private static final String TYPE_INTEGER = "Integer";
+    private static final String TYPE_SHORT = "Short";
+    private static final String TYPE_BYTE = "Byte";
+    private static final String TYPE_DOUBLE = "Double";
+    private static final String TYPE_FLOAT = "Float";
+    private static final String TYPE_BIGDECIMAL = "BigDecimal";
+    private static final String TYPE_BOOLEAN = "Boolean";
+    private static final String TYPE_LOCAL_DATE = "LocalDate";
+    private static final String TYPE_LOCAL_DATE_TIME = "LocalDateTime";
+    private static final String TYPE_UUID = "UUID";
+    private static final String TYPE_STRING = "String";
+
     private final List<String> columns;
     private final Map<String, Class<?>> columnTypes;
     private final Map<String, Integer> indexByName;
@@ -768,18 +782,18 @@ public class JsonlSchemaManager {
             return "BIT VARYING";
         }
         return switch (type.getSimpleName()) {
-            case "Long" -> "Long";
-            case "Integer" -> "Integer";
-            case "Short" -> "Short";
-            case "Byte" -> "Byte";
-            case "Double" -> "Double";
-            case "Float" -> "Float";
-            case "BigDecimal" -> "BigDecimal";
-            case "Boolean" -> "Boolean";
-            case "LocalDate" -> "LocalDate";
-            case "LocalDateTime" -> "LocalDateTime";
-            case "UUID" -> "UUID";
-            case "String" -> "String";
+            case TYPE_LONG -> TYPE_LONG;
+            case TYPE_INTEGER -> TYPE_INTEGER;
+            case TYPE_SHORT -> TYPE_SHORT;
+            case TYPE_BYTE -> TYPE_BYTE;
+            case TYPE_DOUBLE -> TYPE_DOUBLE;
+            case TYPE_FLOAT -> TYPE_FLOAT;
+            case TYPE_BIGDECIMAL -> TYPE_BIGDECIMAL;
+            case TYPE_BOOLEAN -> TYPE_BOOLEAN;
+            case TYPE_LOCAL_DATE -> TYPE_LOCAL_DATE;
+            case TYPE_LOCAL_DATE_TIME -> TYPE_LOCAL_DATE_TIME;
+            case TYPE_UUID -> TYPE_UUID;
+            case TYPE_STRING -> TYPE_STRING;
             default -> type.getSimpleName();
         };
     }
@@ -790,18 +804,18 @@ public class JsonlSchemaManager {
             return null;
         }
         return switch (name) {
-            case "Long" -> Long.class;
-            case "Integer" -> Integer.class;
-            case "Short" -> Short.class;
-            case "Byte" -> Byte.class;
-            case "Double" -> Double.class;
-            case "Float" -> Float.class;
-            case "BigDecimal" -> BigDecimal.class;
-            case "Boolean" -> Boolean.class;
-            case "LocalDate" -> LocalDate.class;
-            case "LocalDateTime" -> LocalDateTime.class;
-            case "UUID" -> UUID.class;
-            case "String" -> String.class;
+            case TYPE_LONG -> Long.class;
+            case TYPE_INTEGER -> Integer.class;
+            case TYPE_SHORT -> Short.class;
+            case TYPE_BYTE -> Byte.class;
+            case TYPE_DOUBLE -> Double.class;
+            case TYPE_FLOAT -> Float.class;
+            case TYPE_BIGDECIMAL -> BigDecimal.class;
+            case TYPE_BOOLEAN -> Boolean.class;
+            case TYPE_LOCAL_DATE -> LocalDate.class;
+            case TYPE_LOCAL_DATE_TIME -> LocalDateTime.class;
+            case TYPE_UUID -> UUID.class;
+            case TYPE_STRING -> String.class;
             case "JSONB" -> diesel.types.JsonbType.class;
             case "ARRAY" -> diesel.types.ArrayType.class;
             case "ENUM" -> diesel.types.EnumType.class;

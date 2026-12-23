@@ -1,5 +1,7 @@
 package diesel.window;
 
+import diesel.SqlKeywords;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Comparator;
@@ -9,7 +11,7 @@ import java.util.Objects;
 import java.util.Set;
 
 public final class AggregateOverFunction implements WindowFunction {
-    private static final Set<String> SUPPORTED = Set.of("SUM", "AVG", "COUNT", "MIN", "MAX");
+    private static final Set<String> SUPPORTED = Set.of("SUM", "AVG", SqlKeywords.COUNT, "MIN", "MAX");
 
     private final String functionName;
     private final String valueColumn;
@@ -21,7 +23,7 @@ public final class AggregateOverFunction implements WindowFunction {
         if (!SUPPORTED.contains(name)) {
             throw new IllegalArgumentException("Unsupported aggregate window function: " + name);
         }
-        if (!name.equals("COUNT") || valueColumn != null) {
+        if (!name.equals(SqlKeywords.COUNT) || valueColumn != null) {
             Objects.requireNonNull(valueColumn, "valueColumn must not be null for " + name);
         }
         this.functionName = name;
@@ -72,7 +74,7 @@ public final class AggregateOverFunction implements WindowFunction {
     private Object computeWindowValue(List<Map<String, Object>> ordered,
                                       PrefixArrays arrays, int start, int end) {
         return switch (functionName) {
-            case "COUNT" -> (long) (valueColumn == null
+            case SqlKeywords.COUNT -> (long) (valueColumn == null
                     ? end - start : arrays.valueCounts()[end] - arrays.valueCounts()[start]);
             case "SUM", "AVG" -> computeSumOrAvg(ordered, arrays, start, end);
             default -> extremum(ordered, start, end);

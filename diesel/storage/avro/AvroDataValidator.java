@@ -682,7 +682,7 @@ public final class AvroDataValidator {
         switch (key) {
             case "strict":
                 return ValidationMode.STRICT;
-            case "permissive":
+            case DEFAULT_MODE:
                 return ValidationMode.PERMISSIVE;
             default:
                 LOGGER.warn(AvroMetricConstants.MSG_INVALID_VALUE_QUOTED, MODE_KEY, raw, DEFAULT_MODE);

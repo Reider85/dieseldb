@@ -28,6 +28,9 @@ import org.slf4j.LoggerFactory;
  */
 public final class WALSegment implements AutoCloseable {
 
+    private static final String SEGMENT_PREFIX = "Segment ";
+    private static final String IS_CLOSED_SUFFIX = " is closed";
+
     private final int segmentNumber;
     private final Path filePath;
     private final boolean readOnly;
@@ -439,7 +442,7 @@ public final class WALSegment implements AutoCloseable {
     public java.util.List<WALEntry> readAll() throws IOException {
         java.util.List<WALEntry> entries = new java.util.ArrayList<>();
         if (channel == null) {
-            throw new IllegalStateException("Segment " + segmentNumber + " is closed");
+            throw new IllegalStateException(SEGMENT_PREFIX + segmentNumber + IS_CLOSED_SUFFIX);
         }
         if (writePosition < headerSize) {
             return entries; // Empty segment
@@ -477,7 +480,7 @@ public final class WALSegment implements AutoCloseable {
      */
     public WALEntry readByLsn(long lsn) throws IOException {
         if (channel == null) {
-            throw new IllegalStateException("Segment " + segmentNumber + " is closed");
+            throw new IllegalStateException(SEGMENT_PREFIX + segmentNumber + IS_CLOSED_SUFFIX);
         }
         if (writePosition < headerSize || (firstLsn > 0 && lsn < firstLsn)) {
             return null; // Empty segment or LSN before first entry
@@ -835,7 +838,7 @@ public final class WALSegment implements AutoCloseable {
      */
     public java.util.List<WALEntry> readRange(long fromLsnInclusive, long toLsnInclusive) throws IOException {
         if (channel == null) {
-            throw new IllegalStateException("Segment " + segmentNumber + " is closed");
+            throw new IllegalStateException(SEGMENT_PREFIX + segmentNumber + IS_CLOSED_SUFFIX);
         }
         java.util.List<WALEntry> entries = new java.util.ArrayList<>();
         if (writePosition < headerSize) {

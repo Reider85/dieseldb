@@ -14,6 +14,9 @@ import java.util.function.Function;
  * before every transition, so {@link #recover()} can finish in-doubt work.
  */
 public final class TwoPhaseCommitCoordinator {
+    private static final String COMMIT_PREPARED_PREFIX = "COMMIT PREPARED '";
+    private static final String ROLLBACK_PREPARED_PREFIX = "ROLLBACK PREPARED '";
+
     private final CoordinatorLog log;
     private final Function<String, TransactionParticipant> resolver;
 
@@ -96,7 +99,7 @@ public final class TwoPhaseCommitCoordinator {
     private void commitAll(String gid, List<TransactionParticipant> prepared) {
         for (TransactionParticipant participant : prepared) {
             try {
-                run(participant, "COMMIT PREPARED '" + gid + "'", gid,
+                run(participant, COMMIT_PREPARED_PREFIX + gid + "'", gid,
                         TwoPcTimeoutManager.commitTimeoutMs());
             } catch (RuntimeException e) {
                 log.heuristic(gid, HeuristicDecision.NONE);
@@ -112,7 +115,7 @@ public final class TwoPhaseCommitCoordinator {
         }
         for (TransactionParticipant participant : participants(gid)) {
             String sql = decision == HeuristicDecision.COMMIT
-                    ? "COMMIT PREPARED '" + gid + "'" : "ROLLBACK PREPARED '" + gid + "'";
+                    ? COMMIT_PREPARED_PREFIX + gid + "'" : ROLLBACK_PREPARED_PREFIX + gid + "'";
             try {
                 run(participant, sql, gid, TwoPcTimeoutManager.commitTimeoutMs());
             } catch (RuntimeException ignored) {
@@ -141,7 +144,7 @@ public final class TwoPhaseCommitCoordinator {
             return;
         }
         boolean commit = state == CoordinatorState.COMMITTING;
-        String sql = commit ? "COMMIT PREPARED '" + gid + "'" : "ROLLBACK PREPARED '" + gid + "'";
+        String sql = commit ? COMMIT_PREPARED_PREFIX + gid + "'" : ROLLBACK_PREPARED_PREFIX + gid + "'";
         if (resolveParticipants(gid, ids, sql)) {
             log.state(gid, commit ? CoordinatorState.COMMITTED : CoordinatorState.ABORTED);
         }
@@ -189,7 +192,7 @@ public final class TwoPhaseCommitCoordinator {
         log.state(gid, CoordinatorState.ABORTING);
         for (TransactionParticipant participant : started) {
             String sql = prepared.contains(participant)
-                    ? "ROLLBACK PREPARED '" + gid + "'" : "ROLLBACK";
+                    ? ROLLBACK_PREPARED_PREFIX + gid + "'" : "ROLLBACK";
             try {
                 run(participant, sql, gid, TwoPcTimeoutManager.commitTimeoutMs());
             } catch (RuntimeException ignored) {

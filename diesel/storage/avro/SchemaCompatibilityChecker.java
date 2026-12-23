@@ -349,7 +349,7 @@ public final class SchemaCompatibilityChecker {
         String raw = getString(MODE_CONFIG_KEY, DEFAULT_MODE);
         String key = raw == null || raw.isBlank() ? DEFAULT_MODE : raw.trim().toUpperCase(Locale.ROOT);
         switch (key) {
-            case "BACKWARD":
+            case DEFAULT_MODE:
                 return CompatibilityMode.BACKWARD;
             case "FORWARD":
                 return CompatibilityMode.FORWARD;

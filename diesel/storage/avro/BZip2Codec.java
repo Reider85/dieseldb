@@ -143,7 +143,7 @@ public final class BZip2Codec {
         }
         // cold (default)
         if (estimatedBytes >= DEFAULT_COLD_THRESHOLD) {
-            return "bzip2";
+            return CODEC_NAME;
         }
         if (estimatedBytes >= 65_536L) {
             return "zstandard";

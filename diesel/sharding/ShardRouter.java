@@ -7,6 +7,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class ShardRouter {
+    private static final String QUOTED_NAME_BOUNDARY = "\"?(?=\\s|$|[,;])";
     private static final ThreadLocal<String> EXPLAIN_ROUTING = new ThreadLocal<>();
 
     public static void setExplainRouting(String text) {
@@ -193,7 +194,7 @@ public final class ShardRouter {
                                                          Iterable<ShardedTableDefinition> definitions) {
         for (ShardedTableDefinition definition : definitions) {
             String reference = "(?i)(?:\\bFROM|\\bINTO|\\bUPDATE)\\s+\"?"
-                    + Pattern.quote(definition.getTableName()) + "\"?(?=\\s|$|[,;])";
+                    + Pattern.quote(definition.getTableName()) + QUOTED_NAME_BOUNDARY;
             if (Pattern.compile(reference).matcher(sql).find()) {
                 return definition;
             }
@@ -202,7 +203,7 @@ public final class ShardRouter {
     }
 
     private static boolean hasJoinOn(String sql, String tableName) {
-        String pattern = "(?i)\\bJOIN\\s+\"?" + Pattern.quote(tableName) + "\"?(?=\\s|$|[,;])";
+        String pattern = "(?i)\\bJOIN\\s+\"?" + Pattern.quote(tableName) + QUOTED_NAME_BOUNDARY;
         return Pattern.compile(pattern).matcher(sql).find();
     }
 
@@ -273,7 +274,7 @@ public final class ShardRouter {
 
     private static String rewrite(String sql, String logicalTable, String physicalTable) {
         String reference = "(?i)(\\b(?:FROM|INTO|UPDATE)\\s+)\"?"
-                + Pattern.quote(logicalTable) + "\"?(?=\\s|$|[,;])";
+                + Pattern.quote(logicalTable) + QUOTED_NAME_BOUNDARY;
         Matcher matcher = Pattern.compile(reference).matcher(sql);
         if (!matcher.find()) {
             throw new IllegalArgumentException("Cannot route sharded query: " + sql);

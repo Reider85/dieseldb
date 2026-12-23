@@ -1,5 +1,7 @@
 package diesel.setop;
 
+import diesel.SqlKeywords;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -74,8 +76,8 @@ public final class SetOperationParser {
         if (matchesKeyword(text, after, "ALL")) {
             tokenDistinct = false;
             after += "ALL".length();
-        } else if (matchesKeyword(text, after, "DISTINCT")) {
-            after += "DISTINCT".length();
+        } else if (matchesKeyword(text, after, SqlKeywords.DISTINCT)) {
+            after += SqlKeywords.DISTINCT.length();
         }
         return new SetOperationToken(position, operator, tokenDistinct, after);
     }
@@ -108,9 +110,9 @@ public final class SetOperationParser {
     }
 
     private static TailClauses parseTailClauses(String tail) {
-        int orderIndex = findTwoWordKeyword(tail, "ORDER", "BY");
-        int limitIndex = findTopLevelKeyword(tail, "LIMIT");
-        int offsetIndex = findTopLevelKeyword(tail, "OFFSET");
+        int orderIndex = findTwoWordKeyword(tail, SqlKeywords.ORDER, SqlKeywords.BY);
+        int limitIndex = findTopLevelKeyword(tail, SqlKeywords.LIMIT);
+        int offsetIndex = findTopLevelKeyword(tail, SqlKeywords.OFFSET);
         List<SortKey> orderBy = List.of();
         Integer limit = null;
         Integer offset = null;
@@ -121,13 +123,13 @@ public final class SetOperationParser {
             peelFrom = Math.min(peelFrom, orderIndex);
         }
         if (limitIndex >= 0) {
-            int end = clauseEnd(tail, limitIndex + "LIMIT".length(), orderIndex, offsetIndex);
-            limit = parseIntegerArgument(tail.substring(limitIndex + "LIMIT".length(), end), "LIMIT");
+            int end = clauseEnd(tail, limitIndex + SqlKeywords.LIMIT.length(), orderIndex, offsetIndex);
+            limit = parseIntegerArgument(tail.substring(limitIndex + SqlKeywords.LIMIT.length(), end), SqlKeywords.LIMIT);
             peelFrom = Math.min(peelFrom, limitIndex);
         }
         if (offsetIndex >= 0) {
-            int end = clauseEnd(tail, offsetIndex + "OFFSET".length(), orderIndex, limitIndex);
-            offset = parseIntegerArgument(tail.substring(offsetIndex + "OFFSET".length(), end), "OFFSET");
+            int end = clauseEnd(tail, offsetIndex + SqlKeywords.OFFSET.length(), orderIndex, limitIndex);
+            offset = parseIntegerArgument(tail.substring(offsetIndex + SqlKeywords.OFFSET.length(), end), SqlKeywords.OFFSET);
             peelFrom = Math.min(peelFrom, offsetIndex);
         }
         return new TailClauses(orderBy, limit, offset, peelFrom);
@@ -176,15 +178,16 @@ public final class SetOperationParser {
             return List.of();
         }
         int end = text.length();
-        for (String keyword : List.of("FROM", "WHERE", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "OFFSET")) {
+        for (String keyword : List.of(SqlKeywords.FROM, SqlKeywords.WHERE, SqlKeywords.GROUP,
+                SqlKeywords.HAVING, "WINDOW", SqlKeywords.ORDER, SqlKeywords.LIMIT, SqlKeywords.OFFSET)) {
             int index = findTopLevelKeyword(text, keyword);
             if (index >= 0 && index < end) {
                 end = index;
             }
         }
         String projection = text.substring("SELECT".length(), end).trim();
-        if (startsWithKeyword(projection, "DISTINCT")) {
-            projection = projection.substring("DISTINCT".length()).trim();
+        if (startsWithKeyword(projection, SqlKeywords.DISTINCT)) {
+            projection = projection.substring(SqlKeywords.DISTINCT.length()).trim();
         }
         List<String> names = new ArrayList<>();
         for (String item : splitTopLevelCommas(projection)) {
@@ -436,8 +439,8 @@ public final class SetOperationParser {
     }
 
     private static boolean startsWithClauseKeyword(String sql) {
-        return startsWithKeyword(sql, "ORDER") || startsWithKeyword(sql, "LIMIT")
-                || startsWithKeyword(sql, "OFFSET");
+        return startsWithKeyword(sql, SqlKeywords.ORDER) || startsWithKeyword(sql, SqlKeywords.LIMIT)
+                || startsWithKeyword(sql, SqlKeywords.OFFSET);
     }
 
     private static String stripOuterParentheses(String sql) {

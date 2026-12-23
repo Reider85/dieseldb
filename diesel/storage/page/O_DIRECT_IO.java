@@ -13,7 +13,9 @@ import java.nio.file.Path;
  * Falls back to regular file I/O if O_DIRECT is not available.
  */
 public class O_DIRECT_IO implements AutoCloseable, PageLoader, PageFlusher {
-    
+
+    private static final String CLOSED_MESSAGE = "O_DIRECT_IO is closed";
+
     private final long fd;
     private final int pageSize;
     private final O_DIRECT_BufferPool bufferPool;
@@ -96,7 +98,7 @@ public class O_DIRECT_IO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public ByteBuffer readPage(PageId pageId) throws IOException {
         if (!isOpen) {
-            throw new IOException("O_DIRECT_IO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         if (pageId == null) {
             throw new IllegalArgumentException("PageId must not be null");
@@ -137,7 +139,7 @@ public class O_DIRECT_IO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public void writePage(PageId pageId, ByteBuffer buffer) throws IOException {
         if (!isOpen) {
-            throw new IOException("O_DIRECT_IO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         if (pageId == null) {
             throw new IllegalArgumentException("PageId must not be null");
@@ -182,7 +184,7 @@ public class O_DIRECT_IO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public void extendTo(long size) throws IOException {
         if (!isOpen) {
-            throw new IOException("O_DIRECT_IO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         if (size < 0) {
             throw new IllegalArgumentException("Size must be non-negative: " + size);
@@ -199,7 +201,7 @@ public class O_DIRECT_IO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public long size() throws IOException {
         if (!isOpen) {
-            throw new IOException("O_DIRECT_IO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         
         // Use a temporary buffer to get file size
@@ -222,7 +224,7 @@ public class O_DIRECT_IO implements AutoCloseable, PageLoader, PageFlusher {
      */
     public void force() throws IOException {
         if (!isOpen) {
-            throw new IOException("O_DIRECT_IO is closed");
+            throw new IOException(CLOSED_MESSAGE);
         }
         
         O_DIRECT_Natives.syncO_DIRECT(fd);

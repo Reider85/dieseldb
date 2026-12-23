@@ -9,15 +9,17 @@ public final class TypeOperatorSql {
     private static final String STRING = "'(?:''|[^'])*'";
     private static final String BIT_VALUE = "(?i:B\\s*'(?:[01]*)'|'(?:[01]*)+')";
     private static final String ALIAS = "(?:AS\\s+(?<alias>[\"]?[\\w]+[\"]?))?";
+    private static final String CLOSE_PAREN_WS = ")\\s*";
+    private static final String OPTIONAL_SEMICOLON_END = "\\s*;?\\s*$";
 
     public static final Pattern INET_SCALAR = Pattern.compile(
             "(?is)^\\s*SELECT\\s+(?<left>" + STRING + ")\\s*(?<op><<|>>|&&)\\s*(?<right>"
-                    + STRING + ")\\s*" + ALIAS + "\\s*;?\\s*$");
+                    + STRING + CLOSE_PAREN_WS + ALIAS + OPTIONAL_SEMICOLON_END);
     public static final Pattern BIT_SCALAR = Pattern.compile(
             "(?is)^\\s*SELECT\\s+(?<left>" + BIT_VALUE + ")\\s*(?<op>[&|#])\\s*(?<right>"
-                    + BIT_VALUE + ")\\s*" + ALIAS + "\\s*;?\\s*$");
+                    + BIT_VALUE + CLOSE_PAREN_WS + ALIAS + OPTIONAL_SEMICOLON_END);
     public static final Pattern BIT_NOT_SCALAR = Pattern.compile(
-            "(?is)^\\s*SELECT\\s*~\\s*(?<value>" + BIT_VALUE + ")\\s*" + ALIAS + "\\s*;?\\s*$");
+            "(?is)^\\s*SELECT\\s*~\\s*(?<value>" + BIT_VALUE + CLOSE_PAREN_WS + ALIAS + OPTIONAL_SEMICOLON_END);
 
     public static final Pattern INET_CONDITION = Pattern.compile(
             "(?i)(?<![\\w.\"])(?<column>" + IDENT + ")\\s*(?<op><<|>>|&&)\\s*(?<literal>" + STRING + ")");
@@ -26,10 +28,10 @@ public final class TypeOperatorSql {
                     + ")\\s*=\\s*(?<expected>" + BIT_VALUE + ")");
 
     public static final Pattern INET_PROJECTION_ITEM = Pattern.compile(
-            "(?i)^\\s*(?<column>" + IDENT + ")\\s*(?<op><<|>>|&&)\\s*(?<literal>" + STRING + ")\\s*"
+            "(?i)^\\s*(?<column>" + IDENT + ")\\s*(?<op><<|>>|&&)\\s*(?<literal>" + STRING + CLOSE_PAREN_WS
                     + "(?:AS\\s+(?<alias>[\"]?[\\w]+[\"]?))?\\s*$");
     public static final Pattern BIT_PROJECTION_ITEM = Pattern.compile(
-            "(?is)^\\s*(?<column>" + IDENT + ")\\s*(?<op>[&|#])\\s*(?<literal>" + BIT_VALUE + ")\\s*"
+            "(?is)^\\s*(?<column>" + IDENT + ")\\s*(?<op>[&|#])\\s*(?<literal>" + BIT_VALUE + CLOSE_PAREN_WS
                     + "(?:AS\\s+(?<alias>[\"]?[\\w]+[\"]?))?\\s*$");
     public static final Pattern BIT_NOT_PROJECTION_ITEM = Pattern.compile(
             "(?is)^\\s*~\\s*(?<column>" + IDENT + ")\\s*(?:AS\\s+(?<alias>[\"]?[\\w]+[\"]?))?\\s*$");

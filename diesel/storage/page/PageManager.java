@@ -36,6 +36,8 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
     
     /** Default page size (8KB) */
     public static final int PAGE_SIZE = PageConfig.PAGE_SIZE_8K;
+    private static final String GOT_SUFFIX = ", got ";
+    private static final String PAGE_PREFIX = "page ";
 
     private final Path file;
     private final int pageSize;
@@ -269,7 +271,7 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
             throw new IllegalArgumentException("page must not be null");
         }
         if (page.getPageSize() != pageSize) {
-            throw new IllegalArgumentException("page size mismatch: expected " + pageSize + ", got " + page.getPageSize());
+            throw new IllegalArgumentException("page size mismatch: expected " + pageSize + GOT_SUFFIX + page.getPageSize());
         }
 
         // Acquire write gate read lock if present
@@ -378,7 +380,7 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
         Page image = Page.readFrom(ByteBuffer.wrap(entry.getAfterImage()));
         if (image.getPageSize() != pageSize) {
             throw new IllegalArgumentException("Page size mismatch in record lsn=" + entry.getLsn()
-                    + ": expected " + pageSize + ", got " + image.getPageSize());
+                    + ": expected " + pageSize + GOT_SUFFIX + image.getPageSize());
         }
         PageId pageId = image.getPageId();
 
@@ -511,7 +513,7 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
             throw new IllegalArgumentException("page must not be null");
         }
         if (page.getPageSize() != pageSize) {
-            throw new IllegalArgumentException("page size mismatch: expected " + pageSize + ", got " + page.getPageSize());
+            throw new IllegalArgumentException("page size mismatch: expected " + pageSize + GOT_SUFFIX + page.getPageSize());
         }
 
         // Compute and store checksum before writing (Prompt4 #52)
@@ -570,13 +572,13 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
                             // Recovery succeeded, verify again
                             PageValidator.validate(page);
                         } else {
-                            throw new IOException("page " + pageId + " failed checksum verification and could not be recovered from WAL", e);
+                            throw new IOException(PAGE_PREFIX + pageId + " failed checksum verification and could not be recovered from WAL", e);
                         }
                     } catch (IOException recoveryException) {
-                        throw new IOException("page " + pageId + " failed checksum verification and recovery failed", e);
+                        throw new IOException(PAGE_PREFIX + pageId + " failed checksum verification and recovery failed", e);
                     }
                 } else {
-                    throw new IOException("page " + pageId + " failed checksum verification and no WAL available for recovery", e);
+                    throw new IOException(PAGE_PREFIX + pageId + " failed checksum verification and no WAL available for recovery", e);
                 }
             }
             

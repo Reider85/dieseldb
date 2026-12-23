@@ -96,7 +96,7 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
         if (type == diesel.types.EnumType.class) {
             String enumName = table.getDatabase() == null ? null
                     : table.getDatabase().getEnumColumnType(table.getName(), column);
-            typeName = enumName == null ? "STRING" : enumName;
+            typeName = enumName == null ? SqlKeywords.TYPE_STRING : enumName;
         }
         if (type == diesel.types.BitType.class || type == diesel.types.BitVaryingType.class) {
             Table.BitWidth width = Table.bitWidth(table.getName(), column);
@@ -201,7 +201,7 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
         names.put(diesel.types.CidrType.class, SqlKeywords.TYPE_CIDR);
         names.put(diesel.types.BitType.class, SqlKeywords.TYPE_BIT);
         names.put(diesel.types.BitVaryingType.class, SqlKeywords.TYPE_BIT_VARYING);
-        names.put(String.class, "STRING");
+        names.put(String.class, SqlKeywords.TYPE_STRING);
         names.put(Integer.class, "INTEGER");
         names.put(int.class, "INTEGER");
         names.put(Long.class, "LONG");
@@ -227,7 +227,7 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
     }
 
     private String getSqlTypeName(Class<?> type) {
-        return SQL_TYPE_NAMES.getOrDefault(type, "STRING"); // Default fallback
+        return SQL_TYPE_NAMES.getOrDefault(type, SqlKeywords.TYPE_STRING); // Default fallback
     }
 
     @Override

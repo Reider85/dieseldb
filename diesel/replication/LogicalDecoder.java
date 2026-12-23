@@ -19,7 +19,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * Reads WAL segments and converts low-level WAL records into high-level logical operations.
  */
 public class LogicalDecoder {
-    
+
+    private static final String DEFAULT_TABLE_NAME = "test_table";
+
     private final WALManager walManager;
     private final AtomicLong currentLsn = new AtomicLong(0);
     private final Map<String, Long> tableLsnMap = new ConcurrentHashMap<>();
@@ -244,14 +246,14 @@ public class LogicalDecoder {
             if (entry.hasAfterImage() && entry.getAfterImage().length > 0) {
                 DmlPayload payload = DmlPayload.deserialize(entry.getAfterImage());
                 String tableName = payload.getTableName();
-                return tableName != null ? tableName.toLowerCase() : "test_table";
+                return tableName != null ? tableName.toLowerCase() : DEFAULT_TABLE_NAME;
             }
             
             // For DELETE and others, try before-image
             if (entry.hasBeforeImage() && entry.getBeforeImage().length > 0) {
                 DmlPayload payload = DmlPayload.deserialize(entry.getBeforeImage());
                 String tableName = payload.getTableName();
-                return tableName != null ? tableName.toLowerCase() : "test_table";
+                return tableName != null ? tableName.toLowerCase() : DEFAULT_TABLE_NAME;
             }
             
         } catch (Exception e) {
@@ -259,7 +261,7 @@ public class LogicalDecoder {
         }
         
         // Fallback to hardcoded value if deserialization fails
-        return "test_table";
+        return DEFAULT_TABLE_NAME;
     }
     
     /**

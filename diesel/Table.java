@@ -170,6 +170,15 @@ public class Table implements Serializable {
 
     private static final Map<Class<?>, Class<?>> COLUMN_VALUE_TYPES = buildColumnValueTypes();
 
+    private static final String BTREE_EXPR_PREFIX = "BTREE_EXPR:";
+    private static final String DIESEL_STORAGE_TYPE_KEY = "diesel.storage.type";
+    private static final String STORAGE_TYPE_KEY = "storage.type";
+    private static final String IN_MEMORY_STORAGE = "in_memory";
+    private static final String SCHEMA_OLD_VERSION_TIMEOUT_MIN = "schema.old.version.timeout.min";
+    private static final String ROW_INDEX_PREFIX = "Row index ";
+    private static final String OUT_OF_BOUNDS_FOR_TABLE = " out of bounds for table ";
+    private static final String ROW_SEPARATOR = ", row ";
+
     private static Map<Class<?>, Class<?>> buildColumnValueTypes() {
         Map<Class<?>, Class<?>> types = new HashMap<>();
         types.put(Integer.class, Integer.class);
@@ -335,7 +344,7 @@ public class Table implements Serializable {
             }
         }
         indexes.put(hiddenKey, index);
-        indexDefinitions.put(hiddenKey, "BTREE_EXPR:" + canonicalKey);
+        indexDefinitions.put(hiddenKey, BTREE_EXPR_PREFIX + canonicalKey);
         markStatsDirty();
     }
 
@@ -381,7 +390,7 @@ public class Table implements Serializable {
     }
 
     private Map.Entry<String, Index> buildExpressionBTreeIndex(String column, String definition, int n) {
-        String canonicalKey = definition.substring("BTREE_EXPR:".length());
+        String canonicalKey = definition.substring(BTREE_EXPR_PREFIX.length());
         ExpressionIndexDef def = expressionIndexes.get(canonicalKey);
         Class<?> keyType = columnTypes.get(column);
         if (keyType == null && def != null) {
@@ -577,8 +586,8 @@ public class Table implements Serializable {
         this.primaryKeyColumn = primaryKeyColumn;
         this.rows = new ArrayList<>();
         this.storage = StorageFactory.create(
-                System.getProperty("diesel.storage.type",
-                        getConfigProperty("storage.type", "in_memory")),
+                System.getProperty(DIESEL_STORAGE_TYPE_KEY,
+                        getConfigProperty(STORAGE_TYPE_KEY, IN_MEMORY_STORAGE)),
                 name, columns, columnTypes);
         // Use enhanced RowStorage interface to reduce instanceof duplication
         RowStorage.callWith(storage,s -> {
@@ -616,7 +625,7 @@ public class Table implements Serializable {
 
         // Initialize schema versions
         long timeoutMinutes = Long.parseLong(
-            System.getProperty("schema.old.version.timeout.min", "10"));
+            System.getProperty(SCHEMA_OLD_VERSION_TIMEOUT_MIN, "10"));
         this.schemaVersions = new SchemaVersionRegistry(
             new ArrayList<>(this.columns),
             new TreeMap<>(String.CASE_INSENSITIVE_ORDER) {{ putAll(columnTypes); }},
@@ -708,7 +717,7 @@ public class Table implements Serializable {
         // Create fresh schema registry with current schema as version 1
         // Transaction-local copies don't inherit version history
         long timeoutMinutes = Long.parseLong(
-            System.getProperty("schema.old.version.timeout.min", "10"));
+            System.getProperty(SCHEMA_OLD_VERSION_TIMEOUT_MIN, "10"));
         copy.schemaVersions = new SchemaVersionRegistry(
             new ArrayList<>(copy.columns),
             new TreeMap<>(String.CASE_INSENSITIVE_ORDER) {{ putAll(copy.columnTypes); }},
@@ -2280,7 +2289,7 @@ public class Table implements Serializable {
                 if (schemaVersions == null) {
                     // Load timeout from config with fallback to default
                     long timeoutMinutes = Long.parseLong(
-                        System.getProperty("schema.old.version.timeout.min", "10"));
+                        System.getProperty(SCHEMA_OLD_VERSION_TIMEOUT_MIN, "10"));
                     
                     schemaVersions = new SchemaVersionRegistry(
                         new ArrayList<>(columns),
@@ -3510,7 +3519,7 @@ public class Table implements Serializable {
      */
     public void removeRow(int rowIndex) {
         if (rowIndex < 0 || rowIndex >= rows.size()) {
-            throw new IndexOutOfBoundsException("Row index " + rowIndex + " out of bounds for table " + name);
+            throw new IndexOutOfBoundsException(ROW_INDEX_PREFIX + rowIndex + OUT_OF_BOUNDS_FOR_TABLE + name);
         }
         awaitAlterWritersUnblocked();
         DualWriteCoordinator coordinator = dualWrite;
@@ -3546,7 +3555,7 @@ public class Table implements Serializable {
      */
     public void markDeleted(int rowIndex) {
         if (rowIndex < 0 || rowIndex >= rows.size()) {
-            throw new IndexOutOfBoundsException("Row index " + rowIndex + " out of bounds for table " + name);
+            throw new IndexOutOfBoundsException(ROW_INDEX_PREFIX + rowIndex + OUT_OF_BOUNDS_FOR_TABLE + name);
         }
         awaitAlterWritersUnblocked();
         DualWriteCoordinator coordinator = dualWrite;
@@ -3840,7 +3849,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
     public void markDelete(int rowIndex, long txid) {
         Map<String, Object> preImage = readPhysicalRow(rowIndex);
         if (preImage == null && (rowIndex < 0 || rowIndex >= getRawRowCount())) {
-            throw new IndexOutOfBoundsException("Row index " + rowIndex + " out of bounds for table " + name);
+            throw new IndexOutOfBoundsException(ROW_INDEX_PREFIX + rowIndex + OUT_OF_BOUNDS_FOR_TABLE + name);
         }
         markDelete(rowIndex, txid, preImage);
     }
@@ -3967,12 +3976,12 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                 return;
             }
             throw new TransactionException(
-                    "Write-write conflict on table " + name + ", row " + rowIndex
+                    "Write-write conflict on table " + name + ROW_SEPARATOR + rowIndex
                     + ": transaction " + owner + " has an uncommitted change");
         }
         if (meta.getLastCommittedCsn() > snapshotCsn) {
             throw new TransactionException(
-                    "Write-write conflict on table " + name + ", row " + rowIndex
+                    "Write-write conflict on table " + name + ROW_SEPARATOR + rowIndex
                     + ": row committed at CSN " + meta.getLastCommittedCsn()
                     + " after the writer's snapshot " + snapshotCsn);
         }
@@ -4001,12 +4010,12 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                 return;
             }
             throw new SerializationFailureException(
-                    "Serialization failure: transaction " + owner + " has an uncommitted change on table " + name + ", row " + rowIndex);
+                    "Serialization failure: transaction " + owner + " has an uncommitted change on table " + name + ROW_SEPARATOR + rowIndex);
         }
         if (meta.getLastCommittedCsn() > snapshotCsn) {
             throw new SerializationFailureException(
                     "Serialization failure: row committed at CSN " + meta.getLastCommittedCsn()
-                    + " after the writer's snapshot " + snapshotCsn + " on table " + name + ", row " + rowIndex);
+                    + " after the writer's snapshot " + snapshotCsn + " on table " + name + ROW_SEPARATOR + rowIndex);
         }
     }
 
@@ -4453,8 +4462,8 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         this.namedUniqueConstraints = new ConcurrentHashMap<>();
         this.tableLock = new ReentrantReadWriteLock();
         this.storage = StorageFactory.create(
-                System.getProperty("diesel.storage.type",
-                        getConfigProperty("storage.type", "in_memory")),
+                System.getProperty(DIESEL_STORAGE_TYPE_KEY,
+                        getConfigProperty(STORAGE_TYPE_KEY, IN_MEMORY_STORAGE)),
                 name, columns, columnTypes);
         if (this.storage instanceof AbstractRowStorage ars) {
             ars.setDataDir(database != null && database.getDataDir() != null ? database.getDataDir() : ".");
@@ -4680,7 +4689,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
 
         // Initialize schema versions with loaded schema as version 1
         long timeoutMinutes = Long.parseLong(
-            System.getProperty("schema.old.version.timeout.min", "10"));
+            System.getProperty(SCHEMA_OLD_VERSION_TIMEOUT_MIN, "10"));
         this.schemaVersions = new SchemaVersionRegistry(
             new ArrayList<>(this.columns),
             new TreeMap<>(String.CASE_INSENSITIVE_ORDER) {{ putAll(columnTypes); }},
@@ -5440,7 +5449,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
     }
 
     private Map.Entry<String, Index> buildIndex(String column, Class<?> keyType, String indexType, int n) {
-        if (indexType.startsWith("BTREE_EXPR:")) {
+        if (indexType.startsWith(BTREE_EXPR_PREFIX)) {
             return buildExpressionBTreeIndex(column, indexType, n);
         }
         if (indexType.startsWith(ErrorMessages.INDEX_FULL_TEXT)) {
@@ -5654,8 +5663,8 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
 
     /** Returns the storage type of this table. */
     public StorageType getStorageType() {
-        return StorageType.fromString(System.getProperty("diesel.storage.type",
-                getConfigProperty("storage.type", "in_memory")));
+        return StorageType.fromString(System.getProperty(DIESEL_STORAGE_TYPE_KEY,
+                getConfigProperty(STORAGE_TYPE_KEY, IN_MEMORY_STORAGE)));
     }
 
     /**

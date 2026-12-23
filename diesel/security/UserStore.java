@@ -29,6 +29,16 @@ public final class UserStore {
     /** Bootstrap / reset password for {@link #ADMIN_NAME}; must be changed at first login. */
     public static final String DEFAULT_ADMIN_PASSWORD = "admin";
 
+    private static final String USER_PREFIX = "User '";
+    private static final String ROLE_PREFIX = "Role '";
+    private static final String DOES_NOT_EXIST = "' does not exist";
+    private static final String COL_USER_ID = "USER_ID";
+    private static final String COL_ROLE_ID = "ROLE_ID";
+    private static final String COL_ACTION = "ACTION";
+    private static final String COL_TABLE_NAME = "TABLE_NAME";
+    private static final String COL_COLUMNS = "COLUMNS";
+    private static final String COL_CREATED_AT = "CREATED_AT";
+
     private final UserStoreBackend backend;
     private final PasswordHasher hasher;
 
@@ -70,7 +80,7 @@ public final class UserStore {
             throw new IllegalArgumentException("Password must not be null or empty");
         }
         if (findUser(name).isPresent()) {
-            throw new UserExistsException("User '" + name + "' already exists");
+            throw new UserExistsException(USER_PREFIX + name + "' already exists");
         }
         User user = new User(UUID.randomUUID(), name, hasher.hash(password), LocalDateTime.now());
         backend.appendRow(UserStoreBackend.USERS, userRow(user));
@@ -93,7 +103,7 @@ public final class UserStore {
     public Role createRole(String name, boolean bypassRls) {
         requireName(name, "Role");
         if (findRole(name).isPresent()) {
-            throw new RoleExistsException("Role '" + name + "' already exists");
+            throw new RoleExistsException(ROLE_PREFIX + name + "' already exists");
         }
         Role role = new Role(UUID.randomUUID(), name, LocalDateTime.now(), bypassRls);
         backend.appendRow(UserStoreBackend.ROLES, roleRow(role));
@@ -103,7 +113,7 @@ public final class UserStore {
     /** Sets or clears the BYPASSRLS attribute of an existing role. */
     public void setRoleBypassRls(String name, boolean bypassRls) {
         Role role = findRole(name)
-                .orElseThrow(() -> new RoleNotFoundException("Role '" + name + "' does not exist"));
+                .orElseThrow(() -> new RoleNotFoundException(ROLE_PREFIX + name + DOES_NOT_EXIST));
         backend.updateRow(UserStoreBackend.ROLES,
                 roleRow(new Role(role.getId(), role.getName(), role.getCreatedAt(), bypassRls)));
         bumpChangeCounter();
@@ -146,19 +156,19 @@ public final class UserStore {
      */
     public void grantRoleToUser(String userName, String roleName) {
         User user = findUser(userName)
-                .orElseThrow(() -> new UserNotFoundException("User '" + userName + "' does not exist"));
+                .orElseThrow(() -> new UserNotFoundException(USER_PREFIX + userName + DOES_NOT_EXIST));
         Role role = findRole(roleName)
-                .orElseThrow(() -> new RoleNotFoundException("Role '" + roleName + "' does not exist"));
+                .orElseThrow(() -> new RoleNotFoundException(ROLE_PREFIX + roleName + DOES_NOT_EXIST));
         for (Map<String, Object> row : backend.readAll(UserStoreBackend.USER_ROLES)) {
-            if (user.getId().toString().equals(row.get("USER_ID"))
-                    && role.getId().toString().equals(row.get("ROLE_ID"))) {
+            if (user.getId().toString().equals(row.get(COL_USER_ID))
+                    && role.getId().toString().equals(row.get(COL_ROLE_ID))) {
                 return;
             }
         }
         Map<String, Object> grant = new LinkedHashMap<>();
         grant.put("ID", UUID.randomUUID().toString());
-        grant.put("USER_ID", user.getId().toString());
-        grant.put("ROLE_ID", role.getId().toString());
+        grant.put(COL_USER_ID, user.getId().toString());
+        grant.put(COL_ROLE_ID, role.getId().toString());
         backend.appendRow(UserStoreBackend.USER_ROLES, grant);
         bumpChangeCounter();
     }
@@ -172,13 +182,13 @@ public final class UserStore {
      */
     public void revokeRoleFromUser(String userName, String roleName) {
         User user = findUser(userName)
-                .orElseThrow(() -> new UserNotFoundException("User '" + userName + "' does not exist"));
+                .orElseThrow(() -> new UserNotFoundException(USER_PREFIX + userName + DOES_NOT_EXIST));
         Role role = findRole(roleName)
-                .orElseThrow(() -> new RoleNotFoundException("Role '" + roleName + "' does not exist"));
+                .orElseThrow(() -> new RoleNotFoundException(ROLE_PREFIX + roleName + DOES_NOT_EXIST));
         List<Map<String, Object>> memberships = backend.readAll(UserStoreBackend.USER_ROLES);
         for (Map<String, Object> row : memberships) {
-            if (user.getId().toString().equals(row.get("USER_ID"))
-                    && role.getId().toString().equals(row.get("ROLE_ID"))) {
+            if (user.getId().toString().equals(row.get(COL_USER_ID))
+                    && role.getId().toString().equals(row.get(COL_ROLE_ID))) {
                 backend.deleteRow(UserStoreBackend.USER_ROLES, row.get("ID").toString());
                 bumpChangeCounter();
                 return;
@@ -202,7 +212,7 @@ public final class UserStore {
             throw new IllegalArgumentException("Password must not be null or empty");
         }
         User user = findUser(userName)
-                .orElseThrow(() -> new UserNotFoundException("User '" + userName + "' does not exist"));
+                .orElseThrow(() -> new UserNotFoundException(USER_PREFIX + userName + DOES_NOT_EXIST));
         // Hash the new password and clear any must-change flag
         String newHash = PasswordHasher.withoutMustChangeFlag(hasher.hash(newPassword));
         User updated = new User(user.getId(), user.getName(), newHash, user.getCreatedAt());
@@ -220,10 +230,10 @@ public final class UserStore {
             throw new IllegalStateException("The admin account cannot be dropped");
         }
         User user = findUser(name)
-                .orElseThrow(() -> new UserNotFoundException("User '" + name + "' does not exist"));
+                .orElseThrow(() -> new UserNotFoundException(USER_PREFIX + name + DOES_NOT_EXIST));
         String userId = user.getId().toString();
         for (Map<String, Object> row : new ArrayList<>(backend.readAll(UserStoreBackend.USER_ROLES))) {
-            if (userId.equals(String.valueOf(row.get("USER_ID")))) {
+            if (userId.equals(String.valueOf(row.get(COL_USER_ID)))) {
                 backend.deleteRow(UserStoreBackend.USER_ROLES, String.valueOf(row.get("ID")));
             }
         }
@@ -242,15 +252,15 @@ public final class UserStore {
             throw new IllegalStateException("The admin role cannot be dropped");
         }
         Role role = findRole(name)
-                .orElseThrow(() -> new RoleNotFoundException("Role '" + name + "' does not exist"));
+                .orElseThrow(() -> new RoleNotFoundException(ROLE_PREFIX + name + DOES_NOT_EXIST));
         String roleId = role.getId().toString();
         for (Map<String, Object> row : new ArrayList<>(backend.readAll(UserStoreBackend.USER_ROLES))) {
-            if (roleId.equals(String.valueOf(row.get("ROLE_ID")))) {
+            if (roleId.equals(String.valueOf(row.get(COL_ROLE_ID)))) {
                 backend.deleteRow(UserStoreBackend.USER_ROLES, String.valueOf(row.get("ID")));
             }
         }
         for (Map<String, Object> row : new ArrayList<>(backend.readAll(UserStoreBackend.PRIVILEGES))) {
-            if (roleId.equals(String.valueOf(row.get("ROLE_ID")))) {
+            if (roleId.equals(String.valueOf(row.get(COL_ROLE_ID)))) {
                 backend.deleteRow(UserStoreBackend.PRIVILEGES, String.valueOf(row.get("ID")));
             }
         }
@@ -378,10 +388,10 @@ public final class UserStore {
         String userId = user.get().getId().toString();
         List<Role> roles = new ArrayList<>();
         for (Map<String, Object> grant : backend.readAll(UserStoreBackend.USER_ROLES)) {
-            if (!userId.equals(grant.get("USER_ID"))) {
+            if (!userId.equals(grant.get(COL_USER_ID))) {
                 continue;
             }
-            String roleId = String.valueOf(grant.get("ROLE_ID"));
+            String roleId = String.valueOf(grant.get(COL_ROLE_ID));
             for (Map<String, Object> roleRow : backend.readAll(UserStoreBackend.ROLES)) {
                 if (roleId.equals(roleRow.get("ID"))) {
                     roles.add(roleFromRow(roleRow));
@@ -418,22 +428,22 @@ public final class UserStore {
         }
         String encodedColumns = new ColumnPrivilege(action, tableName, columns).encodedColumns();
         Role role = findRole(roleName)
-                .orElseThrow(() -> new RoleNotFoundException("Role '" + roleName + "' does not exist"));
+                .orElseThrow(() -> new RoleNotFoundException(ROLE_PREFIX + roleName + DOES_NOT_EXIST));
         for (Map<String, Object> row : backend.readAll(UserStoreBackend.PRIVILEGES)) {
-            if (role.getId().toString().equals(row.get("ROLE_ID"))
-                    && action.name().equals(row.get("ACTION"))
-                    && tableName.equals(row.get("TABLE_NAME"))
-                    && encodedColumns.equals(ColumnPrivilege.decodeColumns(row.get("COLUMNS")).stream()
+            if (role.getId().toString().equals(row.get(COL_ROLE_ID))
+                    && action.name().equals(row.get(COL_ACTION))
+                    && tableName.equals(row.get(COL_TABLE_NAME))
+                    && encodedColumns.equals(ColumnPrivilege.decodeColumns(row.get(COL_COLUMNS)).stream()
                             .sorted().collect(java.util.stream.Collectors.joining(",")))) {
                 return;
             }
         }
         Map<String, Object> grant = new LinkedHashMap<>();
         grant.put("ID", UUID.randomUUID().toString());
-        grant.put("ROLE_ID", role.getId().toString());
-        grant.put("ACTION", action.name());
-        grant.put("TABLE_NAME", tableName);
-        grant.put("COLUMNS", encodedColumns);
+        grant.put(COL_ROLE_ID, role.getId().toString());
+        grant.put(COL_ACTION, action.name());
+        grant.put(COL_TABLE_NAME, tableName);
+        grant.put(COL_COLUMNS, encodedColumns);
         backend.appendRow(UserStoreBackend.PRIVILEGES, grant);
         bumpChangeCounter();
     }
@@ -461,7 +471,7 @@ public final class UserStore {
         }
         String encodedColumns = new ColumnPrivilege(action, tableName, columns).encodedColumns();
         Role role = findRole(roleName)
-                .orElseThrow(() -> new RoleNotFoundException("Role '" + roleName + "' does not exist"));
+                .orElseThrow(() -> new RoleNotFoundException(ROLE_PREFIX + roleName + DOES_NOT_EXIST));
         List<Map<String, Object>> privileges = backend.readAll(UserStoreBackend.PRIVILEGES);
         for (Map<String, Object> row : privileges) {
             if (!matchesGrant(row, role, action, tableName)) {
@@ -478,13 +488,13 @@ public final class UserStore {
 
     private static boolean matchesGrant(Map<String, Object> row, Role role,
                                         Privilege.Action action, String tableName) {
-        return role.getId().toString().equals(row.get("ROLE_ID"))
-                && action.name().equals(row.get("ACTION"))
-                && tableName.equals(row.get("TABLE_NAME"));
+        return role.getId().toString().equals(row.get(COL_ROLE_ID))
+                && action.name().equals(row.get(COL_ACTION))
+                && tableName.equals(row.get(COL_TABLE_NAME));
     }
 
     private boolean revokeExactGrant(Map<String, Object> row, String encodedColumns) {
-        if (!encodedColumns.equals(ColumnPrivilege.decodeColumns(row.get("COLUMNS")).stream()
+        if (!encodedColumns.equals(ColumnPrivilege.decodeColumns(row.get(COL_COLUMNS)).stream()
                 .sorted().collect(java.util.stream.Collectors.joining(",")))) {
             return false;
         }
@@ -496,7 +506,7 @@ public final class UserStore {
     private boolean revokeColumnScopedGrant(Map<String, Object> row, Collection<String> columns) {
         // Column-scoped revoke removes just those columns from an
         // existing grant, deleting it when nothing is left (prompt4 #122).
-        java.util.Set<String> remaining = ColumnPrivilege.decodeColumns(row.get("COLUMNS"));
+        java.util.Set<String> remaining = ColumnPrivilege.decodeColumns(row.get(COL_COLUMNS));
         if (remaining.isEmpty() || !remaining.containsAll(columns)) {
             return false;
         }
@@ -505,7 +515,7 @@ public final class UserStore {
             backend.deleteRow(UserStoreBackend.PRIVILEGES, row.get("ID").toString());
         } else {
             Map<String, Object> updated = new LinkedHashMap<>(row);
-            updated.put("COLUMNS", String.join(",", remaining));
+            updated.put(COL_COLUMNS, String.join(",", remaining));
             backend.updateRow(UserStoreBackend.PRIVILEGES, updated);
         }
         bumpChangeCounter();
@@ -523,13 +533,13 @@ public final class UserStore {
         String roleId = role.get().getId().toString();
         List<Privilege> privileges = new ArrayList<>();
         for (Map<String, Object> row : backend.readAll(UserStoreBackend.PRIVILEGES)) {
-            if (!roleId.equals(row.get("ROLE_ID"))) {
+            if (!roleId.equals(row.get(COL_ROLE_ID))) {
                 continue;
             }
-            Privilege.Action action = Privilege.Action.valueOf(String.valueOf(row.get("ACTION")));
-            String tableName = String.valueOf(row.get("TABLE_NAME"));
+            Privilege.Action action = Privilege.Action.valueOf(String.valueOf(row.get(COL_ACTION)));
+            String tableName = String.valueOf(row.get(COL_TABLE_NAME));
             privileges.add(new Privilege(UUID.randomUUID(), roleName, action, tableName,
-                    ColumnPrivilege.decodeColumns(row.get("COLUMNS"))));
+                    ColumnPrivilege.decodeColumns(row.get(COL_COLUMNS))));
         }
         return privileges;
     }
@@ -564,7 +574,7 @@ public final class UserStore {
         row.put("ID", user.getId().toString());
         row.put("NAME", user.getName());
         row.put("PASSWORD_HASH", user.getPasswordHash());
-        row.put("CREATED_AT", user.getCreatedAt().toString());
+        row.put(COL_CREATED_AT, user.getCreatedAt().toString());
         return row;
     }
 
@@ -572,7 +582,7 @@ public final class UserStore {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("ID", role.getId().toString());
         row.put("NAME", role.getName());
-        row.put("CREATED_AT", role.getCreatedAt().toString());
+        row.put(COL_CREATED_AT, role.getCreatedAt().toString());
         row.put("BYPASSRLS", role.isBypassRls() ? "1" : "0");
         return row;
     }
@@ -582,7 +592,7 @@ public final class UserStore {
                 UUID.fromString(String.valueOf(row.get("ID"))),
                 String.valueOf(row.get("NAME")),
                 String.valueOf(row.get("PASSWORD_HASH")),
-                LocalDateTime.parse(String.valueOf(row.get("CREATED_AT"))));
+                LocalDateTime.parse(String.valueOf(row.get(COL_CREATED_AT))));
     }
 
     static Role roleFromRow(Map<String, Object> row) {
@@ -590,7 +600,7 @@ public final class UserStore {
         return new Role(
                 UUID.fromString(String.valueOf(row.get("ID"))),
                 String.valueOf(row.get("NAME")),
-                LocalDateTime.parse(String.valueOf(row.get("CREATED_AT"))),
+                LocalDateTime.parse(String.valueOf(row.get(COL_CREATED_AT))),
                 "1".equals(attribute) || Boolean.parseBoolean(attribute));
     }
 

@@ -14,7 +14,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * Maintains per-session privilege caches and handles invalidation.
  */
 public final class Authorizer {
-    
+
+    private static final String PASSWORD_CHANGE_REQUIRED_PREFIX = "Password change required: user '";
+    private static final String MUST_CHANGE_PASSWORD_SUFFIX = "' must change password first";
+
     private final UserStore userStore;
     private final Map<String, PrivilegeCache> sessionCaches = new ConcurrentHashMap<>();
     
@@ -35,7 +38,7 @@ public final class Authorizer {
         // Check must-change password policy
         if (session.isMustChangePassword()) {
             throw new AccessDeniedException(
-                "Password change required: user '" + identity(session) + "' must change password first");
+                PASSWORD_CHANGE_REQUIRED_PREFIX + identity(session) + MUST_CHANGE_PASSWORD_SUFFIX);
         }
         
         PrivilegeCache cache = getCachedPrivileges(session);
@@ -63,7 +66,7 @@ public final class Authorizer {
         // Check must-change password policy
         if (session.isMustChangePassword()) {
             throw new AccessDeniedException(
-                "Password change required: user '" + identity(session) + "' must change password first");
+                PASSWORD_CHANGE_REQUIRED_PREFIX + identity(session) + MUST_CHANGE_PASSWORD_SUFFIX);
         }
         
         PrivilegeCache cache = getCachedPrivileges(session);
@@ -97,7 +100,7 @@ public final class Authorizer {
                                       String tableName, String column) {
         if (session.isMustChangePassword()) {
             throw new AccessDeniedException(
-                    "Password change required: user '" + identity(session) + "' must change password first");
+                    PASSWORD_CHANGE_REQUIRED_PREFIX + identity(session) + MUST_CHANGE_PASSWORD_SUFFIX);
         }
         return getCachedPrivileges(session).hasColumnPrivilege(action, tableName, column);
     }

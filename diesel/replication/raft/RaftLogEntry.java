@@ -8,7 +8,10 @@ package diesel.replication.raft;
  * being replicated across the cluster.
  */
 public class RaftLogEntry {
-    
+
+    private static final String CONFIG_CHANGE_PREFIX = "CONFIG_CHANGE:";
+    private static final String WRITE_PREFIX = "WRITE:";
+
     private final long term;
     private final long index;
     private final String command;
@@ -82,14 +85,14 @@ public class RaftLogEntry {
      * Create a log entry for a configuration change.
      */
     public static RaftLogEntry createConfigChange(long term, long index, String configChange) {
-        return new RaftLogEntry(term, index, "CONFIG_CHANGE:" + configChange);
+        return new RaftLogEntry(term, index, CONFIG_CHANGE_PREFIX + configChange);
     }
     
     /**
      * Create a log entry for a write operation.
      */
     public static RaftLogEntry createWriteOperation(long term, long index, String sql) {
-        return new RaftLogEntry(term, index, "WRITE:" + sql);
+        return new RaftLogEntry(term, index, WRITE_PREFIX + sql);
     }
     
     /**
@@ -103,14 +106,14 @@ public class RaftLogEntry {
      * Check if this is a configuration change entry.
      */
     public boolean isConfigChange() {
-        return command.startsWith("CONFIG_CHANGE:");
+        return command.startsWith(CONFIG_CHANGE_PREFIX);
     }
     
     /**
      * Check if this is a write operation entry.
      */
     public boolean isWriteOperation() {
-        return command.startsWith("WRITE:");
+        return command.startsWith(WRITE_PREFIX);
     }
     
     /**
@@ -125,7 +128,7 @@ public class RaftLogEntry {
      */
     public String getConfigChangeData() {
         if (isConfigChange()) {
-            return command.substring("CONFIG_CHANGE:".length());
+            return command.substring(CONFIG_CHANGE_PREFIX.length());
         }
         throw new IllegalStateException("Entry is not a configuration change");
     }
@@ -135,7 +138,7 @@ public class RaftLogEntry {
      */
     public String getSqlStatement() {
         if (isWriteOperation()) {
-            return command.substring("WRITE:".length());
+            return command.substring(WRITE_PREFIX.length());
         }
         throw new IllegalStateException("Entry is not a write operation");
     }

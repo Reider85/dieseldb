@@ -28,6 +28,8 @@ public final class WALConfig {
     private static final String INVALID_VALUE_MSG = "Invalid {} '{}': must be >= {}, using default {}";
     private static final String INVALID_FORMAT_MSG = "Invalid {} format '{}': {}, using default {}";
     private static final String INVALID_OPTION_MSG = "Invalid {} '{}': {}, using default {}";
+    private static final String INVALID_MAX_SEGMENT_SIZE_MSG = "maxSegmentSizeBytes must be >= ";
+    private static final String INVALID_QUEUE_MAX_SIZE_MSG = "queueMaxSize must be >= ";
 
     /** Config key for WAL directory. */
     public static final String DIR_KEY = "wal.dir";
@@ -405,7 +407,7 @@ public final class WALConfig {
      */
     public static WALConfig of(Path walDir, long maxSegmentSizeBytes) {
         if (maxSegmentSizeBytes < MIN_SEGMENT_SIZE_BYTES) {
-            throw new IllegalArgumentException("maxSegmentSizeBytes must be >= " + MIN_SEGMENT_SIZE_BYTES);
+            throw new IllegalArgumentException(INVALID_MAX_SEGMENT_SIZE_MSG + MIN_SEGMENT_SIZE_BYTES);
         }
         return new Builder()
                 .walDir(walDir)
@@ -433,10 +435,10 @@ public final class WALConfig {
      */
     public static WALConfig of(Path walDir, long maxSegmentSizeBytes, long queueMaxSize) {
         if (maxSegmentSizeBytes < MIN_SEGMENT_SIZE_BYTES) {
-            throw new IllegalArgumentException("maxSegmentSizeBytes must be >= " + MIN_SEGMENT_SIZE_BYTES);
+            throw new IllegalArgumentException(INVALID_MAX_SEGMENT_SIZE_MSG + MIN_SEGMENT_SIZE_BYTES);
         }
         if (queueMaxSize < MIN_QUEUE_MAX_SIZE) {
-            throw new IllegalArgumentException("queueMaxSize must be >= " + MIN_QUEUE_MAX_SIZE);
+            throw new IllegalArgumentException(INVALID_QUEUE_MAX_SIZE_MSG + MIN_QUEUE_MAX_SIZE);
         }
 return new Builder()
                 .walDir(walDir)
@@ -469,10 +471,10 @@ return new Builder()
     public static WALConfig of(Path walDir, long maxSegmentSizeBytes, long queueMaxSize,
                                long maxSegmentAgeMs, Path archiveDir, int archiveRetentionDays, long archiveIntervalMs) {
         if (maxSegmentSizeBytes < MIN_SEGMENT_SIZE_BYTES) {
-            throw new IllegalArgumentException("maxSegmentSizeBytes must be >= " + MIN_SEGMENT_SIZE_BYTES);
+            throw new IllegalArgumentException(INVALID_MAX_SEGMENT_SIZE_MSG + MIN_SEGMENT_SIZE_BYTES);
         }
         if (queueMaxSize < MIN_QUEUE_MAX_SIZE) {
-            throw new IllegalArgumentException("queueMaxSize must be >= " + MIN_QUEUE_MAX_SIZE);
+            throw new IllegalArgumentException(INVALID_QUEUE_MAX_SIZE_MSG + MIN_QUEUE_MAX_SIZE);
         }
 return new Builder()
                 .walDir(walDir)
@@ -510,10 +512,10 @@ return new Builder()
                                long maxSegmentAgeMs, Path archiveDir, int archiveRetentionDays, long archiveIntervalMs,
                                boolean enabled, FsyncPolicy fsyncPolicy, long groupWindowMs, int groupMaxSize) {
         if (maxSegmentSizeBytes < MIN_SEGMENT_SIZE_BYTES) {
-            throw new IllegalArgumentException("maxSegmentSizeBytes must be >= " + MIN_SEGMENT_SIZE_BYTES);
+            throw new IllegalArgumentException(INVALID_MAX_SEGMENT_SIZE_MSG + MIN_SEGMENT_SIZE_BYTES);
         }
         if (queueMaxSize < MIN_QUEUE_MAX_SIZE) {
-            throw new IllegalArgumentException("queueMaxSize must be >= " + MIN_QUEUE_MAX_SIZE);
+            throw new IllegalArgumentException(INVALID_QUEUE_MAX_SIZE_MSG + MIN_QUEUE_MAX_SIZE);
         }
 return new Builder()
                 .walDir(walDir)
@@ -553,10 +555,10 @@ return new Builder()
                                boolean enabled, FsyncPolicy fsyncPolicy, long groupWindowMs, int groupMaxSize,
                                long recoveryCacheSizeBytes) {
         if (maxSegmentSizeBytes < MIN_SEGMENT_SIZE_BYTES) {
-            throw new IllegalArgumentException("maxSegmentSizeBytes must be >= " + MIN_SEGMENT_SIZE_BYTES);
+            throw new IllegalArgumentException(INVALID_MAX_SEGMENT_SIZE_MSG + MIN_SEGMENT_SIZE_BYTES);
         }
         if (queueMaxSize < MIN_QUEUE_MAX_SIZE) {
-            throw new IllegalArgumentException("queueMaxSize must be >= " + MIN_QUEUE_MAX_SIZE);
+            throw new IllegalArgumentException(INVALID_QUEUE_MAX_SIZE_MSG + MIN_QUEUE_MAX_SIZE);
         }
         if (recoveryCacheSizeBytes < 0) {
             throw new IllegalArgumentException("recoveryCacheSizeBytes must be >= 0");

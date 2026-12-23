@@ -42,6 +42,7 @@ import java.util.List;
 public final class SlottedPageLayout {
 
     // Constants
+    private static final String SLOT_PREFIX = "Slot ";
     public static final int SLOT_ENTRY_SIZE = 8; // 4 bytes offset + 4 bytes length
     public static final int EMPTY_SLOT_OFFSET = -1;
 
@@ -69,7 +70,7 @@ public final class SlottedPageLayout {
     public static int readSlotOffset(byte[] data, int slotId) {
         int offset = slotOffset(slotId);
         if (offset + 4 > data.length) {
-            throw new IllegalArgumentException("Slot " + slotId + " exceeds page bounds");
+            throw new IllegalArgumentException(SLOT_PREFIX + slotId + " exceeds page bounds");
         }
         ByteBuffer bb = ByteBuffer.wrap(data, offset, 4);
         bb.order(java.nio.ByteOrder.BIG_ENDIAN);
@@ -86,7 +87,7 @@ public final class SlottedPageLayout {
     public static int readSlotLength(byte[] data, int slotId) {
         int offset = slotOffset(slotId) + 4;
         if (offset + 4 > data.length) {
-            throw new IllegalArgumentException("Slot " + slotId + " length exceeds page bounds");
+            throw new IllegalArgumentException(SLOT_PREFIX + slotId + " length exceeds page bounds");
         }
         ByteBuffer bb = ByteBuffer.wrap(data, offset, 4);
         bb.order(java.nio.ByteOrder.BIG_ENDIAN);
@@ -104,7 +105,7 @@ public final class SlottedPageLayout {
     public static void writeSlot(byte[] data, int slotId, int offset, int length) {
         int slotPos = slotOffset(slotId);
         if (slotPos + SLOT_ENTRY_SIZE > data.length) {
-            throw new IllegalArgumentException("Slot " + slotId + " write exceeds page bounds");
+            throw new IllegalArgumentException(SLOT_PREFIX + slotId + " write exceeds page bounds");
         }
         
         ByteBuffer bb = ByteBuffer.wrap(data, slotPos, SLOT_ENTRY_SIZE);
@@ -383,23 +384,23 @@ public final class SlottedPageLayout {
 
         if (offset == EMPTY_SLOT_OFFSET) {
             if (length != 0) {
-                throw new PageFormatException("Slot " + slotId + " has empty offset but non-zero length: " + length);
+                throw new PageFormatException(SLOT_PREFIX + slotId + " has empty offset but non-zero length: " + length);
             }
             return 0; // deleted slot is valid
         }
 
         if (length <= 0) {
-            throw new PageFormatException("Slot " + slotId + " has non-empty offset but invalid length: " + length);
+            throw new PageFormatException(SLOT_PREFIX + slotId + " has non-empty offset but invalid length: " + length);
         }
 
         // Check tuple bounds
         if (offset < 0 || offset + length > data.length) {
-            throw new PageFormatException("Slot " + slotId + " tuple out of bounds: offset=" + offset + ", length=" + length);
+            throw new PageFormatException(SLOT_PREFIX + slotId + " tuple out of bounds: offset=" + offset + ", length=" + length);
         }
 
         // Check if tuple is within free space (should not overlap with free space)
         if (offset >= header.getFreeSpaceStart() && offset < header.getFreeSpaceEnd()) {
-            throw new PageFormatException("Slot " + slotId + " tuple overlaps with free space");
+            throw new PageFormatException(SLOT_PREFIX + slotId + " tuple overlaps with free space");
         }
         return 1;
     }

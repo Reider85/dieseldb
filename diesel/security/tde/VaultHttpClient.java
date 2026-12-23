@@ -16,6 +16,8 @@ import com.google.gson.JsonParser;
 /** Vault KV v2 client over JDK HttpClient (prompt4 #124). */
 public final class VaultHttpClient implements VaultTransport {
 
+    private static final String VERSION_FIELD = "version";
+
     private final String addr;
     private final String token;
     private final HttpClient client;
@@ -44,8 +46,8 @@ public final class VaultHttpClient implements VaultTransport {
             secret = data.get("data").getAsJsonObject();
             JsonElement metadata = data.get("metadata");
             if (metadata != null && metadata.isJsonObject()
-                    && metadata.getAsJsonObject().has("version")) {
-                versionRead = metadata.getAsJsonObject().get("version").getAsInt();
+                    && metadata.getAsJsonObject().has(VERSION_FIELD)) {
+                versionRead = metadata.getAsJsonObject().get(VERSION_FIELD).getAsInt();
             }
         }
         JsonElement encoded = secret.get(field);
@@ -73,8 +75,8 @@ public final class VaultHttpClient implements VaultTransport {
         JsonObject response = send(request);
         JsonElement dataElement = response.get("data");
         if (dataElement != null && dataElement.isJsonObject()
-                && dataElement.getAsJsonObject().has("version")) {
-            return dataElement.getAsJsonObject().get("version").getAsInt();
+                && dataElement.getAsJsonObject().has(VERSION_FIELD)) {
+            return dataElement.getAsJsonObject().get(VERSION_FIELD).getAsInt();
         }
         return 1;
     }

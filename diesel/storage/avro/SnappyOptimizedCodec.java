@@ -33,6 +33,8 @@ import java.util.concurrent.ConcurrentMap;
 public final class SnappyOptimizedCodec {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SnappyOptimizedCodec.class);
+    private static final String BYTES_SUFFIX = " bytes\n";
+    private static final String SUGGESTION_USE_PREFIX = "- Use ";
 
     /** Default buffer size in bytes (8KB). */
     public static final int DEFAULT_BUFFER_SIZE = 8192;
@@ -322,11 +324,11 @@ public final class SnappyOptimizedCodec {
 
         StringBuilder recommendations = new StringBuilder();
         recommendations.append("=== Snappy Buffer Size Recommendations ===\n");
-        recommendations.append("Data size: ").append(totalSize).append(" bytes\n");
+        recommendations.append("Data size: ").append(totalSize).append(BYTES_SUFFIX);
         recommendations.append("Row count: ").append(data.size()).append("\n");
-        recommendations.append("Average row size: ").append(avgRowSize).append(" bytes\n");
+        recommendations.append("Average row size: ").append(avgRowSize).append(BYTES_SUFFIX);
         recommendations.append("Data pattern: ").append(pattern).append("\n");
-        recommendations.append("Recommended buffer size: ").append(recommendedSize).append(" bytes\n");
+        recommendations.append("Recommended buffer size: ").append(recommendedSize).append(BYTES_SUFFIX);
 
         recommendations.append("\nBuffer Size Guidelines:\n");
         recommendations.append("- Small data (< 1KB): ").append(MIN_BUFFER_SIZE).append(" bytes for minimal overhead\n");
@@ -383,16 +385,16 @@ public final class SnappyOptimizedCodec {
 
         if (totalSize < 1024) {
             suggestions.append("Small dataset detected (< 1KB):\n");
-            suggestions.append("- Use ").append(MIN_BUFFER_SIZE).append(" byte buffers for minimal overhead\n");
+            suggestions.append(SUGGESTION_USE_PREFIX).append(MIN_BUFFER_SIZE).append(" byte buffers for minimal overhead\n");
             suggestions.append("- Consider disabling compressor caching for tiny files\n");
         } else if (totalSize > 1024 * 1024) {
             suggestions.append("Large dataset detected (> 1MB):\n");
-            suggestions.append("- Use ").append(MAX_BUFFER_SIZE).append(" byte buffers for better compression\n");
+            suggestions.append(SUGGESTION_USE_PREFIX).append(MAX_BUFFER_SIZE).append(" byte buffers for better compression\n");
             suggestions.append("- Enable compressor caching for improved performance\n");
             suggestions.append("- Consider parallel processing for very large files\n");
         } else {
             suggestions.append("Medium dataset detected (1KB - 1MB):\n");
-            suggestions.append("- Use ").append(recommendedBufferSize).append(" byte buffers for optimal balance\n");
+            suggestions.append(SUGGESTION_USE_PREFIX).append(recommendedBufferSize).append(" byte buffers for optimal balance\n");
             suggestions.append("- Compressor caching recommended\n");
         }
 
@@ -444,7 +446,7 @@ public final class SnappyOptimizedCodec {
         
         StringBuilder report = new StringBuilder();
         report.append("=== Snappy Performance Report ===\n");
-        report.append("Data size: ").append(estimateDataSize(data)).append(" bytes\n");
+        report.append("Data size: ").append(estimateDataSize(data)).append(BYTES_SUFFIX);
         report.append("Row count: ").append(data.size()).append("\n\n");
 
         report.append("Buffer Size Performance:\n");

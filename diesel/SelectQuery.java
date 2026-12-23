@@ -113,6 +113,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     static final String FTS_SNIPPET_PREFIX = "__FTS_SNIPPET_";
     static final String JSONB_PREFIX = "__JSONB_";
     static final String FUNCTION_PREFIX = "__FUNC_";
+    private static final String MAIN_TABLE_REQUIRED = "Main table must not be null";
 
     private final List<String> columns;
     private Table derivedMainTable;
@@ -1180,7 +1181,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             // Prompt 22 (java:S2259): guard the public parameter and the
             // documented-nullable owning database before either is dereferenced
             // (a JOIN would NPE on database.getTable below).
-            Objects.requireNonNull(table, "Main table must not be null");
+            Objects.requireNonNull(table, MAIN_TABLE_REQUIRED);
             Database database = Objects.requireNonNull(table.getDatabase(),
                     ErrorMessages.TABLE_PREFIX + mainTableName + ErrorMessages.NOT_ATTACHED_TO_DB);
             return executeSelect(table, database);
@@ -1226,7 +1227,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
      */
     private Iterator<Map<String, Object>> executeStreaming(Table table) {
         // Similar setup to executeSelect but working with iterators
-        Objects.requireNonNull(table, "Main table must not be null");
+        Objects.requireNonNull(table, MAIN_TABLE_REQUIRED);
         table.awaitAlterReadersUnblocked();
         this.droppedColumnFilter = table.getDroppedColumns();
         Database database = Objects.requireNonNull(table.getDatabase(),
@@ -7259,7 +7260,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     String describePlan(Table mainTable, boolean verbose) {
         // Prompt 22 (java:S2259): the owning database is documented-nullable
         // and is dereferenced for every join table below.
-        Objects.requireNonNull(mainTable, "Main table must not be null");
+        Objects.requireNonNull(mainTable, MAIN_TABLE_REQUIRED);
         Database database = Objects.requireNonNull(mainTable.getDatabase(),
                 ErrorMessages.TABLE_PREFIX + mainTableName + ErrorMessages.NOT_ATTACHED_TO_DB);
         registerPlanTableAliases();

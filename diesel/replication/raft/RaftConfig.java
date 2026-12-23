@@ -29,7 +29,9 @@ public class RaftConfig {
     // Default values
     public static final boolean DEFAULT_RAFT_ENABLED = false;
     public static final String DEFAULT_RAFT_NODE_ID = "node-1";
-    public static final String DEFAULT_RAFT_CLUSTER_NODES = "node-1";
+    private static final String NODE_2 = "node-2";
+    private static final String NODE_3 = "node-3";
+    public static final String DEFAULT_RAFT_CLUSTER_NODES = DEFAULT_RAFT_NODE_ID;
     public static final int DEFAULT_RAFT_ELECTION_TIMEOUT_MS = 3000;
     public static final int DEFAULT_RAFT_HEARTBEAT_INTERVAL_MS = 1000;
     public static final String DEFAULT_RAFT_DATA_DIR = "./data/raft";
@@ -58,11 +60,11 @@ public class RaftConfig {
         // For now, use defaults with some overrides for testing
         return new RaftConfig(
             true, // enabled
-            "node-1", // nodeId
-            List.of("node-1", "node-2", "node-3"), // clusterNodes
+            DEFAULT_RAFT_NODE_ID, // nodeId
+            List.of(DEFAULT_RAFT_NODE_ID, NODE_2, NODE_3), // clusterNodes
             3000, // electionTimeoutMs
             1000, // heartbeatIntervalMs
-            Paths.get("./data/raft"), // raftDir
+            Paths.get(DEFAULT_RAFT_DATA_DIR), // raftDir
             10, // maxLogSegments
             64 * 1024 * 1024, // maxSegmentSize
             100, // maxBatchSize
@@ -217,11 +219,11 @@ public class RaftConfig {
     public static RaftConfig createSingleNodeConfig() {
         return new RaftConfig(
             true,
-            "node-1",
-            List.of("node-1"),
+            DEFAULT_RAFT_NODE_ID,
+            List.of(DEFAULT_RAFT_NODE_ID),
             3000,
             1000,
-            Paths.get("./data/raft"),
+            Paths.get(DEFAULT_RAFT_DATA_DIR),
             5,
             32 * 1024 * 1024, // 32MB
             50,
@@ -235,11 +237,11 @@ public class RaftConfig {
     public static RaftConfig createThreeNodeConfig() {
         return new RaftConfig(
             true,
-            "node-1",
-            List.of("node-1", "node-2", "node-3"),
+            DEFAULT_RAFT_NODE_ID,
+            List.of(DEFAULT_RAFT_NODE_ID, NODE_2, NODE_3),
             3000,
             1000,
-            Paths.get("./data/raft"),
+            Paths.get(DEFAULT_RAFT_DATA_DIR),
             10,
             64 * 1024 * 1024, // 64MB
             100,
@@ -253,11 +255,11 @@ public class RaftConfig {
     public static RaftConfig createFiveNodeConfig() {
         return new RaftConfig(
             true,
-            "node-1",
-            List.of("node-1", "node-2", "node-3", "node-4", "node-5"),
+            DEFAULT_RAFT_NODE_ID,
+            List.of(DEFAULT_RAFT_NODE_ID, NODE_2, NODE_3, "node-4", "node-5"),
             3000,
             1000,
-            Paths.get("./data/raft"),
+            Paths.get(DEFAULT_RAFT_DATA_DIR),
             15,
             64 * 1024 * 1024, // 64MB
             100,

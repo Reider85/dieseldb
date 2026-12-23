@@ -20,7 +20,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * Monitors WAL entries and applies them to the subscriber database.
  */
 public class ReplicationApplyPipeline {
-    
+
+    private static final String AND_SEPARATOR = " AND ";
+
     private final Database subscriberDatabase;
     private final WALManager masterWalManager;
     private final Subscription subscription;
@@ -235,11 +237,11 @@ public class ReplicationApplyPipeline {
         // Build UPDATE query with actual values
         String setClause = buildAssignmentClause(afterValues, ", ");
         String whereClause = beforeValues != null
-                ? buildAssignmentClause(beforeValues, " AND ")
+                ? buildAssignmentClause(beforeValues, AND_SEPARATOR)
                 : "";
         if (whereClause.isEmpty()) {
             // If no before values, use the after values as a fallback
-            whereClause = buildAssignmentClause(afterValues, " AND ");
+            whereClause = buildAssignmentClause(afterValues, AND_SEPARATOR);
         }
         
         String query = String.format("UPDATE %s SET %s WHERE %s", 
@@ -288,7 +290,7 @@ public class ReplicationApplyPipeline {
         boolean first = true;
         for (Map.Entry<String, Object> entry : beforeValues.entrySet()) {
             if (!first) {
-                whereClause.append(" AND ");
+                whereClause.append(AND_SEPARATOR);
             }
             whereClause.append(entry.getKey()).append(" = ");
             

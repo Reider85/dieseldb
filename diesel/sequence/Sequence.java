@@ -5,9 +5,6 @@ import java.util.Map;
 
 public final class Sequence {
     public static final String TABLE = "DIESEL_SEQUENCES";
-    public static final List<String> COLUMNS = List.of(
-            "NAME", "START_VALUE", "INCREMENT", "MIN_VALUE", "MAX_VALUE",
-            "CYCLE", "CACHE_SIZE", "CURRENT_VALUE");
 
     public static final String COL_NAME = "NAME";
     public static final String COL_START = "START_VALUE";
@@ -17,6 +14,10 @@ public final class Sequence {
     public static final String COL_CYCLE = "CYCLE";
     public static final String COL_CACHE = "CACHE_SIZE";
     public static final String COL_CURRENT = "CURRENT_VALUE";
+
+    public static final List<String> COLUMNS = List.of(
+            COL_NAME, COL_START, COL_INCREMENT, COL_MIN, COL_MAX,
+            COL_CYCLE, COL_CACHE, COL_CURRENT);
 
     private final String name;
     private final long startValue;
