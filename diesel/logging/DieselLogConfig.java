@@ -272,84 +272,100 @@ public class DieselLogConfig {
         }
     }
     
+    /** Module-to-logger mapping - can be extended as needed. */
+    private static final Map<String, List<String>> MODULE_MAPPING = Map.ofEntries(
+        Map.entry("parser", List.of("diesel.QueryParser", "diesel.SelectQueryParser", "diesel.SubqueryParser",
+                                  "diesel.ConditionParser", "diesel.ParseContext", "diesel.SqlParsingUtils")),
+        Map.entry("query", List.of("diesel.SelectQuery", "diesel.InsertQuery", "diesel.UpdateQuery",
+                                "diesel.DeleteQuery", "diesel.QueryExecutor", "diesel.QueryOptimizer",
+                                "diesel.PreparedStatement")),
+        Map.entry("wal", List.of("diesel.wal")),
+        Map.entry("recovery", List.of("diesel.RecoveryManager", "diesel.recovery", "diesel.DatabaseRecoverySink")),
+        Map.entry("replication", List.of("diesel.ReplicationCoordinator", "diesel.SyncReplicationCoordinator",
+                                      "diesel.replication")),
+        Map.entry("storage", List.of("diesel.storage")),
+        Map.entry("bufferpool", List.of("diesel.storage.page.BufferPool", "diesel.storage.page.BufferPoolFlusher",
+                                      "diesel.storage.page.PageFlusher", "diesel.PersistFlusher")),
+        Map.entry("net", List.of("diesel.net", "diesel.LegacyProtocolAdapter", "diesel.LibpqClientHandler")),
+        Map.entry("security", List.of("diesel.security")),
+        Map.entry("concurrency", List.of("diesel.concurrency")),
+        Map.entry("backup", List.of("diesel.backup", "diesel.DatabasePitrSink")),
+        Map.entry("observability", List.of("diesel.observability")),
+        Map.entry("schema", List.of("diesel.schema", "diesel.AlterTableCopyAlgorithm",
+                                  "diesel.AlterTableAddColumnQuery", "diesel.AlterTableDropColumnQuery")),
+        Map.entry("server", List.of("diesel.DatabaseServer", "diesel.DieselDatabase", "diesel.Database"))
+    );
+
     /**
      * Applies per-module logging levels with priority over global level.
      * Called after applyGlobalLevel() so module levels can override.
      */
     public static void applyModuleLevels(Properties config) {
-        // Module mapping - can be extended as needed
-        Map<String, List<String>> moduleMapping = Map.ofEntries(
-            Map.entry("parser", List.of("diesel.QueryParser", "diesel.SelectQueryParser", "diesel.SubqueryParser", 
-                                      "diesel.ConditionParser", "diesel.ParseContext", "diesel.SqlParsingUtils")),
-            Map.entry("query", List.of("diesel.SelectQuery", "diesel.InsertQuery", "diesel.UpdateQuery", 
-                                    "diesel.DeleteQuery", "diesel.QueryExecutor", "diesel.QueryOptimizer", 
-                                    "diesel.PreparedStatement")),
-            Map.entry("wal", List.of("diesel.wal")),
-            Map.entry("recovery", List.of("diesel.RecoveryManager", "diesel.recovery", "diesel.DatabaseRecoverySink")),
-            Map.entry("replication", List.of("diesel.ReplicationCoordinator", "diesel.SyncReplicationCoordinator", 
-                                          "diesel.replication")),
-            Map.entry("storage", List.of("diesel.storage")),
-            Map.entry("bufferpool", List.of("diesel.storage.page.BufferPool", "diesel.storage.page.BufferPoolFlusher", 
-                                          "diesel.storage.page.PageFlusher", "diesel.PersistFlusher")),
-            Map.entry("net", List.of("diesel.net", "diesel.LegacyProtocolAdapter", "diesel.LibpqClientHandler")),
-            Map.entry("security", List.of("diesel.security")),
-            Map.entry("concurrency", List.of("diesel.concurrency")),
-            Map.entry("backup", List.of("diesel.backup", "diesel.DatabasePitrSink")),
-            Map.entry("observability", List.of("diesel.observability")),
-            Map.entry("schema", List.of("diesel.schema", "diesel.AlterTableCopyAlgorithm", 
-                                      "diesel.AlterTableAddColumnQuery", "diesel.AlterTableDropColumnQuery")),
-            Map.entry("server", List.of("diesel.DatabaseServer", "diesel.DieselDatabase", "diesel.Database"))
-        );
-        
         LoggerContext loggerContext = (LoggerContext) LoggerFactory.getILoggerFactory();
-        
+
         // Apply module levels
-        for (var entry : moduleMapping.entrySet()) {
+        for (var entry : MODULE_MAPPING.entrySet()) {
             String module = entry.getKey();
-            List<String> loggers = entry.getValue();
-            
-            // Check system property first (highest priority)
-            String moduleLevel = System.getProperty("logging.level." + module);
-            if (moduleLevel == null || moduleLevel.trim().isEmpty()) {
-                // Check config.properties
-                moduleLevel = config.getProperty("logging.level." + module);
-            }
-            
+            String moduleLevel = resolveModuleLevel(config, module);
             if (moduleLevel != null && !moduleLevel.trim().isEmpty()) {
                 String normalizedLevel = normalizeLevel(moduleLevel);
-                
-                // Apply to all loggers in this module
-                for (String loggerName : loggers) {
-                    ch.qos.logback.classic.Logger logger = loggerContext.getLogger(loggerName);
-                    ch.qos.logback.classic.Level level = Level.toLevel(normalizedLevel);
-                    logger.setLevel(level);
-                    
-                    // Set parent level for inheritance (e.g., diesel.wal for future loggers)
-                    int lastDot = loggerName.lastIndexOf('.');
-                    if (lastDot > 0) {
-                        String parentName = loggerName.substring(0, lastDot);
-                        ch.qos.logback.classic.Logger parent = loggerContext.getLogger(parentName);
-                        if (parent.getLevel() == null) {
-                            parent.setLevel(level);
-                        }
-                    }
-                }
-                
+                applyModuleLevel(loggerContext, entry.getValue(), normalizedLevel);
                 LOGGER.info("Module '{}' logging level set to: {}", module, normalizedLevel);
             }
         }
 
-        // Warn about unrecognized logging.level.<name> keys so typos are not
-        // silently ignored. "diesel" is the documented deprecated alias (warned
-        // by resolveGlobalLevel) and dotted suffixes are not module keys.
+        warnUnknownModuleLevels(config);
+    }
+
+    /** Resolves a module level from system property first, then config.properties. */
+    private static String resolveModuleLevel(Properties config, String module) {
+        String key = "logging.level." + module;
+        String moduleLevel = System.getProperty(key);
+        if (moduleLevel == null || moduleLevel.trim().isEmpty()) {
+            moduleLevel = config.getProperty(key);
+        }
+        return moduleLevel;
+    }
+
+    /** Applies one normalized level to all loggers of a module and their parents. */
+    private static void applyModuleLevel(LoggerContext loggerContext, List<String> loggers,
+                                         String normalizedLevel) {
+        Level level = Level.toLevel(normalizedLevel);
+        for (String loggerName : loggers) {
+            ch.qos.logback.classic.Logger logger = loggerContext.getLogger(loggerName);
+            logger.setLevel(level);
+            setParentLevelIfUnset(loggerContext, loggerName, level);
+        }
+    }
+
+    /** Sets parent level for inheritance (e.g., diesel.wal for future loggers). */
+    private static void setParentLevelIfUnset(LoggerContext loggerContext, String loggerName, Level level) {
+        int lastDot = loggerName.lastIndexOf('.');
+        if (lastDot > 0) {
+            String parentName = loggerName.substring(0, lastDot);
+            ch.qos.logback.classic.Logger parent = loggerContext.getLogger(parentName);
+            if (parent.getLevel() == null) {
+                parent.setLevel(level);
+            }
+        }
+    }
+
+    /**
+     * Warns about unrecognized logging.level.<name> keys so typos are not
+     * silently ignored. "diesel" is the documented deprecated alias (warned
+     * by resolveGlobalLevel) and dotted suffixes are not module keys.
+     */
+    private static void warnUnknownModuleLevels(Properties config) {
         String levelPrefix = "logging.level.";
         for (String key : config.stringPropertyNames()) {
-            if (key.startsWith(levelPrefix) && key.length() > levelPrefix.length()) {
-                String name = key.substring(levelPrefix.length());
-                if (!name.contains(".") && !"diesel".equals(name) && !moduleMapping.containsKey(name)) {
-                    LOGGER.warn("Unknown logging level '{}'", name);
-                }
+            if (!key.startsWith(levelPrefix) || key.length() <= levelPrefix.length()) {
+                continue;
             }
+            String name = key.substring(levelPrefix.length());
+            if (name.contains(".") || "diesel".equals(name) || MODULE_MAPPING.containsKey(name)) {
+                continue;
+            }
+            LOGGER.warn("Unknown logging level '{}'", name);
         }
     }
     

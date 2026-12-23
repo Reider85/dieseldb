@@ -8,6 +8,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import diesel.bulk.BulkLoadOptions;
@@ -1087,874 +1088,216 @@ class QueryParser {
 
     private List<QueryParseStrategy> buildParseStrategies() {
         List<QueryParseStrategy> strategies = new ArrayList<>();
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.EXPLAIN);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseExplainQuery(o, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DELETE_FROM);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDeleteQuery(n, o, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_USER);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateUserQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_ROLE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateRoleQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_USER);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropUserQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_ROLE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropRoleQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.ALTER_ROLE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseAlterRoleQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_TENANT);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateTenantQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_TENANT);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropTenantQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_POLICY);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreatePolicyQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_POLICY);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropPolicyQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_MASKING_POLICY);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateMaskingPolicyQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_REPLICATION_SLOT);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateReplicationSlotQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_REPLICATION_SLOT);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropReplicationSlotQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_PUBLICATION);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreatePublicationQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_SUBSCRIPTION);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateSubscriptionQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_PUBLICATION);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropPublicationQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_SUBSCRIPTION);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropSubscriptionQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.GRANT + " ");
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseGrantQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.REVOKE + " ");
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseRevokePrivilegeQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.ALTER_USER);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseAlterUserQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.ALTER_STATUS);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseAlterStatusQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.VALIDATE_CONSTRAINT);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseValidateConstraintQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.ALTER_TABLE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseAlterTableStatement(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.SELECT);
-            }
-            @Override
-            public Query<?> parse(String n, String o, Database d) {
-                return parseSelectQuery(o, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.INSERT_INTO);
-            }
-            @Override
-            public Query<?> parse(String n, String o, Database d) {
-                return parseInsertQuery(n, o, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.UPDATE);
-            }
-            @Override
-            public Query<?> parse(String n, String o, Database d) {
-                return parseUpdateQuery(n, o, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DELETE_FROM);
-            }
-            @Override
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDeleteQuery(n, o, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_SHARDED_TABLE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateShardedTableQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_SHARDED_TABLE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropShardedTableQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_TABLESPACE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateTablespaceQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_TABLE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateTableQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_TYPE);
-            }
-            @Override
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateTypeQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_FUNCTION);
-            }
-            @Override
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateFunctionQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_MATERIALIZED_VIEW);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateMaterializedViewQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW)
-                        || n.startsWith(SqlKeywords.CREATE_VIEW);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateViewQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_VIEW);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropViewQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_FUNCTION);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropFunctionQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_TRIGGER);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateTriggerQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_TRIGGER);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropTriggerQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.REFRESH_MATERIALIZED_VIEW);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseRefreshMaterializedViewQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateUniqueDurableClusteredIndexQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_UNIQUE_INDEX);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateUniqueIndexQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_HASH_INDEX);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateHashIndexQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_FTS_INDEX);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateFtsIndexQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_GIN_INDEX);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateGinIndexQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_BITMAP_INDEX);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateBitmapIndexQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_INDEX);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateIndexQuery(n, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.equals(SqlKeywords.BEGIN) || n.equals(SqlKeywords.BEGIN_TRANSACTION)
-                        || n.equals(SqlKeywords.START_TRANSACTION)
-                        || n.startsWith(SqlKeywords.BEGIN_TRANSACTION_ISOLATION_LEVEL)
-                        || n.startsWith(SqlKeywords.START_TRANSACTION_ISOLATION_LEVEL);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                IsolationLevel isolationLevel = null;
-                if (n.contains(SqlKeywords.ISOLATION_LEVEL_READ_UNCOMMITTED)) {
-                    isolationLevel = IsolationLevel.READ_UNCOMMITTED;
-                } else if (n.contains(SqlKeywords.ISOLATION_LEVEL_READ_COMMITTED)) {
-                    isolationLevel = IsolationLevel.READ_COMMITTED;
-                } else if (n.contains(SqlKeywords.ISOLATION_LEVEL_REPEATABLE_READ)) {
-                    isolationLevel = IsolationLevel.REPEATABLE_READ;
-                } else if (n.contains(SqlKeywords.ISOLATION_LEVEL_SERIALIZABLE)) {
-                    isolationLevel = IsolationLevel.SERIALIZABLE;
-                }
-                return new BeginTransactionQuery(isolationLevel);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.PREPARE_TRANSACTION);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return new PrepareTransactionQuery(parseTwoPcGid(o));
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.COMMIT_PREPARED);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return new CommitPreparedTransactionQuery(parseTwoPcGid(o));
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.ROLLBACK_PREPARED);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return new RollbackPreparedTransactionQuery(parseTwoPcGid(o));
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.HEURISTIC);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseHeuristicResolutionQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.equals(SqlKeywords.COMMIT_TRANSACTION) || n.equals(SqlKeywords.COMMIT);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return new CommitTransactionQuery();
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.equals(SqlKeywords.ROLLBACK_TRANSACTION) || n.equals(SqlKeywords.ROLLBACK);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return new RollbackTransactionQuery();
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.equals(SqlKeywords.BEGIN_BATCH);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return new BatchQuery(BatchQuery.Mode.BEGIN_BATCH);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.equals(SqlKeywords.END_BATCH);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return new BatchQuery(BatchQuery.Mode.END_BATCH);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.SET);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                Query<String> setAutoCommitQuery = parseSetAutoCommitQuery(n);
-                if (setAutoCommitQuery != null) {
-                    return setAutoCommitQuery;
-                } else if (SET_MAX_PARALLEL_WORKERS_PATTERN.matcher(n).matches()) {
-                    return parseSetMaxParallelWorkersQuery(n);
-                } else if (SET_ROLE_PATTERN.matcher(n).matches()) {
-                    return parseSetRoleQuery(o);
-                } else if (SET_TENANT_PATTERN.matcher(n).matches()) {
-                    return parseSetTenantQuery(o);
-                } else if (n.equals(SqlKeywords.SET_TRANSACTION_ISOLATION_LEVEL_READ_UNCOMMITTED)) {
-                    return new SetIsolationLevelQuery(IsolationLevel.READ_UNCOMMITTED);
-                } else if (n.equals(SqlKeywords.SET_TRANSACTION_ISOLATION_LEVEL_READ_COMMITTED)) {
-                    return new SetIsolationLevelQuery(IsolationLevel.READ_COMMITTED);
-                } else if (n.equals(SqlKeywords.SET_TRANSACTION_ISOLATION_LEVEL_REPEATABLE_READ)) {
-                    return new SetIsolationLevelQuery(IsolationLevel.REPEATABLE_READ);
-                } else if (n.equals(SqlKeywords.SET_TRANSACTION_ISOLATION_LEVEL_SERIALIZABLE)) {
-                    return new SetIsolationLevelQuery(IsolationLevel.SERIALIZABLE);
-                }
-                throw new IllegalArgumentException("Unsupported query type");
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.equals(SqlKeywords.RESET_ROLE) || n.startsWith("RESET TENANT_ID")
-                        || n.startsWith("RESET SESSION TENANT_ID")
-                        || n.equals(SqlKeywords.RESET_PLAN_FEEDBACK)
-                        || n.equals(SqlKeywords.RESET_MAX_PARALLEL_WORKERS)
-                        || RESET_MAX_PARALLEL_WORKERS_PATTERN.matcher(n).matches();
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                if (n.equals(SqlKeywords.RESET_ROLE)) {
-                    return new SetRoleQuery(null);
-                }
-                if (n.equals(SqlKeywords.RESET_PLAN_FEEDBACK)) {
-                    return new ResetPlanFeedbackQuery();
-                }
-                if (RESET_MAX_PARALLEL_WORKERS_PATTERN.matcher(n).matches()) {
-                    return parseSetMaxParallelWorkersQuery(n);
-                }
-                return parseSetTenantQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.ANALYZE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseAnalyzeTableQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.VACUUM);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseVacuumQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.FLUSH);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseFlushCacheQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.BULK);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                if (BULK_STATUS_PATTERN.matcher(n.trim()).matches()) {
-                    return new BulkStatusQuery();
-                }
-                return parseBulkInsertQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.COPY);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCopyQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_INDEX);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropIndexQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_SEQUENCE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropSequenceQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.DROP_TABLE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseDropTableQuery(n);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.TRUNCATE_TABLE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseTruncateTableQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.CREATE_SEQUENCE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseCreateSequenceQuery(o);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.SHOW_TABLES);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return new ShowTablesQuery();
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.SHOW_CREATE_TABLE);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseShowCreateTableQuery(n, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.SHOW_CREATE_INDEXES);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseShowCreateIndexesQuery(n, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.SAVEPOINT);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseSavepointQuery(o, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.ROLLBACK_TO_SAVEPOINT);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseRollbackToSavepointQuery(o, d);
-            }
-        });
-        strategies.add(new QueryParseStrategy() {
-            @Override
-            public boolean matches(String n) {
-                return n.startsWith(SqlKeywords.RELEASE_SAVEPOINT);
-            }
-            @Override
-            @SuppressWarnings("unused")
-            public Query<?> parse(String n, String o, Database d) {
-                return parseReleaseSavepointQuery(o, d);
-            }
-        });
+        addSecurityAndAdminStrategies(strategies);
+        addDmlStrategies(strategies);
+        addSchemaAndIndexStrategies(strategies);
+        addTransactionAndSessionStrategies(strategies);
+        addMaintenanceAndUtilityStrategies(strategies);
         return strategies;
+    }
+
+    private void addSecurityAndAdminStrategies(List<QueryParseStrategy> strategies) {
+        strategies.add(prefixStrategy(SqlKeywords.EXPLAIN, (n, o, d) -> parseExplainQuery(o, d)));
+        strategies.add(prefixStrategy(SqlKeywords.DELETE_FROM, (n, o, d) -> parseDeleteQuery(n, o, d)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_USER, (n, o, d) -> parseCreateUserQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_ROLE, (n, o, d) -> parseCreateRoleQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_USER, (n, o, d) -> parseDropUserQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_ROLE, (n, o, d) -> parseDropRoleQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.ALTER_ROLE, (n, o, d) -> parseAlterRoleQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_TENANT, (n, o, d) -> parseCreateTenantQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_TENANT, (n, o, d) -> parseDropTenantQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_POLICY, (n, o, d) -> parseCreatePolicyQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_POLICY, (n, o, d) -> parseDropPolicyQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_MASKING_POLICY, (n, o, d) -> parseCreateMaskingPolicyQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_REPLICATION_SLOT, (n, o, d) -> parseCreateReplicationSlotQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_REPLICATION_SLOT, (n, o, d) -> parseDropReplicationSlotQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_PUBLICATION, (n, o, d) -> parseCreatePublicationQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_SUBSCRIPTION, (n, o, d) -> parseCreateSubscriptionQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_PUBLICATION, (n, o, d) -> parseDropPublicationQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_SUBSCRIPTION, (n, o, d) -> parseDropSubscriptionQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.GRANT + " ", (n, o, d) -> parseGrantQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.REVOKE + " ", (n, o, d) -> parseRevokePrivilegeQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.ALTER_USER, (n, o, d) -> parseAlterUserQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.ALTER_STATUS, (n, o, d) -> parseAlterStatusQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.VALIDATE_CONSTRAINT, (n, o, d) -> parseValidateConstraintQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.ALTER_TABLE, (n, o, d) -> parseAlterTableStatement(o)));
+    }
+
+    private void addDmlStrategies(List<QueryParseStrategy> strategies) {
+        strategies.add(prefixStrategy(SqlKeywords.SELECT, (n, o, d) -> parseSelectQuery(o, d)));
+        strategies.add(prefixStrategy(SqlKeywords.INSERT_INTO, (n, o, d) -> parseInsertQuery(n, o, d)));
+        strategies.add(prefixStrategy(SqlKeywords.UPDATE, (n, o, d) -> parseUpdateQuery(n, o, d)));
+        strategies.add(prefixStrategy(SqlKeywords.DELETE_FROM, (n, o, d) -> parseDeleteQuery(n, o, d)));
+    }
+
+    private void addSchemaAndIndexStrategies(List<QueryParseStrategy> strategies) {
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_SHARDED_TABLE, (n, o, d) -> parseCreateShardedTableQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_SHARDED_TABLE, (n, o, d) -> parseDropShardedTableQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_TABLESPACE, (n, o, d) -> parseCreateTablespaceQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_TABLE, (n, o, d) -> parseCreateTableQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_TYPE, (n, o, d) -> parseCreateTypeQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_FUNCTION, (n, o, d) -> parseCreateFunctionQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_MATERIALIZED_VIEW, (n, o, d) -> parseCreateMaterializedViewQuery(o)));
+        strategies.add(strategy(n -> n.startsWith(SqlKeywords.CREATE_OR_REPLACE_VIEW) || n.startsWith(SqlKeywords.CREATE_VIEW), (n, o, d) -> parseCreateViewQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_VIEW, (n, o, d) -> parseDropViewQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_FUNCTION, (n, o, d) -> parseDropFunctionQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_TRIGGER, (n, o, d) -> parseCreateTriggerQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_TRIGGER, (n, o, d) -> parseDropTriggerQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.REFRESH_MATERIALIZED_VIEW, (n, o, d) -> parseRefreshMaterializedViewQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX, (n, o, d) -> parseCreateUniqueDurableClusteredIndexQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_UNIQUE_INDEX, (n, o, d) -> parseCreateUniqueIndexQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_HASH_INDEX, (n, o, d) -> parseCreateHashIndexQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_FTS_INDEX, (n, o, d) -> parseCreateFtsIndexQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_GIN_INDEX, (n, o, d) -> parseCreateGinIndexQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_BITMAP_INDEX, (n, o, d) -> parseCreateBitmapIndexQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_INDEX, (n, o, d) -> parseCreateIndexQuery(n, d)));
+    }
+
+    private void addTransactionAndSessionStrategies(List<QueryParseStrategy> strategies) {
+        strategies.add(strategy(QueryParser::isBeginTransaction, (n, o, d) -> parseBeginTransactionQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.PREPARE_TRANSACTION, (n, o, d) -> new PrepareTransactionQuery(parseTwoPcGid(o))));
+        strategies.add(prefixStrategy(SqlKeywords.COMMIT_PREPARED, (n, o, d) -> new CommitPreparedTransactionQuery(parseTwoPcGid(o))));
+        strategies.add(prefixStrategy(SqlKeywords.ROLLBACK_PREPARED, (n, o, d) -> new RollbackPreparedTransactionQuery(parseTwoPcGid(o))));
+        strategies.add(prefixStrategy(SqlKeywords.HEURISTIC, (n, o, d) -> parseHeuristicResolutionQuery(o)));
+        strategies.add(strategy(n -> n.equals(SqlKeywords.COMMIT_TRANSACTION) || n.equals(SqlKeywords.COMMIT), (n, o, d) -> new CommitTransactionQuery()));
+        strategies.add(strategy(n -> n.equals(SqlKeywords.ROLLBACK_TRANSACTION) || n.equals(SqlKeywords.ROLLBACK), (n, o, d) -> new RollbackTransactionQuery()));
+        strategies.add(strategy(n -> n.equals(SqlKeywords.BEGIN_BATCH), (n, o, d) -> new BatchQuery(BatchQuery.Mode.BEGIN_BATCH)));
+        strategies.add(strategy(n -> n.equals(SqlKeywords.END_BATCH), (n, o, d) -> new BatchQuery(BatchQuery.Mode.END_BATCH)));
+        strategies.add(prefixStrategy(SqlKeywords.SET, (n, o, d) -> parseSetStatement(n, o)));
+        strategies.add(strategy(QueryParser::isResetStatement, (n, o, d) -> parseResetStatement(n, o)));
+    }
+
+    private void addMaintenanceAndUtilityStrategies(List<QueryParseStrategy> strategies) {
+        strategies.add(prefixStrategy(SqlKeywords.ANALYZE, (n, o, d) -> parseAnalyzeTableQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.VACUUM, (n, o, d) -> parseVacuumQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.FLUSH, (n, o, d) -> parseFlushCacheQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.BULK, (n, o, d) -> parseBulkStatement(n)));
+        strategies.add(prefixStrategy(SqlKeywords.COPY, (n, o, d) -> parseCopyQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_INDEX, (n, o, d) -> parseDropIndexQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_SEQUENCE, (n, o, d) -> parseDropSequenceQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.DROP_TABLE, (n, o, d) -> parseDropTableQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.TRUNCATE_TABLE, (n, o, d) -> parseTruncateTableQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.CREATE_SEQUENCE, (n, o, d) -> parseCreateSequenceQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.SHOW_TABLES, (n, o, d) -> new ShowTablesQuery()));
+        strategies.add(prefixStrategy(SqlKeywords.SHOW_CREATE_TABLE, (n, o, d) -> parseShowCreateTableQuery(n, d)));
+        strategies.add(prefixStrategy(SqlKeywords.SHOW_CREATE_INDEXES, (n, o, d) -> parseShowCreateIndexesQuery(n, d)));
+        strategies.add(prefixStrategy(SqlKeywords.SAVEPOINT, (n, o, d) -> parseSavepointQuery(o, d)));
+        strategies.add(prefixStrategy(SqlKeywords.ROLLBACK_TO_SAVEPOINT, (n, o, d) -> parseRollbackToSavepointQuery(o, d)));
+        strategies.add(prefixStrategy(SqlKeywords.RELEASE_SAVEPOINT, (n, o, d) -> parseReleaseSavepointQuery(o, d)));
+    }
+
+    private static boolean isBeginTransaction(String n) {
+        return n.equals(SqlKeywords.BEGIN)
+                || n.equals(SqlKeywords.BEGIN_TRANSACTION)
+                || n.equals(SqlKeywords.START_TRANSACTION)
+                || n.startsWith(SqlKeywords.BEGIN_TRANSACTION_ISOLATION_LEVEL)
+                || n.startsWith(SqlKeywords.START_TRANSACTION_ISOLATION_LEVEL);
+    }
+
+    private static boolean isResetStatement(String n) {
+        return n.equals(SqlKeywords.RESET_ROLE)
+                || n.startsWith("RESET TENANT_ID")
+                || n.startsWith("RESET SESSION TENANT_ID")
+                || n.equals(SqlKeywords.RESET_PLAN_FEEDBACK)
+                || n.equals(SqlKeywords.RESET_MAX_PARALLEL_WORKERS)
+                || RESET_MAX_PARALLEL_WORKERS_PATTERN.matcher(n).matches();
+    }
+
+    @FunctionalInterface
+    private interface QueryParseFunction {
+        Query<?> parse(String normalized, String original, Database database);
+    }
+
+    private static QueryParseStrategy prefixStrategy(String prefix, QueryParseFunction parse) {
+        return strategy(n -> n.startsWith(prefix), parse);
+    }
+
+    private static QueryParseStrategy strategy(Predicate<String> matches, QueryParseFunction parse) {
+        return new QueryParseStrategy() {
+            @Override
+            public boolean matches(String n) {
+                return matches.test(n);
+            }
+
+            @Override
+            public Query<?> parse(String n, String o, Database d) {
+                return parse.parse(n, o, d);
+            }
+        };
+    }
+
+    private Query<?> parseBeginTransactionQuery(String normalized) {
+        IsolationLevel isolationLevel = isolationLevelFromBegin(normalized);
+        return new BeginTransactionQuery(isolationLevel);
+    }
+
+    private static IsolationLevel isolationLevelFromBegin(String normalized) {
+        if (normalized.contains(SqlKeywords.ISOLATION_LEVEL_READ_UNCOMMITTED)) {
+            return IsolationLevel.READ_UNCOMMITTED;
+        }
+        if (normalized.contains(SqlKeywords.ISOLATION_LEVEL_READ_COMMITTED)) {
+            return IsolationLevel.READ_COMMITTED;
+        }
+        if (normalized.contains(SqlKeywords.ISOLATION_LEVEL_REPEATABLE_READ)) {
+            return IsolationLevel.REPEATABLE_READ;
+        }
+        if (normalized.contains(SqlKeywords.ISOLATION_LEVEL_SERIALIZABLE)) {
+            return IsolationLevel.SERIALIZABLE;
+        }
+        return null;
+    }
+
+    private Query<?> parseSetStatement(String normalized, String original) {
+        Query<String> setAutoCommitQuery = parseSetAutoCommitQuery(normalized);
+        if (setAutoCommitQuery != null) {
+            return setAutoCommitQuery;
+        }
+        if (SET_MAX_PARALLEL_WORKERS_PATTERN.matcher(normalized).matches()) {
+            return parseSetMaxParallelWorkersQuery(normalized);
+        }
+        if (SET_ROLE_PATTERN.matcher(normalized).matches()) {
+            return parseSetRoleQuery(original);
+        }
+        if (SET_TENANT_PATTERN.matcher(normalized).matches()) {
+            return parseSetTenantQuery(original);
+        }
+        return parseSetIsolationLevel(normalized);
+    }
+
+    private static Query<?> parseSetIsolationLevel(String normalized) {
+        if (normalized.equals(SqlKeywords.SET_TRANSACTION_ISOLATION_LEVEL_READ_UNCOMMITTED)) {
+            return new SetIsolationLevelQuery(IsolationLevel.READ_UNCOMMITTED);
+        }
+        if (normalized.equals(SqlKeywords.SET_TRANSACTION_ISOLATION_LEVEL_READ_COMMITTED)) {
+            return new SetIsolationLevelQuery(IsolationLevel.READ_COMMITTED);
+        }
+        if (normalized.equals(SqlKeywords.SET_TRANSACTION_ISOLATION_LEVEL_REPEATABLE_READ)) {
+            return new SetIsolationLevelQuery(IsolationLevel.REPEATABLE_READ);
+        }
+        if (normalized.equals(SqlKeywords.SET_TRANSACTION_ISOLATION_LEVEL_SERIALIZABLE)) {
+            return new SetIsolationLevelQuery(IsolationLevel.SERIALIZABLE);
+        }
+        throw new IllegalArgumentException("Unsupported query type");
+    }
+
+    private Query<?> parseResetStatement(String normalized, String original) {
+        if (normalized.equals(SqlKeywords.RESET_ROLE)) {
+            return new SetRoleQuery(null);
+        }
+        if (normalized.equals(SqlKeywords.RESET_PLAN_FEEDBACK)) {
+            return new ResetPlanFeedbackQuery();
+        }
+        if (RESET_MAX_PARALLEL_WORKERS_PATTERN.matcher(normalized).matches()) {
+            return parseSetMaxParallelWorkersQuery(normalized);
+        }
+        return parseSetTenantQuery(original);
+    }
+
+    private Query<?> parseBulkStatement(String normalized) {
+        if (BULK_STATUS_PATTERN.matcher(normalized.trim()).matches()) {
+            return new BulkStatusQuery();
+        }
+        return parseBulkInsertQuery(normalized);
     }
 
     /**
@@ -2081,19 +1424,11 @@ class QueryParser {
      * execution.
      */
     private Query<?> parseWithQuery(String original, Database database) {
-        String sql = original.trim();
-        if (sql.endsWith(";")) {
-            sql = sql.substring(0, sql.length() - 1).trim();
-        }
-        int pos = SqlKeywords.WITH.length();
-        pos = skipWhitespace(sql, pos);
-        boolean recursive = false;
-        if (sql.regionMatches(true, pos, SqlKeywords.RECURSIVE, 0, SqlKeywords.RECURSIVE.length())) {
-            int after = pos + SqlKeywords.RECURSIVE.length();
-            if (after >= sql.length() || Character.isWhitespace(sql.charAt(after))) {
-                recursive = true;
-                pos = skipWhitespace(sql, after);
-            }
+        String sql = stripTrailingSemicolon(original.trim());
+        int pos = skipWhitespace(sql, SqlKeywords.WITH.length());
+        boolean recursive = consumeRecursiveKeyword(sql, pos);
+        if (recursive) {
+            pos = skipWhitespace(sql, pos + SqlKeywords.RECURSIVE.length());
         }
 
         Function<String, List<Map<String, Object>>> termExecutor = termSql -> {
@@ -2108,27 +1443,56 @@ class QueryParser {
 
         CteRegistry active = CteRegistry.current();
         CteRegistry registry = active == null ? new CteRegistry() : active.child();
+        pos = parseCteDefinitions(sql, pos, recursive, registry, termExecutor, database);
+
+        String mainSql = sql.substring(pos).trim();
+        if (mainSql.isEmpty()) {
+            throw new IllegalArgumentException("WITH clause must be followed by a statement");
+        }
+        applyCteDecisions(mainSql, registry, database);
+        CteRegistry.push(registry);
+        try {
+            return new CteQuery(parseMainCteQuery(mainSql, database), mainSql, registry);
+        } finally {
+            CteRegistry.pop();
+        }
+    }
+
+    private static boolean consumeRecursiveKeyword(String sql, int pos) {
+        boolean recursive = sql.regionMatches(true, pos, SqlKeywords.RECURSIVE, 0, SqlKeywords.RECURSIVE.length());
+        if (!recursive) {
+            return false;
+        }
+        int after = pos + SqlKeywords.RECURSIVE.length();
+        return after >= sql.length() || Character.isWhitespace(sql.charAt(after));
+    }
+
+    private record MaterializationHintPos(MaterializationHint hint, int pos) {}
+
+    private static MaterializationHintPos readMaterializationHint(String sql, int pos) {
+        if (sql.regionMatches(true, pos, SqlKeywords.NOT, 0, SqlKeywords.NOT.length())) {
+            int afterNot = pos + SqlKeywords.NOT.length();
+            if (afterNot < sql.length() && Character.isWhitespace(sql.charAt(afterNot))) {
+                int hintPos = skipWhitespace(sql, afterNot);
+                if (sql.regionMatches(true, hintPos, SqlKeywords.MATERIALIZED, 0, SqlKeywords.MATERIALIZED.length())) {
+                    return new MaterializationHintPos(MaterializationHint.NOT_MATERIALIZED,
+                            skipWhitespace(sql, hintPos + SqlKeywords.MATERIALIZED.length()));
+                }
+            }
+        } else if (sql.regionMatches(true, pos, SqlKeywords.MATERIALIZED, 0, SqlKeywords.MATERIALIZED.length())) {
+            return new MaterializationHintPos(MaterializationHint.MATERIALIZED,
+                    skipWhitespace(sql, pos + SqlKeywords.MATERIALIZED.length()));
+        }
+        return new MaterializationHintPos(MaterializationHint.AUTO, pos);
+    }
+
+    private int parseCteDefinitions(String sql, int startPos, boolean recursive, CteRegistry registry,
+                                    Function<String, List<Map<String, Object>>> termExecutor, Database database) {
+        int pos = startPos;
         while (true) {
             pos = skipWhitespace(sql, pos);
             int nameStart = pos;
-            if (pos >= sql.length()) {
-                throw new IllegalArgumentException("Expected CTE name after WITH");
-            }
-            if (sql.charAt(pos) == '"') {
-                pos++;
-                while (pos < sql.length() && sql.charAt(pos) != '"') {
-                    pos++;
-                }
-                if (pos >= sql.length()) {
-                    throw new IllegalArgumentException("Unterminated quoted CTE name");
-                }
-                pos++;
-            } else {
-                while (pos < sql.length()
-                        && (Character.isLetterOrDigit(sql.charAt(pos)) || sql.charAt(pos) == '_')) {
-                    pos++;
-                }
-            }
+            pos = readCteNameEnd(sql, pos);
             if (pos == nameStart) {
                 throw new IllegalArgumentException("Expected CTE name after WITH");
             }
@@ -2138,59 +1502,62 @@ class QueryParser {
                 throw new IllegalArgumentException("Expected AS after CTE name: " + name);
             }
             pos = skipWhitespace(sql, pos + SqlKeywords.AS.length());
-            
-            // Parse MATERIALIZED/NOT_MATERIALIZED hint
-            MaterializationHint hint = MaterializationHint.AUTO;
-            if (pos < sql.length()) {
-                int hintStart = pos;
-                // Check for NOT MATERIALIZED (must be together)
-                if (sql.regionMatches(true, pos, SqlKeywords.NOT, 0, SqlKeywords.NOT.length())) {
-                    int afterNot = pos + SqlKeywords.NOT.length();
-                    if (afterNot < sql.length() && Character.isWhitespace(sql.charAt(afterNot))) {
-                        pos = skipWhitespace(sql, afterNot);
-                        if (sql.regionMatches(true, pos, SqlKeywords.MATERIALIZED, 0, SqlKeywords.MATERIALIZED.length())) {
-                            hint = MaterializationHint.NOT_MATERIALIZED;
-                            pos = skipWhitespace(sql, pos + SqlKeywords.MATERIALIZED.length());
-                        }
-                    }
-                } 
-                // Check for MATERIALIZED alone
-                else if (sql.regionMatches(true, pos, SqlKeywords.MATERIALIZED, 0, SqlKeywords.MATERIALIZED.length())) {
-                    hint = MaterializationHint.MATERIALIZED;
-                    pos = skipWhitespace(sql, pos + SqlKeywords.MATERIALIZED.length());
-                }
-            }
-            
-            if (pos >= sql.length() || sql.charAt(pos) != '(') {
-                throw new IllegalArgumentException("Expected ( after AS in CTE: " + name);
-            }
-            int close = findMatchingParenthesis(sql, pos);
-            String cteSql = sql.substring(pos + 1, close).trim();
-            String cteHead = cteSql.toUpperCase(java.util.Locale.ROOT);
-            if (!cteHead.startsWith(SqlKeywords.SELECT) && !CTE_START_PATTERN.matcher(cteHead).find()) {
-                throw new IllegalArgumentException("CTE body must be a SELECT: " + name);
-            }
-            if (recursive && hint == MaterializationHint.NOT_MATERIALIZED) {
-                throw new IllegalArgumentException(
-                        "NOT MATERIALIZED cannot be used with recursive CTE: " + name);
-            }
-            // Create CTE with hint
-            CommonTableExpression expression = new CommonTableExpression(name, cteSql, database, recursive, termExecutor, hint);
-            registry.register(expression);
-            pos = skipWhitespace(sql, close + 1);
+            MaterializationHintPos hintPos = readMaterializationHint(sql, pos);
+            pos = registerCte(sql, name, hintPos, recursive, registry, termExecutor, database);
+            pos = skipWhitespace(sql, pos);
             if (pos < sql.length() && sql.charAt(pos) == ',') {
                 pos++;
                 continue;
             }
-            break;
+            return pos;
         }
+    }
 
-        String mainSql = sql.substring(pos).trim();
-        if (mainSql.isEmpty()) {
-            throw new IllegalArgumentException("WITH clause must be followed by a statement");
+    private static int readCteNameEnd(String sql, int start) {
+        int pos = start;
+        if (pos >= sql.length()) {
+            throw new IllegalArgumentException("Expected CTE name after WITH");
         }
+        if (sql.charAt(pos) == '"') {
+            pos++;
+            while (pos < sql.length() && sql.charAt(pos) != '"') {
+                pos++;
+            }
+            if (pos >= sql.length()) {
+                throw new IllegalArgumentException("Unterminated quoted CTE name");
+            }
+            return pos + 1;
+        }
+        while (pos < sql.length() && (Character.isLetterOrDigit(sql.charAt(pos)) || sql.charAt(pos) == '_')) {
+            pos++;
+        }
+        return pos;
+    }
 
-        // Make CBO decisions for all CTEs
+    private int registerCte(String sql, String name, MaterializationHintPos hintPos, boolean recursive,
+                            CteRegistry registry, Function<String, List<Map<String, Object>>> termExecutor,
+                            Database database) {
+        int open = hintPos.pos();
+        MaterializationHint hint = hintPos.hint();
+        if (open >= sql.length() || sql.charAt(open) != '(') {
+            throw new IllegalArgumentException("Expected ( after AS in CTE: " + name);
+        }
+        int close = findMatchingParenthesis(sql, open);
+        String cteSql = sql.substring(open + 1, close).trim();
+        String cteHead = cteSql.toUpperCase(java.util.Locale.ROOT);
+        if (!cteHead.startsWith(SqlKeywords.SELECT) && !CTE_START_PATTERN.matcher(cteHead).find()) {
+            throw new IllegalArgumentException("CTE body must be a SELECT: " + name);
+        }
+        if (recursive && hint == MaterializationHint.NOT_MATERIALIZED) {
+            throw new IllegalArgumentException(
+                    "NOT MATERIALIZED cannot be used with recursive CTE: " + name);
+        }
+        CommonTableExpression expression = new CommonTableExpression(name, cteSql, database, recursive, termExecutor, hint);
+        registry.register(expression);
+        return close + 1;
+    }
+
+    private static void applyCteDecisions(String mainSql, CteRegistry registry, Database database) {
         for (CommonTableExpression expression : registry.definitions()) {
             int references = CteMaterializationPlanner.countReferences(mainSql, expression.getName());
             Table sourceTable = CteMaterializationPlanner.extractSourceTable(expression.getSql(), database);
@@ -2203,18 +1570,16 @@ class QueryParser {
             );
             expression.setDecision(decision);
         }
-        CteRegistry.push(registry);
-        try {
-            SubqueryParser subqueryParser = new SubqueryParser();
-            Query<?> inner = SetOperationParser.containsSetOperation(mainSql)
-                    ? parse(mainSql, database)
-                    : subqueryParser.containsSubquery(mainSql)
-                            ? subqueryParser.parse(mainSql, database)
-                            : parse(mainSql, database);
-            return new CteQuery(inner, mainSql, registry);
-        } finally {
-            CteRegistry.pop();
+    }
+
+    private Query<?> parseMainCteQuery(String mainSql, Database database) {
+        SubqueryParser subqueryParser = new SubqueryParser();
+        if (SetOperationParser.containsSetOperation(mainSql)) {
+            return parse(mainSql, database);
         }
+        return subqueryParser.containsSubquery(mainSql)
+                ? subqueryParser.parse(mainSql, database)
+                : parse(mainSql, database);
     }
 
     private static int skipWhitespace(String sql, int pos) {
@@ -2675,58 +2040,70 @@ class QueryParser {
 
     private static BulkLoadOptions applyBulkLoadOption(BulkLoadOptions options, String key, String value,
                                                        String unsupportedPrefix) {
-        switch (key) {
-            case "BATCH", "BATCH_SIZE", "BATCHSIZE" -> {
-                String text = value.trim();
-                if (text.toUpperCase(java.util.Locale.ROOT).startsWith(SqlKeywords.SIZE)) {
-                    text = text.substring(SqlKeywords.SIZE.length()).trim();
-                }
-                int size;
-                try {
-                    size = Integer.parseInt(text);
-                } catch (NumberFormatException e) {
-                    throw new IllegalArgumentException("Invalid BATCH SIZE value: " + value);
-                }
-                if (size <= 0) {
-                    throw new IllegalArgumentException("BATCH SIZE must be positive: " + value);
-                }
-                return options.withBatchSize(size);
-            }
-            case "ON", "ON_ERROR", "ONERROR" -> {
-                String text = value.trim().toUpperCase(java.util.Locale.ROOT);
-                if (key.equals("ON")) {
-                    if (!text.startsWith(SqlKeywords.ERROR)) {
-                        throw new IllegalArgumentException("Unsupported bulk load option: ON " + value);
-                    }
-                    text = text.substring(SqlKeywords.ERROR.length()).trim();
-                }
-                int equals = text.indexOf('=');
-                if (equals >= 0) {
-                    text = text.substring(equals + 1).trim();
-                }
-                return options.withOnError(BulkLoadOptions.parseOnError(text));
-            }
-            case "DISABLE", "DISABLE_INDEXES", "DISABLEINDEXES" -> {
-                if (key.equals("DISABLE") && !value.trim().equalsIgnoreCase(SqlKeywords.INDEXES)) {
-                    throw new IllegalArgumentException("Unsupported bulk load option: DISABLE " + value);
-                }
-                return options.withDisableIndexes(value.isEmpty()
-                        || value.trim().equalsIgnoreCase(SqlKeywords.INDEXES)
-                        || parseCopyBoolean(value, key));
-            }
-            case SqlKeywords.INDEXES -> {
-                String text = value.trim().toUpperCase(java.util.Locale.ROOT);
-                return switch (text) {
-                    case "DEFERRED", "DISABLED" -> options.withDisableIndexes(true);
-                    case "IMMEDIATE", "ON" -> options.withDisableIndexes(false);
-                    default -> throw new IllegalArgumentException("Invalid INDEXES value: " + value);
-                };
-            }
-            case SqlKeywords.PROGRESS -> {
-                return options.withProgress(parseCopyBoolean(value, key));
-            }
+        return switch (key) {
+            case "BATCH", "BATCH_SIZE", "BATCHSIZE" -> parseBulkBatchSize(options, value);
+            case "ON", "ON_ERROR", "ONERROR" -> parseBulkOnError(options, key, value);
+            case "DISABLE", "DISABLE_INDEXES", "DISABLEINDEXES" -> parseBulkDisableIndexes(options, key, value);
+            case SqlKeywords.INDEXES -> parseBulkIndexMode(options, value);
+            case SqlKeywords.PROGRESS -> options.withProgress(parseCopyBoolean(value, key));
             default -> throw new IllegalArgumentException(unsupportedPrefix + key);
+        };
+    }
+
+    private static BulkLoadOptions parseBulkBatchSize(BulkLoadOptions options, String value) {
+        String text = value.trim();
+        if (text.toUpperCase(java.util.Locale.ROOT).startsWith(SqlKeywords.SIZE)) {
+            text = text.substring(SqlKeywords.SIZE.length()).trim();
         }
+        int size = parsePositiveBatchSize(text, value);
+        return options.withBatchSize(size);
+    }
+
+    private static int parsePositiveBatchSize(String text, String value) {
+        int size;
+        try {
+            size = Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid BATCH SIZE value: " + value);
+        }
+        if (size <= 0) {
+            throw new IllegalArgumentException("BATCH SIZE must be positive: " + value);
+        }
+        return size;
+    }
+
+    private static BulkLoadOptions parseBulkOnError(BulkLoadOptions options, String key, String value) {
+        String text = value.trim().toUpperCase(java.util.Locale.ROOT);
+        if (key.equals("ON")) {
+            if (!text.startsWith(SqlKeywords.ERROR)) {
+                throw new IllegalArgumentException("Unsupported bulk load option: ON " + value);
+            }
+            text = text.substring(SqlKeywords.ERROR.length()).trim();
+        }
+        int equals = text.indexOf('=');
+        if (equals >= 0) {
+            text = text.substring(equals + 1).trim();
+        }
+        return options.withOnError(BulkLoadOptions.parseOnError(text));
+    }
+
+    private static BulkLoadOptions parseBulkDisableIndexes(BulkLoadOptions options, String key, String value) {
+        if (key.equals("DISABLE") && !value.trim().equalsIgnoreCase(SqlKeywords.INDEXES)) {
+            throw new IllegalArgumentException("Unsupported bulk load option: DISABLE " + value);
+        }
+        boolean disable = value.isEmpty()
+                || value.trim().equalsIgnoreCase(SqlKeywords.INDEXES)
+                || parseCopyBoolean(value, key);
+        return options.withDisableIndexes(disable);
+    }
+
+    private static BulkLoadOptions parseBulkIndexMode(BulkLoadOptions options, String value) {
+        String text = value.trim().toUpperCase(java.util.Locale.ROOT);
+        return switch (text) {
+            case "DEFERRED", "DISABLED" -> options.withDisableIndexes(true);
+            case "IMMEDIATE", "ON" -> options.withDisableIndexes(false);
+            default -> throw new IllegalArgumentException("Invalid INDEXES value: " + value);
+        };
     }
 
     private static CopyOptions.Format parseCopyFormat(String value) {
@@ -3357,47 +2734,88 @@ class QueryParser {
      * options tail (prompt4 #148). Quoted strings and nested parentheses are
      * respected; ALGORITHM=/LOCK= tokens terminate the expression.
      */
+    /** Scans a DEFAULT expression to its first unquoted, top-level terminator. */
+    private static final class DefaultExpressionScanner {
+        private final String text;
+        private final Pattern terminator;
+        private boolean singleQuote;
+        private boolean doubleQuote;
+        private int depth;
+        private int pos;
+
+        DefaultExpressionScanner(String text, int start, Pattern terminator) {
+            this.text = text;
+            this.pos = start;
+            this.terminator = terminator;
+        }
+
+        int findEnd() {
+            while (pos < text.length()) {
+                char current = text.charAt(pos);
+                if (consumeQuotedChar(current)) {
+                    continue;
+                }
+                if (current == '(') {
+                    depth++;
+                    pos++;
+                    continue;
+                }
+                if (current == ')') {
+                    depth = Math.max(0, depth - 1);
+                    pos++;
+                    continue;
+                }
+                if (isTerminator(current)) {
+                    return pos;
+                }
+                pos++;
+            }
+            return text.length();
+        }
+
+        private boolean consumeQuotedChar(char current) {
+            if (current == '\\' && singleQuote && pos + 1 < text.length()) {
+                pos += 2;
+                return true;
+            }
+            if (current == '\'') {
+                if (singleQuote && pos + 1 < text.length() && text.charAt(pos + 1) == '\'') {
+                    pos += 2;
+                } else {
+                    singleQuote = !singleQuote;
+                    pos++;
+                }
+                return true;
+            }
+            if (current == '"') {
+                doubleQuote = !doubleQuote;
+                pos++;
+                return true;
+            }
+            if (singleQuote || doubleQuote) {
+                pos++;
+                return true;
+            }
+            return false;
+        }
+
+        private boolean isTerminator(char current) {
+            return depth == 0 && Character.isWhitespace(current)
+                    && terminator.matcher(text.substring(pos + 1).stripLeading()).find();
+        }
+    }
+
+    private static int findDefaultExpressionEnd(String text, int start, Pattern terminator) {
+        return new DefaultExpressionScanner(text, start, terminator).findEnd();
+    }
+
     private AlterDefaultClause extractAlterDefault(String opts, String sql) {
         java.util.regex.Matcher matcher = DEFAULT_OPTION_PATTERN.matcher(opts);
         if (!matcher.find() || !isOutsideQuotes(opts, matcher.start())) {
             return new AlterDefaultClause(null, opts);
         }
         int start = matcher.end();
-        int end = opts.length();
-        boolean singleQuote = false;
-        boolean doubleQuote = false;
-        int depth = 0;
-        for (int i = start; i < opts.length(); i++) {
-            char current = opts.charAt(i);
-            if (current == '\\' && singleQuote && i + 1 < opts.length()) {
-                i++;
-                continue;
-            }
-            if (current == '\'') {
-                if (singleQuote && i + 1 < opts.length() && opts.charAt(i + 1) == '\'') {
-                    i++;
-                } else {
-                    singleQuote = !singleQuote;
-                }
-                continue;
-            }
-            if (current == '"') {
-                doubleQuote = !doubleQuote;
-                continue;
-            }
-            if (singleQuote || doubleQuote) {
-                continue;
-            }
-            if (current == '(') {
-                depth++;
-            } else if (current == ')') {
-                depth = Math.max(0, depth - 1);
-            } else if (depth == 0 && Character.isWhitespace(current)
-                    && ALTER_DEFAULT_TERMINATOR_PATTERN.matcher(opts.substring(i + 1).stripLeading()).find()) {
-                end = i;
-                break;
-            }
-        }
+        int end = findDefaultExpressionEnd(opts, start, ALTER_DEFAULT_TERMINATOR_PATTERN);
         String expression = opts.substring(start, end).trim();
         if (expression.isEmpty()) {
             throw new SyntaxErrorException("Empty DEFAULT expression in " + sql);
@@ -3414,36 +2832,47 @@ class QueryParser {
      * must be {@code ALGORITHM=value} or {@code LOCK=value}; duplicates and
      * unknown keys are rejected.
      */
-    private static AlterOptions parseAlterOptions(String opts) {
-        String algo = null;
-        String lock = null;
-        String stripped = opts.replaceAll("[\\s,]+", " ").trim();
-        if (!stripped.isEmpty()) {
-            for (String part : stripped.split(" ")) {
-                java.util.regex.Matcher m = ALTER_OPTION_PATTERN.matcher(part);
-                if (!m.matches()) {
-                    throw new SyntaxErrorException(
-                            "Invalid ALTER option: " + part
-                            + " (expected ALGORITHM=<name> or LOCK=<mode>)");
-                }
-                if (m.group("key").equalsIgnoreCase("ALGORITHM")) {
-                    if (algo != null) {
-                        throw new SyntaxErrorException("Duplicate ALGORITHM option");
-                    }
-                    algo = m.group("val");
-                } else if (m.group("key").equalsIgnoreCase("LOCK")) {
-                    if (lock != null) {
-                        throw new SyntaxErrorException("Duplicate LOCK option");
-                    }
-                    lock = m.group("val");
-                } else {
-                    throw new SyntaxErrorException(
-                            "Unknown ALTER option: " + m.group("key")
-                            + " (supported: ALGORITHM, LOCK)");
-                }
+    private static final class AlterOptionAccumulator {
+        private String algo;
+        private String lock;
+
+        void apply(String key, String value) {
+            switch (key.toUpperCase(java.util.Locale.ROOT)) {
+                case "ALGORITHM" -> algo = requireOnce(algo, "ALGORITHM", value);
+                case "LOCK" -> lock = requireOnce(lock, "LOCK", value);
+                default -> throw new SyntaxErrorException(
+                        "Unknown ALTER option: " + key + " (supported: ALGORITHM, LOCK)");
             }
         }
-        return new AlterOptions(algo, lock);
+
+        private static String requireOnce(String current, String key, String value) {
+            if (current != null) {
+                throw new SyntaxErrorException("Duplicate " + key + " option");
+            }
+            return value;
+        }
+
+        AlterOptions toOptions() {
+            return new AlterOptions(algo, lock);
+        }
+    }
+
+    private static AlterOptions parseAlterOptions(String opts) {
+        String stripped = opts.replaceAll("[\\s,]+", " ").trim();
+        AlterOptionAccumulator accumulator = new AlterOptionAccumulator();
+        if (stripped.isEmpty()) {
+            return accumulator.toOptions();
+        }
+        for (String part : stripped.split(" ")) {
+            java.util.regex.Matcher m = ALTER_OPTION_PATTERN.matcher(part);
+            if (!m.matches()) {
+                throw new SyntaxErrorException(
+                        "Invalid ALTER option: " + part
+                        + " (expected ALGORITHM=<name> or LOCK=<mode>)");
+            }
+            accumulator.apply(m.group("key"), m.group("val"));
+        }
+        return accumulator.toOptions();
     }
 
     /**
@@ -3529,22 +2958,17 @@ class QueryParser {
         String tableName = tableAndColumn.substring(0, open).trim();
 
         String indexExpression = tableAndColumn.substring(open + 1, close).trim();
-        Matcher call = EXPRESSION_INDEX_CALL.matcher(indexExpression);
-        if (call.matches()) {
-            String functionName = call.group(1);
-            String sourceColumn = call.group(2).toUpperCase(Locale.ROOT);
-            SqlFunction function = resolveIndexedFunction(database, tableName, functionName, sourceColumn);
-            if (function != null) {
-                return new CreateExpressionIndexQuery(tableName, function, sourceColumn);
-            }
+        Query<Void> expressionIndex = resolveExpressionIndex(tableName, indexExpression, database);
+        if (expressionIndex != null) {
+            return expressionIndex;
         }
 
         // Prompt4 #138: INCLUDE is the SQL-standard spelling of the legacy COVERING
         // clause. Both forms create the same CoveringBTreeIndex (INCLUDE columns are
         // kept off the B-tree navigation path).
         String upperClauseText = tableAndColumn.toUpperCase(Locale.ROOT);
-        String includeKeyword = null;
         int includeIdx = -1;
+        String includeKeyword = null;
         for (String keyword : new String[]{SqlKeywords.INCLUDE, SqlKeywords.COVERING}) {
             int idx = upperClauseText.indexOf(keyword);
             if (idx >= 0 && (includeIdx < 0 || idx < includeIdx)) {
@@ -3553,33 +2977,46 @@ class QueryParser {
             }
         }
         if (includeKeyword != null) {
-            String beforeInclude = tableAndColumn.substring(0, includeIdx).trim();
-            String afterInclude = tableAndColumn.substring(includeIdx + includeKeyword.length()).trim();
-
-            String indexColumn = beforeInclude.substring(
-                    beforeInclude.indexOf("(") + 1, beforeInclude.indexOf(")")).trim();
-
-            String coverPart = afterInclude.substring(
-                    afterInclude.indexOf("(") + 1, afterInclude.indexOf(")")).trim();
-            String[] coverColNames = coverPart.split(",");
-            List<String> coverColumns = new ArrayList<>();
-            for (String c : coverColNames) {
-                coverColumns.add(c.trim());
-            }
-            return new CreateCoveringIndexQuery(tableName, indexColumn, coverColumns);
+            return buildCoveringIndexQuery(tableName, tableAndColumn, includeIdx, includeKeyword);
         }
+        return buildStandardIndexQuery(tableName, tableAndColumn.substring(open + 1, close).trim());
+    }
 
-        String columnsPart = tableAndColumn.substring(open + 1, close).trim();
+    private Query<Void> resolveExpressionIndex(String tableName, String indexExpression, Database database) {
+        Matcher call = EXPRESSION_INDEX_CALL.matcher(indexExpression);
+        if (!call.matches()) {
+            return null;
+        }
+        String sourceColumn = call.group(2).toUpperCase(Locale.ROOT);
+        SqlFunction function = resolveIndexedFunction(database, tableName, call.group(1), sourceColumn);
+        return function == null ? null : new CreateExpressionIndexQuery(tableName, function, sourceColumn);
+    }
+
+    private static Query<Void> buildCoveringIndexQuery(String tableName, String tableAndColumn,
+                                                       int includeIdx, String includeKeyword) {
+        String beforeInclude = tableAndColumn.substring(0, includeIdx).trim();
+        String afterInclude = tableAndColumn.substring(includeIdx + includeKeyword.length()).trim();
+        String indexColumn = beforeInclude.substring(
+                beforeInclude.indexOf("(") + 1, beforeInclude.indexOf(")")).trim();
+        String coverPart = afterInclude.substring(
+                afterInclude.indexOf("(") + 1, afterInclude.indexOf(")")).trim();
+        List<String> coverColumns = new ArrayList<>();
+        for (String c : coverPart.split(",")) {
+            coverColumns.add(c.trim());
+        }
+        return new CreateCoveringIndexQuery(tableName, indexColumn, coverColumns);
+    }
+
+    private static Query<Void> buildStandardIndexQuery(String tableName, String columnsPart) {
         String[] columnNames = columnsPart.split(",");
         if (columnNames.length == 1) {
             return new CreateIndexQuery(tableName, columnNames[0].trim());
-        } else {
-            List<String> columns = new ArrayList<>();
-            for (String c : columnNames) {
-                columns.add(c.trim());
-            }
-            return new CreateCompositeIndexQuery(tableName, columns);
         }
+        List<String> columns = new ArrayList<>();
+        for (String c : columnNames) {
+            columns.add(c.trim());
+        }
+        return new CreateCompositeIndexQuery(tableName, columns);
     }
 
     private static int matchingParenthesis(String text, int open) {
@@ -3749,31 +3186,8 @@ class QueryParser {
         }
         String viewName = unquoteIdentifier(original.substring(pos, nameEnd));
         pos = skipWhitespace(normalized, nameEnd);
-        RefreshPolicy policy = RefreshPolicy.MANUAL;
-        String refreshInterval = null;
-        if (matchesMvKeyword(normalized, pos, SqlKeywords.REFRESH)) {
-            int policyPos = skipWhitespace(normalized, pos + SqlKeywords.REFRESH.length());
-            if (matchesMvKeyword(normalized, policyPos, SqlKeywords.ON_COMMIT)) {
-                policy = RefreshPolicy.ON_COMMIT;
-                policyPos += SqlKeywords.ON_COMMIT.length();
-            } else if (matchesMvKeyword(normalized, policyPos, SqlKeywords.EVERY)) {
-                policy = RefreshPolicy.EVERY;
-                policyPos = skipWhitespace(normalized, policyPos + SqlKeywords.EVERY.length());
-                if (policyPos >= original.length() || original.charAt(policyPos) != '\'') {
-                    throw new IllegalArgumentException("REFRESH EVERY requires a quoted interval literal");
-                }
-                int quoteEnd = original.indexOf('\'', policyPos + 1);
-                if (quoteEnd < 0) {
-                    throw new IllegalArgumentException("Unterminated REFRESH EVERY interval literal");
-                }
-                refreshInterval = original.substring(policyPos + 1, quoteEnd);
-                RefreshInterval.toMillis(refreshInterval);
-                policyPos = quoteEnd + 1;
-            } else {
-                throw new IllegalArgumentException("Expected ON COMMIT or EVERY after REFRESH");
-            }
-            pos = skipWhitespace(normalized, policyPos);
-        }
+        MvRefresh refresh = parseMaterializedViewRefresh(normalized, original, pos);
+        pos = refresh.pos();
         if (!normalized.regionMatches(pos, SqlKeywords.AS, 0, SqlKeywords.AS.length())
                 || (pos + SqlKeywords.AS.length() < normalized.length()
                     && !Character.isWhitespace(normalized.charAt(pos + SqlKeywords.AS.length())))) {
@@ -3784,7 +3198,41 @@ class QueryParser {
         if (!toUpperCasePreservingQuotedIdentifiers(selectSql).startsWith(SqlKeywords.SELECT)) {
             throw new IllegalArgumentException("CREATE MATERIALIZED VIEW requires a SELECT statement");
         }
-        return new CreateMaterializedViewQuery(viewName, selectSql, policy, refreshInterval);
+        return new CreateMaterializedViewQuery(viewName, selectSql, refresh.policy(), refresh.interval());
+    }
+
+    private record MvRefresh(RefreshPolicy policy, String interval, int pos) {}
+
+    private static MvRefresh parseMaterializedViewRefresh(String normalized, String original, int pos) {
+        if (!matchesMvKeyword(normalized, pos, SqlKeywords.REFRESH)) {
+            return new MvRefresh(RefreshPolicy.MANUAL, null, pos);
+        }
+        int policyPos = skipWhitespace(normalized, pos + SqlKeywords.REFRESH.length());
+        MvRefresh parsed = parseMvRefreshPolicy(normalized, original, policyPos);
+        return new MvRefresh(parsed.policy(), parsed.interval(), skipWhitespace(normalized, parsed.pos()));
+    }
+
+    private static MvRefresh parseMvRefreshPolicy(String normalized, String original, int policyPos) {
+        if (matchesMvKeyword(normalized, policyPos, SqlKeywords.ON_COMMIT)) {
+            return new MvRefresh(RefreshPolicy.ON_COMMIT, null, policyPos + SqlKeywords.ON_COMMIT.length());
+        }
+        if (matchesMvKeyword(normalized, policyPos, SqlKeywords.EVERY)) {
+            return parseMvRefreshEvery(original, skipWhitespace(normalized, policyPos + SqlKeywords.EVERY.length()));
+        }
+        throw new IllegalArgumentException("Expected ON COMMIT or EVERY after REFRESH");
+    }
+
+    private static MvRefresh parseMvRefreshEvery(String original, int literalPos) {
+        if (literalPos >= original.length() || original.charAt(literalPos) != '\'') {
+            throw new IllegalArgumentException("REFRESH EVERY requires a quoted interval literal");
+        }
+        int quoteEnd = original.indexOf('\'', literalPos + 1);
+        if (quoteEnd < 0) {
+            throw new IllegalArgumentException("Unterminated REFRESH EVERY interval literal");
+        }
+        String interval = original.substring(literalPos + 1, quoteEnd);
+        RefreshInterval.toMillis(interval);
+        return new MvRefresh(RefreshPolicy.EVERY, interval, quoteEnd + 1);
     }
 
     private static final java.util.regex.Pattern CREATE_POLICY_PATTERN = java.util.regex.Pattern.compile(
@@ -3982,20 +3430,27 @@ class QueryParser {
         if (start >= normalized.length()) {
             return start;
         }
-        if (normalized.charAt(start) == '"') {
-            int pos = start + 1;
-            while (pos < normalized.length()) {
-                if (normalized.charAt(pos) == '"') {
-                    if (pos + 1 < normalized.length() && normalized.charAt(pos + 1) == '"') {
-                        pos += 2;
-                        continue;
-                    }
-                    return pos + 1;
+        return normalized.charAt(start) == '"'
+                ? quotedMvNameEnd(normalized, start + 1)
+                : unquotedMvNameEnd(normalized, start);
+    }
+
+    private static int quotedMvNameEnd(String normalized, int start) {
+        int pos = start;
+        while (pos < normalized.length()) {
+            if (normalized.charAt(pos) == '"') {
+                if (pos + 1 < normalized.length() && normalized.charAt(pos + 1) == '"') {
+                    pos += 2;
+                    continue;
                 }
-                pos++;
+                return pos + 1;
             }
-            return normalized.length();
+            pos++;
         }
+        return normalized.length();
+    }
+
+    private static int unquotedMvNameEnd(String normalized, int start) {
         int pos = start;
         while (pos < normalized.length()) {
             char c = normalized.charAt(pos);
@@ -4064,51 +3519,8 @@ class QueryParser {
             throw new IllegalArgumentException("Only LANGUAGE SQL functions are supported: " + original);
         }
         String name = unquoteIdentifier(matcher.group(1));
-        List<String> names = new ArrayList<>();
-        List<Class<?>> types = new ArrayList<>();
-        Map<String, DefaultArgument> defaults = new LinkedHashMap<>();
-        String arguments = matcher.group(2).trim();
-        if (!arguments.isEmpty()) {
-            List<String> parts = splitTopLevelComma(arguments);
-            for (int i = 0; i < parts.size(); i++) {
-                String part = parts.get(i).trim();
-                Matcher defaultClause = FUNCTION_DEFAULT_CLAUSE.matcher(part);
-                String defaultText = defaultClause.find() ? part.substring(defaultClause.end()).trim() : null;
-                String declaration = defaultText == null ? part : part.substring(0, defaultClause.start()).trim();
-                Matcher argument = FUNCTION_ARGUMENT_PATTERN.matcher(declaration);
-                if (!argument.matches()) {
-                    throw new IllegalArgumentException("Invalid function argument: " + part);
-                }
-                String argumentName = argument.group(1) == null
-                        ? "ARG" + (i + 1) : unquoteIdentifier(argument.group(1));
-                names.add(argumentName);
-                types.add(resolveFunctionType(argument.group(2)));
-                if (defaultText != null) {
-                    defaults.put(argumentName, DefaultArgument.parse(defaultText));
-                }
-            }
-        }
-        String returns = matcher.group(3).trim();
-        List<SqlFunction.ReturnColumn> returnColumns = new ArrayList<>();
-        Class<?> returnType;
-        String returnTypeName;
-        Matcher tableReturn = TABLE_RETURN_CLAUSE.matcher(returns);
-        if (tableReturn.matches()) {
-            returnTypeName = returns.toUpperCase(Locale.ROOT);
-            returnType = Object.class;
-            for (String column : splitTopLevelComma(tableReturn.group(1))) {
-                Matcher columnDefinition = FUNCTION_ARGUMENT_PATTERN.matcher(column.trim());
-                if (!columnDefinition.matches() || columnDefinition.group(1) == null) {
-                    throw new IllegalArgumentException("Invalid table function column: " + column);
-                }
-                returnColumns.add(new SqlFunction.ReturnColumn(
-                        unquoteIdentifier(columnDefinition.group(1)),
-                        resolveFunctionType(columnDefinition.group(2))));
-            }
-        } else {
-            returnTypeName = returns.toUpperCase(Locale.ROOT);
-            returnType = resolveFunctionType(returnTypeName);
-        }
+        FunctionArguments args = parseCreateFunctionArguments(matcher.group(2).trim());
+        FunctionReturn result = parseCreateFunctionReturn(matcher.group(3).trim());
         String body = matcher.group(4).trim();
         if (body.isEmpty()) {
             throw new IllegalArgumentException("Function body must not be empty: " + original);
@@ -4116,8 +3528,64 @@ class QueryParser {
         Matcher volatility = FUNCTION_VOLATILITY.matcher(original.substring(0, matcher.start(4)));
         FunctionVolatility kind = volatility.find()
                 ? FunctionVolatility.parse(volatility.group(1)) : FunctionVolatility.VOLATILE;
-        return new CreateFunctionQuery(name, names, types, returnType, returnTypeName, "SQL", kind,
-                body, returnColumns, defaults);
+        return new CreateFunctionQuery(name, args.names(), args.types(), result.type(), result.typeName(),
+                "SQL", kind, body, result.columns(), args.defaults());
+    }
+
+    private record FunctionArguments(List<String> names, List<Class<?>> types,
+                                     Map<String, DefaultArgument> defaults) {}
+
+    private FunctionArguments parseCreateFunctionArguments(String arguments) {
+        List<String> names = new ArrayList<>();
+        List<Class<?>> types = new ArrayList<>();
+        Map<String, DefaultArgument> defaults = new LinkedHashMap<>();
+        if (arguments.isEmpty()) {
+            return new FunctionArguments(names, types, defaults);
+        }
+        List<String> parts = splitTopLevelComma(arguments);
+        for (int i = 0; i < parts.size(); i++) {
+            addFunctionArgument(parts.get(i).trim(), i, names, types, defaults);
+        }
+        return new FunctionArguments(names, types, defaults);
+    }
+
+    private void addFunctionArgument(String part, int index, List<String> names,
+                                            List<Class<?>> types, Map<String, DefaultArgument> defaults) {
+        Matcher defaultClause = FUNCTION_DEFAULT_CLAUSE.matcher(part);
+        String defaultText = defaultClause.find() ? part.substring(defaultClause.end()).trim() : null;
+        String declaration = defaultText == null ? part : part.substring(0, defaultClause.start()).trim();
+        Matcher argument = FUNCTION_ARGUMENT_PATTERN.matcher(declaration);
+        if (!argument.matches()) {
+            throw new IllegalArgumentException("Invalid function argument: " + part);
+        }
+        String argumentName = argument.group(1) == null
+                ? "ARG" + (index + 1) : unquoteIdentifier(argument.group(1));
+        names.add(argumentName);
+        types.add(resolveFunctionType(argument.group(2)));
+        if (defaultText != null) {
+            defaults.put(argumentName, DefaultArgument.parse(defaultText));
+        }
+    }
+
+    private record FunctionReturn(Class<?> type, String typeName, List<SqlFunction.ReturnColumn> columns) {}
+
+    private FunctionReturn parseCreateFunctionReturn(String returns) {
+        String returnTypeName = returns.toUpperCase(Locale.ROOT);
+        Matcher tableReturn = TABLE_RETURN_CLAUSE.matcher(returns);
+        if (!tableReturn.matches()) {
+            return new FunctionReturn(resolveFunctionType(returnTypeName), returnTypeName, new ArrayList<>());
+        }
+        List<SqlFunction.ReturnColumn> returnColumns = new ArrayList<>();
+        for (String column : splitTopLevelComma(tableReturn.group(1))) {
+            Matcher columnDefinition = FUNCTION_ARGUMENT_PATTERN.matcher(column.trim());
+            if (!columnDefinition.matches() || columnDefinition.group(1) == null) {
+                throw new IllegalArgumentException("Invalid table function column: " + column);
+            }
+            returnColumns.add(new SqlFunction.ReturnColumn(
+                    unquoteIdentifier(columnDefinition.group(1)),
+                    resolveFunctionType(columnDefinition.group(2))));
+        }
+        return new FunctionReturn(Object.class, returnTypeName, returnColumns);
     }
 
     private Query<Void> parseDropFunctionQuery(String original) {
@@ -4261,6 +3729,83 @@ class QueryParser {
         return parseCreateRegularTableQuery(original);
     }
     
+    /** Accumulates column definitions shared by regular and partitioned CREATE TABLE. */
+    private final class TableColumnAccumulator {
+        final List<String> columns = new ArrayList<>();
+        final Map<String, Class<?>> columnTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        final Map<String, Sequence> sequences = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        final Map<String, String> columnCollations = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        final Set<String> notNullColumns = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        final Map<String, String> defaultExpressions = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        final Map<String, String> notNullNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        final Map<String, String> defaultNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        final List<CheckConstraint> checkConstraints;
+        final String tableName;
+        String primaryKeyColumn;
+
+        TableColumnAccumulator(String tableName, List<CheckConstraint> checkConstraints) {
+            this.tableName = tableName;
+            this.checkConstraints = checkConstraints;
+        }
+
+        void addColumns(String columnsPart) {
+            for (String colDef : splitColumnDefinitions(columnsPart)) {
+                addColumn(colDef);
+            }
+            validateDefaultExpressions(defaultExpressions, columnTypes);
+        }
+
+        private void addColumn(String colDef) {
+            InlineCheckParse inlineCheck = extractInlineCheck(colDef);
+            ColumnParseResult result = parseColumnDefinition(inlineCheck.definition(), tableName);
+            columns.add(result.colName);
+            addNotNullAndDefaults(result);
+            if (inlineCheck.expression() != null) {
+                checkConstraints.add(new CheckConstraint(inlineCheck.name(), tableName, inlineCheck.expression()));
+            }
+            addColumnTypeAndSequence(result, inlineCheck.definition());
+            addCollationAndPrimaryKey(result);
+        }
+
+        private void addNotNullAndDefaults(ColumnParseResult result) {
+            if (result.notNull) {
+                notNullColumns.add(result.colName);
+                notNullNames.put(result.colName, result.notNullName);
+            }
+            if (result.defaultExpression != null) {
+                defaultExpressions.put(result.colName, result.defaultExpression);
+                defaultNames.put(result.colName, result.defaultName);
+            }
+        }
+
+        private void addColumnTypeAndSequence(ColumnParseResult result, String definition) {
+            if (result.hasSequence) {
+                parseSequenceColumn(result.colName, result.type, result.constraints, definition,
+                        result.colParts, sequences, columnTypes);
+            } else {
+                columnTypes.put(result.colName, resolveColumnJavaType(result.type));
+            }
+        }
+
+        private void addCollationAndPrimaryKey(ColumnParseResult result) {
+            if (result.collation != null) {
+                // Prompt 4 #49: COLLATE on a primary key would make the
+                // clustered index keys disagree with the comparison semantics.
+                if (result.isPrimaryKey) {
+                    throw new IllegalArgumentException(
+                            "COLLATE is not supported on PRIMARY KEY column " + result.colName);
+                }
+                columnCollations.put(result.colName, result.collation);
+            }
+            if (result.isPrimaryKey) {
+                if (primaryKeyColumn != null) {
+                    throw new IllegalArgumentException("Multiple primary keys defined in table " + tableName);
+                }
+                primaryKeyColumn = result.colName;
+            }
+        }
+    }
+
     private Query<Void> parseCreateRegularTableQuery(String original) {
         int firstParen = original.indexOf('(');
         int lastParen = findMatchingParen(original, firstParen);
@@ -4272,185 +3817,76 @@ class QueryParser {
         String definitionPart = original.substring(firstParen + 1, lastParen).trim();
         ForeignKeyDefinitionParse foreignKeyParse = parseForeignKeyDefinitions(definitionPart, tableName);
         CheckDefinitionParse checkParse = parseCheckDefinitions(foreignKeyParse.columnsPart(), tableName);
-        String columnsPart = checkParse.columnsPart();
         List<ForeignKeyConstraint> foreignKeys = foreignKeyParse.constraints();
         List<CheckConstraint> checkConstraints = new ArrayList<>(checkParse.constraints());
+        TableColumnAccumulator acc = new TableColumnAccumulator(tableName, checkConstraints);
+        acc.addColumns(checkParse.columnsPart());
+        LOGGER.info("Parsed CREATE TABLE query: table={}, columns={}, types={}, primaryKey={}, sequences={}",
+                tableName, acc.columns, acc.columnTypes, acc.primaryKeyColumn, acc.sequences.keySet());
 
-        List<String> columnDefs = splitColumnDefinitions(columnsPart);
-        List<String> columns = new ArrayList<>();
-        Map<String, Class<?>> columnTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, Sequence> sequences = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, String> columnCollations = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Set<String> notNullColumns = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, String> defaultExpressions = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, String> notNullNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, String> defaultNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        String primaryKeyColumn = null;
+        String tablespaceName = readTablespaceName(original, lastParen);
+        return new CreateTableQuery(tableName, acc.columns, acc.columnTypes, acc.primaryKeyColumn,
+                acc.sequences, acc.columnCollations, null, foreignKeys, checkConstraints,
+                acc.notNullColumns, acc.defaultExpressions, acc.notNullNames, acc.defaultNames, tablespaceName);
+    }
 
-        for (String colDef : columnDefs) {
-            InlineCheckParse inlineCheck = extractInlineCheck(colDef);
-            ColumnParseResult result = parseColumnDefinition(inlineCheck.definition(), tableName);
-            columns.add(result.colName);
-            if (result.notNull) {
-                notNullColumns.add(result.colName);
-                notNullNames.put(result.colName, result.notNullName);
-            }
-            if (result.defaultExpression != null) {
-                defaultExpressions.put(result.colName, result.defaultExpression);
-                defaultNames.put(result.colName, result.defaultName);
-            }
-            if (inlineCheck.expression() != null) {
-                checkConstraints.add(new CheckConstraint(inlineCheck.name(), tableName, inlineCheck.expression()));
-            }
-
-            if (result.hasSequence) {
-                parseSequenceColumn(result.colName, result.type, result.constraints, inlineCheck.definition(),
-                        result.colParts, sequences, columnTypes);
-            } else {
-                columnTypes.put(result.colName, resolveColumnJavaType(result.type));
-            }
-
-            if (result.collation != null) {
-                // Prompt 4 #49: COLLATE on a primary key would make the
-                // clustered index keys disagree with the comparison semantics.
-                if (result.isPrimaryKey) {
-                    throw new IllegalArgumentException(
-                            "COLLATE is not supported on PRIMARY KEY column " + result.colName);
-                }
-                columnCollations.put(result.colName, result.collation);
-            }
-
-            if (result.isPrimaryKey) {
-                if (primaryKeyColumn != null) {
-                    throw new IllegalArgumentException("Multiple primary keys defined in table " + tableName);
-                }
-                primaryKeyColumn = result.colName;
-            }
-        }
-
-        validateDefaultExpressions(defaultExpressions, columnTypes);
-        LOGGER.info("Parsed CREATE TABLE query: table={}, columns={}, types={}, primaryKey={}, sequences={}", tableName, columns, columnTypes, primaryKeyColumn, sequences.keySet());
-
-        String tablespaceName = null;
-        Matcher tablespaceMatcher = TABLESPACE_CLAUSE_PATTERN.matcher(
+    private static String readTablespaceName(String original, int lastParen) {
+        Matcher matcher = TABLESPACE_CLAUSE_PATTERN.matcher(
                 stripTrailingSemicolon(original.substring(lastParen + 1)));
-        if (tablespaceMatcher.find()) {
-            tablespaceName = unquoteIdentifier(tablespaceMatcher.group(1));
-        }
-
-        return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn,
-                sequences, columnCollations, null, foreignKeys, checkConstraints,
-                notNullColumns, defaultExpressions, notNullNames, defaultNames, tablespaceName);
+        return matcher.find() ? unquoteIdentifier(matcher.group(1)) : null;
     }
     
-    private Query<Void> parseCreatePartitionedTableQuery(String original) {
-        int firstParen = original.indexOf('(');
-        if (firstParen == -1) {
-            throw new IllegalArgumentException("Invalid CREATE TABLE query format: missing opening parenthesis");
-        }
-        
-        // Find the matching closing parenthesis for the table definition
+    private static int findClosingParenthesis(String sql, int firstParen) {
         int parenCount = 1;
-        int lastParen = firstParen + 1;
-        while (lastParen < original.length() && parenCount > 0) {
-            char c = original.charAt(lastParen);
+        int pos = firstParen + 1;
+        while (pos < sql.length() && parenCount > 0) {
+            char c = sql.charAt(pos);
             if (c == '(') {
                 parenCount++;
             } else if (c == ')') {
                 parenCount--;
             }
-            lastParen++;
+            pos++;
         }
-        
         if (parenCount > 0) {
             throw new IllegalArgumentException("Invalid CREATE TABLE query format: missing closing parenthesis");
         }
-        lastParen--; // Adjust to the position of the closing parenthesis
+        return pos - 1;
+    }
 
+    private Query<Void> parseCreatePartitionedTableQuery(String original) {
+        int firstParen = original.indexOf('(');
+        if (firstParen == -1) {
+            throw new IllegalArgumentException("Invalid CREATE TABLE query format: missing opening parenthesis");
+        }
+        int lastParen = findClosingParenthesis(original, firstParen);
         String tableName = extractCreateTableName(original, firstParen);
         String columnsPart = original.substring(firstParen + 1, lastParen).trim();
-        
-        // Extract partition information from the part after the columns
-        String tableDef = original.substring(lastParen + 1).trim();
-        // Remove the trailing semicolon if present
-        if (tableDef.endsWith(";")) {
-            tableDef = tableDef.substring(0, tableDef.length() - 1).trim();
-        }
+        String tableDef = stripTrailingSemicolon(original.substring(lastParen + 1).trim());
         System.out.println("DEBUG: tableDef = '" + tableDef + "'");
         LOGGER.debug("Table definition for partition parsing: '{}'", tableDef);
-        
-        // The parsePartitionClause method expects only the PARTITION BY clause
-        // So we need to extract just that part
-        Matcher partitionMatcher = PARTITION_BY_PATTERN.matcher(tableDef);
-        boolean found = partitionMatcher.find();
-        if (!found) {
-            throw new IllegalArgumentException("Invalid partitioned table: missing PARTITION BY clause");
-        }
-        
-        String partitionClause = partitionMatcher.group(0); // The entire PARTITION BY clause
+        String partitionClause = requirePartitionByClause(tableDef);
         LOGGER.debug("Partition clause for parsing: '{}'", partitionClause);
-        
+
         PartitionInfo partitionInfo = parsePartitionClause(tableDef, tableName);
         CheckDefinitionParse checkParse = parseCheckDefinitions(columnsPart, tableName);
         List<CheckConstraint> checkConstraints = new ArrayList<>(checkParse.constraints());
+        TableColumnAccumulator acc = new TableColumnAccumulator(tableName, checkConstraints);
+        acc.addColumns(checkParse.columnsPart());
+        LOGGER.info("Parsed CREATE PARTITIONED TABLE query: table={}, columns={}, types={}, primaryKey={}, partitionType={}, partitionColumn={}",
+                tableName, acc.columns, acc.columnTypes, acc.primaryKeyColumn, partitionInfo.type, partitionInfo.column);
 
-        List<String> columnDefs = splitColumnDefinitions(checkParse.columnsPart());
-        List<String> columns = new ArrayList<>();
-        Map<String, Class<?>> columnTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, Sequence> sequences = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, String> columnCollations = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Set<String> notNullColumns = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, String> defaultExpressions = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, String> notNullNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, String> defaultNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        String primaryKeyColumn = null;
+        return new CreateTableQuery(tableName, acc.columns, acc.columnTypes, acc.primaryKeyColumn, acc.sequences,
+                acc.columnCollations, partitionInfo, List.of(), checkConstraints,
+                acc.notNullColumns, acc.defaultExpressions, acc.notNullNames, acc.defaultNames);
+    }
 
-        for (String colDef : columnDefs) {
-            InlineCheckParse inlineCheck = extractInlineCheck(colDef);
-            ColumnParseResult result = parseColumnDefinition(inlineCheck.definition(), tableName);
-            columns.add(result.colName);
-            if (result.notNull) {
-                notNullColumns.add(result.colName);
-                notNullNames.put(result.colName, result.notNullName);
-            }
-            if (result.defaultExpression != null) {
-                defaultExpressions.put(result.colName, result.defaultExpression);
-                defaultNames.put(result.colName, result.defaultName);
-            }
-            if (inlineCheck.expression() != null) {
-                checkConstraints.add(new CheckConstraint(inlineCheck.name(), tableName, inlineCheck.expression()));
-            }
-
-            if (result.hasSequence) {
-                parseSequenceColumn(result.colName, result.type, result.constraints, inlineCheck.definition(),
-                        result.colParts, sequences, columnTypes);
-            } else {
-                columnTypes.put(result.colName, resolveColumnJavaType(result.type));
-            }
-
-            if (result.collation != null) {
-                if (result.isPrimaryKey) {
-                    throw new IllegalArgumentException(
-                            "COLLATE is not supported on PRIMARY KEY column " + result.colName);
-                }
-                columnCollations.put(result.colName, result.collation);
-            }
-
-            if (result.isPrimaryKey) {
-                if (primaryKeyColumn != null) {
-                    throw new IllegalArgumentException("Multiple primary keys defined in table " + tableName);
-                }
-                primaryKeyColumn = result.colName;
-            }
+    private static String requirePartitionByClause(String tableDef) {
+        Matcher partitionMatcher = PARTITION_BY_PATTERN.matcher(tableDef);
+        if (!partitionMatcher.find()) {
+            throw new IllegalArgumentException("Invalid partitioned table: missing PARTITION BY clause");
         }
-
-        validateDefaultExpressions(defaultExpressions, columnTypes);
-        LOGGER.info("Parsed CREATE PARTITIONED TABLE query: table={}, columns={}, types={}, primaryKey={}, partitionType={}, partitionColumn={}", 
-                tableName, columns, columnTypes, primaryKeyColumn, partitionInfo.type, partitionInfo.column);
-
-        return new CreateTableQuery(tableName, columns, columnTypes, primaryKeyColumn, sequences,
-                columnCollations, partitionInfo, List.of(), checkConstraints,
-                notNullColumns, defaultExpressions, notNullNames, defaultNames);
+        return partitionMatcher.group(0);
     }
     
     private PartitionInfo parsePartitionClause(String tableDef, String tableName) {
@@ -4485,63 +3921,68 @@ class QueryParser {
     }
     
     private List<Map<String, Object>> parsePartitionDefinitions(String tableDef) {
+        List<Map<String, Object>> hashDefinitions = hashPartitionDefinition(tableDef);
+        if (hashDefinitions != null) {
+            return hashDefinitions;
+        }
         List<Map<String, Object>> partitionDefinitions = new ArrayList<>();
-        
-        // Check if this is HASH partitioning with PARTITIONS clause
-        Matcher hashMatcher = HASH_PARTITION_PATTERN.matcher(tableDef);
-        if (hashMatcher.find()) {
-            // For HASH partitioning, we don't have individual partition definitions
-            // Instead, we create a single definition that specifies the number of partitions
-            Map<String, Object> hashDef = new HashMap<>();
-            hashDef.put("type", "HASH");
-            hashDef.put("total_partitions", Integer.parseInt(hashMatcher.group(2)));
-            partitionDefinitions.add(hashDef);
+        int partitionByIndex = tableDef.indexOf("PARTITION BY");
+        if (partitionByIndex == -1) {
             return partitionDefinitions;
         }
-        
-        // For RANGE and LIST partitioning, parse individual partition definitions
-        int partitionByIndex = tableDef.indexOf("PARTITION BY");
-        if (partitionByIndex != -1) {
-            String partitionDefinitionsPart = tableDef.substring(partitionByIndex);
-            
-            // Find the opening parenthesis that contains the partition definitions
-            // This should be the second parenthesis in the string
-            int firstParen = partitionDefinitionsPart.indexOf('(');
-            if (firstParen != -1) {
-                int secondParen = partitionDefinitionsPart.indexOf('(', firstParen + 1);
-                if (secondParen != -1) {
-                    int parenCount = 1;
-                    int endIndex = secondParen + 1;
-                    while (endIndex < partitionDefinitionsPart.length() && parenCount > 0) {
-                        char c = partitionDefinitionsPart.charAt(endIndex);
-                        if (c == '(') {
-                            parenCount++;
-                        } else if (c == ')') {
-                            parenCount--;
-                        }
-                        endIndex++;
-                    }
-                    
-                    if (parenCount == 0) {
-                        String definitions = partitionDefinitionsPart.substring(secondParen + 1, endIndex - 1).trim();
-                        
-                        // Split on top-level commas only; commas inside VALUES IN (...) belong to one definition
-                        List<String> partitionDefs = splitPartitionDefinitions(definitions);
-                        for (String partitionDef : partitionDefs) {
-                            partitionDef = partitionDef.trim();
-                            if (!partitionDef.isEmpty()) {
-                                Map<String, Object> partitionDefMap = parseSinglePartitionDefinition(partitionDef);
-                                if (partitionDefMap != null) {
-                                    partitionDefinitions.add(partitionDefMap);
-                                }
-                            }
-                        }
-                    }
-                }
+        String definitions = extractPartitionDefinitionsBody(tableDef.substring(partitionByIndex));
+        if (definitions == null) {
+            return partitionDefinitions;
+        }
+        // Split on top-level commas only; commas inside VALUES IN (...) belong to one definition
+        for (String partitionDef : splitPartitionDefinitions(definitions)) {
+            String trimmed = partitionDef.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            Map<String, Object> definition = parseSinglePartitionDefinition(trimmed);
+            if (definition != null) {
+                partitionDefinitions.add(definition);
             }
         }
-        
         return partitionDefinitions;
+    }
+
+    private static List<Map<String, Object>> hashPartitionDefinition(String tableDef) {
+        Matcher hashMatcher = HASH_PARTITION_PATTERN.matcher(tableDef);
+        if (!hashMatcher.find()) {
+            return null;
+        }
+        // For HASH partitioning, create a single definition specifying the number of partitions
+        Map<String, Object> hashDef = new HashMap<>();
+        hashDef.put("type", "HASH");
+        hashDef.put("total_partitions", Integer.parseInt(hashMatcher.group(2)));
+        return new ArrayList<>(List.of(hashDef));
+    }
+
+    private static String extractPartitionDefinitionsBody(String partitionDefinitionsPart) {
+        int firstParen = partitionDefinitionsPart.indexOf('(');
+        if (firstParen == -1) {
+            return null;
+        }
+        int secondParen = partitionDefinitionsPart.indexOf('(', firstParen + 1);
+        if (secondParen == -1) {
+            return null;
+        }
+        int parenCount = 1;
+        int endIndex = secondParen + 1;
+        while (endIndex < partitionDefinitionsPart.length() && parenCount > 0) {
+            char c = partitionDefinitionsPart.charAt(endIndex);
+            if (c == '(') {
+                parenCount++;
+            } else if (c == ')') {
+                parenCount--;
+            }
+            endIndex++;
+        }
+        return parenCount == 0
+                ? partitionDefinitionsPart.substring(secondParen + 1, endIndex - 1).trim()
+                : null;
     }
     
     private List<String> splitPartitionDefinitions(String definitions) {
@@ -4566,64 +4007,61 @@ class QueryParser {
     private Map<String, Object> parseSinglePartitionDefinition(String partitionDef) {
         // Handle MAXVALUE case first
         if (partitionDef.contains("MAXVALUE")) {
-            // Extract partition name using regex
-            Pattern namePattern = Pattern.compile("PARTITION\\s+([^\\s]+)");
-            Matcher nameMatcher = namePattern.matcher(partitionDef);
-            if (nameMatcher.find()) {
-                String partitionName = nameMatcher.group(1);
-                Map<String, Object> definition = new HashMap<>();
-                definition.put("name", partitionName);
-                definition.put("type", "LESS_THAN_MAXVALUE");
-                return definition;
+            Map<String, Object> maxValueDefinition = maxValuePartitionDefinition(partitionDef);
+            if (maxValueDefinition != null) {
+                return maxValueDefinition;
             }
         }
-        
         Matcher partitionMatcher = PARTITION_DEFINITION_PATTERN.matcher(partitionDef);
-        if (partitionMatcher.find()) {
-            String partitionName = partitionMatcher.group(1);
-            Map<String, Object> definition = new HashMap<>();
-            definition.put("name", partitionName);
-            
-            String lessThanValue = partitionMatcher.group(3);
-            String inValues = partitionMatcher.group(4);
-            
-            if (lessThanValue != null) {
-                // Handle VALUES LESS THAN
-                if (lessThanValue.trim().equalsIgnoreCase("MAXVALUE")) {
-                    definition.put("type", "LESS_THAN_MAXVALUE");
-                } else {
-                    definition.put("type", "LESS_THAN");
-                    // Parse the value (remove quotes)
-                    String value = lessThanValue.trim();
-                    if (value.startsWith("'") && value.endsWith("'")) {
-                        value = value.substring(1, value.length() - 1);
-                    }
-                    definition.put("value", value);
-                }
-            } else if (inValues != null) {
-                // Handle VALUES IN
-                definition.put("type", "IN");
-                // Parse the list of values
-                String[] values = inValues.split(",");
-                List<String> valueList = new ArrayList<>();
-                for (String value : values) {
-                    value = value.trim();
-                    if (value.startsWith("'") && value.endsWith("'")) {
-                        value = value.substring(1, value.length() - 1);
-                    }
-                    if (value.equalsIgnoreCase("NULL")) {
-                        valueList.add(null);
-                    } else {
-                        valueList.add(value);
-                    }
-                }
-                definition.put("values", valueList);
-            }
-            
-            return definition;
+        if (!partitionMatcher.find()) {
+            return null;
         }
-        
-        return null;
+        Map<String, Object> definition = new HashMap<>();
+        definition.put("name", partitionMatcher.group(1));
+        String lessThanValue = partitionMatcher.group(3);
+        String inValues = partitionMatcher.group(4);
+        if (lessThanValue != null) {
+            addLessThanPartitionValue(definition, lessThanValue);
+        } else if (inValues != null) {
+            definition.put("type", "IN");
+            definition.put("values", parsePartitionInValues(inValues));
+        }
+        return definition;
+    }
+
+    private static Map<String, Object> maxValuePartitionDefinition(String partitionDef) {
+        Matcher nameMatcher = Pattern.compile("PARTITION\\s+([^\\s]+)").matcher(partitionDef);
+        if (!nameMatcher.find()) {
+            return null;
+        }
+        Map<String, Object> definition = new HashMap<>();
+        definition.put("name", nameMatcher.group(1));
+        definition.put("type", "LESS_THAN_MAXVALUE");
+        return definition;
+    }
+
+    private static void addLessThanPartitionValue(Map<String, Object> definition, String lessThanValue) {
+        String value = lessThanValue.trim();
+        if (value.equalsIgnoreCase("MAXVALUE")) {
+            definition.put("type", "LESS_THAN_MAXVALUE");
+            return;
+        }
+        definition.put("type", "LESS_THAN");
+        definition.put("value", unquotePartitionValue(value));
+    }
+
+    private static List<String> parsePartitionInValues(String inValues) {
+        List<String> valueList = new ArrayList<>();
+        for (String rawValue : inValues.split(",")) {
+            String value = unquotePartitionValue(rawValue.trim());
+            valueList.add(value.equalsIgnoreCase("NULL") ? null : value);
+        }
+        return valueList;
+    }
+
+    private static String unquotePartitionValue(String value) {
+        return value.startsWith("'") && value.endsWith("'")
+                ? value.substring(1, value.length() - 1) : value;
     }
 
     private String extractCreateTableName(String original, int firstParen) {
@@ -4730,41 +4168,7 @@ class QueryParser {
             return null;
         }
         int start = matcher.end();
-        int end = tail.length();
-        boolean singleQuote = false;
-        boolean doubleQuote = false;
-        int depth = 0;
-        for (int i = start; i < tail.length(); i++) {
-            char current = tail.charAt(i);
-            if (current == '\\' && singleQuote && i + 1 < tail.length()) {
-                i++;
-                continue;
-            }
-            if (current == '\'') {
-                if (singleQuote && i + 1 < tail.length() && tail.charAt(i + 1) == '\'') {
-                    i++;
-                } else {
-                    singleQuote = !singleQuote;
-                }
-                continue;
-            }
-            if (current == '"') {
-                doubleQuote = !doubleQuote;
-                continue;
-            }
-            if (singleQuote || doubleQuote) {
-                continue;
-            }
-            if (current == '(') {
-                depth++;
-            } else if (current == ')') {
-                depth = Math.max(0, depth - 1);
-            } else if (depth == 0 && Character.isWhitespace(current)
-                    && DEFAULT_TERMINATOR_PATTERN.matcher(tail.substring(i + 1).stripLeading()).find()) {
-                end = i;
-                break;
-            }
-        }
+        int end = findDefaultExpressionEnd(tail, start, DEFAULT_TERMINATOR_PATTERN);
         String expression = tail.substring(start, end).trim();
         if (expression.isEmpty()) {
             throw new IllegalArgumentException("Empty DEFAULT expression in column: " + colDef);
@@ -5268,29 +4672,37 @@ LOGGER.error("Несбалансированные скобки в запрос�
             return null;
         }
         String alias = function.group(3) == null ? null : unquoteIdentifier(function.group(3));
-        SqlFunction tableFunction = null;
-        List<Object> arguments;
-        if (name.equalsIgnoreCase(TableReturningFunction.GENERATE_SERIES)
+        FromFunctionArguments resolvedArgs = resolveFromFunctionArguments(name, function.group(2), database);
+        return TableReturningFunction.materialize(database, name, resolvedArgs.function(),
+                resolvedArgs.arguments(), alias);
+    }
+
+    private record FromFunctionArguments(SqlFunction function, List<Object> arguments) {}
+
+    private FromFunctionArguments resolveFromFunctionArguments(String name, String argumentText,
+                                                              Database database) {
+        if (isGenerateSeriesFallback(name, database)) {
+            return new FromFunctionArguments(null, parseTableFunctionLiterals(argumentText));
+        }
+        ResolvedFunctionCall resolved = resolveStoredFunctionCall(name, argumentText, null, database, false);
+        if (!resolved.function().isTableReturning()) {
+            throw new IllegalArgumentException("FROM function does not return TABLE: " + name);
+        }
+        List<Object> arguments = new ArrayList<>();
+        for (FunctionCall.Argument argument : resolved.arguments()) {
+            if (argument.isColumn()) {
+                throw new IllegalArgumentException("FROM function arguments must be literals: " + name);
+            }
+            arguments.add(argument.literal());
+        }
+        return new FromFunctionArguments(resolved.function(), arguments);
+    }
+
+    private static boolean isGenerateSeriesFallback(String name, Database database) {
+        return name.equalsIgnoreCase(TableReturningFunction.GENERATE_SERIES)
                 && database.getFunctionRegistry().getAllFunctions().stream()
                         .noneMatch(candidate -> candidate.getName().equalsIgnoreCase(name)
-                                && candidate.isTableReturning())) {
-            arguments = parseTableFunctionLiterals(function.group(2));
-        } else {
-            ResolvedFunctionCall resolved = resolveStoredFunctionCall(name, function.group(2),
-                    null, database, false);
-            if (!resolved.function().isTableReturning()) {
-                throw new IllegalArgumentException("FROM function does not return TABLE: " + name);
-            }
-            tableFunction = resolved.function();
-            arguments = new ArrayList<>();
-            for (FunctionCall.Argument argument : resolved.arguments()) {
-                if (argument.isColumn()) {
-                    throw new IllegalArgumentException("FROM function arguments must be literals: " + name);
-                }
-                arguments.add(argument.literal());
-            }
-        }
-        return TableReturningFunction.materialize(database, name, tableFunction, arguments, alias);
+                                && candidate.isTableReturning());
     }
 
     private Query<List<Map<String, Object>>> tryParseSequenceSelect(String sql) {
@@ -5336,31 +4748,9 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (sql.endsWith(";")) {
             sql = sql.substring(0, sql.length() - 1).trim();
         }
-        Query<List<Map<String, Object>>> sequenceSelect = tryParseSequenceSelect(sql);
-        if (sequenceSelect != null) {
-            return sequenceSelect;
-        }
-        Matcher currentTenant = CURRENT_TENANT_CONSTANT_SELECT.matcher(sql);
-        if (currentTenant.matches()) {
-            String alias = currentTenant.group(1) == null
-                    ? "current_tenant" : unquoteIdentifier(currentTenant.group(1));
-            String tenant = CurrentUserContext.currentTenant();
-            return new ConstantSelectQuery(alias, tenant == null ? "" : tenant);
-        }
-        Matcher uuidFunction = UUID_CONSTANT_SELECT.matcher(sql);
-        if (uuidFunction.matches()) {
-            boolean v7 = !"GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunction.group(1));
-            String alias = uuidFunction.group(2) == null
-                    ? (v7 ? "uuidv7" : "gen_random_uuid") : unquoteIdentifier(uuidFunction.group(2));
-            Object value = v7 ? UuidType.timeOrderedV7() : UuidType.randomV4();
-            return new ConstantSelectQuery(alias, value);
-        }
-        Matcher arrayCast = ARRAY_CONSTANT_SELECT.matcher(sql);
-        if (arrayCast.matches()) {
-            String castType = arrayCast.group(2).toUpperCase(Locale.ROOT);
-            Object value = parseCastLiteral(arrayCast.group(1), castType);
-            String alias = arrayCast.group(3) == null ? castType : unquoteIdentifier(arrayCast.group(3));
-            return new ConstantSelectQuery(alias, value);
+        Query<List<Map<String, Object>>> simple = tryParseSimpleConstantSelect(sql);
+        if (simple != null) {
+            return simple;
         }
         Query<List<Map<String, Object>>> intervalSelect = tryParseIntervalExpressionSelect(sql);
         if (intervalSelect != null) {
@@ -5374,6 +4764,44 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (functionSelect != null) {
             return functionSelect;
         }
+        return tryParseLexerConstantSelect(sql);
+    }
+
+    private Query<List<Map<String, Object>>> tryParseSimpleConstantSelect(String sql) {
+        Query<List<Map<String, Object>>> sequenceSelect = tryParseSequenceSelect(sql);
+        if (sequenceSelect != null) {
+            return sequenceSelect;
+        }
+        Matcher currentTenant = CURRENT_TENANT_CONSTANT_SELECT.matcher(sql);
+        if (currentTenant.matches()) {
+            String alias = currentTenant.group(1) == null
+                    ? "current_tenant" : unquoteIdentifier(currentTenant.group(1));
+            String tenant = CurrentUserContext.currentTenant();
+            return new ConstantSelectQuery(alias, tenant == null ? "" : tenant);
+        }
+        Matcher uuidFunction = UUID_CONSTANT_SELECT.matcher(sql);
+        if (uuidFunction.matches()) {
+            return constantUuidSelect(uuidFunction);
+        }
+        Matcher arrayCast = ARRAY_CONSTANT_SELECT.matcher(sql);
+        if (arrayCast.matches()) {
+            String castType = arrayCast.group(2).toUpperCase(Locale.ROOT);
+            Object value = parseCastLiteral(arrayCast.group(1), castType);
+            String alias = arrayCast.group(3) == null ? castType : unquoteIdentifier(arrayCast.group(3));
+            return new ConstantSelectQuery(alias, value);
+        }
+        return null;
+    }
+
+    private static ConstantSelectQuery constantUuidSelect(Matcher uuidFunction) {
+        boolean v7 = !"GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunction.group(1));
+        String alias = uuidFunction.group(2) == null
+                ? (v7 ? "uuidv7" : "gen_random_uuid") : unquoteIdentifier(uuidFunction.group(2));
+        Object value = v7 ? UuidType.timeOrderedV7() : UuidType.randomV4();
+        return new ConstantSelectQuery(alias, value);
+    }
+
+    private Query<List<Map<String, Object>>> tryParseLexerConstantSelect(String sql) {
         List<SqlLexer.Token> tokens;
         try {
             tokens = new SqlLexer().tokenize(sql);
@@ -5392,10 +4820,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (tokens.size() < 2) {
             return null;
         }
-
         int end = tokens.size();
         String alias = null;
-        // Optional trailing AS alias
         if (end >= 3 && tokens.get(end - 2).type == SqlLexer.TokenType.KEYWORD
                 && "AS".equalsIgnoreCase(tokens.get(end - 2).value)
                 && isIdentifierToken(tokens.get(end - 1))) {
@@ -5403,29 +4829,32 @@ LOGGER.error("Несбалансированные скобки в запрос�
             end -= 2;
         }
         List<SqlLexer.Token> expr = tokens.subList(1, end);
-        if (expr.isEmpty()) {
-            return null;
-        }
+        return expr.isEmpty() ? null : evaluateConstantSelectExpression(expr, alias);
+    }
 
-        Object value;
-        String columnName;
+    private Query<List<Map<String, Object>>> evaluateConstantSelectExpression(List<SqlLexer.Token> expr,
+                                                                             String alias) {
         if (expr.size() == 1) {
-            value = parseConstantLiteral(expr.get(0));
-            if (value == MISSING_LITERAL) {
-                return null;
-            }
-            columnName = alias != null ? alias : expr.get(0).value;
-        } else if (expr.size() == 3 && isComparisonOperatorToken(expr.get(1))) {
-            Object left = parseConstantLiteral(expr.get(0));
-            Object right = parseConstantLiteral(expr.get(2));
-            if (left == MISSING_LITERAL || right == MISSING_LITERAL) {
-                return null;
-            }
-            value = evaluateConstantComparison(left, expr.get(1).value, right);
-            columnName = alias != null ? alias : (expr.get(0).value + " " + expr.get(1).value + " " + expr.get(2).value);
-        } else {
+            Object value = parseConstantLiteral(expr.get(0));
+            return value == MISSING_LITERAL
+                    ? null : new ConstantSelectQuery(alias != null ? alias : expr.get(0).value, value);
+        }
+        if (expr.size() == 3 && isComparisonOperatorToken(expr.get(1))) {
+            return evaluateConstantComparisonSelect(expr, alias);
+        }
+        return null;
+    }
+
+    private Query<List<Map<String, Object>>> evaluateConstantComparisonSelect(List<SqlLexer.Token> expr,
+                                                                             String alias) {
+        Object left = parseConstantLiteral(expr.get(0));
+        Object right = parseConstantLiteral(expr.get(2));
+        if (left == MISSING_LITERAL || right == MISSING_LITERAL) {
             return null;
         }
+        Object value = evaluateConstantComparison(left, expr.get(1).value, right);
+        String columnName = alias != null ? alias
+                : (expr.get(0).value + " " + expr.get(1).value + " " + expr.get(2).value);
         return new ConstantSelectQuery(columnName, value);
     }
 
@@ -5460,60 +4889,75 @@ LOGGER.error("Несбалансированные скобки в запрос�
     private ResolvedFunctionCall resolveStoredFunctionCall(String name, String argumentText,
                                                            ParseContext ctx, Database database,
                                                            boolean allowColumns) {
-        List<NamedArgument> parsed = new ArrayList<>();
-        for (String part : splitTopLevelComma(argumentText == null ? "" : argumentText.trim())) {
-            if (!part.isBlank()) {
-                parsed.add(NamedArgument.parse(part));
-            }
-        }
+        NamedFunctionArguments args = parseNamedFunctionArguments(name, argumentText, allowColumns, ctx, database);
+        List<Class<?>> suppliedTypes = storedFunctionArgumentTypes(args.values(), ctx, database);
+        SqlFunction function = resolveFunctionForArguments(name, suppliedTypes, database);
+        return orderFunctionArguments(name, function, args);
+    }
+
+    private record NamedFunctionArguments(List<FunctionCall.Argument> values,
+                                          Map<String, FunctionCall.Argument> namedValues) {}
+
+    private NamedFunctionArguments parseNamedFunctionArguments(String name, String argumentText,
+                                                              boolean allowColumns, ParseContext ctx,
+                                                              Database database) {
         List<FunctionCall.Argument> values = new ArrayList<>();
         Map<String, FunctionCall.Argument> namedValues = new LinkedHashMap<>();
-        boolean seenNamed = false;
-        for (NamedArgument argument : parsed) {
-            FunctionCall.Argument value = argument.isNamed() || allowColumns
-                    ? toFunctionArgument(argument.valueText(), allowColumns, ctx, database)
-                    : FunctionCall.Argument.literal(parseFunctionLiteralArgument(argument.valueText()));
-            if (argument.isNamed()) {
-                seenNamed = true;
-                String key = argument.name().toUpperCase(Locale.ROOT);
-                if (namedValues.putIfAbsent(key, value) != null) {
-                    throw new IllegalArgumentException("Duplicate named argument: " + argument.name());
-                }
-                values.add(null);
-            } else {
-                if (seenNamed) {
-                    throw new IllegalArgumentException("Positional argument after named argument in call to " + name);
-                }
-                values.add(value);
+        for (String part : splitTopLevelComma(argumentText == null ? "" : argumentText.trim())) {
+            if (!part.isBlank()) {
+                addNamedFunctionArgument(part, name, allowColumns, ctx, database, values, namedValues);
             }
         }
-        List<Class<?>> suppliedTypes = storedFunctionArgumentTypes(values, ctx, database);
-        SqlFunction function;
-        try {
-            function = database.getFunctionRegistry().resolve(name, suppliedTypes);
-        } catch (FunctionNotFoundException e) {
-            function = resolveWithDefaults(name, suppliedTypes, database, e);
+        return new NamedFunctionArguments(values, namedValues);
+    }
+
+    private void addNamedFunctionArgument(String part, String name, boolean allowColumns, ParseContext ctx,
+                                          Database database, List<FunctionCall.Argument> values,
+                                          Map<String, FunctionCall.Argument> namedValues) {
+        NamedArgument argument = NamedArgument.parse(part);
+        FunctionCall.Argument value = argument.isNamed() || allowColumns
+                ? toFunctionArgument(argument.valueText(), allowColumns, ctx, database)
+                : FunctionCall.Argument.literal(parseFunctionLiteralArgument(argument.valueText()));
+        if (argument.isNamed()) {
+            addNamedArgumentValue(argument.name(), value, values, namedValues);
+        } else {
+            if (!namedValues.isEmpty()) {
+                throw new IllegalArgumentException("Positional argument after named argument in call to " + name);
+            }
+            values.add(value);
         }
+    }
+
+    private static void addNamedArgumentValue(String argumentName, FunctionCall.Argument value,
+                                              List<FunctionCall.Argument> values,
+                                              Map<String, FunctionCall.Argument> namedValues) {
+        String key = argumentName.toUpperCase(Locale.ROOT);
+        if (namedValues.putIfAbsent(key, value) != null) {
+            throw new IllegalArgumentException("Duplicate named argument: " + argumentName);
+        }
+        values.add(null);
+    }
+
+    private SqlFunction resolveFunctionForArguments(String name, List<Class<?>> suppliedTypes,
+                                                   Database database) {
+        try {
+            return database.getFunctionRegistry().resolve(name, suppliedTypes);
+        } catch (FunctionNotFoundException e) {
+            return resolveWithDefaults(name, suppliedTypes, database, e);
+        }
+    }
+
+    private static ResolvedFunctionCall orderFunctionArguments(String name, SqlFunction function,
+                                                              NamedFunctionArguments args) {
         List<String> parameterNames = new ArrayList<>(function.getParameters().keySet());
         List<FunctionCall.Argument> ordered = new ArrayList<>();
         Set<String> usedNames = new HashSet<>();
         for (int i = 0; i < parameterNames.size(); i++) {
             String parameter = parameterNames.get(i);
-            FunctionCall.Argument value = i < values.size() && values.get(i) != null
-                    ? values.get(i) : namedValues.get(parameter.toUpperCase(Locale.ROOT));
-            if (value != null) {
-                usedNames.add(parameter.toUpperCase(Locale.ROOT));
-            } else {
-                DefaultArgument defaultArgument = function.getDefault(parameter);
-                if (defaultArgument == null) {
-                    throw new IllegalArgumentException("Missing argument for parameter " + parameter
-                            + " in call to " + name);
-                }
-                value = FunctionCall.Argument.literal(defaultArgument.value());
-            }
+            FunctionCall.Argument value = resolveArgumentForParameter(name, function, parameter, i, args, usedNames);
             ordered.add(value);
         }
-        for (String namedName : namedValues.keySet()) {
+        for (String namedName : args.namedValues().keySet()) {
             if (!usedNames.contains(namedName)) {
                 throw new IllegalArgumentException("Unknown named argument " + namedName + " in call to " + name);
             }
@@ -5521,36 +4965,58 @@ LOGGER.error("Несбалансированные скобки в запрос�
         return new ResolvedFunctionCall(function, ordered);
     }
 
+    private static FunctionCall.Argument resolveArgumentForParameter(String name, SqlFunction function,
+                                                                     String parameter, int index,
+                                                                     NamedFunctionArguments args,
+                                                                     Set<String> usedNames) {
+        String upper = parameter.toUpperCase(Locale.ROOT);
+        FunctionCall.Argument value = index < args.values().size() && args.values().get(index) != null
+                ? args.values().get(index) : args.namedValues().get(upper);
+        if (value != null) {
+            usedNames.add(upper);
+            return value;
+        }
+        DefaultArgument defaultArgument = function.getDefault(parameter);
+        if (defaultArgument == null) {
+            throw new IllegalArgumentException("Missing argument for parameter " + parameter
+                    + " in call to " + name);
+        }
+        return FunctionCall.Argument.literal(defaultArgument.value());
+    }
+
     private SqlFunction resolveWithDefaults(String name, List<Class<?>> suppliedTypes,
                                             Database database, FunctionNotFoundException original) {
         for (SqlFunction candidate : database.getFunctionRegistry().getAllFunctions()) {
-            if (!candidate.getName().equalsIgnoreCase(name)) {
-                continue;
-            }
-            List<Class<?>> declared = candidate.getParameterTypes();
-            if (declared.size() < suppliedTypes.size()) {
-                continue;
-            }
-            List<String> parameterNames = new ArrayList<>(candidate.getParameters().keySet());
-            boolean compatible = true;
-            for (int i = 0; i < declared.size(); i++) {
-                if (i < suppliedTypes.size()) {
-                    Class<?> actual = suppliedTypes.get(i);
-                    if (actual != Object.class && !actual.equals(declared.get(i))
-                            && !(FunctionTypes.isNumeric(actual) && FunctionTypes.isNumeric(declared.get(i)))) {
-                        compatible = false;
-                        break;
-                    }
-                } else if (candidate.getDefault(parameterNames.get(i)) == null) {
-                    compatible = false;
-                    break;
-                }
-            }
-            if (compatible) {
+            if (candidate.getName().equalsIgnoreCase(name)
+                    && isCompatibleWithDefaults(candidate, suppliedTypes)) {
                 return candidate;
             }
         }
         throw original;
+    }
+
+    private static boolean isCompatibleWithDefaults(SqlFunction candidate, List<Class<?>> suppliedTypes) {
+        List<Class<?>> declared = candidate.getParameterTypes();
+        if (declared.size() < suppliedTypes.size()) {
+            return false;
+        }
+        List<String> parameterNames = new ArrayList<>(candidate.getParameters().keySet());
+        for (int i = 0; i < declared.size(); i++) {
+            if (i < suppliedTypes.size()) {
+                if (!isArgumentTypeCompatible(suppliedTypes.get(i), declared.get(i))) {
+                    return false;
+                }
+            } else if (candidate.getDefault(parameterNames.get(i)) == null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isArgumentTypeCompatible(Class<?> actual, Class<?> declared) {
+        return actual == Object.class
+                || actual.equals(declared)
+                || (FunctionTypes.isNumeric(actual) && FunctionTypes.isNumeric(declared));
     }
 
     private FunctionCall.Argument toFunctionArgument(String text, boolean allowColumns,
@@ -5576,51 +5042,62 @@ LOGGER.error("Несбалансированные скобки в запрос�
 
     private List<Class<?>> storedFunctionArgumentTypes(List<FunctionCall.Argument> arguments,
                                                        ParseContext ctx, Database database) {
-        List<Class<?>> types = new ArrayList<>();
+        List<Class<?>> types = new ArrayList<>(arguments.size());
         for (FunctionCall.Argument argument : arguments) {
-            if (argument == null) {
-                types.add(Object.class);
-                continue;
-            }
-            if (!argument.isColumn()) {
-                types.add(argument.literal() == null ? Object.class : argument.literal().getClass());
-                continue;
-            }
-            Class<?> type = null;
-            if (ctx != null) {
-                String key = normalizeColumnName(argument.column(), ctx.defaultTableName, ctx.tableAliases);
-                type = ctx.combinedColumnTypes.get(key);
-                if (type == null) {
-                    for (Map.Entry<String, Class<?>> entry : ctx.combinedColumnTypes.entrySet()) {
-                        if (entry.getKey().equalsIgnoreCase(key)) {
-                            type = entry.getValue();
-                            break;
-                        }
-                    }
-                }
-            }
-            if (type == null && database != null) {
-                String unqualified = argument.column().contains(".")
-                        ? argument.column().substring(argument.column().lastIndexOf('.') + 1) : argument.column();
-                for (Table table : database.getTables()) {
-                    Class<?> candidate = table.getColumnTypes().get(unqualified);
-                    if (candidate == null) {
-                        for (Map.Entry<String, Class<?>> entry : table.getColumnTypes().entrySet()) {
-                            if (entry.getKey().equalsIgnoreCase(unqualified)) {
-                                candidate = entry.getValue();
-                                break;
-                            }
-                        }
-                    }
-                    if (candidate != null) {
-                        type = candidate;
-                        break;
-                    }
-                }
-            }
-            types.add(type == null ? Object.class : type);
+            types.add(argumentType(argument, ctx, database));
         }
         return types;
+    }
+
+    private Class<?> argumentType(FunctionCall.Argument argument, ParseContext ctx, Database database) {
+        if (argument == null) {
+            return Object.class;
+        }
+        if (!argument.isColumn()) {
+            return argument.literal() == null ? Object.class : argument.literal().getClass();
+        }
+        Class<?> type = columnTypeFromContext(argument.column(), ctx);
+        if (type == null) {
+            type = columnTypeFromDatabase(argument.column(), database);
+        }
+        return type == null ? Object.class : type;
+    }
+
+    private Class<?> columnTypeFromContext(String column, ParseContext ctx) {
+        if (ctx == null) {
+            return null;
+        }
+        String key = normalizeColumnName(column, ctx.defaultTableName, ctx.tableAliases);
+        Class<?> type = ctx.combinedColumnTypes.get(key);
+        return type != null ? type : findColumnTypeIgnoreCase(ctx.combinedColumnTypes, key);
+    }
+
+    private Class<?> columnTypeFromDatabase(String column, Database database) {
+        if (database == null) {
+            return null;
+        }
+        String unqualified = column.contains(".")
+                ? column.substring(column.lastIndexOf('.') + 1) : column;
+        for (Table table : database.getTables()) {
+            Map<String, Class<?>> columnTypes = table.getColumnTypes();
+            Class<?> candidate = columnTypes.get(unqualified);
+            if (candidate == null) {
+                candidate = findColumnTypeIgnoreCase(columnTypes, unqualified);
+            }
+            if (candidate != null) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static Class<?> findColumnTypeIgnoreCase(Map<String, Class<?>> columnTypes, String column) {
+        for (Map.Entry<String, Class<?>> entry : columnTypes.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(column)) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     private static Object parseFunctionLiteralArgument(String text) {
@@ -5651,38 +5128,53 @@ LOGGER.error("Несбалансированные скобки в запрос�
         }
         String alias = matcher.group("alias") == null
                 ? null : unquoteIdentifier(matcher.group("alias"));
-        String timestamp = matcher.group("timestamp");
-        if (timestamp != null) {
-            IntervalType.Interval delta = IntervalType.parse(unescapeQuotes(matcher.group("timeInterval")));
-            LocalDateTime base = parseTimestampLiteral(timestamp);
-            boolean add = "+".equals(matcher.group("timeOp"));
-            LocalDateTime result = IntervalType.plus(base,
-                    add ? delta : IntervalType.multiply(delta, -1L));
-            return new ConstantSelectQuery(alias == null ? "timestamp" : alias, result);
+        if (matcher.group("timestamp") != null) {
+            return intervalTimestampPlusResult(matcher, alias);
         }
-        String timestampLast = matcher.group("timestampLast");
-        if (timestampLast != null) {
-            IntervalType.Interval delta = IntervalType.parse(unescapeQuotes(matcher.group("intervalFirst")));
-            LocalDateTime result = IntervalType.plus(parseTimestampLiteral(timestampLast), delta);
-            return new ConstantSelectQuery(alias == null ? "timestamp" : alias, result);
+        if (matcher.group("timestampLast") != null) {
+            return intervalFirstPlusTimestampResult(matcher, alias);
         }
-        String interval = matcher.group("interval");
-        if (interval != null) {
-            IntervalType.Interval value = IntervalType.parse(unescapeQuotes(interval));
-            String factor = matcher.group("factor");
-            if (factor != null) {
-                value = IntervalType.multiply(value, Long.parseLong(factor));
-            }
-            return new ConstantSelectQuery(alias == null ? "interval" : alias, IntervalType.canonical(value));
+        if (matcher.group("interval") != null) {
+            return intervalCanonicalResult(matcher, alias);
         }
-        String leftInterval = matcher.group("leftInterval");
-        if (leftInterval != null) {
-            IntervalType.Interval value = IntervalType.multiply(
-                    IntervalType.parse(unescapeQuotes(leftInterval)),
-                    Long.parseLong(matcher.group("leftFactor")));
-            return new ConstantSelectQuery(alias == null ? "interval" : alias, IntervalType.canonical(value));
+        if (matcher.group("leftInterval") != null) {
+            return intervalFactorResult(matcher, alias);
         }
         return null;
+    }
+
+    private static String intervalAlias(String alias, String defaultName) {
+        return alias == null ? defaultName : alias;
+    }
+
+    private ConstantSelectQuery intervalTimestampPlusResult(Matcher matcher, String alias) {
+        IntervalType.Interval delta = IntervalType.parse(unescapeQuotes(matcher.group("timeInterval")));
+        LocalDateTime base = parseTimestampLiteral(matcher.group("timestamp"));
+        boolean add = "+".equals(matcher.group("timeOp"));
+        LocalDateTime result = IntervalType.plus(base, add ? delta : IntervalType.multiply(delta, -1L));
+        return new ConstantSelectQuery(intervalAlias(alias, "timestamp"), result);
+    }
+
+    private ConstantSelectQuery intervalFirstPlusTimestampResult(Matcher matcher, String alias) {
+        IntervalType.Interval delta = IntervalType.parse(unescapeQuotes(matcher.group("intervalFirst")));
+        LocalDateTime result = IntervalType.plus(parseTimestampLiteral(matcher.group("timestampLast")), delta);
+        return new ConstantSelectQuery(intervalAlias(alias, "timestamp"), result);
+    }
+
+    private ConstantSelectQuery intervalCanonicalResult(Matcher matcher, String alias) {
+        IntervalType.Interval value = IntervalType.parse(unescapeQuotes(matcher.group("interval")));
+        String factor = matcher.group("factor");
+        if (factor != null) {
+            value = IntervalType.multiply(value, Long.parseLong(factor));
+        }
+        return new ConstantSelectQuery(intervalAlias(alias, "interval"), IntervalType.canonical(value));
+    }
+
+    private ConstantSelectQuery intervalFactorResult(Matcher matcher, String alias) {
+        IntervalType.Interval value = IntervalType.multiply(
+                IntervalType.parse(unescapeQuotes(matcher.group("leftInterval"))),
+                Long.parseLong(matcher.group("leftFactor")));
+        return new ConstantSelectQuery(intervalAlias(alias, "interval"), IntervalType.canonical(value));
     }
 
     private Query<List<Map<String, Object>>> tryParseTypeOperationSelect(String sql) {
@@ -5691,44 +5183,53 @@ LOGGER.error("Несбалансированные скобки в запрос�
         }
         Matcher inet = INET_OPERATION_SELECT.matcher(sql);
         if (inet.matches()) {
-            String left = TypeOperatorSql.unescape(inet.group("left"));
-            String right = TypeOperatorSql.unescape(inet.group("right"));
-            String op = inet.group("op");
-            Object value = switch (op) {
-                case "<<" -> InetType.contains(right, left);
-                case ">>" -> InetType.contains(left, right);
-                case "&&" -> InetType.overlaps(left, right);
-                default -> throw new IllegalArgumentException("Unsupported INET operator: " + op);
-            };
-            String alias = inet.group("alias") == null
-                    ? ("<<".equals(op) ? "subnet" : ">>".equals(op) ? "supernet" : "overlap")
-                    : unquoteIdentifier(inet.group("alias"));
-            return new ConstantSelectQuery(alias, value);
+            return inetOperationSelect(inet);
         }
         Matcher bit = BIT_OPERATION_SELECT.matcher(sql);
         if (bit.matches()) {
-            String left = TypeOperatorSql.bitValue(bit.group("left"));
-            String right = TypeOperatorSql.bitValue(bit.group("right"));
-            String op = bit.group("op");
-            Object value = switch (op) {
-                case "&" -> BitType.and(left, right);
-                case "|" -> BitType.or(left, right);
-                case "#" -> BitType.xor(left, right);
-                default -> throw new IllegalArgumentException("Unsupported BIT operator: " + op);
-            };
-            String alias = bit.group("alias") == null
-                    ? ("&".equals(op) ? "bit_and" : "|".equals(op) ? "bit_or" : "bit_xor")
-                    : unquoteIdentifier(bit.group("alias"));
-            return new ConstantSelectQuery(alias, value);
+            return bitOperationSelect(bit);
         }
         Matcher not = BIT_NOT_SELECT.matcher(sql);
-        if (not.matches()) {
-            String value = BitType.not(TypeOperatorSql.bitValue(not.group("value")));
-            String alias = not.group("alias") == null
-                    ? "bit_not" : unquoteIdentifier(not.group("alias"));
-            return new ConstantSelectQuery(alias, value);
-        }
-        return null;
+        return not.matches() ? bitNotSelect(not) : null;
+    }
+
+    private ConstantSelectQuery inetOperationSelect(Matcher inet) {
+        String left = TypeOperatorSql.unescape(inet.group("left"));
+        String right = TypeOperatorSql.unescape(inet.group("right"));
+        String op = inet.group("op");
+        Object value = switch (op) {
+            case "<<" -> InetType.contains(right, left);
+            case ">>" -> InetType.contains(left, right);
+            case "&&" -> InetType.overlaps(left, right);
+            default -> throw new IllegalArgumentException("Unsupported INET operator: " + op);
+        };
+        String alias = inet.group("alias") == null
+                ? ("<<".equals(op) ? "subnet" : ">>".equals(op) ? "supernet" : "overlap")
+                : unquoteIdentifier(inet.group("alias"));
+        return new ConstantSelectQuery(alias, value);
+    }
+
+    private ConstantSelectQuery bitOperationSelect(Matcher bit) {
+        String left = TypeOperatorSql.bitValue(bit.group("left"));
+        String right = TypeOperatorSql.bitValue(bit.group("right"));
+        String op = bit.group("op");
+        Object value = switch (op) {
+            case "&" -> BitType.and(left, right);
+            case "|" -> BitType.or(left, right);
+            case "#" -> BitType.xor(left, right);
+            default -> throw new IllegalArgumentException("Unsupported BIT operator: " + op);
+        };
+        String alias = bit.group("alias") == null
+                ? ("&".equals(op) ? "bit_and" : "|".equals(op) ? "bit_or" : "bit_xor")
+                : unquoteIdentifier(bit.group("alias"));
+        return new ConstantSelectQuery(alias, value);
+    }
+
+    private ConstantSelectQuery bitNotSelect(Matcher not) {
+        String value = BitType.not(TypeOperatorSql.bitValue(not.group("value")));
+        String alias = not.group("alias") == null
+                ? "bit_not" : unquoteIdentifier(not.group("alias"));
+        return new ConstantSelectQuery(alias, value);
     }
 
     private static String unescapeQuotes(String text) {
@@ -6043,219 +5544,326 @@ LOGGER.error("Несбалансированные скобки в запрос�
     private void parseSingleSelectItem(String trimmedItem, Pattern aggPattern, Pattern columnPattern,
                                        Pattern subQueryPattern, List<String> columns,
                                        List<AggregateFunction> aggregates, List<SubQuery> subQueries,
-                                        List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
-                                        List<JsonbProjection> jsonbProjections, List<FunctionCall> functionCalls,
-                                        Map<String, String> columnAliases, Database database) {
-        Matcher functionItem = SELECT_FUNCTION_CALL_PATTERN.matcher(trimmedItem);
-        if (functionItem.matches()) {
-            String name = functionItem.group(1);
-            if (database != null && database.getFunctionRegistry().hasFunction(name)) {
-                ResolvedFunctionCall resolved = resolveStoredFunctionCall(name, functionItem.group(2),
-                        null, database, true);
-                SqlFunction function = resolved.function();
-                String resultKey = "__FUNC_" + functionCalls.size();
-                String alias = functionItem.group(3) == null
-                        ? name : unquoteIdentifier(functionItem.group(3));
-                functionCalls.add(new FunctionCall(resultKey, alias, function, resolved.arguments()));
-                columns.add(resultKey + " AS " + alias);
-                columnAliases.put(resultKey, alias);
-                return;
-            }
-        }
-        Matcher arrayConcatMatcher = ArraySql.CONCAT_ITEM.matcher(trimmedItem);
-        if (arrayConcatMatcher.matches()) {
-            String column = ArraySql.normalizeColumn(arrayConcatMatcher.group(1));
-            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
-            String alias = arrayConcatMatcher.group(3) == null
-                    ? "array_concat" : unquoteIdentifier(arrayConcatMatcher.group(3));
-            jsonbProjections.add(new JsonbProjection(JsonbProjection.Kind.ARRAY_CONCAT,
-                    column, List.of(), ArraySql.unescape(arrayConcatMatcher.group(2)), resultKey, alias));
-            columns.add(resultKey + " AS " + alias);
-            columnAliases.put(resultKey, alias);
+                                       List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
+                                       List<JsonbProjection> jsonbProjections, List<FunctionCall> functionCalls,
+                                       Map<String, String> columnAliases, Database database) {
+        SelectItemContext ctx = new SelectItemContext(trimmedItem, aggPattern, columnPattern, subQueryPattern,
+                columns, aggregates, subQueries, windowFunctions, snippets, jsonbProjections,
+                functionCalls, columnAliases, database);
+        if (tryParseSpecialFunctionItems(ctx)) {
             return;
         }
-        boolean typeOperatorItem = hasTypeOperator(trimmedItem);
-        Matcher inetProjection = typeOperatorItem
-                ? TypeOperatorSql.INET_PROJECTION_ITEM.matcher(trimmedItem) : null;
-        if (inetProjection != null && inetProjection.matches()) {
-            String column = TypeOperatorSql.normalizeColumn(inetProjection.group("column"));
-            if (isTypeProjectionColumn(database, column, false)) {
-                String op = inetProjection.group("op");
-                JsonbProjection.Kind kind = switch (op) {
-                    case "<<" -> JsonbProjection.Kind.INET_SUBNET;
-                    case ">>" -> JsonbProjection.Kind.INET_SUPERNET;
-                    case "&&" -> JsonbProjection.Kind.INET_OVERLAP;
-                    default -> throw new IllegalArgumentException("Unsupported INET operator: " + op);
-                };
-                String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
-                String alias = inetProjection.group("alias") == null ? "inet_match"
-                        : unquoteIdentifier(inetProjection.group("alias"));
-                jsonbProjections.add(new JsonbProjection(kind, column, List.of(),
-                        inetProjection.group("literal"), resultKey, alias));
-                columns.add(resultKey + " AS " + alias);
-                columnAliases.put(resultKey, alias);
-                return;
-            }
-        }
-        Matcher bitNotProjection = typeOperatorItem
-                ? TypeOperatorSql.BIT_NOT_PROJECTION_ITEM.matcher(trimmedItem) : null;
-        if (bitNotProjection != null && bitNotProjection.matches()) {
-            String column = TypeOperatorSql.normalizeColumn(bitNotProjection.group("column"));
-            if (isTypeProjectionColumn(database, column, true)) {
-                String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
-                String alias = bitNotProjection.group("alias") == null ? "bit_not"
-                        : unquoteIdentifier(bitNotProjection.group("alias"));
-                jsonbProjections.add(new JsonbProjection(JsonbProjection.Kind.BIT_NOT, column,
-                        List.of(), null, resultKey, alias));
-                columns.add(resultKey + " AS " + alias);
-                columnAliases.put(resultKey, alias);
-                return;
-            }
-        }
-        Matcher bitProjection = typeOperatorItem
-                ? TypeOperatorSql.BIT_PROJECTION_ITEM.matcher(trimmedItem) : null;
-        if (bitProjection != null && bitProjection.matches()) {
-            String column = TypeOperatorSql.normalizeColumn(bitProjection.group("column"));
-            if (isTypeProjectionColumn(database, column, true)) {
-                JsonbProjection.Kind kind = switch (bitProjection.group("op")) {
-                    case "&" -> JsonbProjection.Kind.BIT_AND;
-                    case "|" -> JsonbProjection.Kind.BIT_OR;
-                    case "#" -> JsonbProjection.Kind.BIT_XOR;
-                    default -> throw new IllegalArgumentException("Unsupported BIT operator: " + bitProjection.group("op"));
-                };
-                String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
-                String alias = bitProjection.group("alias") == null ? "bit_op"
-                        : unquoteIdentifier(bitProjection.group("alias"));
-                jsonbProjections.add(new JsonbProjection(kind, column, List.of(),
-                        bitProjection.group("literal"), resultKey, alias));
-                columns.add(resultKey + " AS " + alias);
-                columnAliases.put(resultKey, alias);
-                return;
-            }
-        }
-        Matcher uuidFunctionMatcher = JsonbSql.UUID_FUNCTION_ITEM.matcher(trimmedItem);
-        if (uuidFunctionMatcher.matches()) {
-            boolean v7 = !"GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunctionMatcher.group(1));
-            JsonbProjection.Kind kind = v7 ? JsonbProjection.Kind.UUID_V7 : JsonbProjection.Kind.UUID_V4;
-            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
-            String alias = uuidFunctionMatcher.group(2) == null
-                    ? (v7 ? "uuidv7" : "gen_random_uuid")
-                    : unquoteIdentifier(uuidFunctionMatcher.group(2));
-            jsonbProjections.add(new JsonbProjection(kind, "", List.of(), null, resultKey, alias));
-            columns.add(resultKey + " AS " + alias);
-            columnAliases.put(resultKey, alias);
+        if (tryParseTypeAndJsonbItems(ctx)) {
             return;
         }
-        Matcher jsonbSetMatcher = JsonbSql.JSONB_SET_ITEM.matcher(trimmedItem);
-        if (jsonbSetMatcher.matches()) {
-            String column = JsonbSql.normalizeColumn(jsonbSetMatcher.group(1));
-            List<String> path = JsonbSql.parsePath(jsonbSetMatcher.group(2));
-            String valueLiteral = JsonbSql.unescape(jsonbSetMatcher.group(3));
-            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
-            String alias = jsonbSetMatcher.group(4) == null
-                    ? "jsonb_set" : unquoteIdentifier(jsonbSetMatcher.group(4));
-            jsonbProjections.add(new JsonbProjection(JsonbProjection.Kind.JSONB_SET,
-                    column, path, valueLiteral, resultKey, alias));
-            columns.add(resultKey + " AS " + alias);
-            columnAliases.put(resultKey, alias);
-            return;
-        }
-        Matcher hasKeyMatcher = JsonbSql.HAS_KEY_ITEM.matcher(trimmedItem);
-        if (hasKeyMatcher.matches()) {
-            String column = JsonbSql.normalizeColumn(hasKeyMatcher.group(1));
-            List<String> path = JsonbSql.parsePath(hasKeyMatcher.group(2));
-            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
-            String alias = hasKeyMatcher.group(3) == null
-                    ? "jsonb_has_key" : unquoteIdentifier(hasKeyMatcher.group(3));
-            jsonbProjections.add(new JsonbProjection(JsonbProjection.Kind.HAS_KEY,
-                    column, path, null, resultKey, alias));
-            columns.add(resultKey + " AS " + alias);
-            columnAliases.put(resultKey, alias);
-            return;
-        }
-        Matcher extractMatcher = JsonbSql.EXTRACT_ITEM.matcher(trimmedItem);
-        if (extractMatcher.matches()) {
-            String column = JsonbSql.normalizeColumn(extractMatcher.group(1));
-            List<String> path = JsonbSql.parsePath(extractMatcher.group(3));
-            JsonbProjection.Kind kind = "->>".equals(extractMatcher.group(2))
-                    ? JsonbProjection.Kind.EXTRACT_TEXT : JsonbProjection.Kind.EXTRACT;
-            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
-            String alias = extractMatcher.group(4) == null
-                    ? "jsonb_extract" : unquoteIdentifier(extractMatcher.group(4));
-            jsonbProjections.add(new JsonbProjection(kind, column, path, null, resultKey, alias));
-            columns.add(resultKey + " AS " + alias);
-            columnAliases.put(resultKey, alias);
-            return;
-        }
-        Matcher snippetMatcher = SELECT_SNIPPET_PATTERN.matcher(trimmedItem);
-        if (snippetMatcher.matches()) {
-            String column = unquoteQualifiedIdentifier(snippetMatcher.group(1));
-            String terms = snippetMatcher.group(2).replace("''", "'");
-            int maxLength = snippetMatcher.group(3) == null
-                    ? Highlighter.DEFAULT_MAX_LENGTH : Integer.parseInt(snippetMatcher.group(3));
-            String resultKey = SelectQuery.FTS_SNIPPET_PREFIX + snippets.size();
-            String alias = snippetMatcher.group(4) == null
-                    ? "snippet" : unquoteIdentifier(snippetMatcher.group(4));
-            snippets.add(new SnippetFunction(column, terms, maxLength, resultKey));
-            columns.add(resultKey + " AS " + alias);
-            columnAliases.put(resultKey, alias);
-            return;
-        }
-        Matcher relevanceMatcher = SELECT_RELEVANCE_PATTERN.matcher(trimmedItem);
-        if (relevanceMatcher.matches()) {
-            String alias = relevanceMatcher.group(1) == null
-                    ? "relevance" : unquoteIdentifier(relevanceMatcher.group(1));
-            columns.add(SelectQuery.FTS_RELEVANCE_KEY + " AS " + alias);
-            columnAliases.put(SelectQuery.FTS_RELEVANCE_KEY, alias);
-            return;
-        }
-        WindowFunctionCall windowCall = parseWindowFunctionItem(trimmedItem);
-        if (windowCall != null) {
-            windowFunctions.add(windowCall);
-            return;
+        tryParseStandardSelectItem(ctx);
+    }
+
+    private final class SelectItemContext {
+        final String trimmedItem;
+        final Pattern aggPattern;
+        final Pattern columnPattern;
+        final Pattern subQueryPattern;
+        final List<String> columns;
+        final List<AggregateFunction> aggregates;
+        final List<SubQuery> subQueries;
+        final List<WindowFunctionCall> windowFunctions;
+        final List<SnippetFunction> snippets;
+        final List<JsonbProjection> jsonbProjections;
+        final List<FunctionCall> functionCalls;
+        final Map<String, String> columnAliases;
+        final Database database;
+
+        SelectItemContext(String trimmedItem, Pattern aggPattern, Pattern columnPattern,
+                          Pattern subQueryPattern, List<String> columns,
+                          List<AggregateFunction> aggregates, List<SubQuery> subQueries,
+                          List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
+                          List<JsonbProjection> jsonbProjections, List<FunctionCall> functionCalls,
+                          Map<String, String> columnAliases, Database database) {
+            this.trimmedItem = trimmedItem;
+            this.aggPattern = aggPattern;
+            this.columnPattern = columnPattern;
+            this.subQueryPattern = subQueryPattern;
+            this.columns = columns;
+            this.aggregates = aggregates;
+            this.subQueries = subQueries;
+            this.windowFunctions = windowFunctions;
+            this.snippets = snippets;
+            this.jsonbProjections = jsonbProjections;
+            this.functionCalls = functionCalls;
+            this.columnAliases = columnAliases;
+            this.database = database;
         }
 
-        Matcher aggMatcher = aggPattern.matcher(trimmedItem);
-        if (aggMatcher.matches()) {
-            String arg = aggMatcher.group(2);
-            boolean distinct = arg.regionMatches(true, 0, "DISTINCT ", 0, 9);
-            if (distinct) {
-                arg = arg.substring(9).trim();
-            }
-            String alias = unquoteIdentifier(aggMatcher.group(3));
-            QueryParser.AggregateFunction aggregate = parseAggregateArg(aggMatcher.group(1), arg, alias, database);
-            aggregate.distinct = distinct;
-            aggregates.add(aggregate);
-            if (alias != null) {
-                columnAliases.putIfAbsent(aggregate.toString().replace(MessageConstants.SQL_AS_SPACED + alias, ""), alias);
-            }
-            return;
+        void addProjectedColumn(String resultKey, String alias) {
+            columns.add(resultKey + " AS " + alias);
+            columnAliases.put(resultKey, alias);
         }
 
-        Matcher subQueryMatcher = subQueryPattern.matcher(trimmedItem);
-        if (subQueryMatcher.matches()) {
-            parseSelectSubQuery(trimmedItem, subQueryMatcher, subQueries, columnAliases, database);
-            return;
-        }
-
-        Matcher columnMatcher = columnPattern.matcher(trimmedItem);
-        if (columnMatcher.matches()) {
-            parseSelectColumn(columnMatcher, columns, columnAliases);
-        } else if (trimmedItem.equals("*")) {
-            columns.add("*");
-            LOGGER.debug("Разобран столбец: *");
-        } else {
-            SqlMarker sqlMarker = SqlMarkerContext.current().stream()
-                    .filter(m -> m.expressionText().equals(trimmedItem))
-                    .findFirst().orElse(null);
-            if (sqlMarker == null) {
-                throw new IllegalArgumentException("Недопустимый элемент SELECT: " + trimmedItem);
-            }
-            columns.add(sqlMarker.key());
-            columnAliases.putIfAbsent(sqlMarker.key(), sqlMarker.key());
+        void addJsonbProjection(JsonbProjection.Kind kind, String column, List<String> path,
+                                String literal, String defaultAlias, String alias) {
+            String resultKey = SelectQuery.JSONB_PREFIX + jsonbProjections.size();
+            jsonbProjections.add(new JsonbProjection(kind, column, path, literal, resultKey, alias));
+            addProjectedColumn(resultKey, alias);
         }
     }
 
+    private boolean tryParseSpecialFunctionItems(SelectItemContext ctx) {
+        return tryParseStoredFunctionItem(ctx)
+                || tryParseArrayConcatItem(ctx)
+                || tryParseUuidFunctionItem(ctx)
+                || tryParseSnippetItem(ctx)
+                || tryParseRelevanceItem(ctx);
+    }
+
+    private boolean tryParseTypeAndJsonbItems(SelectItemContext ctx) {
+        return tryParseTypeOperatorItems(ctx)
+                || tryParseJsonbSetItem(ctx)
+                || tryParseHasKeyItem(ctx)
+                || tryParseExtractItem(ctx);
+    }
+
+    private void tryParseStandardSelectItem(SelectItemContext ctx) {
+        WindowFunctionCall windowCall = parseWindowFunctionItem(ctx.trimmedItem);
+        if (windowCall != null) {
+            ctx.windowFunctions.add(windowCall);
+            return;
+        }
+        if (tryParseAggregateItem(ctx)) {
+            return;
+        }
+        Matcher subQueryMatcher = ctx.subQueryPattern.matcher(ctx.trimmedItem);
+        if (subQueryMatcher.matches()) {
+            parseSelectSubQuery(ctx.trimmedItem, subQueryMatcher, ctx.subQueries, ctx.columnAliases, ctx.database);
+            return;
+        }
+        Matcher columnMatcher = ctx.columnPattern.matcher(ctx.trimmedItem);
+        if (columnMatcher.matches()) {
+            parseSelectColumn(columnMatcher, ctx.columns, ctx.columnAliases);
+        } else if (ctx.trimmedItem.equals("*")) {
+            ctx.columns.add("*");
+            LOGGER.debug("Разобран столбец: *");
+        } else {
+            addSqlMarkerColumn(ctx);
+        }
+    }
+
+    private static void addSqlMarkerColumn(SelectItemContext ctx) {
+        SqlMarker sqlMarker = SqlMarkerContext.current().stream()
+                .filter(m -> m.expressionText().equals(ctx.trimmedItem))
+                .findFirst().orElse(null);
+        if (sqlMarker == null) {
+            throw new IllegalArgumentException("Недопустимый элемент SELECT: " + ctx.trimmedItem);
+        }
+        ctx.columns.add(sqlMarker.key());
+        ctx.columnAliases.putIfAbsent(sqlMarker.key(), sqlMarker.key());
+    }
+
+    private boolean tryParseStoredFunctionItem(SelectItemContext ctx) {
+        Matcher functionItem = SELECT_FUNCTION_CALL_PATTERN.matcher(ctx.trimmedItem);
+        if (!functionItem.matches()) {
+            return false;
+        }
+        String name = functionItem.group(1);
+        if (ctx.database == null || !ctx.database.getFunctionRegistry().hasFunction(name)) {
+            return false;
+        }
+        ResolvedFunctionCall resolved = resolveStoredFunctionCall(name, functionItem.group(2),
+                null, ctx.database, true);
+        SqlFunction function = resolved.function();
+        String resultKey = "__FUNC_" + ctx.functionCalls.size();
+        String alias = functionItem.group(3) == null
+                ? name : unquoteIdentifier(functionItem.group(3));
+        ctx.functionCalls.add(new FunctionCall(resultKey, alias, function, resolved.arguments()));
+        ctx.addProjectedColumn(resultKey, alias);
+        return true;
+    }
+
+    private boolean tryParseArrayConcatItem(SelectItemContext ctx) {
+        Matcher arrayConcatMatcher = ArraySql.CONCAT_ITEM.matcher(ctx.trimmedItem);
+        if (!arrayConcatMatcher.matches()) {
+            return false;
+        }
+        String column = ArraySql.normalizeColumn(arrayConcatMatcher.group(1));
+        String alias = arrayConcatMatcher.group(3) == null
+                ? "array_concat" : unquoteIdentifier(arrayConcatMatcher.group(3));
+        ctx.addJsonbProjection(JsonbProjection.Kind.ARRAY_CONCAT, column, List.of(),
+                ArraySql.unescape(arrayConcatMatcher.group(2)), "array_concat", alias);
+        return true;
+    }
+
+    private boolean tryParseTypeOperatorItems(SelectItemContext ctx) {
+        if (!hasTypeOperator(ctx.trimmedItem)) {
+            return false;
+        }
+        return tryParseInetProjectionItem(ctx)
+                || tryParseBitNotProjectionItem(ctx)
+                || tryParseBitProjectionItem(ctx);
+    }
+
+    private boolean tryParseInetProjectionItem(SelectItemContext ctx) {
+        Matcher inetProjection = TypeOperatorSql.INET_PROJECTION_ITEM.matcher(ctx.trimmedItem);
+        if (!inetProjection.matches()) {
+            return false;
+        }
+        String column = TypeOperatorSql.normalizeColumn(inetProjection.group("column"));
+        if (!isTypeProjectionColumn(ctx.database, column, false)) {
+            return false;
+        }
+        String op = inetProjection.group("op");
+        JsonbProjection.Kind kind = switch (op) {
+            case "<<" -> JsonbProjection.Kind.INET_SUBNET;
+            case ">>" -> JsonbProjection.Kind.INET_SUPERNET;
+            case "&&" -> JsonbProjection.Kind.INET_OVERLAP;
+            default -> throw new IllegalArgumentException("Unsupported INET operator: " + op);
+        };
+        String alias = inetProjection.group("alias") == null
+                ? "inet_match" : unquoteIdentifier(inetProjection.group("alias"));
+        ctx.addJsonbProjection(kind, column, List.of(), inetProjection.group("literal"), "inet_match", alias);
+        return true;
+    }
+
+    private boolean tryParseBitNotProjectionItem(SelectItemContext ctx) {
+        Matcher bitNotProjection = TypeOperatorSql.BIT_NOT_PROJECTION_ITEM.matcher(ctx.trimmedItem);
+        if (!bitNotProjection.matches()) {
+            return false;
+        }
+        String column = TypeOperatorSql.normalizeColumn(bitNotProjection.group("column"));
+        if (!isTypeProjectionColumn(ctx.database, column, true)) {
+            return false;
+        }
+        String alias = bitNotProjection.group("alias") == null
+                ? "bit_not" : unquoteIdentifier(bitNotProjection.group("alias"));
+        ctx.addJsonbProjection(JsonbProjection.Kind.BIT_NOT, column, List.of(), null, "bit_not", alias);
+        return true;
+    }
+
+    private boolean tryParseBitProjectionItem(SelectItemContext ctx) {
+        Matcher bitProjection = TypeOperatorSql.BIT_PROJECTION_ITEM.matcher(ctx.trimmedItem);
+        if (!bitProjection.matches()) {
+            return false;
+        }
+        String column = TypeOperatorSql.normalizeColumn(bitProjection.group("column"));
+        if (!isTypeProjectionColumn(ctx.database, column, true)) {
+            return false;
+        }
+        String op = bitProjection.group("op");
+        JsonbProjection.Kind kind = switch (op) {
+            case "&" -> JsonbProjection.Kind.BIT_AND;
+            case "|" -> JsonbProjection.Kind.BIT_OR;
+            case "#" -> JsonbProjection.Kind.BIT_XOR;
+            default -> throw new IllegalArgumentException("Unsupported BIT operator: " + op);
+        };
+        String alias = bitProjection.group("alias") == null
+                ? "bit_op" : unquoteIdentifier(bitProjection.group("alias"));
+        ctx.addJsonbProjection(kind, column, List.of(), bitProjection.group("literal"), "bit_op", alias);
+        return true;
+    }
+
+    private boolean tryParseUuidFunctionItem(SelectItemContext ctx) {
+        Matcher uuidFunctionMatcher = JsonbSql.UUID_FUNCTION_ITEM.matcher(ctx.trimmedItem);
+        if (!uuidFunctionMatcher.matches()) {
+            return false;
+        }
+        boolean v7 = !"GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunctionMatcher.group(1));
+        JsonbProjection.Kind kind = v7 ? JsonbProjection.Kind.UUID_V7 : JsonbProjection.Kind.UUID_V4;
+        String alias = uuidFunctionMatcher.group(2) == null
+                ? (v7 ? "uuidv7" : "gen_random_uuid")
+                : unquoteIdentifier(uuidFunctionMatcher.group(2));
+        ctx.addJsonbProjection(kind, "", List.of(), null, alias, alias);
+        return true;
+    }
+
+    private boolean tryParseJsonbSetItem(SelectItemContext ctx) {
+        Matcher jsonbSetMatcher = JsonbSql.JSONB_SET_ITEM.matcher(ctx.trimmedItem);
+        if (!jsonbSetMatcher.matches()) {
+            return false;
+        }
+        String column = JsonbSql.normalizeColumn(jsonbSetMatcher.group(1));
+        List<String> path = JsonbSql.parsePath(jsonbSetMatcher.group(2));
+        String valueLiteral = JsonbSql.unescape(jsonbSetMatcher.group(3));
+        String alias = jsonbSetMatcher.group(4) == null
+                ? "jsonb_set" : unquoteIdentifier(jsonbSetMatcher.group(4));
+        ctx.addJsonbProjection(JsonbProjection.Kind.JSONB_SET, column, path, valueLiteral, "jsonb_set", alias);
+        return true;
+    }
+
+    private boolean tryParseHasKeyItem(SelectItemContext ctx) {
+        Matcher hasKeyMatcher = JsonbSql.HAS_KEY_ITEM.matcher(ctx.trimmedItem);
+        if (!hasKeyMatcher.matches()) {
+            return false;
+        }
+        String column = JsonbSql.normalizeColumn(hasKeyMatcher.group(1));
+        List<String> path = JsonbSql.parsePath(hasKeyMatcher.group(2));
+        String alias = hasKeyMatcher.group(3) == null
+                ? "jsonb_has_key" : unquoteIdentifier(hasKeyMatcher.group(3));
+        ctx.addJsonbProjection(JsonbProjection.Kind.HAS_KEY, column, path, null, "jsonb_has_key", alias);
+        return true;
+    }
+
+    private boolean tryParseExtractItem(SelectItemContext ctx) {
+        Matcher extractMatcher = JsonbSql.EXTRACT_ITEM.matcher(ctx.trimmedItem);
+        if (!extractMatcher.matches()) {
+            return false;
+        }
+        String column = JsonbSql.normalizeColumn(extractMatcher.group(1));
+        List<String> path = JsonbSql.parsePath(extractMatcher.group(3));
+        JsonbProjection.Kind kind = "->>".equals(extractMatcher.group(2))
+                ? JsonbProjection.Kind.EXTRACT_TEXT : JsonbProjection.Kind.EXTRACT;
+        String alias = extractMatcher.group(4) == null
+                ? "jsonb_extract" : unquoteIdentifier(extractMatcher.group(4));
+        ctx.addJsonbProjection(kind, column, path, null, "jsonb_extract", alias);
+        return true;
+    }
+
+    private boolean tryParseSnippetItem(SelectItemContext ctx) {
+        Matcher snippetMatcher = SELECT_SNIPPET_PATTERN.matcher(ctx.trimmedItem);
+        if (!snippetMatcher.matches()) {
+            return false;
+        }
+        String column = unquoteQualifiedIdentifier(snippetMatcher.group(1));
+        String terms = snippetMatcher.group(2).replace("''", "'");
+        int maxLength = snippetMatcher.group(3) == null
+                ? Highlighter.DEFAULT_MAX_LENGTH : Integer.parseInt(snippetMatcher.group(3));
+        String resultKey = SelectQuery.FTS_SNIPPET_PREFIX + ctx.snippets.size();
+        String alias = snippetMatcher.group(4) == null
+                ? "snippet" : unquoteIdentifier(snippetMatcher.group(4));
+        ctx.snippets.add(new SnippetFunction(column, terms, maxLength, resultKey));
+        ctx.addProjectedColumn(resultKey, alias);
+        return true;
+    }
+
+    private boolean tryParseRelevanceItem(SelectItemContext ctx) {
+        Matcher relevanceMatcher = SELECT_RELEVANCE_PATTERN.matcher(ctx.trimmedItem);
+        if (!relevanceMatcher.matches()) {
+            return false;
+        }
+        String alias = relevanceMatcher.group(1) == null
+                ? "relevance" : unquoteIdentifier(relevanceMatcher.group(1));
+        ctx.columns.add(SelectQuery.FTS_RELEVANCE_KEY + " AS " + alias);
+        ctx.columnAliases.put(SelectQuery.FTS_RELEVANCE_KEY, alias);
+        return true;
+    }
+
+    private boolean tryParseAggregateItem(SelectItemContext ctx) {
+        Matcher aggMatcher = ctx.aggPattern.matcher(ctx.trimmedItem);
+        if (!aggMatcher.matches()) {
+            return false;
+        }
+        String arg = aggMatcher.group(2);
+        boolean distinct = arg.regionMatches(true, 0, "DISTINCT ", 0, 9);
+        if (distinct) {
+            arg = arg.substring(9).trim();
+        }
+        String alias = unquoteIdentifier(aggMatcher.group(3));
+        QueryParser.AggregateFunction aggregate = parseAggregateArg(aggMatcher.group(1), arg, alias, ctx.database);
+        aggregate.distinct = distinct;
+        ctx.aggregates.add(aggregate);
+        if (alias != null) {
+            ctx.columnAliases.putIfAbsent(aggregate.toString().replace(MessageConstants.SQL_AS_SPACED + alias, ""), alias);
+        }
+        return true;
+    }
     WindowFunctionCall parseWindowFunctionItem(String trimmedItem) {
         Matcher matcher = SELECT_WINDOW_PATTERN.matcher(trimmedItem);
         if (!matcher.matches()) {
@@ -6272,93 +5880,119 @@ LOGGER.error("Несбалансированные скобки в запрос�
         WindowArguments windowArguments = parseWindowArguments(functionName, args, trimmedItem);
         String overBody = matcher.group(3) == null ? "" : matcher.group(3).trim();
         String alias = unquoteIdentifier(matcher.group(4));
-        List<String> partitionColumns = new ArrayList<>();
-        List<OrderByInfo> orderBy = new ArrayList<>();
-
-        WindowFrameSpec frame = WindowFrameSpec.defaultFrame();
-        String clauseText = overBody;
-        int rowsIndex = findClauseOutsideSubquery(overBody, SqlKeywords.ROWS);
-        int rangeIndex = findClauseOutsideSubquery(overBody, SqlKeywords.RANGE);
-        int frameIndex = rowsIndex < 0 ? rangeIndex : rangeIndex < 0 ? rowsIndex : Math.min(rowsIndex, rangeIndex);
-        if (frameIndex >= 0) {
-            frame = WindowFrameSpec.parse(overBody.substring(frameIndex).trim());
-            clauseText = overBody.substring(0, frameIndex).trim();
-        }
-
-        String partitionText = clauseText;
-        int orderIndex = findClauseOutsideSubquery(clauseText, SqlKeywords.ORDER_BY);
-        if (orderIndex >= 0) {
-            partitionText = clauseText.substring(0, orderIndex).trim();
-            String orderText = clauseText.substring(orderIndex + SqlKeywords.ORDER_BY.length()).trim();
-            if (orderText.isEmpty()) {
-                throw new IllegalArgumentException("Empty window ORDER BY clause: " + trimmedItem);
-            }
-            orderBy.addAll(parseWindowOrderBy(orderText));
-        }
-        if (!partitionText.isEmpty()) {
-            Matcher partitionMatcher = WINDOW_PARTITION_PATTERN.matcher(partitionText);
-            if (!partitionMatcher.matches()) {
-                throw new IllegalArgumentException("Invalid window PARTITION BY clause: " + partitionText);
-            }
-            for (String part : splitTopLevelComma(partitionMatcher.group(1))) {
-                String column = unquoteQualifiedIdentifier(part.trim());
-                if (column == null) {
-                    throw new IllegalArgumentException("Invalid window PARTITION BY column: " + part);
-                }
-                partitionColumns.add(column);
-            }
-        }
+        WindowOverClause over = parseWindowOverClause(overBody, trimmedItem);
+        List<OrderByInfo> orderBy = parseWindowOrderByClause(over.clauseText(), trimmedItem);
+        List<String> partitionColumns = parseWindowPartitionColumns(over.clauseText());
 
         String canonicalKey = functionName + "(" + String.join(",", args) + ") OVER (" + overBody + ")";
         return new WindowFunctionCall(functionName, windowArguments.argument, windowArguments.valueColumn,
-                windowArguments.offset, windowArguments.defaultValue, partitionColumns, orderBy, frame,
+                windowArguments.offset, windowArguments.defaultValue, partitionColumns, orderBy, over.frame(),
                 alias, canonicalKey);
     }
 
+    private record WindowOverClause(WindowFrameSpec frame, String clauseText) {}
+
+    private WindowOverClause parseWindowOverClause(String overBody, String trimmedItem) {
+        int rowsIndex = findClauseOutsideSubquery(overBody, SqlKeywords.ROWS);
+        int rangeIndex = findClauseOutsideSubquery(overBody, SqlKeywords.RANGE);
+        int frameIndex = rowsIndex < 0 ? rangeIndex : rangeIndex < 0 ? rowsIndex : Math.min(rowsIndex, rangeIndex);
+        if (frameIndex < 0) {
+            return new WindowOverClause(WindowFrameSpec.defaultFrame(), overBody);
+        }
+        WindowFrameSpec frame = WindowFrameSpec.parse(overBody.substring(frameIndex).trim());
+        return new WindowOverClause(frame, overBody.substring(0, frameIndex).trim());
+    }
+
+    private List<OrderByInfo> parseWindowOrderByClause(String clauseText, String trimmedItem) {
+        int orderIndex = findClauseOutsideSubquery(clauseText, SqlKeywords.ORDER_BY);
+        if (orderIndex < 0) {
+            return new ArrayList<>();
+        }
+        String orderText = clauseText.substring(orderIndex + SqlKeywords.ORDER_BY.length()).trim();
+        if (orderText.isEmpty()) {
+            throw new IllegalArgumentException("Empty window ORDER BY clause: " + trimmedItem);
+        }
+        return parseWindowOrderBy(orderText);
+    }
+
+    private List<String> parseWindowPartitionColumns(String clauseText) {
+        int orderIndex = findClauseOutsideSubquery(clauseText, SqlKeywords.ORDER_BY);
+        String partitionText = orderIndex >= 0 ? clauseText.substring(0, orderIndex).trim() : clauseText;
+        List<String> partitionColumns = new ArrayList<>();
+        if (partitionText.isEmpty()) {
+            return partitionColumns;
+        }
+        Matcher partitionMatcher = WINDOW_PARTITION_PATTERN.matcher(partitionText);
+        if (!partitionMatcher.matches()) {
+            throw new IllegalArgumentException("Invalid window PARTITION BY clause: " + partitionText);
+        }
+        for (String part : splitTopLevelComma(partitionMatcher.group(1))) {
+            String column = unquoteQualifiedIdentifier(part.trim());
+            if (column == null) {
+                throw new IllegalArgumentException("Invalid window PARTITION BY column: " + part);
+            }
+            partitionColumns.add(column);
+        }
+        return partitionColumns;
+    }
+
     private WindowArguments parseWindowArguments(String functionName, List<String> args, String trimmedItem) {
-        if (functionName.equals(SqlKeywords.ROW_NUMBER) || functionName.equals(SqlKeywords.RANK)
-                || functionName.equals(SqlKeywords.DENSE_RANK)) {
-            if (!args.isEmpty()) {
-                throw new IllegalArgumentException(functionName + " takes no arguments: " + trimmedItem);
+        return switch (functionName) {
+            case SqlKeywords.ROW_NUMBER, SqlKeywords.RANK, SqlKeywords.DENSE_RANK ->
+                    noArgWindowArguments(functionName, args, trimmedItem);
+            case SqlKeywords.NTILE -> ntileWindowArguments(args, trimmedItem);
+            case SqlKeywords.LAG, SqlKeywords.LEAD -> lagLeadWindowArguments(functionName, args, trimmedItem);
+            case SqlKeywords.FIRST_VALUE, SqlKeywords.LAST_VALUE -> firstLastWindowArguments(functionName, args, trimmedItem);
+            case SqlKeywords.NTH_VALUE -> nthValueWindowArguments(args, trimmedItem);
+            case SqlKeywords.SUM, SqlKeywords.AVG, SqlKeywords.COUNT, SqlKeywords.MIN, SqlKeywords.MAX ->
+                    aggregateWindowArguments(functionName, args, trimmedItem);
+            default -> throw new IllegalArgumentException("Unsupported window function: " + functionName);
+        };
+    }
+
+    private static WindowArguments noArgWindowArguments(String functionName, List<String> args, String trimmedItem) {
+        if (!args.isEmpty()) {
+            throw new IllegalArgumentException(functionName + " takes no arguments: " + trimmedItem);
+        }
+        return new WindowArguments(0, null, 1, null);
+    }
+
+    private WindowArguments ntileWindowArguments(List<String> args, String trimmedItem) {
+        requireArgumentCount(SqlKeywords.NTILE, args, 1, trimmedItem);
+        return new WindowArguments(parsePositiveInt(args.get(0), "NTILE bucket count"), null, 1, null);
+    }
+
+    private WindowArguments lagLeadWindowArguments(String functionName, List<String> args, String trimmedItem) {
+        if (args.isEmpty() || args.size() > 3) {
+            throw new IllegalArgumentException(functionName + " requires 1 to 3 arguments: " + trimmedItem);
+        }
+        String column = parseWindowColumn(args.get(0), trimmedItem);
+        int offset = args.size() > 1 ? parseNonNegativeInt(args.get(1), functionName + " offset") : 1;
+        Object defaultValue = args.size() > 2 ? parseWindowDefault(args.get(2)) : null;
+        return new WindowArguments(0, column, offset, defaultValue);
+    }
+
+    private WindowArguments firstLastWindowArguments(String functionName, List<String> args, String trimmedItem) {
+        requireArgumentCount(functionName, args, 1, trimmedItem);
+        return new WindowArguments(0, parseWindowColumn(args.get(0), trimmedItem), 1, null);
+    }
+
+    private WindowArguments nthValueWindowArguments(List<String> args, String trimmedItem) {
+        requireArgumentCount(SqlKeywords.NTH_VALUE, args, 2, trimmedItem);
+        return new WindowArguments(0, parseWindowColumn(args.get(0), trimmedItem),
+                parsePositiveInt(args.get(1), "NTH_VALUE position"), null);
+    }
+
+    private WindowArguments aggregateWindowArguments(String functionName, List<String> args, String trimmedItem) {
+        requireArgumentCount(functionName, args, 1, trimmedItem);
+        String argument = args.get(0).trim();
+        if (argument.equals("*")) {
+            if (!functionName.equals(SqlKeywords.COUNT)) {
+                throw new IllegalArgumentException(functionName + " does not accept *: " + trimmedItem);
             }
             return new WindowArguments(0, null, 1, null);
         }
-        if (functionName.equals(SqlKeywords.NTILE)) {
-            requireArgumentCount(functionName, args, 1, trimmedItem);
-            return new WindowArguments(parsePositiveInt(args.get(0), "NTILE bucket count"), null, 1, null);
-        }
-        if (functionName.equals(SqlKeywords.LAG) || functionName.equals(SqlKeywords.LEAD)) {
-            if (args.isEmpty() || args.size() > 3) {
-                throw new IllegalArgumentException(functionName + " requires 1 to 3 arguments: " + trimmedItem);
-            }
-            String column = parseWindowColumn(args.get(0), trimmedItem);
-            int offset = args.size() > 1 ? parseNonNegativeInt(args.get(1), functionName + " offset") : 1;
-            Object defaultValue = args.size() > 2 ? parseWindowDefault(args.get(2)) : null;
-            return new WindowArguments(0, column, offset, defaultValue);
-        }
-        if (functionName.equals(SqlKeywords.FIRST_VALUE) || functionName.equals(SqlKeywords.LAST_VALUE)) {
-            requireArgumentCount(functionName, args, 1, trimmedItem);
-            return new WindowArguments(0, parseWindowColumn(args.get(0), trimmedItem), 1, null);
-        }
-        if (functionName.equals(SqlKeywords.NTH_VALUE)) {
-            requireArgumentCount(functionName, args, 2, trimmedItem);
-            return new WindowArguments(0, parseWindowColumn(args.get(0), trimmedItem),
-                    parsePositiveInt(args.get(1), "NTH_VALUE position"), null);
-        }
-        if (functionName.equals(SqlKeywords.SUM) || functionName.equals(SqlKeywords.AVG)
-                || functionName.equals(SqlKeywords.COUNT) || functionName.equals(SqlKeywords.MIN)
-                || functionName.equals(SqlKeywords.MAX)) {
-            requireArgumentCount(functionName, args, 1, trimmedItem);
-            String argument = args.get(0).trim();
-            if (argument.equals("*")) {
-                if (!functionName.equals(SqlKeywords.COUNT)) {
-                    throw new IllegalArgumentException(functionName + " does not accept *: " + trimmedItem);
-                }
-                return new WindowArguments(0, null, 1, null);
-            }
-            return new WindowArguments(0, parseWindowColumn(argument, trimmedItem), 1, null);
-        }
-        throw new IllegalArgumentException("Unsupported window function: " + functionName);
+        return new WindowArguments(0, parseWindowColumn(argument, trimmedItem), 1, null);
     }
 
     private void requireArgumentCount(String functionName, List<String> args, int expected, String trimmedItem) {
@@ -6569,58 +6203,21 @@ LOGGER.error("Несбалансированные скобки в запрос�
 
             JoinType joinType = parseJoinType(joinTypeStr);
             if (isCorrelatedSubqueryJoin(joinType)) {
-                int closeParen = findMatchingParenthesis(joinPart, 0);
-                String subQuery = joinPart.substring(1, closeParen).trim();
-                String rest = joinPart.substring(closeParen + 1).trim();
-                String[] restTokens = rest.split("\\s+");
-                String alias = null;
-                if (restTokens.length > 0) {
-                    String aliasToken = restTokens[0];
-                    if (aliasToken.equalsIgnoreCase(SqlKeywords.AS) && restTokens.length > 1) {
-                        aliasToken = restTokens[1];
-                    }
-                    alias = unquoteIdentifier(aliasToken.trim());
-                }
-                if (alias == null || alias.isEmpty()) {
-                    throw new IllegalArgumentException(joinTypeStr + " subquery requires an alias: " + joinPart);
-                }
-                tableAliases.put(alias, alias);
-                joins.add(new JoinInfo(tableName, alias, alias, null, null, joinType, new ArrayList<>(), subQuery));
+                String alias = parseCorrelatedSubqueryJoin(joinTypeStr, joinPart, tableAliases, joins, tableName, joinType);
                 tableName = alias;
                 continue;
             }
-            String joinTableName;
-            String joinTableAlias = null;
-            List<Condition> onConditions = new ArrayList<>();
-
-            // Обновляем разделение joinPart
-            Pattern clausePattern = JOIN_PART_CLAUSE_PATTERN;
-            Matcher clauseMatcher = clausePattern.matcher(joinPart);
-            String onClausePart = joinPart;
+            Matcher clauseMatcher = JOIN_PART_CLAUSE_PATTERN.matcher(joinPart);
             if (clauseMatcher.find()) {
-                onClausePart = joinPart.substring(0, clauseMatcher.start()).trim();
+                String onClausePart = joinPart.substring(0, clauseMatcher.start()).trim();
                 LOGGER.debug("Обрезана часть после ON до {}: {}", clauseMatcher.group(1), onClausePart);
             }
-
-// Обновляем разделение joinPart
-            String[] joinTableTokens;
-            if (joinType == JoinType.CROSS) {
-                joinTableTokens = new String[]{joinPart.trim()};
-            } else {
-                // Ищем позицию ON вне скобок и кавычек
-                int onIndex = findOnClausePosition(joinPart);
-                if (onIndex == -1) {
-                    throw new IllegalArgumentException("Недопустимый формат " + joinTypeStr + ": отсутствует ON");
-                }
-                String joinTablePart = joinPart.substring(0, onIndex).trim();
-                String onClause = joinPart.substring(onIndex + 2).trim(); // Пропускаем SqlKeywords.ON
-                joinTableTokens = new String[]{joinTablePart, onClause};
-            }
-
+            String[] joinTableTokens = splitJoinPartTokens(joinTypeStr, joinPart, joinType);
+            List<Condition> onConditions = new ArrayList<>();
             String joinTablePart = joinTableTokens[0].trim();
             String[] joinTableParts = joinTablePart.split("\\s+");
-            joinTableName = unquoteIdentifier(joinTableParts[0].trim());
-            joinTableAlias = parseJoinTableAlias(joinTableParts);
+            String joinTableName = unquoteIdentifier(joinTableParts[0].trim());
+            String joinTableAlias = parseJoinTableAlias(joinTableParts);
             if (joinTableAlias != null) {
                 tableAliases.put(joinTableAlias, joinTableName);
                 LOGGER.debug("Разобран алиас таблицы соединения: {} -> {}", joinTableAlias, joinTableName);
@@ -6637,6 +6234,43 @@ LOGGER.error("Несбалансированные скобки в запрос�
             tableName = joinTableName;
         }
         return joins;
+    }
+
+    private String parseCorrelatedSubqueryJoin(String joinTypeStr, String joinPart,
+                                                     Map<String, String> tableAliases,
+                                                     List<JoinInfo> joins, String tableName,
+                                                     JoinType joinType) {
+        int closeParen = findMatchingParenthesis(joinPart, 0);
+        String subQuery = joinPart.substring(1, closeParen).trim();
+        String rest = joinPart.substring(closeParen + 1).trim();
+        String[] restTokens = rest.split("\\s+");
+        String alias = null;
+        if (restTokens.length > 0) {
+            String aliasToken = restTokens[0];
+            if (aliasToken.equalsIgnoreCase(SqlKeywords.AS) && restTokens.length > 1) {
+                aliasToken = restTokens[1];
+            }
+            alias = unquoteIdentifier(aliasToken.trim());
+        }
+        if (alias == null || alias.isEmpty()) {
+            throw new IllegalArgumentException(joinTypeStr + " subquery requires an alias: " + joinPart);
+        }
+        tableAliases.put(alias, alias);
+        joins.add(new JoinInfo(tableName, alias, alias, null, null, joinType, new ArrayList<>(), subQuery));
+        return alias;
+    }
+
+    private String[] splitJoinPartTokens(String joinTypeStr, String joinPart, JoinType joinType) {
+        if (joinType == JoinType.CROSS) {
+            return new String[]{joinPart.trim()};
+        }
+        int onIndex = findOnClausePosition(joinPart);
+        if (onIndex == -1) {
+            throw new IllegalArgumentException("Недопустимый формат " + joinTypeStr + ": отсутствует ON");
+        }
+        String joinTablePart = joinPart.substring(0, onIndex).trim();
+        String onClause = joinPart.substring(onIndex + 2).trim(); // Пропускаем SqlKeywords.ON
+        return new String[]{joinTablePart, onClause};
     }
 
     private String parseJoinTableAlias(String[] joinTableParts) {
@@ -7240,46 +6874,57 @@ LOGGER.error("Несбалансированные скобки в запрос�
             return -1;
         }
 
-        int parenDepth = 0;
-        int lastClauseIndex = -1;
-        int currentPos = 0;
-        boolean inQuotes = false;
         Pattern clausePattern = CLAUSE_SCAN_PATTERN_CACHE.computeIfAbsent(clause.toUpperCase(),
                 k -> Pattern.compile("\\b" + Pattern.quote(k) + "\\b"));
-
-        while (currentPos < query.length()) {
-            ClauseScanToken token = matchClauseScanToken(query, currentPos, clausePattern);
-            if (token != null) {
-                if (ErrorMessages.TAG_QUOTED_STRING.equals(token.tokenType)) {
-                    currentPos = token.endPos;
-                } else if (MessageConstants.TOKEN_CLAUSE.equals(token.tokenType) && !inQuotes && parenDepth == 0) {
-                    lastClauseIndex = currentPos;
-                    currentPos = token.endPos;
-                } else {
-                    parenDepth = updateClauseScanParenDepth(token.tokenType, parenDepth);
-                    if (parenDepth < 0) {
-LOGGER.error("Несбалансированные скобки в запросе на позиции {}: {}", currentPos, query);
-                        return -1;
-                    }
-                    currentPos = token.endPos;
-                }
-            } else {
-                currentPos++;
+        ClauseScanState state = new ClauseScanState();
+        while (state.currentPos < query.length()) {
+            if (!state.consume(query, clausePattern)) {
+                return -1;
             }
         }
-
-        if (parenDepth != 0) {
-LOGGER.error("Несбалансированные скобки в запросе: parenDepth={}, query={}", parenDepth, query);
+        if (state.parenDepth != 0) {
+            LOGGER.error("Несбалансированные скобки в запросе: parenDepth={}, query={}", state.parenDepth, query);
             return -1;
         }
+        if (state.lastClauseIndex != -1) {
+            LOGGER.debug("Найдено последнее {} на индексе {} в запросе: {}", clause, state.lastClauseIndex, query);
+            return state.lastClauseIndex;
+        }
+        LOGGER.debug("Допустимое {} не найдено вне подзапросов в запросе: {}", clause, query);
+        return -1;
+    }
 
-        if (lastClauseIndex != -1) {
-LOGGER.debug("Найдено последнее {} на индексе {} в запросе: {}", clause, lastClauseIndex, query);
-            return lastClauseIndex;
+    private final class ClauseScanState {
+        int parenDepth;
+        int lastClauseIndex = -1;
+        int currentPos;
+
+        boolean consume(String query, Pattern clausePattern) {
+            ClauseScanToken token = matchClauseScanToken(query, currentPos, clausePattern);
+            if (token == null) {
+                currentPos++;
+                return true;
+            }
+            int tokenStart = currentPos;
+            currentPos = token.endPos;
+            return handleToken(query, token, tokenStart);
         }
 
-LOGGER.debug("Допустимое {} не найдено вне подзапросов в запросе: {}", clause, query);
-        return -1;
+        private boolean handleToken(String query, ClauseScanToken token, int tokenStart) {
+            if (ErrorMessages.TAG_QUOTED_STRING.equals(token.tokenType)) {
+                return true;
+            }
+            if (MessageConstants.TOKEN_CLAUSE.equals(token.tokenType) && parenDepth == 0) {
+                lastClauseIndex = tokenStart;
+                return true;
+            }
+            parenDepth = updateClauseScanParenDepth(token.tokenType, parenDepth);
+            if (parenDepth < 0) {
+                LOGGER.error("Несбалансированные скобки в запросе на позиции {}: {}", tokenStart, query);
+                return false;
+            }
+            return true;
+        }
     }
 
     private ClauseScanToken matchClauseScanToken(String query, int currentPos, Pattern clausePattern) {
@@ -7363,58 +7008,77 @@ LOGGER.debug("Допустимое {} не найдено вне подзапр�
         Pattern orderPattern = ORDER_BY_ITEM_PATTERN;
 
         for (String item : orderItems) {
-            String trimmedItem = item.trim();
-            Matcher limitMatcher = Pattern.compile("(?i)^(.*?)\\s+LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?\\s*$")
-                    .matcher(trimmedItem);
-            if (limitMatcher.matches()) {
-                trimmedItem = limitMatcher.group(1).trim();
-            }
-            Matcher directionMatcher = Pattern.compile("(?i)^(.*?)\\s+(ASC|DESC)\\s*$")
-                    .matcher(trimmedItem);
-            String explicitDirection = null;
-            if (directionMatcher.matches()) {
-                trimmedItem = directionMatcher.group(1).trim();
-                explicitDirection = directionMatcher.group(2);
-            }
-            Matcher orderMatcher = orderPattern.matcher(trimmedItem);
-            if (!orderMatcher.matches()) {
-                LOGGER.error("Invalid ORDER BY item: {}", trimmedItem);
-                throw new IllegalArgumentException("Invalid ORDER BY item: " + trimmedItem);
-            }
-            String column = unquoteQualifiedIdentifier(orderMatcher.group(1).trim());
-            // Prompt 39 (java:S2259): unquoteQualifiedIdentifier returns null
-            // for null input; guard against dereferencing it below.
-            if (column == null) {
-                throw new IllegalArgumentException("Invalid ORDER BY column: " + trimmedItem);
-            }
-            String direction = explicitDirection != null ? explicitDirection.toUpperCase()
-                    : orderMatcher.group(2) != null ? orderMatcher.group(2).toUpperCase() : SqlKeywords.ASC;
-            boolean ascending = direction.equals(SqlKeywords.ASC);
-
-            String unqualifiedColumn = column.contains(".") ? column.split("\\.")[1].trim() : column;
-            OrderColumnContext orderContext = new OrderColumnContext(column, unqualifiedColumn,
-                    defaultTableName, combinedColumnTypes, tableAliases, columnAliases, subQueries);
-            OrderColumnMatch match = resolveOrderColumn(orderContext);
-
-            if (!match.found) {
-                for (String alias : columnAliases.values()) {
-                    if (alias.equalsIgnoreCase(unqualifiedColumn)) {
-                        match = new OrderColumnMatch(true, unqualifiedColumn);
-                        break;
-                    }
-                }
-            }
-            if (!match.found) {
-LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available columns: {}, aliases: {}, subqueries: {}", unqualifiedColumn, combinedColumnTypes.keySet(), tableAliases.keySet(), subQueries);
-                throw new IllegalArgumentException("Invalid column name or subquery in ORDER BY: " + unqualifiedColumn);
-            }
-            column = match.column;
-
-            orderBy.add(new OrderByInfo(column, ascending));
-            LOGGER.debug("Parsed ORDER BY item: column={}, ascending={}", column, ascending);
+            OrderByInfo parsed = parseOrderByItem(item.trim(), defaultTableName, combinedColumnTypes,
+                    tableAliases, columnAliases, subQueries, orderPattern);
+            orderBy.add(parsed);
+            LOGGER.debug("Parsed ORDER BY item: column={}, ascending={}", parsed.column, parsed.ascending);
         }
 
         return orderBy;
+    }
+
+    private OrderByInfo parseOrderByItem(String trimmedItem, String defaultTableName,
+                                         Map<String, Class<?>> combinedColumnTypes,
+                                         Map<String, String> tableAliases,
+                                         Map<String, String> columnAliases,
+                                         List<SubQuery> subQueries, Pattern orderPattern) {
+        String itemText = stripTrailingLimit(trimmedItem);
+        String explicitDirection = extractOrderDirection(itemText);
+        if (explicitDirection != null) {
+            itemText = ORDER_DIRECTION_SUFFIX.matcher(itemText).replaceFirst("").trim();
+        }
+        Matcher orderMatcher = orderPattern.matcher(itemText);
+        if (!orderMatcher.matches()) {
+            LOGGER.error("Invalid ORDER BY item: {}", itemText);
+            throw new IllegalArgumentException("Invalid ORDER BY item: " + itemText);
+        }
+        String column = unquoteQualifiedIdentifier(orderMatcher.group(1).trim());
+        // Prompt 39 (java:S2259): unquoteQualifiedIdentifier returns null
+        // for null input; guard against dereferencing it below.
+        if (column == null) {
+            throw new IllegalArgumentException("Invalid ORDER BY column: " + itemText);
+        }
+        String direction = explicitDirection != null ? explicitDirection.toUpperCase()
+                : orderMatcher.group(2) != null ? orderMatcher.group(2).toUpperCase() : SqlKeywords.ASC;
+        boolean ascending = direction.equals(SqlKeywords.ASC);
+        String unqualifiedColumn = column.contains(".") ? column.split("\\.")[1].trim() : column;
+        OrderColumnContext orderContext = new OrderColumnContext(column, unqualifiedColumn,
+                defaultTableName, combinedColumnTypes, tableAliases, columnAliases, subQueries);
+        OrderColumnMatch match = resolveOrderColumnAlias(orderContext);
+        if (!match.found) {
+            LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available columns: {}, aliases: {}, subqueries: {}",
+                    unqualifiedColumn, combinedColumnTypes.keySet(), tableAliases.keySet(), subQueries);
+            throw new IllegalArgumentException("Invalid column name or subquery in ORDER BY: " + unqualifiedColumn);
+        }
+        return new OrderByInfo(match.column, ascending);
+    }
+
+    private static final Pattern ORDER_LIMIT_SUFFIX =
+            Pattern.compile("(?i)^(.*?)\\s+LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?\\s*$");
+    private static final Pattern ORDER_DIRECTION_SUFFIX =
+            Pattern.compile("(?i)\\s+(ASC|DESC)\\s*$");
+
+    private static String stripTrailingLimit(String item) {
+        Matcher limitMatcher = ORDER_LIMIT_SUFFIX.matcher(item);
+        return limitMatcher.matches() ? limitMatcher.group(1).trim() : item;
+    }
+
+    private static String extractOrderDirection(String item) {
+        Matcher directionMatcher = ORDER_DIRECTION_SUFFIX.matcher(item);
+        return directionMatcher.find() ? directionMatcher.group(1) : null;
+    }
+
+    private OrderColumnMatch resolveOrderColumnAlias(OrderColumnContext orderContext) {
+        OrderColumnMatch match = resolveOrderColumn(orderContext);
+        if (match.found) {
+            return match;
+        }
+        for (String alias : orderContext.columnAliases.values()) {
+            if (alias.equalsIgnoreCase(orderContext.unqualifiedColumn)) {
+                return new OrderColumnMatch(true, orderContext.unqualifiedColumn);
+            }
+        }
+        return match;
     }
 
     private static final class OrderColumnContext {
@@ -7484,16 +7148,23 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
             if (aliasEntry.getValue().equalsIgnoreCase(ctx.unqualifiedColumn)) {
                 String actualColumn = aliasEntry.getKey();
                 String normalizedColumn = normalizeColumnName(actualColumn, ctx.defaultTableName, ctx.tableAliases);
-                for (Map.Entry<String, Class<?>> entry : ctx.combinedColumnTypes.entrySet()) {
-                    String entryKeyUnqualified = entry.getKey().contains(".") ? entry.getKey().split("\\.")[1].trim() : entry.getKey();
-                    if (entryKeyUnqualified.equalsIgnoreCase(normalizedColumn.contains(".") ? normalizedColumn.split("\\.")[1].trim() : normalizedColumn)) {
-                        return actualColumn;
-                    }
-                }
-                break;
+                return hasMatchingNormalizedColumn(normalizedColumn, ctx.combinedColumnTypes) ? actualColumn : null;
             }
         }
         return null;
+    }
+
+    private static boolean hasMatchingNormalizedColumn(String normalizedColumn,
+                                                      Map<String, Class<?>> combinedColumnTypes) {
+        String normalizedTail = normalizedColumn.contains(".")
+                ? normalizedColumn.split("\\.")[1].trim() : normalizedColumn;
+        for (String key : combinedColumnTypes.keySet()) {
+            String entryTail = key.contains(".") ? key.split("\\.")[1].trim() : key;
+            if (entryTail.equalsIgnoreCase(normalizedTail)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean subQueryAliasExists(String unqualifiedColumn, List<SubQuery> subQueries) {
@@ -7513,41 +7184,61 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
         Pattern columnPattern = GROUP_BY_COLUMN_PATTERN;
 
         for (String item : items) {
-            String trimmedItem = item.trim();
-            Matcher columnMatcher = columnPattern.matcher(trimmedItem);
-            if (columnMatcher.matches()) {
-                String columnOrSubQuery = columnMatcher.group(1);
-                if (columnOrSubQuery.toUpperCase().startsWith("(") && columnOrSubQuery.toUpperCase().contains(SqlKeywords.SELECT)) {
-                    String subQueryStr = columnOrSubQuery.substring(1, columnOrSubQuery.length() - 1).trim();
-                    parse(subQueryStr, database);
-                    String marker = ErrorMessages.SUBQUERY_PREFIX + System.currentTimeMillis();
-                    groupBy.add(marker);
-                    if (groupBySubQueries != null) {
-                        groupBySubQueries.put(marker, subQueryStr);
-                    }
-                } else {
-                    columnOrSubQuery = unquoteQualifiedIdentifier(columnOrSubQuery);
-                    // Prompt 39 (java:S2259): unquoteQualifiedIdentifier can
-                    // return null; guard before it is dereferenced below.
-                    if (columnOrSubQuery == null) {
-                        throw new IllegalArgumentException("Invalid GROUP BY column: " + trimmedItem);
-                    }
-                    for (Map.Entry<String, String> aliasEntry : columnAliases.entrySet()) {
-                        if (aliasEntry.getValue().equalsIgnoreCase(columnOrSubQuery)) {
-                            columnOrSubQuery = aliasEntry.getKey();
-                            break;
-                        }
-                    }
-                    String normalizedColumn = normalizeColumnName(columnOrSubQuery, defaultTableName, tableAliases);
-                    validateColumn(normalizedColumn, combinedColumnTypes);
-                    groupBy.add(normalizedColumn);
-                }
-            } else {
-                LOGGER.error("Недопустимый элемент GROUP BY: {}", trimmedItem);
-                throw new IllegalArgumentException("Недопустимый элемент GROUP BY: " + trimmedItem);
-            }
+            addGroupByItem(item.trim(), groupBy, database, defaultTableName, combinedColumnTypes,
+                    tableAliases, columnAliases, groupBySubQueries, columnPattern);
         }
         return groupBy;
+    }
+
+    private void addGroupByItem(String trimmedItem, List<String> groupBy, Database database,
+                                String defaultTableName, Map<String, Class<?>> combinedColumnTypes,
+                                Map<String, String> tableAliases, Map<String, String> columnAliases,
+                                Map<String, String> groupBySubQueries, Pattern columnPattern) {
+        Matcher columnMatcher = columnPattern.matcher(trimmedItem);
+        if (!columnMatcher.matches()) {
+            LOGGER.error("Недопустимый элемент GROUP BY: {}", trimmedItem);
+            throw new IllegalArgumentException("Недопустимый элемент GROUP BY: " + trimmedItem);
+        }
+        String columnOrSubQuery = columnMatcher.group(1);
+        if (isGroupBySubQuery(columnOrSubQuery)) {
+            addGroupBySubQuery(columnOrSubQuery, groupBy, database, groupBySubQueries);
+            return;
+        }
+        String column = unquoteQualifiedIdentifier(columnOrSubQuery);
+        // Prompt 39 (java:S2259): unquoteQualifiedIdentifier can
+        // return null; guard before it is dereferenced below.
+        if (column == null) {
+            throw new IllegalArgumentException("Invalid GROUP BY column: " + trimmedItem);
+        }
+        column = resolveGroupByAlias(column, columnAliases);
+        String normalizedColumn = normalizeColumnName(column, defaultTableName, tableAliases);
+        validateColumn(normalizedColumn, combinedColumnTypes);
+        groupBy.add(normalizedColumn);
+    }
+
+    private static boolean isGroupBySubQuery(String expression) {
+        String upper = expression.toUpperCase(java.util.Locale.ROOT);
+        return upper.startsWith("(") && upper.contains(SqlKeywords.SELECT);
+    }
+
+    private void addGroupBySubQuery(String expression, List<String> groupBy, Database database,
+                                    Map<String, String> groupBySubQueries) {
+        String subQueryStr = expression.substring(1, expression.length() - 1).trim();
+        parse(subQueryStr, database);
+        String marker = ErrorMessages.SUBQUERY_PREFIX + System.currentTimeMillis();
+        groupBy.add(marker);
+        if (groupBySubQueries != null) {
+            groupBySubQueries.put(marker, subQueryStr);
+        }
+    }
+
+    private static String resolveGroupByAlias(String column, Map<String, String> columnAliases) {
+        for (Map.Entry<String, String> aliasEntry : columnAliases.entrySet()) {
+            if (aliasEntry.getValue().equalsIgnoreCase(column)) {
+                return aliasEntry.getKey();
+            }
+        }
+        return column;
     }
 
 
@@ -7589,28 +7280,32 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
     }
 
     /** Finds the first standalone SELECT keyword, ignoring quoted strings and identifiers. */
+    private record SelectQuoteState(boolean inSingleQuote, boolean inDoubleQuote) {}
+
+    private static SelectQuoteState advanceSelectQuoteState(char current, SelectQuoteState state) {
+        if (current == '\'' && !state.inDoubleQuote()) {
+            return new SelectQuoteState(!state.inSingleQuote(), false);
+        }
+        if (current == '"' && !state.inSingleQuote()) {
+            return new SelectQuoteState(false, !state.inDoubleQuote());
+        }
+        return state;
+    }
+
+    private static boolean isSelectWordBoundaryChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_';
+    }
+
     private static int findSelectKeyword(String sql) {
-        boolean inSingleQuote = false;
-        boolean inDoubleQuote = false;
+        SelectQuoteState quotes = new SelectQuoteState(false, false);
         for (int i = 0; i + SqlKeywords.SELECT.length() <= sql.length(); i++) {
             char current = sql.charAt(i);
-            if (current == '\'' && !inDoubleQuote) {
-                inSingleQuote = !inSingleQuote;
-                continue;
-            }
-            if (current == '"' && !inSingleQuote) {
-                inDoubleQuote = !inDoubleQuote;
-                continue;
-            }
-            if (inSingleQuote || inDoubleQuote) {
+            quotes = advanceSelectQuoteState(current, quotes);
+            if (quotes.inSingleQuote() || quotes.inDoubleQuote()) {
                 continue;
             }
             int end = i + SqlKeywords.SELECT.length();
-            if (i > 0 && (Character.isLetterOrDigit(sql.charAt(i - 1)) || sql.charAt(i - 1) == '_')) {
-                continue;
-            }
-            if (end < sql.length()
-                    && (Character.isLetterOrDigit(sql.charAt(end)) || sql.charAt(end) == '_')) {
+            if (isSelectWordCharBefore(sql, i, end)) {
                 continue;
             }
             if (sql.regionMatches(true, i, SqlKeywords.SELECT, 0, SqlKeywords.SELECT.length())) {
@@ -7620,81 +7315,76 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
         return -1;
     }
 
+    private static boolean isSelectWordCharBefore(String sql, int i, int end) {
+        if (i > 0 && isSelectWordBoundaryChar(sql.charAt(i - 1))) {
+            return true;
+        }
+        return end < sql.length() && isSelectWordBoundaryChar(sql.charAt(end));
+    }
+
     private Query<List<Map<String, Object>>> parseInsertSelectQuery(String original, Database database,
                                                                      String returningSql,
                                                                      int selectPos) {
         String head = original.substring(SqlKeywords.INSERT_INTO.length(), selectPos).trim();
-        String tableName;
-        List<String> columns;
-        int open = head.indexOf('(');
-        if (open >= 0) {
-            int close = head.lastIndexOf(')');
-            if (close < open) {
-                throw new SyntaxErrorException("Invalid INSERT ... SELECT column list");
-            }
-            tableName = normalizeIdentifier(head.substring(0, open).trim());
-            columns = Arrays.stream(head.substring(open + 1, close).split(","))
-                    .map(String::trim)
-                    .filter(part -> !part.isEmpty())
-                    .map(QueryParser::unquoteIdentifier)
-                    .collect(Collectors.toList());
-            if (columns.isEmpty()) {
-                columns = null;
-            }
-        } else {
-            tableName = normalizeIdentifier(head);
-            columns = null;
-        }
+        InsertTarget target = parseInsertTargetHead(head);
         String selectSql = original.substring(selectPos).trim();
-        Table table = database.getTable(tableName);
+        Table table = database.getTable(target.tableName());
         if (table == null) {
-            throw new IllegalArgumentException(ErrorMessages.TABLE_NOT_FOUND_PREFIX + tableName);
+            throw new IllegalArgumentException(ErrorMessages.TABLE_NOT_FOUND_PREFIX + target.tableName());
         }
         List<String> returningColumns = parseReturningColumns(returningSql, table.getColumnTypes());
-        if (columns != null) {
-            for (String column : columns) {
-                if (!table.getColumnTypes().containsKey(column)) {
-                    throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
-                }
-            }
-            String primaryKeyColumn = table.getPrimaryKeyColumn();
-            if (primaryKeyColumn != null && table.getSequences().containsKey(primaryKeyColumn)
-                    && columns.contains(primaryKeyColumn)) {
-                throw new IllegalArgumentException(
-                        "Cannot specify value for sequence-based primary key column: " + primaryKeyColumn);
+        validateInsertSelectColumns(table, target.columns());
+        LOGGER.info("Parsed INSERT ... SELECT query: table={}, columns={}", target.tableName(), target.columns());
+        return InsertQuery.withSelect(selectSql, target.columns(), database, returningColumns);
+    }
+
+    private record InsertTarget(String tableName, List<String> columns) {}
+
+    private static InsertTarget parseInsertTargetHead(String head) {
+        int open = head.indexOf('(');
+        if (open < 0) {
+            return new InsertTarget(normalizeIdentifier(head), null);
+        }
+        int close = head.lastIndexOf(')');
+        if (close < open) {
+            throw new SyntaxErrorException("Invalid INSERT ... SELECT column list");
+        }
+        String tableName = normalizeIdentifier(head.substring(0, open).trim());
+        List<String> columns = Arrays.stream(head.substring(open + 1, close).split(","))
+                .map(String::trim)
+                .filter(part -> !part.isEmpty())
+                .map(QueryParser::unquoteIdentifier)
+                .collect(Collectors.toList());
+        return new InsertTarget(tableName, columns.isEmpty() ? null : columns);
+    }
+
+    private static void validateInsertSelectColumns(Table table, List<String> columns) {
+        if (columns == null) {
+            return;
+        }
+        for (String column : columns) {
+            if (!table.getColumnTypes().containsKey(column)) {
+                throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
             }
         }
-        LOGGER.info("Parsed INSERT ... SELECT query: table={}, columns={}", tableName, columns);
-        return InsertQuery.withSelect(selectSql, columns, database, returningColumns);
+        String primaryKeyColumn = table.getPrimaryKeyColumn();
+        if (primaryKeyColumn != null && table.getSequences().containsKey(primaryKeyColumn)
+                && columns.contains(primaryKeyColumn)) {
+            throw new IllegalArgumentException(
+                    "Cannot specify value for sequence-based primary key column: " + primaryKeyColumn);
+        }
     }
 
     private Query<List<Map<String, Object>>> parseInsertQuery(String normalized, String original, Database database) {
-        String returningSql = null;
-        int returningStart = findReturningSuffix(original);
-        if (returningStart >= 0) {
-            returningSql = original.substring(returningStart).trim();
-            original = original.substring(0, returningStart).trim();
-            int normalizedReturningStart = findReturningSuffix(normalized);
-            if (normalizedReturningStart >= 0) {
-                normalized = normalized.substring(0, normalizedReturningStart).trim();
-            }
-        }
-        String conflictSql = null;
-        int conflictStart = findOnConflictSuffix(original);
-        if (conflictStart >= 0) {
-            conflictSql = original.substring(conflictStart).trim();
-            original = original.substring(0, conflictStart).trim();
-            int normalizedConflictStart = findOnConflictSuffix(normalized);
-            if (normalizedConflictStart >= 0) {
-                normalized = normalized.substring(0, normalizedConflictStart).trim();
-            }
-        }
+        InsertSuffixes suffixes = splitInsertSuffixes(original, normalized);
+        original = suffixes.original();
+        normalized = suffixes.normalized();
         int selectPos = findSelectKeyword(original);
         if (selectPos >= 0) {
-            if (conflictSql != null) {
+            if (suffixes.conflictSql() != null) {
                 throw new SyntaxErrorException("ON CONFLICT is not supported with INSERT ... SELECT");
             }
-            return parseInsertSelectQuery(original, database, returningSql, selectPos);
+            return parseInsertSelectQuery(original, database, suffixes.returningSql(), selectPos);
         }
         String[] parts = normalized.split(SqlKeywords.VALUES);
         if (parts.length != 2) {
@@ -7716,12 +7406,53 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
         Map<String, Class<?>> columnTypes = table.getColumnTypes();
         Map<String, Sequence> sequences = table.getSequences();
         String primaryKeyColumn = table.getPrimaryKeyColumn();
-
         if (primaryKeyColumn != null && sequences.containsKey(primaryKeyColumn) && columns.contains(primaryKeyColumn)) {
             throw new IllegalArgumentException("Cannot specify value for sequence-based primary key column: " + primaryKeyColumn);
         }
 
         String valuesPart = original.substring(parts[0].length() + SqlKeywords.VALUES.length()).trim();
+        List<List<Object>> valueRows = parseInsertValueRows(valuesPart, columns, columnTypes);
+        LOGGER.info("Parsed INSERT query: table={}, columns={}, rows={}", tableName, columns, valueRows.size());
+
+        InsertQuery.ConflictClause conflictClause = parseOnConflict(suffixes.conflictSql(), columnTypes);
+        if (conflictClause != null && valueRows.size() > 1) {
+            throw new SyntaxErrorException("ON CONFLICT is supported only for a single-row INSERT");
+        }
+        List<String> returningColumns = parseReturningColumns(suffixes.returningSql(), columnTypes);
+        return valueRows.size() == 1
+                ? InsertQuery.withConflict(columns, valueRows.get(0), conflictClause, returningColumns)
+                : InsertQuery.multiRow(columns, valueRows, returningColumns);
+    }
+
+    private record InsertSuffixes(String original, String normalized,
+                                  String returningSql, String conflictSql) {}
+
+    private static InsertSuffixes splitInsertSuffixes(String original, String normalized) {
+        String returningSql = null;
+        int returningStart = findReturningSuffix(original);
+        if (returningStart >= 0) {
+            returningSql = original.substring(returningStart).trim();
+            original = original.substring(0, returningStart).trim();
+            int normalizedReturningStart = findReturningSuffix(normalized);
+            if (normalizedReturningStart >= 0) {
+                normalized = normalized.substring(0, normalizedReturningStart).trim();
+            }
+        }
+        String conflictSql = null;
+        int conflictStart = findOnConflictSuffix(original);
+        if (conflictStart >= 0) {
+            conflictSql = original.substring(conflictStart).trim();
+            original = original.substring(0, conflictStart).trim();
+            int normalizedConflictStart = findOnConflictSuffix(normalized);
+            if (normalizedConflictStart >= 0) {
+                normalized = normalized.substring(0, normalizedConflictStart).trim();
+            }
+        }
+        return new InsertSuffixes(original, normalized, returningSql, conflictSql);
+    }
+
+    private List<List<Object>> parseInsertValueRows(String valuesPart, List<String> columns,
+                                                   Map<String, Class<?>> columnTypes) {
         // o2 CSV-7: VALUES may carry one tuple "(v1, v2)" or many
         // "(v1, v2), (v3, v4), ...". splitTopLevelComma separates the tuples
         // (commas inside the parens sit at depth >= 1); each tuple is then
@@ -7729,87 +7460,100 @@ LOGGER.error("Unknown column, alias, or subquery in ORDER BY: {}, available colu
         List<String> tuples = splitTopLevelComma(valuesPart);
         List<List<Object>> valueRows = new ArrayList<>(tuples.size());
         for (String rawTuple : tuples) {
-            String tuple = rawTuple.trim();
-            if (!tuple.startsWith("(") || !tuple.endsWith(")")) {
-                throw new IllegalArgumentException("Invalid VALUES syntax");
-            }
-            tuple = tuple.substring(1, tuple.length() - 1).trim();
-            List<String> valueStrings = splitTopLevelComma(tuple);
-            List<Object> values = new ArrayList<>();
-            for (int i = 0; i < valueStrings.size(); i++) {
-                String val = valueStrings.get(i).trim();
-                String column = columns.get(i);
-                Class<?> columnType = columnTypes.get(column);
-                if (columnType == null) {
-LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, columnTypes.keySet());
-                    throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
-                }
-                values.add(parseConditionValue(val, columnType));
-            }
-            valueRows.add(values);
+            valueRows.add(parseInsertValueTuple(rawTuple.trim(), columns, columnTypes));
         }
-
-        LOGGER.info("Parsed INSERT query: table={}, columns={}, rows={}", tableName, columns, valueRows.size());
-
-        InsertQuery.ConflictClause conflictClause = parseOnConflict(conflictSql, columnTypes);
-        if (conflictClause != null && valueRows.size() > 1) {
-            throw new SyntaxErrorException("ON CONFLICT is supported only for a single-row INSERT");
-        }
-        List<String> returningColumns = parseReturningColumns(returningSql, columnTypes);
-        return valueRows.size() == 1
-                ? InsertQuery.withConflict(columns, valueRows.get(0), conflictClause, returningColumns)
-                : InsertQuery.multiRow(columns, valueRows, returningColumns);
+        return valueRows;
     }
 
-    private static int findOnConflictSuffix(String sql) {
-        boolean inSingleQuote = false;
-        boolean inDoubleQuote = false;
-        for (int i = 0; i < sql.length(); i++) {
+    private List<Object> parseInsertValueTuple(String tuple, List<String> columns,
+                                               Map<String, Class<?>> columnTypes) {
+        if (!tuple.startsWith("(") || !tuple.endsWith(")")) {
+            throw new IllegalArgumentException("Invalid VALUES syntax");
+        }
+        List<String> valueStrings = splitTopLevelComma(tuple.substring(1, tuple.length() - 1).trim());
+        List<Object> values = new ArrayList<>(valueStrings.size());
+        for (int i = 0; i < valueStrings.size(); i++) {
+            String column = columns.get(i);
+            Class<?> columnType = columnTypes.get(column);
+            if (columnType == null) {
+                LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, columnTypes.keySet());
+                throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
+            }
+            values.add(parseConditionValue(valueStrings.get(i).trim(), columnType));
+        }
+        return values;
+    }
+
+    /** Tracks single/double quote state while scanning for clause suffixes. */
+    private static final class SuffixQuoteScanner {
+        private boolean inSingleQuote;
+        private boolean inDoubleQuote;
+
+        /** Returns the next index after consuming a quoted char/run, or -1 for unquoted chars. */
+        int consumeQuoted(String sql, int i) {
             char current = sql.charAt(i);
             if (inSingleQuote) {
-                if (current == '\\' && i + 1 < sql.length()) {
-                    i++;
-                } else if (current == '\'') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                        i++;
-                    } else {
-                        inSingleQuote = false;
-                    }
-                }
-                continue;
+                return consumeSingleQuoted(sql, i, current);
             }
             if (inDoubleQuote) {
                 if (current == '"') {
                     inDoubleQuote = false;
                 }
-                continue;
+                return i + 1;
             }
             if (current == '\'') {
                 inSingleQuote = true;
-                continue;
+                return i + 1;
             }
             if (current == '"') {
                 inDoubleQuote = true;
-                continue;
+                return i + 1;
             }
-            if (i == 0 || !Character.isWhitespace(sql.charAt(i - 1))
-                    || !sql.regionMatches(true, i, "ON", 0, 2)) {
-                continue;
+            return -1;
+        }
+
+        private int consumeSingleQuoted(String sql, int i, char current) {
+            if (current == '\\' && i + 1 < sql.length()) {
+                return i + 2;
             }
-            int cursor = i + 2;
-            if (cursor < sql.length() && Character.isLetterOrDigit(sql.charAt(cursor))) {
-                continue;
+            if (current == '\'') {
+                if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
+                    return i + 2;
+                }
+                inSingleQuote = false;
             }
-            while (cursor < sql.length() && Character.isWhitespace(sql.charAt(cursor))) {
-                cursor++;
-            }
-            if (sql.regionMatches(true, cursor, "CONFLICT", 0, 8)
-                    && (cursor + 8 >= sql.length()
-                    || !Character.isLetterOrDigit(sql.charAt(cursor + 8)))) {
+            return i + 1;
+        }
+    }
+
+    private static int findOnConflictSuffix(String sql) {
+        SuffixQuoteScanner quotes = new SuffixQuoteScanner();
+        for (int i = 0; i < sql.length(); i++) {
+            int jump = quotes.consumeQuoted(sql, i);
+            if (jump >= 0) {
+                i = jump - 1;
+            } else if (isOnConflictKeywordAt(sql, i)) {
                 return i - 1;
             }
         }
         return -1;
+    }
+
+    private static boolean isOnConflictKeywordAt(String sql, int i) {
+        if (i == 0 || !Character.isWhitespace(sql.charAt(i - 1))
+                || !sql.regionMatches(true, i, "ON", 0, 2)) {
+            return false;
+        }
+        int cursor = i + 2;
+        if (cursor < sql.length() && Character.isLetterOrDigit(sql.charAt(cursor))) {
+            return false;
+        }
+        while (cursor < sql.length() && Character.isWhitespace(sql.charAt(cursor))) {
+            cursor++;
+        }
+        return sql.regionMatches(true, cursor, "CONFLICT", 0, 8)
+                && (cursor + 8 >= sql.length()
+                || !Character.isLetterOrDigit(sql.charAt(cursor + 8)));
     }
 
     /**
@@ -7821,49 +7565,27 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
      * @return the index of the whitespace before RETURNING, or -1
      */
     private static int findReturningSuffix(String sql) {
-        boolean inSingleQuote = false;
-        boolean inDoubleQuote = false;
         String keyword = "RETURNING";
+        SuffixQuoteScanner quotes = new SuffixQuoteScanner();
         for (int i = 0; i < sql.length(); i++) {
-            char current = sql.charAt(i);
-            if (inSingleQuote) {
-                if (current == '\\' && i + 1 < sql.length()) {
-                    i++;
-                } else if (current == '\'') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                        i++;
-                    } else {
-                        inSingleQuote = false;
-                    }
-                }
-                continue;
+            int jump = quotes.consumeQuoted(sql, i);
+            if (jump >= 0) {
+                i = jump - 1;
+            } else if (isReturningKeywordAt(sql, i, keyword)) {
+                return i - 1;
             }
-            if (inDoubleQuote) {
-                if (current == '"') {
-                    inDoubleQuote = false;
-                }
-                continue;
-            }
-            if (current == '\'') {
-                inSingleQuote = true;
-                continue;
-            }
-            if (current == '"') {
-                inDoubleQuote = true;
-                continue;
-            }
-            if (i == 0 || !Character.isWhitespace(sql.charAt(i - 1))
-                    || !sql.regionMatches(true, i, keyword, 0, keyword.length())) {
-                continue;
-            }
-            int cursor = i + keyword.length();
-            if (cursor < sql.length() && (Character.isLetterOrDigit(sql.charAt(cursor))
-                    || sql.charAt(cursor) == '_')) {
-                continue;
-            }
-            return i - 1;
         }
         return -1;
+    }
+
+    private static boolean isReturningKeywordAt(String sql, int i, String keyword) {
+        return i > 0 && Character.isWhitespace(sql.charAt(i - 1))
+                && sql.regionMatches(true, i, keyword, 0, keyword.length())
+                && !hasWordCharAt(sql, i + keyword.length());
+    }
+
+    private static boolean hasWordCharAt(String sql, int pos) {
+        return pos < sql.length() && (Character.isLetterOrDigit(sql.charAt(pos)) || sql.charAt(pos) == '_');
     }
 
     /**
@@ -7960,33 +7682,17 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
     }
 
     private Query<List<Map<String, Object>>> parseUpdateQuery(String normalized, String original, Database database) {
-        String returningSql = null;
-        int returningStart = findReturningSuffix(original);
-        if (returningStart >= 0) {
-            returningSql = original.substring(returningStart).trim();
-            original = original.substring(0, returningStart).trim();
-            int normalizedReturningStart = findReturningSuffix(normalized);
-            if (normalizedReturningStart >= 0) {
-                normalized = normalized.substring(0, normalizedReturningStart).trim();
-            }
-        }
+        UpdateReturning returning = stripUpdateReturning(original, normalized);
+        original = returning.original();
+        normalized = returning.normalized();
         String[] parts = normalized.split("(?i)\\bSET\\b", 2);
         if (parts.length != 2) {
             throw new SyntaxErrorException("Invalid UPDATE query format");
         }
 
-        String tablePart = parts[0].replace(SqlKeywords.UPDATE, "").trim();
-        String[] tableTokens = tablePart.split("\\s+");
+        String[] tableTokens = parts[0].replace(SqlKeywords.UPDATE, "").trim().split("\\s+");
         String tableName = unquoteIdentifier(tableTokens[0].trim());
-        String tableAlias = null;
-        if (tableTokens.length > 1) {
-            if (tableTokens.length == 3 && tableTokens[1].equalsIgnoreCase(SqlKeywords.AS)) {
-                tableAlias = unquoteIdentifier(tableTokens[2].trim());
-            } else if (tableTokens.length == 2) {
-                tableAlias = unquoteIdentifier(tableTokens[1].trim());
-            }
-        }
-
+        String tableAlias = parseUpdateTableAlias(tableTokens);
         Table table = database.getTable(tableName);
         if (table == null) {
             throw new IllegalArgumentException(ErrorMessages.TABLE_NOT_FOUND_PREFIX + tableName);
@@ -8000,22 +7706,63 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
         }
 
         String setAndWhere = original.substring(parts[0].length() + SqlKeywords.SET.length()).trim();
-        String setPart;
-        List<Condition> conditions = new ArrayList<>();
+        String setPart = extractUpdateSetPart(setAndWhere);
+        List<Condition> conditions = extractUpdateConditions(setAndWhere, tableName, database,
+                original, columnTypes, tableAliases);
+        Map<String, Object> updates = parseUpdateAssignments(setPart, columnTypes);
 
-        if (setAndWhere.toUpperCase().contains(SqlKeywords.WHERE)) {
-            String[] setWhereParts = setAndWhere.split("(?i)WHERE");
-            setPart = setWhereParts[0].trim();
-            String conditionStr = setWhereParts[1].trim();
-            conditions = parseConditions(conditionStr, new ParseContext(tableName, database, original, false,
-                    columnTypes, tableAliases, new HashMap<>()));
-        } else {
-            setPart = setAndWhere;
+        LOGGER.info("Parsed UPDATE query: table={}, alias={}, updates={}, conditions={}", tableName, tableAlias, updates, conditions);
+        return new UpdateQuery(updates, conditions, parseReturningColumns(returning.returningSql(), columnTypes));
+    }
+
+    private record UpdateReturning(String original, String normalized, String returningSql) {}
+
+    private static UpdateReturning stripUpdateReturning(String original, String normalized) {
+        int returningStart = findReturningSuffix(original);
+        if (returningStart < 0) {
+            return new UpdateReturning(original, normalized, null);
         }
+        String returningSql = original.substring(returningStart).trim();
+        original = original.substring(0, returningStart).trim();
+        int normalizedReturningStart = findReturningSuffix(normalized);
+        if (normalizedReturningStart >= 0) {
+            normalized = normalized.substring(0, normalizedReturningStart).trim();
+        }
+        return new UpdateReturning(original, normalized, returningSql);
+    }
 
-        List<String> assignments = splitTopLevelComma(setPart);
+    private static String parseUpdateTableAlias(String[] tableTokens) {
+        if (tableTokens.length == 3 && tableTokens[1].equalsIgnoreCase(SqlKeywords.AS)) {
+            return unquoteIdentifier(tableTokens[2].trim());
+        }
+        if (tableTokens.length == 2) {
+            return unquoteIdentifier(tableTokens[1].trim());
+        }
+        return null;
+    }
+
+    private static String extractUpdateSetPart(String setAndWhere) {
+        if (!setAndWhere.toUpperCase(java.util.Locale.ROOT).contains(SqlKeywords.WHERE)) {
+            return setAndWhere;
+        }
+        return setAndWhere.split("(?i)WHERE")[0].trim();
+    }
+
+    private List<Condition> extractUpdateConditions(String setAndWhere, String tableName,
+                                                    Database database, String original,
+                                                    Map<String, Class<?>> columnTypes,
+                                                    Map<String, String> tableAliases) {
+        if (!setAndWhere.toUpperCase(java.util.Locale.ROOT).contains(SqlKeywords.WHERE)) {
+            return new ArrayList<>();
+        }
+        String conditionStr = setAndWhere.split("(?i)WHERE")[1].trim();
+        return parseConditions(conditionStr, new ParseContext(tableName, database, original, false,
+                columnTypes, tableAliases, new HashMap<>()));
+    }
+
+    private Map<String, Object> parseUpdateAssignments(String setPart, Map<String, Class<?>> columnTypes) {
         Map<String, Object> updates = new HashMap<>();
-        for (String assignment : assignments) {
+        for (String assignment : splitTopLevelComma(setPart)) {
             String[] kv = assignment.split("=");
             if (kv.length != 2) {
                 throw new IllegalArgumentException("Invalid SET clause");
@@ -8024,23 +7771,22 @@ LOGGER.error("Unknown column in INSERT: {}, available columns: {}", column, colu
             String valueStr = kv[1].trim();
             Class<?> columnType = columnTypes.get(column);
             if (columnType == null) {
-LOGGER.error("Unknown column in UPDATE: {}, available columns: {}", column, columnTypes.keySet());
+                LOGGER.error("Unknown column in UPDATE: {}, available columns: {}", column, columnTypes.keySet());
                 throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
             }
-            Matcher jsonbSetMatcher = JsonbSql.JSONB_SET_ITEM.matcher(valueStr);
-            if (jsonbSetMatcher.matches() && jsonbSetMatcher.group(4) == null) {
-                updates.put(column, new JsonbSetExpression(
-                        JsonbSql.parsePath(jsonbSetMatcher.group(2)),
-                        JsonbSql.unescape(jsonbSetMatcher.group(3))));
-                continue;
-            }
-            Object value = parseConditionValue(valueStr, columnType);
-            updates.put(column, value);
+            updates.put(column, parseUpdateAssignmentValue(valueStr, columnType));
         }
+        return updates;
+    }
 
-        LOGGER.info("Parsed UPDATE query: table={}, alias={}, updates={}, conditions={}", tableName, tableAlias, updates, conditions);
-
-        return new UpdateQuery(updates, conditions, parseReturningColumns(returningSql, columnTypes));
+    private Object parseUpdateAssignmentValue(String valueStr, Class<?> columnType) {
+        Matcher jsonbSetMatcher = JsonbSql.JSONB_SET_ITEM.matcher(valueStr);
+        if (jsonbSetMatcher.matches() && jsonbSetMatcher.group(4) == null) {
+            return new JsonbSetExpression(
+                    JsonbSql.parsePath(jsonbSetMatcher.group(2)),
+                    JsonbSql.unescape(jsonbSetMatcher.group(3)));
+        }
+        return parseConditionValue(valueStr, columnType);
     }
 
     private Query<List<Map<String, Object>>> parseDeleteQuery(String normalized, String original, Database database) {
@@ -8148,55 +7894,80 @@ LOGGER.debug("No WHERE clause in DELETE query");
         // resolve it via getColumnType() which throws when unknown, so a guard
         // clause keeps the contract explicit and prevents an NPE in getSimpleName().
         Objects.requireNonNull(columnType, ErrorMessages.COLUMN_TYPE_NULL_MSG);
-        try {
-            if (valueStr.equalsIgnoreCase(SqlKeywords.NULL)) {
-                return null;
-            }
-            Matcher uuidFunction = UUID_FUNCTION_CALL.matcher(valueStr.trim());
-            if (uuidFunction.matches()) {
-                return "GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunction.group(1))
-                        ? UuidType.randomV4() : UuidType.timeOrderedV7();
-            }
-            Matcher sequenceCall = SEQUENCE_VALUE_CALL.matcher(valueStr.trim());
-            if (sequenceCall.matches()) {
-                SequenceManager manager = currentDatabase != null
-                        ? currentDatabase.getSequenceManager() : SequenceManager.CURRENT.get();
-                if (manager != null) {
-                    String name = sequenceArgument(sequenceCall.group(2));
-                    return "CURRVAL".equalsIgnoreCase(sequenceCall.group(1))
-                            ? manager.currVal(name) : manager.nextVal(name);
-                }
-            }
-            Matcher cast = POSTFIX_CAST.matcher(valueStr.trim());
-            if (cast.matches()) {
-                return parseCastLiteral(cast.group(1), cast.group(2).toUpperCase(Locale.ROOT));
-            }
-            if (columnType == ArrayType.class && valueStr.trim().startsWith("{")) {
-                return ArrayType.parse(valueStr.trim());
-            }
-            if (valueStr.startsWith("'") && valueStr.endsWith("'")) {
-                return parseStringLiteral(valueStr, columnType);
-            }
-            if (valueStr.equalsIgnoreCase(SqlKeywords.TRUE) || valueStr.equalsIgnoreCase(SqlKeywords.FALSE)) {
-                if (columnType != Boolean.class) {
-                    throw new IllegalArgumentException(MessageConstants.ERROR_BOOLEAN_VALUE_PREFIX + valueStr + ErrorMessages.TYPE_MISMATCH_SUFFIX + columnType.getSimpleName());
-                }
-                return Boolean.parseBoolean(valueStr);
-            }
-            // Prompt 4 #48 (R3-013b): boolean-as-integer coercion - a BOOLEAN
-            // column accepts the integer literals 1/0 (and the other storage
-            // synonyms) so WHERE active = 1 is equivalent to WHERE active = TRUE.
-            // Coercion happens here, at parse time, so every downstream path
-            // (condition evaluation, index lookups, INSERT/UPDATE/IN/HAVING
-            // which share this method) sees a real Boolean and never a stray
-            // Integer that Boolean.parseBoolean("1") would silently turn FALSE.
-            if (columnType == Boolean.class) {
-                return SqlParsingUtils.parseBooleanLiteral(valueStr);
-            }
-            return parseNumericLiteral(valueStr, columnType);
-        } catch (IllegalArgumentException e) {
-            throw e;
+        if (valueStr.equalsIgnoreCase(SqlKeywords.NULL)) {
+            return null;
         }
+        Object special = parseSpecialConditionValue(valueStr);
+        if (special != MISSING_LITERAL) {
+            return special;
+        }
+        if (columnType == ArrayType.class && valueStr.trim().startsWith("{")) {
+            return ArrayType.parse(valueStr.trim());
+        }
+        if (valueStr.startsWith("'") && valueStr.endsWith("'")) {
+            return parseStringLiteral(valueStr, columnType);
+        }
+        if (valueStr.equalsIgnoreCase(SqlKeywords.TRUE) || valueStr.equalsIgnoreCase(SqlKeywords.FALSE)) {
+            return parseBooleanKeywordValue(valueStr, columnType);
+        }
+        // Prompt 4 #48 (R3-013b): boolean-as-integer coercion - a BOOLEAN
+        // column accepts the integer literals 1/0 (and the other storage
+        // synonyms) so WHERE active = 1 is equivalent to WHERE active = TRUE.
+        // Coercion happens here, at parse time, so every downstream path
+        // (condition evaluation, index lookups, INSERT/UPDATE/IN/HAVING
+        // which share this method) sees a real Boolean and never a stray
+        // Integer that Boolean.parseBoolean("1") would silently turn FALSE.
+        if (columnType == Boolean.class) {
+            return SqlParsingUtils.parseBooleanLiteral(valueStr);
+        }
+        return parseNumericLiteral(valueStr, columnType);
+    }
+
+    private Object parseSpecialConditionValue(String valueStr) {
+        Object uuidValue = parseUuidConditionValue(valueStr);
+        if (uuidValue != MISSING_LITERAL) {
+            return uuidValue;
+        }
+        Object sequenceValue = parseSequenceConditionValue(valueStr);
+        if (sequenceValue != MISSING_LITERAL) {
+            return sequenceValue;
+        }
+        Matcher cast = POSTFIX_CAST.matcher(valueStr.trim());
+        return cast.matches()
+                ? parseCastLiteral(cast.group(1), cast.group(2).toUpperCase(Locale.ROOT))
+                : MISSING_LITERAL;
+    }
+
+    private Object parseUuidConditionValue(String valueStr) {
+        Matcher uuidFunction = UUID_FUNCTION_CALL.matcher(valueStr.trim());
+        if (!uuidFunction.matches()) {
+            return MISSING_LITERAL;
+        }
+        return "GEN_RANDOM_UUID".equalsIgnoreCase(uuidFunction.group(1))
+                ? UuidType.randomV4() : UuidType.timeOrderedV7();
+    }
+
+    private Object parseSequenceConditionValue(String valueStr) {
+        Matcher sequenceCall = SEQUENCE_VALUE_CALL.matcher(valueStr.trim());
+        if (!sequenceCall.matches()) {
+            return MISSING_LITERAL;
+        }
+        SequenceManager manager = currentDatabase != null
+                ? currentDatabase.getSequenceManager() : SequenceManager.CURRENT.get();
+        if (manager == null) {
+            return MISSING_LITERAL;
+        }
+        String name = sequenceArgument(sequenceCall.group(2));
+        return "CURRVAL".equalsIgnoreCase(sequenceCall.group(1))
+                ? manager.currVal(name) : manager.nextVal(name);
+    }
+
+    private static Object parseBooleanKeywordValue(String valueStr, Class<?> columnType) {
+        if (columnType != Boolean.class) {
+            throw new IllegalArgumentException(MessageConstants.ERROR_BOOLEAN_VALUE_PREFIX + valueStr
+                    + ErrorMessages.TYPE_MISMATCH_SUFFIX + columnType.getSimpleName());
+        }
+        return Boolean.parseBoolean(valueStr);
     }
 
     private static boolean isInetCast(String castType) {
@@ -8239,18 +8010,36 @@ LOGGER.debug("No WHERE clause in DELETE query");
         // uppercases the extracted literal here (all types, matching the
         // pre-#49 whole-query uppercase); default leaves case untouched.
         String strippedValue = SqlParsingUtils.normalizeStringLiteralCase(SqlLexer.extractStringLiteral(valueStr));
-        if (columnType == String.class) return strippedValue;
+        Object common = parseCommonTypedString(strippedValue, columnType);
+        return common != MISSING_LITERAL ? common : parseSpecialTypedString(strippedValue, columnType);
+    }
+
+    private static Object parseCommonTypedString(String strippedValue, Class<?> columnType) {
+        if (columnType == String.class || columnType == EnumType.class) return strippedValue;
         if (columnType == JsonbType.class) return JsonbType.canonical(strippedValue);
         if (columnType == ArrayType.class) return ArrayType.parse(strippedValue);
         if (columnType == IntervalType.class) return IntervalType.canonical(IntervalType.parse(strippedValue));
         if (columnType == InetType.class || columnType == CidrType.class) return InetType.canonical(strippedValue);
         if (columnType == BitType.class || columnType == BitVaryingType.class) return BitType.parse(strippedValue);
-        if (columnType == EnumType.class) return strippedValue;
-        if (columnType == LocalDate.class && CharOps.isLocalDateLiteral(strippedValue)) return LocalDate.parse(strippedValue);
-        if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeMillisLiteral(strippedValue)) return LocalDateTime.parse(strippedValue, DATETIME_MS_FORMATTER);
-        if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeLiteral(strippedValue)) return LocalDateTime.parse(strippedValue, DATETIME_FORMATTER);
-        if (columnType == UUID.class && strippedValue.matches(UUID_PATTERN)) return UUID.fromString(strippedValue);
-        if (columnType == Character.class && strippedValue.length() == 1) return strippedValue.charAt(0);
+        return MISSING_LITERAL;
+    }
+
+    private static Object parseSpecialTypedString(String strippedValue, Class<?> columnType) {
+        if (columnType == LocalDate.class && CharOps.isLocalDateLiteral(strippedValue)) {
+            return LocalDate.parse(strippedValue);
+        }
+        if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeMillisLiteral(strippedValue)) {
+            return LocalDateTime.parse(strippedValue, DATETIME_MS_FORMATTER);
+        }
+        if (columnType == LocalDateTime.class && CharOps.isLocalDateTimeLiteral(strippedValue)) {
+            return LocalDateTime.parse(strippedValue, DATETIME_FORMATTER);
+        }
+        if (columnType == UUID.class && strippedValue.matches(UUID_PATTERN)) {
+            return UUID.fromString(strippedValue);
+        }
+        if (columnType == Character.class && strippedValue.length() == 1) {
+            return strippedValue.charAt(0);
+        }
         throw new IllegalArgumentException("Value '" + strippedValue + ErrorMessages.TYPE_MISMATCH_SUFFIX + columnType.getSimpleName());
     }
 
@@ -8964,31 +8753,61 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
                 .findFirst()
                 .orElse(column);
     }
-    private OperatorInfo findOperator(String condStr, Pattern[] operatorPatterns) {
-        int parenDepth = 0;
-        boolean inQuotes = false;
+    private final class OperatorScanState {
+        int parenDepth;
+        boolean inQuotes;
         int subQueryStart = -1;
 
-        for (int i = 0; i < condStr.length(); i++) {
+        /** Returns true when the character is consumed by quote/paren bookkeeping. */
+        boolean advance(String condStr, int i) {
             char c = condStr.charAt(i);
             if (c == '\'') {
                 inQuotes = !inQuotes;
-            } else if (!inQuotes) {
-                if (c == '(') {
-                    parenDepth++;
-                    if (isSubQueryStart(condStr, i, parenDepth)) {
-                        subQueryStart = i;
-                    }
-                } else if (c == ')') {
-                    parenDepth--;
-                    if (parenDepth == 0 && subQueryStart != -1) {
-                        subQueryStart = -1;
-                    }
-                } else if (canMatchOperator(parenDepth, subQueryStart, i, condStr.length())) {
-                    OperatorInfo opInfo = tryMatchOperatorAt(condStr, i, operatorPatterns);
-                    if (opInfo != null) {
-                        return opInfo;
-                    }
+                return true;
+            }
+            if (inQuotes) {
+                return true;
+            }
+            if (c == '(') {
+                return advanceOpenParen(condStr, i);
+            }
+            if (c == ')') {
+                return advanceCloseParen();
+            }
+            return false;
+        }
+
+        private boolean advanceOpenParen(String condStr, int i) {
+            parenDepth++;
+            if (isSubQueryStart(condStr, i, parenDepth)) {
+                subQueryStart = i;
+            }
+            return true;
+        }
+
+        private boolean advanceCloseParen() {
+            parenDepth--;
+            if (parenDepth == 0 && subQueryStart != -1) {
+                subQueryStart = -1;
+            }
+            return true;
+        }
+
+        boolean canMatchOperatorAt(int i, int length) {
+            return canMatchOperator(parenDepth, subQueryStart, i, length);
+        }
+    }
+
+    private OperatorInfo findOperator(String condStr, Pattern[] operatorPatterns) {
+        OperatorScanState state = new OperatorScanState();
+        for (int i = 0; i < condStr.length(); i++) {
+            if (state.advance(condStr, i)) {
+                continue;
+            }
+            if (state.canMatchOperatorAt(i, condStr.length())) {
+                OperatorInfo opInfo = tryMatchOperatorAt(condStr, i, operatorPatterns);
+                if (opInfo != null) {
+                    return opInfo;
                 }
             }
         }
@@ -9499,24 +9318,23 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
             return null;
         }
         StringBuilder sb = new StringBuilder(input.length());
-        boolean inQuotedIdentifier = false;
-        boolean inStringLiteral = false;
+        UppercaseSqlState state = new UppercaseSqlState();
         for (int i = 0; i < input.length(); i++) {
+            i = state.append(input, sb, i);
+        }
+        return sb.toString();
+    }
+
+    private static final class UppercaseSqlState {
+        private boolean inQuotedIdentifier;
+        private boolean inStringLiteral;
+
+        int append(String input, StringBuilder sb, int i) {
             char c = input.charAt(i);
             if (inStringLiteral) {
-                sb.append(c);
-                if (c == '\\' && i + 1 < input.length()) {
-                    sb.append(input.charAt(i + 1));
-                    i++;
-                } else if (c == '\'') {
-                    if (i + 1 < input.length() && input.charAt(i + 1) == '\'') {
-                        sb.append(input.charAt(i + 1));
-                        i++;
-                    } else {
-                        inStringLiteral = false;
-                    }
-                }
-            } else if (c == '\'') {
+                return appendInStringLiteral(input, sb, i, c);
+            }
+            if (c == '\'') {
                 inStringLiteral = true;
                 sb.append(c);
             } else if (c == '"') {
@@ -9525,8 +9343,24 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
             } else {
                 sb.append(inQuotedIdentifier ? c : Character.toUpperCase(c));
             }
+            return i;
         }
-        return sb.toString();
+
+        private int appendInStringLiteral(String input, StringBuilder sb, int i, char c) {
+            sb.append(c);
+            if (c == '\\' && i + 1 < input.length()) {
+                sb.append(input.charAt(i + 1));
+                return i + 1;
+            }
+            if (c == '\'') {
+                if (i + 1 < input.length() && input.charAt(i + 1) == '\'') {
+                    sb.append(input.charAt(i + 1));
+                    return i + 1;
+                }
+                inStringLiteral = false;
+            }
+            return i;
+        }
     }
 
     /**

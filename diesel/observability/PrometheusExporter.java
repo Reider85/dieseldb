@@ -236,22 +236,7 @@ public final class PrometheusExporter {
         sb.append('{');
         boolean first = true;
         if (hasLabels) {
-            int i = 0;
-            while (i < labels.length()) {
-                int eq = labels.indexOf('=', i);
-                int comma = labels.indexOf(',', eq + 1);
-                if (comma < 0) {
-                    comma = labels.length();
-                }
-                if (!first) {
-                    sb.append(',');
-                }
-                first = false;
-                sb.append(labels, i, eq).append("=\"")
-                        .append(escapeLabelValue(labels.substring(eq + 1, comma)))
-                        .append('"');
-                i = comma + 1;
-            }
+            first = appendLabelPairs(sb, labels);
         }
         if (boundary != null) {
             if (!first) {
@@ -261,6 +246,28 @@ public final class PrometheusExporter {
         }
         sb.append('}');
         return sb.toString();
+    }
+
+    /** Appends {@code k="v"} pairs from an internal label string; returns whether none were added. */
+    private static boolean appendLabelPairs(StringBuilder sb, String labels) {
+        boolean first = true;
+        int i = 0;
+        while (i < labels.length()) {
+            int eq = labels.indexOf('=', i);
+            int comma = labels.indexOf(',', eq + 1);
+            if (comma < 0) {
+                comma = labels.length();
+            }
+            if (!first) {
+                sb.append(',');
+            }
+            first = false;
+            sb.append(labels, i, eq).append("=\"")
+                    .append(escapeLabelValue(labels.substring(eq + 1, comma)))
+                    .append('"');
+            i = comma + 1;
+        }
+        return first;
     }
 
     /**

@@ -60,33 +60,14 @@ final class IncrementalRefresher {
             return false;
         }
 
-        Map<String, List<Map<String, Object>>> afterRows = new HashMap<>();
-        Map<String, List<Map<String, Object>>> beforeRows = new HashMap<>();
-        for (MaterializedViewDeltaJournal.Record record : pending) {
-            if (record.getAfter() != null) {
-                afterRows.computeIfAbsent(record.getTable(), k -> new ArrayList<>()).add(record.getAfter());
-            }
-            if (record.getBefore() != null) {
-                beforeRows.computeIfAbsent(record.getTable(), k -> new ArrayList<>()).add(record.getBefore());
-            }
-        }
-
-        List<Map<String, Object>> removed = evaluate(select, source, beforeRows, viewTable);
-        List<Map<String, Object>> added = evaluate(select, source, afterRows, viewTable);
+        PendingRows rows = splitPendingRows(pending);
+        List<Map<String, Object>> removed = evaluate(select, source, rows.before(), viewTable);
+        List<Map<String, Object>> added = evaluate(select, source, rows.after(), viewTable);
 
         boolean insertsOnly = pending.stream().allMatch(
                 record -> "INSERT".equals(record.getOperation()));
         List<String> viewColumns = viewTable.getColumns();
-        Map<String, Integer> indexByKey = new HashMap<>();
-        if (!insertsOnly) {
-            List<Map<String, Object>> currentRows = viewTable.rowMirror();
-            for (int i = 0; i < currentRows.size(); i++) {
-                Map<String, Object> row = currentRows.get(i);
-                if (row != null) {
-                    indexByKey.putIfAbsent(key(row, viewColumns), i);
-                }
-            }
-        }
+        Map<String, Integer> indexByKey = insertsOnly ? Map.of() : keyIndex(viewTable, viewColumns);
         Set<String> deleteKeys = new HashSet<>();
         for (Map<String, Object> row : removed) {
             deleteKeys.add(key(row, viewColumns));
@@ -98,6 +79,45 @@ final class IncrementalRefresher {
             upserts.put(key, row);
         }
 
+        applyDelta(viewTable, viewColumns, indexByKey, deleteKeys, upserts);
+        long cursor = journal.latestSeq(definition.getSourceTables());
+        manager.setLastRefreshCsn(definition.getViewName(), cursor);
+        database.updateMaterializedViewCursor(definition.getViewName(), cursor);
+        database.invalidateCaches();
+        return true;
+    }
+
+    private record PendingRows(Map<String, List<Map<String, Object>>> after,
+                               Map<String, List<Map<String, Object>>> before) {}
+
+    private PendingRows splitPendingRows(List<MaterializedViewDeltaJournal.Record> pending) {
+        Map<String, List<Map<String, Object>>> afterRows = new HashMap<>();
+        Map<String, List<Map<String, Object>>> beforeRows = new HashMap<>();
+        for (MaterializedViewDeltaJournal.Record record : pending) {
+            if (record.getAfter() != null) {
+                afterRows.computeIfAbsent(record.getTable(), k -> new ArrayList<>()).add(record.getAfter());
+            }
+            if (record.getBefore() != null) {
+                beforeRows.computeIfAbsent(record.getTable(), k -> new ArrayList<>()).add(record.getBefore());
+            }
+        }
+        return new PendingRows(afterRows, beforeRows);
+    }
+
+    private Map<String, Integer> keyIndex(Table viewTable, List<String> viewColumns) {
+        List<Map<String, Object>> currentRows = viewTable.rowMirror();
+        Map<String, Integer> indexByKey = new HashMap<>();
+        for (int i = 0; i < currentRows.size(); i++) {
+            Map<String, Object> row = currentRows.get(i);
+            if (row != null) {
+                indexByKey.putIfAbsent(key(row, viewColumns), i);
+            }
+        }
+        return indexByKey;
+    }
+
+    private void applyDelta(Table viewTable, List<String> viewColumns, Map<String, Integer> indexByKey,
+                            Set<String> deleteKeys, Map<String, Map<String, Object>> upserts) {
         List<Integer> deleteIndexes = new ArrayList<>();
         for (String key : deleteKeys) {
             Integer index = indexByKey.get(key);
@@ -115,13 +135,7 @@ final class IncrementalRefresher {
                 inserts.add(entry.getValue());
             }
         }
-
         viewTable.applyMvDelta(deleteIndexes, updates, inserts);
-        long cursor = journal.latestSeq(definition.getSourceTables());
-        manager.setLastRefreshCsn(definition.getViewName(), cursor);
-        database.updateMaterializedViewCursor(definition.getViewName(), cursor);
-        database.invalidateCaches();
-        return true;
     }
 
     /** Rejects definitions whose result cannot be derived row-locally. */
@@ -155,20 +169,38 @@ final class IncrementalRefresher {
             }
             Table shadow = source.createMvShadow(
                     MaterializedViewRefresher.mapToTableColumns(entry.getValue(), source));
-            Object rows = select.execute(shadow);
-            if (rows instanceof List<?> list) {
-                for (Object item : list) {
-                    if (item instanceof Map<?, ?> map) {
-                        Map<String, Object> row = new LinkedHashMap<>();
-                        for (Map.Entry<?, ?> cell : map.entrySet()) {
-                            row.put(String.valueOf(cell.getKey()), cell.getValue());
-                        }
-                        result.addAll(MaterializedViewRefresher.mapToTableColumns(List.of(row), viewTable));
-                    }
-                }
+            result.addAll(evaluateOnShadow(select, shadow, viewTable));
+        }
+        return result;
+    }
+
+    private List<Map<String, Object>> evaluateOnShadow(SelectQuery select, Table shadow, Table viewTable) {
+        Object rows = select.execute(shadow);
+        return rows instanceof List<?> list
+                ? collectShadowRows(list, viewTable)
+                : new ArrayList<>();
+    }
+
+    private static List<Map<String, Object>> collectShadowRows(List<?> rows, Table viewTable) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Object item : rows) {
+            if (item instanceof Map<?, ?> map) {
+                result.addAll(mapShadowRow(map, viewTable));
             }
         }
         return result;
+    }
+
+    private static List<Map<String, Object>> mapShadowRow(Map<?, ?> map, Table viewTable) {
+        return MaterializedViewRefresher.mapToTableColumns(List.of(stringKeyedCopy(map)), viewTable);
+    }
+
+    private static Map<String, Object> stringKeyedCopy(Map<?, ?> map) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> cell : map.entrySet()) {
+            row.put(String.valueOf(cell.getKey()), cell.getValue());
+        }
+        return row;
     }
 
     private static String key(Map<String, Object> row, List<String> columns) {

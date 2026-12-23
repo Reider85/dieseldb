@@ -108,20 +108,25 @@ public final class TableReturningFunction {
         }
         Table table = new Table(database, tableName, columns, columnTypes, null, null);
         for (Map<String, Object> source : rows) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            for (SqlFunction.ReturnColumn column : returnColumns) {
-                Object value = source.get(column.name());
-                for (Map.Entry<String, Object> entry : source.entrySet()) {
-                    if (entry.getKey().equalsIgnoreCase(column.name())) {
-                        value = entry.getValue();
-                        break;
-                    }
-                }
-                row.put(column.name(), FunctionTypes.coerce(value, column.type()));
-            }
-            table.addRow(row);
+            table.addRow(coerceRow(returnColumns, source));
         }
         return table;
+    }
+
+    private static Map<String, Object> coerceRow(List<SqlFunction.ReturnColumn> returnColumns,
+                                                 Map<String, Object> source) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (SqlFunction.ReturnColumn column : returnColumns) {
+            Object value = source.get(column.name());
+            for (Map.Entry<String, Object> entry : source.entrySet()) {
+                if (entry.getKey().equalsIgnoreCase(column.name())) {
+                    value = entry.getValue();
+                    break;
+                }
+            }
+            row.put(column.name(), FunctionTypes.coerce(value, column.type()));
+        }
+        return row;
     }
 
     private static List<Map<String, Object>> evaluateBody(SqlFunction function, List<Object> arguments) {
@@ -172,6 +177,8 @@ public final class TableReturningFunction {
 
     private record UnionPart(String sql, boolean all) {}
 
+    private record UnionMarker(int nextIndex, boolean all) {}
+
     private static List<UnionPart> splitUnion(String text) {
         List<UnionPart> parts = new ArrayList<>();
         int depth = 0;
@@ -186,28 +193,38 @@ public final class TableReturningFunction {
                 depth++;
             } else if (!quoted && c == ')') {
                 depth--;
-            } else if (!quoted && depth == 0 && isWordAt(text, i, "UNION")) {
-                String part = text.substring(start, i).trim();
-                if (!part.isEmpty()) {
-                    parts.add(new UnionPart(part, unionAll));
-                }
-                int end = i + 5;
-                while (end < text.length() && Character.isWhitespace(text.charAt(end))) {
-                    end++;
-                }
-                unionAll = text.regionMatches(true, end, "ALL", 0, 3);
-                if (unionAll) {
-                    end += 3;
-                }
-                i = end - 1;
-                start = end;
+            } else if (isUnionBoundary(text, i, quoted, depth)) {
+                addUnionPart(parts, text.substring(start, i).trim(), unionAll);
+                UnionMarker marker = consumeUnion(text, i);
+                unionAll = marker.all();
+                i = marker.nextIndex() - 1;
+                start = marker.nextIndex();
             }
         }
-        String last = text.substring(start).trim();
-        if (!last.isEmpty()) {
-            parts.add(new UnionPart(last, unionAll));
-        }
+        addUnionPart(parts, text.substring(start).trim(), unionAll);
         return parts;
+    }
+
+    private static boolean isUnionBoundary(String text, int index, boolean quoted, int depth) {
+        return !quoted && depth == 0 && isWordAt(text, index, "UNION");
+    }
+
+    private static void addUnionPart(List<UnionPart> parts, String part, boolean unionAll) {
+        if (!part.isEmpty()) {
+            parts.add(new UnionPart(part, unionAll));
+        }
+    }
+
+    private static UnionMarker consumeUnion(String text, int unionIndex) {
+        int end = unionIndex + 5;
+        while (end < text.length() && Character.isWhitespace(text.charAt(end))) {
+            end++;
+        }
+        boolean unionAll = text.regionMatches(true, end, "ALL", 0, 3);
+        if (unionAll) {
+            end += 3;
+        }
+        return new UnionMarker(end, unionAll);
     }
 
     private static List<String> splitTopLevel(String text, char delimiter) {

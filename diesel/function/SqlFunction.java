@@ -159,42 +159,61 @@ public final class SqlFunction implements Serializable {
         List<String> names = new ArrayList<>();
         List<Class<?>> types = new ArrayList<>();
         Map<String, DefaultArgument> defaults = new LinkedHashMap<>();
-        if (params != null && !params.isBlank()) {
-            for (String part : splitTopLevel(params, ',')) {
-                List<String> pairAndDefault = splitTopLevel(part, '=');
-                String[] pair = pairAndDefault.get(0).split(":", 2);
-                if (pair.length != 2) {
-                    throw new IllegalArgumentException("Invalid stored function parameter: " + part);
-                }
-                names.add(pair[0]);
-                types.add(FunctionTypes.javaType(pair[1]));
-                if (pairAndDefault.size() > 1) {
-                    defaults.put(pair[0], DefaultArgument.parse(pairAndDefault.get(1)));
-                }
-            }
-        }
+        parseParameters(params, names, types, defaults);
         java.util.regex.Matcher table = java.util.regex.Pattern.compile("(?is)^TABLE\\s*\\((.*)\\)\\s*$")
                 .matcher(returnTypeName == null ? "" : returnTypeName.trim());
         if (table.matches()) {
-            List<ReturnColumn> columns = new ArrayList<>();
-            for (String part : splitTopLevel(table.group(1), ',')) {
-                java.util.regex.Matcher column = java.util.regex.Pattern.compile(
-                        "(?i)^\\s*(?:(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+)?([\\w\\[\\]]+)\\s*$")
-                        .matcher(part.trim());
-                if (!column.matches()) {
-                    throw new IllegalArgumentException("Invalid table function column: " + part);
-                }
-                String columnName = column.group(1) == null ? "COLUMN" + (columns.size() + 1) : column.group(1);
-                if (columnName.startsWith("\"") && columnName.endsWith("\"")) {
-                    columnName = columnName.substring(1, columnName.length() - 1);
-                }
-                columns.add(new ReturnColumn(columnName, FunctionTypes.javaType(column.group(2))));
-            }
             return new SqlFunction(name, names, types, Object.class, returnTypeName, language,
-                    volatility, bodySql, columns, defaults);
+                    volatility, bodySql, parseTableColumns(table.group(1)), defaults);
         }
         return new SqlFunction(name, names, types, FunctionTypes.javaType(returnTypeName),
                 returnTypeName, language, volatility, bodySql, List.of(), defaults);
+    }
+
+    private static void parseParameters(String params, List<String> names, List<Class<?>> types,
+                                        Map<String, DefaultArgument> defaults) {
+        if (params == null || params.isBlank()) {
+            return;
+        }
+        for (String part : splitTopLevel(params, ',')) {
+            parseParameter(part, names, types, defaults);
+        }
+    }
+
+    private static void parseParameter(String part, List<String> names, List<Class<?>> types,
+                                       Map<String, DefaultArgument> defaults) {
+        List<String> pairAndDefault = splitTopLevel(part, '=');
+        String[] pair = pairAndDefault.get(0).split(":", 2);
+        if (pair.length != 2) {
+            throw new IllegalArgumentException("Invalid stored function parameter: " + part);
+        }
+        names.add(pair[0]);
+        types.add(FunctionTypes.javaType(pair[1]));
+        if (pairAndDefault.size() > 1) {
+            defaults.put(pair[0], DefaultArgument.parse(pairAndDefault.get(1)));
+        }
+    }
+
+    private static List<ReturnColumn> parseTableColumns(String definition) {
+        List<ReturnColumn> columns = new ArrayList<>();
+        for (String part : splitTopLevel(definition, ',')) {
+            columns.add(parseTableColumn(part, columns.size()));
+        }
+        return columns;
+    }
+
+    private static ReturnColumn parseTableColumn(String part, int columnCount) {
+        java.util.regex.Matcher column = java.util.regex.Pattern.compile(
+                "(?i)^\\s*(?:(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+)?([\\w\\[\\]]+)\\s*$")
+                .matcher(part.trim());
+        if (!column.matches()) {
+            throw new IllegalArgumentException("Invalid table function column: " + part);
+        }
+        String columnName = column.group(1) == null ? "COLUMN" + (columnCount + 1) : column.group(1);
+        if (columnName.startsWith("\"") && columnName.endsWith("\"")) {
+            columnName = columnName.substring(1, columnName.length() - 1);
+        }
+        return new ReturnColumn(columnName, FunctionTypes.javaType(column.group(2)));
     }
 
     private static List<String> splitTopLevel(String text, char delimiter) {

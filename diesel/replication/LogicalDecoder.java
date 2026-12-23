@@ -46,7 +46,6 @@ public class LogicalDecoder {
     public List<LogicalChangeRecord> decode(long startLsn, int maxRecords) {
         List<LogicalChangeRecord> records = new ArrayList<>();
         long current = startLsn;
-        int decodedCount = 0;
         
         // Get all segments from the WAL manager
         NavigableMap<Integer, WALSegment> segments = walManager.getSegments();
@@ -60,57 +59,60 @@ public class LogicalDecoder {
         
         // Find the segment that contains our start LSN
         for (WALSegment segment : segments.values()) {
-            if (decodedCount >= maxRecords && maxRecords > 0) {
+            if (maxRecords > 0 && records.size() >= maxRecords) {
                 break;
             }
-            
-            try {
-                // Read all entries from this segment
-                List<WALEntry> entries = segment.readAll();
-                System.out.println("DEBUG: Segment " + segment.getNumber() + " has " + (entries == null ? "null" : entries.size()) + " entries");
-                if (entries == null || entries.isEmpty()) {
-                    continue;
-                }
-                
-                for (WALEntry entry : entries) {
-                    if (maxRecords > 0 && decodedCount >= maxRecords) {
-                        break;
-                    }
-                    
-                    System.out.println("DEBUG: Processing WAL entry with LSN: " + entry.getLsn() + ", opcode: " + entry.getOp());
-                    
-                    // Skip entries before our start LSN
-                    if (entry.getLsn() < startLsn) {
-                        System.out.println("DEBUG: Skipping entry before start LSN: " + entry.getLsn());
-                        continue;
-                    }
-                    
-                    LogicalChangeRecord record = decodeWALEntry(entry);
-                    if (record != null) {
-                        System.out.println("DEBUG: Decoded record for table: " + record.getTableName() + ", operation: " + record.getOperation());
-                        if (!decodeOnlyPublishedTables || publication.containsTable(record.getTableName())) {
-                            System.out.println("DEBUG: Table " + record.getTableName() + " is in publication, adding record");
-                            records.add(record);
-                            decodedCount++;
-                            
-                            // Update table LSN tracking
-                            tableLsnMap.put(record.getTableName(), entry.getLsn());
-                        } else {
-                            System.out.println("DEBUG: Table " + record.getTableName() + " is NOT in publication, skipping");
-                        }
-                    } else {
-                        System.out.println("DEBUG: decodeWALEntry returned null for entry with LSN: " + entry.getLsn());
-                    }
-                }
-                
-            } catch (Exception e) {
-                // Skip segments that can't be read
-                continue;
-            }
+            decodeSegment(segment, startLsn, maxRecords, records);
         }
         
         currentLsn.set(current);
         return records;
+    }
+
+    /** Decodes one segment's entries, skipping segments that cannot be read. */
+    private void decodeSegment(WALSegment segment, long startLsn, int maxRecords,
+                               List<LogicalChangeRecord> records) {
+        try {
+            List<WALEntry> entries = segment.readAll();
+            System.out.println("DEBUG: Segment " + segment.getNumber() + " has " + (entries == null ? "null" : entries.size()) + " entries");
+            if (entries == null || entries.isEmpty()) {
+                return;
+            }
+            for (WALEntry entry : entries) {
+                if (maxRecords > 0 && records.size() >= maxRecords) {
+                    break;
+                }
+                decodeEntry(entry, startLsn, records);
+            }
+        } catch (Exception e) {
+            // Skip segments that can't be read
+        }
+    }
+
+    /** Decodes a single WAL entry and records it when it belongs to the publication. */
+    private void decodeEntry(WALEntry entry, long startLsn, List<LogicalChangeRecord> records) {
+        System.out.println("DEBUG: Processing WAL entry with LSN: " + entry.getLsn() + ", opcode: " + entry.getOp());
+        
+        // Skip entries before our start LSN
+        if (entry.getLsn() < startLsn) {
+            System.out.println("DEBUG: Skipping entry before start LSN: " + entry.getLsn());
+            return;
+        }
+        
+        LogicalChangeRecord record = decodeWALEntry(entry);
+        if (record == null) {
+            System.out.println("DEBUG: decodeWALEntry returned null for entry with LSN: " + entry.getLsn());
+            return;
+        }
+        if (!decodeOnlyPublishedTables || publication.containsTable(record.getTableName())) {
+            System.out.println("DEBUG: Table " + record.getTableName() + " is in publication, adding record");
+            records.add(record);
+            
+            // Update table LSN tracking
+            tableLsnMap.put(record.getTableName(), entry.getLsn());
+        } else {
+            System.out.println("DEBUG: Table " + record.getTableName() + " is NOT in publication, skipping");
+        }
     }
     
     /**

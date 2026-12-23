@@ -60,163 +60,20 @@ public final class AdminApiHandler implements HttpHandler {
         long startNanos = System.nanoTime();
         try {
             switch (path) {
-                case METRICS_PATH -> {
-                    if (!requireMethod(exchange, method, "GET")) {
-                        return;
-                    }
-                    send(exchange, 200, metrics());
-                }
-                case LOGIN_PATH -> {
-                    if (!requireMethod(exchange, method, "POST")) {
-                        return;
-                    }
-                    login(exchange);
-                }
-                case LOGOUT_PATH -> {
-                    if (!requireMethod(exchange, method, "POST")) {
-                        return;
-                    }
-                    api.logout(token(exchange));
-                    send(exchange, 200, result(true));
-                }
-                case TABLES_PATH -> {
-                    if (!requireMethod(exchange, method, "GET")) {
-                        return;
-                    }
-                    AdminApi.Access access = api.check(token(exchange), null);
-                    if (!authorize(exchange, access)) {
-                        return;
-                    }
-                    JsonObject body = new JsonObject();
-                    body.add("tables", api.tables());
-                    send(exchange, 200, body);
-                }
-                case SCHEMA_PATH -> {
-                    if (!requireMethod(exchange, method, "GET")) {
-                        return;
-                    }
-                    String table = queryParam(exchange, "table");
-                    if (table == null || table.isBlank()) {
-                        send(exchange, 400, error("Missing table parameter", null));
-                        return;
-                    }
-                    AdminApi.Access access = api.check(token(exchange), table);
-                    if (!authorize(exchange, access)) {
-                        return;
-                    }
-                    JsonObject schema = api.schema(table);
-                    if (schema == null) {
-                        send(exchange, 404, error("Table not found: " + table, null));
-                        return;
-                    }
-                    send(exchange, 200, schema);
-                }
-                case QUERY_PATH -> {
-                    if (!requireMethod(exchange, method, "POST")) {
-                        return;
-                    }
-                    String token = token(exchange);
-                    if (!authorize(exchange, api.check(token, null))) {
-                        return;
-                    }
-                    JsonObject body = api.query(token, field(readBody(exchange), "sql"));
-                    send(exchange, body.has("error") ? 400 : 200, body);
-                }
-                case EXPLAIN_PATH -> {
-                    if (!requireMethod(exchange, method, "POST")) {
-                        return;
-                    }
-                    String token = token(exchange);
-                    if (!authorize(exchange, api.check(token, null))) {
-                        return;
-                    }
-                    JsonObject body = api.explain(token, field(readBody(exchange), "sql"));
-                    send(exchange, body.has("error") ? 400 : 200, body);
-                }
-                case HISTORY_PATH -> {
-                    if (!requireMethod(exchange, method, "GET")) {
-                        return;
-                    }
-                    String token = token(exchange);
-                    if (!authorize(exchange, api.check(token, null))) {
-                        return;
-                    }
-                    JsonObject body = api.history(token);
-                    send(exchange, body.has("error") ? 401 : 200, body);
-                }
-                case USERS_PATH -> {
-                    if (requireAdmin(exchange, method, "GET", "POST", "DELETE") == null) {
-                        return;
-                    }
-                    String token = token(exchange);
-                    if (method.equals("GET")) {
-                        send(exchange, 200, api.users());
-                    } else {
-                        String body = readBody(exchange);
-                        JsonObject result = method.equals("POST")
-                                ? api.createUser(token, field(body, "name"), field(body, "password"),
-                                        field(body, "roles"))
-                                : api.deleteUser(token, queryParam(exchange, "name"));
-                        send(exchange, result.has("error") ? 400 : 200, result);
-                    }
-                }
-                case ROLES_PATH -> {
-                    String allowed = requireAdmin(exchange, method, "GET", "POST", "DELETE");
-                    if (allowed == null) {
-                        return;
-                    }
-                    String token = token(exchange);
-                    if (allowed.equals("GET")) {
-                        send(exchange, 200, api.users());
-                    } else {
-                        JsonObject result = allowed.equals("POST")
-                                ? api.createRole(token, field(readBody(exchange), "name"))
-                                : api.deleteRole(token, queryParam(exchange, "name"));
-                        send(exchange, result.has("error") ? 400 : 200, result);
-                    }
-                }
-                case BACKUP_PATH -> {
-                    String allowed = requireAdmin(exchange, method, "GET", "POST");
-                    if (allowed == null) {
-                        return;
-                    }
-                    String token = token(exchange);
-                    JsonObject result = allowed.equals("GET")
-                            ? api.backupStatus(token)
-                            : api.backupStart(token, field(readBody(exchange), "dir"));
-                    send(exchange, result.has("error") ? 400 : 200, result);
-                }
-                case BULK_STATUS_PATH -> {
-                    if (!requireMethod(exchange, method, "GET")) {
-                        return;
-                    }
-                    String token = token(exchange);
-                    if (!authorize(exchange, api.check(token, null))) {
-                        return;
-                    }
-                    JsonObject body = api.bulkStatus(token);
-                    send(exchange, body.has("error") ? 401 : 200, body);
-                }
-                case REPLICATION_PATH -> {
-                    if (!requireMethod(exchange, method, "GET")) {
-                        return;
-                    }
-                    String token = token(exchange);
-                    if (!authorize(exchange, api.check(token, null))) {
-                        return;
-                    }
-                    send(exchange, 200, api.replication(token));
-                }
-                case TRACES_PATH -> {
-                    if (!requireMethod(exchange, method, "GET")) {
-                        return;
-                    }
-                    String token = token(exchange);
-                    if (!authorize(exchange, api.check(token, null))) {
-                        return;
-                    }
-                    send(exchange, 200, traceStore.snapshot());
-                }
+                case METRICS_PATH -> handleMetrics(exchange, method);
+                case LOGIN_PATH -> login(exchange, method);
+                case LOGOUT_PATH -> handleLogout(exchange, method);
+                case TABLES_PATH -> handleTables(exchange, method);
+                case SCHEMA_PATH -> handleSchema(exchange, method);
+                case QUERY_PATH -> handleQuery(exchange, method);
+                case EXPLAIN_PATH -> handleExplain(exchange, method);
+                case HISTORY_PATH -> handleHistory(exchange, method);
+                case USERS_PATH -> handleUsers(exchange, method);
+                case ROLES_PATH -> handleRoles(exchange, method);
+                case BACKUP_PATH -> handleBackup(exchange, method);
+                case BULK_STATUS_PATH -> handleBulkStatus(exchange, method);
+                case REPLICATION_PATH -> handleReplication(exchange, method);
+                case TRACES_PATH -> handleTraces(exchange, method);
                 default -> send(exchange, 404, error("Unknown API path: " + path, null));
             }
         } catch (RuntimeException e) {
@@ -231,7 +88,17 @@ public final class AdminApiHandler implements HttpHandler {
         }
     }
 
-    private void login(HttpExchange exchange) throws IOException {
+    private void handleMetrics(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "GET")) {
+            return;
+        }
+        send(exchange, 200, metrics());
+    }
+
+    private void login(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "POST")) {
+            return;
+        }
         String body = readBody(exchange);
         JsonObject session = api.login(field(body, "username"), field(body, "password"));
         if (session == null) {
@@ -239,6 +106,163 @@ public final class AdminApiHandler implements HttpHandler {
             return;
         }
         send(exchange, 200, session);
+    }
+
+    private void handleLogout(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "POST")) {
+            return;
+        }
+        api.logout(token(exchange));
+        send(exchange, 200, result(true));
+    }
+
+    private void handleTables(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "GET")) {
+            return;
+        }
+        AdminApi.Access access = api.check(token(exchange), null);
+        if (!authorize(exchange, access)) {
+            return;
+        }
+        JsonObject body = new JsonObject();
+        body.add("tables", api.tables());
+        send(exchange, 200, body);
+    }
+
+    private void handleSchema(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "GET")) {
+            return;
+        }
+        String table = queryParam(exchange, "table");
+        if (table == null || table.isBlank()) {
+            send(exchange, 400, error("Missing table parameter", null));
+            return;
+        }
+        AdminApi.Access access = api.check(token(exchange), table);
+        if (!authorize(exchange, access)) {
+            return;
+        }
+        JsonObject schema = api.schema(table);
+        if (schema == null) {
+            send(exchange, 404, error("Table not found: " + table, null));
+            return;
+        }
+        send(exchange, 200, schema);
+    }
+
+    private void handleQuery(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "POST")) {
+            return;
+        }
+        String token = token(exchange);
+        if (!authorize(exchange, api.check(token, null))) {
+            return;
+        }
+        JsonObject body = api.query(token, field(readBody(exchange), "sql"));
+        send(exchange, body.has("error") ? 400 : 200, body);
+    }
+
+    private void handleExplain(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "POST")) {
+            return;
+        }
+        String token = token(exchange);
+        if (!authorize(exchange, api.check(token, null))) {
+            return;
+        }
+        JsonObject body = api.explain(token, field(readBody(exchange), "sql"));
+        send(exchange, body.has("error") ? 400 : 200, body);
+    }
+
+    private void handleHistory(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "GET")) {
+            return;
+        }
+        String token = token(exchange);
+        if (!authorize(exchange, api.check(token, null))) {
+            return;
+        }
+        JsonObject body = api.history(token);
+        send(exchange, body.has("error") ? 401 : 200, body);
+    }
+
+    private void handleUsers(HttpExchange exchange, String method) throws IOException {
+        if (requireAdmin(exchange, method, "GET", "POST", "DELETE") == null) {
+            return;
+        }
+        String token = token(exchange);
+        if (method.equals("GET")) {
+            send(exchange, 200, api.users());
+            return;
+        }
+        String body = readBody(exchange);
+        JsonObject result = method.equals("POST")
+                ? api.createUser(token, field(body, "name"), field(body, "password"),
+                        field(body, "roles"))
+                : api.deleteUser(token, queryParam(exchange, "name"));
+        send(exchange, result.has("error") ? 400 : 200, result);
+    }
+
+    private void handleRoles(HttpExchange exchange, String method) throws IOException {
+        String allowed = requireAdmin(exchange, method, "GET", "POST", "DELETE");
+        if (allowed == null) {
+            return;
+        }
+        String token = token(exchange);
+        if (allowed.equals("GET")) {
+            send(exchange, 200, api.users());
+            return;
+        }
+        JsonObject result = allowed.equals("POST")
+                ? api.createRole(token, field(readBody(exchange), "name"))
+                : api.deleteRole(token, queryParam(exchange, "name"));
+        send(exchange, result.has("error") ? 400 : 200, result);
+    }
+
+    private void handleBackup(HttpExchange exchange, String method) throws IOException {
+        String allowed = requireAdmin(exchange, method, "GET", "POST");
+        if (allowed == null) {
+            return;
+        }
+        String token = token(exchange);
+        JsonObject result = allowed.equals("GET")
+                ? api.backupStatus(token)
+                : api.backupStart(token, field(readBody(exchange), "dir"));
+        send(exchange, result.has("error") ? 400 : 200, result);
+    }
+
+    private void handleBulkStatus(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "GET")) {
+            return;
+        }
+        String token = token(exchange);
+        if (!authorize(exchange, api.check(token, null))) {
+            return;
+        }
+        JsonObject body = api.bulkStatus(token);
+        send(exchange, body.has("error") ? 401 : 200, body);
+    }
+
+    private void handleReplication(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "GET")) {
+            return;
+        }
+        String token = token(exchange);
+        if (!authorize(exchange, api.check(token, null))) {
+            return;
+        }
+        send(exchange, 200, api.replication(token));
+    }
+
+    private void handleTraces(HttpExchange exchange, String method) throws IOException {
+        if (!requireMethod(exchange, method, "GET")) {
+            return;
+        }
+        String token = token(exchange);
+        if (!authorize(exchange, api.check(token, null))) {
+            return;
+        }
+        send(exchange, 200, traceStore.snapshot());
     }
 
     private String requireAdmin(HttpExchange exchange, String method, String... allowed)
@@ -300,16 +324,23 @@ public final class AdminApiHandler implements HttpHandler {
             if (!metricName.equals(histogram.getName())) {
                 continue;
             }
-            long[] buckets = histogram.bucketCounts();
-            for (int i = 0; i < counts.length; i++) {
-                counts[i] += buckets[i];
-            }
+            accumulateBuckets(counts, histogram.bucketCounts());
             total += histogram.count();
         }
         if (total == 0) {
             return 0.0;
         }
         long rank = (long) Math.ceil(quantile * total);
+        return interpolatePercentile(bounds, counts, rank);
+    }
+
+    private static void accumulateBuckets(long[] counts, long[] buckets) {
+        for (int i = 0; i < counts.length; i++) {
+            counts[i] += buckets[i];
+        }
+    }
+
+    private static double interpolatePercentile(double[] bounds, long[] counts, long rank) {
         long cumulative = 0;
         for (int i = 0; i < counts.length; i++) {
             if (counts[i] == 0) {
@@ -317,13 +348,18 @@ public final class AdminApiHandler implements HttpHandler {
             }
             cumulative += counts[i];
             if (cumulative >= rank) {
-                double lower = i == 0 ? 0.0 : bounds[i - 1];
-                double upper = i < bounds.length ? bounds[i] : bounds[bounds.length - 1];
-                double within = (rank - (cumulative - counts[i])) / (double) counts[i];
-                return lower + within * (upper - lower);
+                return percentileInBucket(bounds, counts, rank, cumulative, i);
             }
         }
         return 0.0;
+    }
+
+    private static double percentileInBucket(double[] bounds, long[] counts, long rank,
+                                             long cumulative, int bucket) {
+        double lower = bucket == 0 ? 0.0 : bounds[bucket - 1];
+        double upper = bucket < bounds.length ? bounds[bucket] : bounds[bounds.length - 1];
+        double within = (rank - (cumulative - counts[bucket])) / (double) counts[bucket];
+        return lower + within * (upper - lower);
     }
 
     private static String readBody(HttpExchange exchange) throws IOException {

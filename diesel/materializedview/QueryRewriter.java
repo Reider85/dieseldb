@@ -36,10 +36,27 @@ public final class QueryRewriter {
         this.usable = usable;
     }
 
+    private record ParsedQuery(String prefix, String candidate, int from, TableName source, String tail) {}
+
     public Rewrite rewrite(String sql) {
         if (sql == null || manager.getAllViews().isEmpty()) {
             return null;
         }
+        ParsedQuery query = parseQuery(sql);
+        if (query == null) {
+            return null;
+        }
+        String key = normalized(query.candidate());
+        for (MaterializedViewDefinition definition : manager.getAllViews()) {
+            Rewrite result = tryRewrite(query, key, definition);
+            if (result != null) {
+                return result;
+            }
+        }
+        return null;
+    }
+
+    private ParsedQuery parseQuery(String sql) {
         String prefix = "";
         String inner = sql.trim();
         Matcher explain = EXPLAIN_PREFIX.matcher(inner);
@@ -51,7 +68,6 @@ public final class QueryRewriter {
             return null;
         }
         String candidate = stripTerminator(inner);
-        String key = normalized(candidate);
         int from = findTopLevel(candidate, "FROM");
         if (from < 0) {
             return null;
@@ -60,30 +76,26 @@ public final class QueryRewriter {
         if (source == null) {
             return null;
         }
-        String tail = candidate.substring(source.end());
-        for (MaterializedViewDefinition definition : manager.getAllViews()) {
-            if (!usable.test(definition)) {
-                continue;
-            }
-            List<String> viewColumns = columns.apply(definition.getViewName());
-            if (viewColumns == null || viewColumns.isEmpty()) {
-                continue;
-            }
-            boolean exact = key.equals(normalized(definition.getSelectSql()));
-            if (exact) {
-                Rewrite result = exactRewrite(prefix, candidate, from, source, tail,
-                        definition, viewColumns);
-                if (result != null) {
-                    return result;
-                }
-            }
-            Rewrite result = subsetRewrite(prefix, candidate, from, source, tail,
-                    source.name, definition, viewColumns);
-            if (result != null) {
-                return result;
+        return new ParsedQuery(prefix, candidate, from, source, candidate.substring(source.end()));
+    }
+
+    private Rewrite tryRewrite(ParsedQuery query, String key, MaterializedViewDefinition definition) {
+        if (!usable.test(definition)) {
+            return null;
+        }
+        List<String> viewColumns = columns.apply(definition.getViewName());
+        if (viewColumns == null || viewColumns.isEmpty()) {
+            return null;
+        }
+        if (key.equals(normalized(definition.getSelectSql()))) {
+            Rewrite exact = exactRewrite(query.prefix(), query.candidate(), query.from(),
+                    query.source(), query.tail(), definition, viewColumns);
+            if (exact != null) {
+                return exact;
             }
         }
-        return null;
+        return subsetRewrite(query.prefix(), query.candidate(), query.from(), query.source(),
+                query.tail(), query.source().name(), definition, viewColumns);
     }
 
     private Rewrite exactRewrite(String prefix, String sql, int from, TableName source, String tail,
@@ -107,50 +119,73 @@ public final class QueryRewriter {
     private Rewrite subsetRewrite(String prefix, String sql, int from, TableName source, String tail,
                                   String sourceName, MaterializedViewDefinition definition,
                                   List<String> viewColumns) {
-        if (definition.getSourceTables().size() != 1
-                || !definition.readsTable(sourceName)
-                || AGGREGATE.matcher(definition.getSelectSql()).find()
-                || BLOCKED.matcher(definition.getSelectSql()).find()
-                || MV_TAIL.matcher(definition.getSelectSql()).find()
-                || AGGREGATE.matcher(sql).find()
-                || BLOCKED.matcher(sql).find()) {
+        if (!canSubsetRewrite(sourceName, definition, sql)) {
             return null;
         }
         String projection = sql.substring(6, from).trim();
         if (projection.isEmpty() || projection.equals("*")) {
             return null;
         }
-        List<String> projected = new ArrayList<>();
-        for (String item : splitTopLevel(projection)) {
-            String column = item.trim();
-            String alias = null;
-            Matcher aliasMatcher = TRAILING_ALIAS.matcher(column);
-            if (aliasMatcher.matches() && SIMPLE_IDENTIFIER.matcher(aliasMatcher.group(1)).matches()) {
-                column = aliasMatcher.group(1).trim();
-                alias = unquote(aliasMatcher.group(2));
-            }
-            if (!SIMPLE_IDENTIFIER.matcher(column).matches()) {
-                return null;
-            }
-            String viewColumn = findColumn(viewColumns, unquote(column));
-            if (viewColumn == null) {
-                return null;
-            }
-            projected.add(quote(viewColumn) + (alias == null ? "" : " AS " + quote(alias)));
-        }
-        for (SqlLexer.Token token : new SqlLexer().tokenize(tail)) {
-            if (token.type == SqlLexer.TokenType.IDENTIFIER
-                    && findColumn(viewColumns, token.value) == null) {
-                return null;
-            }
-            if (token.type == SqlLexer.TokenType.KEYWORD
-                    && "SELECT".equalsIgnoreCase(token.value)) {
-                return null;
-            }
+        List<String> projected = projectColumns(projection, viewColumns);
+        if (projected == null || !tailUsesOnlyViewColumns(tail, viewColumns)) {
+            return null;
         }
         String rewritten = prefix + "SELECT " + String.join(", ", projected)
                 + " FROM " + definition.getViewName() + tail;
         return new Rewrite(rewritten, definition.getViewName());
+    }
+
+    private boolean canSubsetRewrite(String sourceName, MaterializedViewDefinition definition, String sql) {
+        return definition.getSourceTables().size() == 1
+                && definition.readsTable(sourceName)
+                && !AGGREGATE.matcher(definition.getSelectSql()).find()
+                && !BLOCKED.matcher(definition.getSelectSql()).find()
+                && !MV_TAIL.matcher(definition.getSelectSql()).find()
+                && !AGGREGATE.matcher(sql).find()
+                && !BLOCKED.matcher(sql).find();
+    }
+
+    private List<String> projectColumns(String projection, List<String> viewColumns) {
+        List<String> projected = new ArrayList<>();
+        for (String item : splitTopLevel(projection)) {
+            String rewritten = projectColumn(item.trim(), viewColumns);
+            if (rewritten == null) {
+                return null;
+            }
+            projected.add(rewritten);
+        }
+        return projected;
+    }
+
+    private String projectColumn(String column, List<String> viewColumns) {
+        String alias = null;
+        Matcher aliasMatcher = TRAILING_ALIAS.matcher(column);
+        if (aliasMatcher.matches() && SIMPLE_IDENTIFIER.matcher(aliasMatcher.group(1)).matches()) {
+            column = aliasMatcher.group(1).trim();
+            alias = unquote(aliasMatcher.group(2));
+        }
+        if (!SIMPLE_IDENTIFIER.matcher(column).matches()) {
+            return null;
+        }
+        String viewColumn = findColumn(viewColumns, unquote(column));
+        if (viewColumn == null) {
+            return null;
+        }
+        return quote(viewColumn) + (alias == null ? "" : " AS " + quote(alias));
+    }
+
+    private boolean tailUsesOnlyViewColumns(String tail, List<String> viewColumns) {
+        for (SqlLexer.Token token : new SqlLexer().tokenize(tail)) {
+            if (token.type == SqlLexer.TokenType.IDENTIFIER
+                    && findColumn(viewColumns, token.value) == null) {
+                return false;
+            }
+            if (token.type == SqlLexer.TokenType.KEYWORD
+                    && "SELECT".equalsIgnoreCase(token.value)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String normalized(String sql) {
@@ -181,32 +216,52 @@ public final class QueryRewriter {
         return result;
     }
 
+    private record QuoteState(char quote, int lastIndex) {}
+
     private static int findTopLevel(String sql, String keyword) {
         int depth = 0;
         char quote = 0;
         for (int i = 0; i < sql.length(); i++) {
             char c = sql.charAt(i);
             if (quote != 0) {
-                if (c == quote) {
-                    if (quote == '\'' && i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                        i++;
-                    } else {
-                        quote = 0;
-                    }
-                }
-                continue;
-            }
-            if (c == '\'' || c == '"') {
+                QuoteState state = advanceQuote(sql, i, quote);
+                quote = state.quote();
+                i = state.lastIndex();
+            } else if (c == '\'' || c == '"') {
                 quote = c;
-            } else if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                depth--;
-            } else if (depth == 0 && isKeywordAt(sql, i, keyword)) {
-                return i;
+            } else {
+                depth = updateDepth(sql, i, c, depth, keyword);
+                if (depth == Integer.MIN_VALUE) {
+                    return i;
+                }
             }
         }
         return -1;
+    }
+
+    private static QuoteState advanceQuote(String sql, int index, char quote) {
+        char c = sql.charAt(index);
+        if (c != quote) {
+            return new QuoteState(quote, index);
+        }
+        if (quote == '\'' && index + 1 < sql.length() && sql.charAt(index + 1) == '\'') {
+            return new QuoteState(quote, index + 1);
+        }
+        return new QuoteState('\0', index);
+    }
+
+    /** Returns a sentinel when a top-level keyword is found, otherwise the updated parenthesis depth. */
+    private static int updateDepth(String sql, int index, char c, int depth, String keyword) {
+        if (c == '(') {
+            return depth + 1;
+        }
+        if (c == ')') {
+            return depth - 1;
+        }
+        if (depth == 0 && isKeywordAt(sql, index, keyword)) {
+            return Integer.MIN_VALUE;
+        }
+        return depth;
     }
 
     private static boolean isKeywordAt(String sql, int index, String keyword) {
@@ -227,25 +282,14 @@ public final class QueryRewriter {
     private record TableName(String name, int end) {}
 
     private static TableName readTable(String sql, int fromIndex) {
-        int i = fromIndex;
-        while (i < sql.length() && Character.isWhitespace(sql.charAt(i))) {
-            i++;
-        }
-        if (i >= sql.length()) {
+        int start = skipWhitespace(sql, fromIndex);
+        if (start >= sql.length()) {
             return null;
         }
-        int start = i;
-        if (sql.charAt(i) == '"') {
-            i++;
-            while (i < sql.length() && sql.charAt(i) != '"') {
-                i++;
-            }
-            if (i >= sql.length()) {
-                return null;
-            }
-            String name = sql.substring(start + 1, i);
-            return new TableName(name, i + 1);
+        if (sql.charAt(start) == '"') {
+            return readQuotedTableName(sql, start);
         }
+        int i = start;
         while (i < sql.length() && (Character.isLetterOrDigit(sql.charAt(i))
                 || sql.charAt(i) == '_' || sql.charAt(i) == '$')) {
             i++;
@@ -256,32 +300,56 @@ public final class QueryRewriter {
         return new TableName(unquote(sql.substring(start, i)), i);
     }
 
+    private static int skipWhitespace(String sql, int fromIndex) {
+        int i = fromIndex;
+        while (i < sql.length() && Character.isWhitespace(sql.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private static TableName readQuotedTableName(String sql, int start) {
+        int i = start + 1;
+        while (i < sql.length() && sql.charAt(i) != '"') {
+            i++;
+        }
+        if (i >= sql.length()) {
+            return null;
+        }
+        return new TableName(sql.substring(start + 1, i), i + 1);
+    }
+
+    private record SplitState(int depth, int start, char quote) {}
+
     private static List<String> splitTopLevel(String text) {
         List<String> parts = new ArrayList<>();
-        int depth = 0;
-        int start = 0;
-        char quote = 0;
+        SplitState state = new SplitState(0, 0, '\0');
         for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (quote != 0) {
-                if (c == quote) {
-                    quote = 0;
-                }
-                continue;
-            }
-            if (c == '\'' || c == '"') {
-                quote = c;
-            } else if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                depth--;
-            } else if (c == ',' && depth == 0) {
-                parts.add(text.substring(start, i));
-                start = i + 1;
-            }
+            state = advanceSplit(text, i, state, parts);
         }
-        parts.add(text.substring(start));
+        parts.add(text.substring(state.start()));
         return parts;
+    }
+
+    private static SplitState advanceSplit(String text, int index, SplitState state, List<String> parts) {
+        char c = text.charAt(index);
+        if (state.quote() != 0) {
+            return c == state.quote() ? new SplitState(state.depth(), state.start(), '\0') : state;
+        }
+        if (c == '\'' || c == '"') {
+            return new SplitState(state.depth(), state.start(), c);
+        }
+        if (c == '(') {
+            return new SplitState(state.depth() + 1, state.start(), '\0');
+        }
+        if (c == ')') {
+            return new SplitState(state.depth() - 1, state.start(), '\0');
+        }
+        if (c == ',' && state.depth() == 0) {
+            parts.add(text.substring(state.start(), index));
+            return new SplitState(state.depth(), index + 1, '\0');
+        }
+        return state;
     }
 
     private static String findColumn(List<String> columns, String name) {

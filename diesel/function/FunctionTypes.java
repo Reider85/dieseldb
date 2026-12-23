@@ -67,36 +67,57 @@ public final class FunctionTypes {
         if (value == null || type == null || type == Object.class || type.isInstance(value)) {
             return value;
         }
-        if (value instanceof Number number && isNumeric(type)) {
-            if (type == Integer.class) {
-                return number.intValue();
-            }
-            if (type == Long.class) {
-                return number.longValue();
-            }
-            if (type == Short.class) {
-                return number.shortValue();
-            }
-            if (type == Byte.class) {
-                return number.byteValue();
-            }
-            if (type == Float.class) {
-                return number.floatValue();
-            }
-            if (type == Double.class) {
-                return number.doubleValue();
-            }
-            if (type == BigDecimal.class) {
-                return number instanceof BigDecimal decimal ? decimal : new BigDecimal(number.toString());
-            }
+        Object numeric = coerceIfNumeric(value, type);
+        if (numeric != null) {
+            return numeric;
         }
+        return coerceToNonNumeric(value, type);
+    }
+
+    private static Object coerceIfNumeric(Object value, Class<?> type) {
+        if (value instanceof Number number && isNumeric(type)) {
+            return coerceNumber(number, type);
+        }
+        return null;
+    }
+
+    private static Object coerceToNonNumeric(Object value, Class<?> type) {
         if (type == String.class) {
             return String.valueOf(value);
         }
-        if ((type == Boolean.class || type == boolean.class) && value instanceof String text) {
+        if (isBooleanType(type) && value instanceof String text) {
             return Boolean.valueOf(text);
         }
         throw new IllegalArgumentException("Cannot convert function value " + value + " to " + type.getSimpleName());
+    }
+
+    private static boolean isBooleanType(Class<?> type) {
+        return type == Boolean.class || type == boolean.class;
+    }
+
+    private static Object coerceNumber(Number number, Class<?> type) {
+        if (type == Integer.class) {
+            return number.intValue();
+        }
+        if (type == Long.class) {
+            return number.longValue();
+        }
+        if (type == Short.class) {
+            return number.shortValue();
+        }
+        if (type == Byte.class) {
+            return number.byteValue();
+        }
+        if (type == Float.class) {
+            return number.floatValue();
+        }
+        if (type == Double.class) {
+            return number.doubleValue();
+        }
+        if (type == BigDecimal.class) {
+            return number instanceof BigDecimal decimal ? decimal : new BigDecimal(number.toString());
+        }
+        return null;
     }
 
     public static List<Class<?>> typesOf(List<Object> values) {

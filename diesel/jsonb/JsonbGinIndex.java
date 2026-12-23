@@ -87,6 +87,22 @@ public final class JsonbGinIndex implements Serializable {
         if (probe == null) {
             return List.of();
         }
+        Set<String> required = requiredTerms(probe);
+        if (required.isEmpty()) {
+            return List.of();
+        }
+        BitSet result = intersectPostings(required);
+        if (result == null || result.isEmpty()) {
+            return List.of();
+        }
+        List<Integer> sorted = new ArrayList<>();
+        for (int row = result.nextSetBit(0); row >= 0; row = result.nextSetBit(row + 1)) {
+            sorted.add(row);
+        }
+        return sorted;
+    }
+
+    private Set<String> requiredTerms(Object probe) {
         Set<String> required = new LinkedHashSet<>();
         if (probe instanceof KeyProbe keyProbe) {
             required.add("K:" + keyProbe.key());
@@ -94,36 +110,32 @@ public final class JsonbGinIndex implements Serializable {
             required.add("T:" + termProbe.term());
         } else {
             JsonbValue value = asValue(probe);
-            if (value == null) {
-                return List.of();
-            }
-            for (String term : value.terms()) {
-                required.add("T:" + term);
+            if (value != null) {
+                for (String term : value.terms()) {
+                    required.add("T:" + term);
+                }
             }
         }
-        if (required.isEmpty()) {
-            return List.of();
-        }
+        return required;
+    }
+
+    private BitSet intersectPostings(Set<String> required) {
         BitSet result = null;
         for (String term : required) {
             BitSet bucket = postings.get(term);
             if (bucket == null || bucket.isEmpty()) {
-                return List.of();
+                return null;
             }
             if (result == null) {
                 result = (BitSet) bucket.clone();
-            } else {
-                result.and(bucket);
+                continue;
             }
+            result.and(bucket);
             if (result.isEmpty()) {
-                return List.of();
+                return null;
             }
         }
-        List<Integer> sorted = new ArrayList<>();
-        for (int row = result.nextSetBit(0); row >= 0; row = result.nextSetBit(row + 1)) {
-            sorted.add(row);
-        }
-        return sorted;
+        return result;
     }
 
     private static JsonbValue asValue(Object key) {

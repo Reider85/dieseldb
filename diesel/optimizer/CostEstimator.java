@@ -95,62 +95,87 @@ public final class CostEstimator {
         long totalRows = Math.max(0, table.getLiveRowCount());
         double pages = pageCount(table, totalRows);
         AccessPath best = new SeqScanPath(table.getName(), totalRows, pages, seqPageCost, cpuTupleCost);
-        if (filters == null || filters.isEmpty()) {
+        List<ColumnFilter> usable = usableFilters(table, filters);
+        if (usable.isEmpty()) {
             return best;
         }
 
+        Map<String, ColumnStatistics> stats = table.getColumnStatistics();
+        long matchingRows = matchingRows(stats, usable, totalRows, feedbackMatchingRows);
+        PathSearch search = new PathSearch(table, stats, totalRows, normalizeColumns(projectedColumns),
+                matchingRows, best);
+        for (ColumnFilter filter : usable) {
+            if (!search.consider(filter)) {
+                return search.forcedPath();
+            }
+        }
+        return search.bestWithCombinedBitmap();
+    }
+
+    private List<ColumnFilter> usableFilters(Table table, List<ColumnFilter> filters) {
         List<ColumnFilter> usable = new ArrayList<>();
+        if (filters == null) {
+            return usable;
+        }
         for (ColumnFilter filter : filters) {
             if (filter != null && filter.isIndexable()
                     && table.hasIndexOn(normalizeColumn(filter.getColumn()))) {
                 usable.add(filter);
             }
         }
-        if (usable.isEmpty()) {
-            return best;
-        }
+        return usable;
+    }
 
-        Map<String, ColumnStatistics> stats = table.getColumnStatistics();
-        double selectivity = combinedSelectivity(stats, usable, totalRows);
-        long matchingRows = Math.max(1, Math.round(selectivity * totalRows));
+    private long matchingRows(Map<String, ColumnStatistics> stats, List<ColumnFilter> usable,
+                              long totalRows, long feedbackMatchingRows) {
         if (feedbackMatchingRows > 0) {
-            matchingRows = Math.max(1, Math.min(totalRows, feedbackMatchingRows));
+            return Math.max(1, Math.min(totalRows, feedbackMatchingRows));
         }
-        Set<String> projection = normalizeColumns(projectedColumns);
-        Set<String> considered = new HashSet<>();
-        List<Candidate> bitmapCandidates = new ArrayList<>();
-        List<Candidate> btreeCandidates = new ArrayList<>();
+        double selectivity = combinedSelectivity(stats, usable, totalRows);
+        return Math.max(1, Math.round(selectivity * totalRows));
+    }
 
-        for (ColumnFilter filter : usable) {
+    /** Accumulates per-filter access paths and their combined bitmap + B-tree candidate. */
+    private final class PathSearch {
+        private final Table table;
+        private final Map<String, ColumnStatistics> stats;
+        private final long totalRows;
+        private final Set<String> projection;
+        private final long matchingRows;
+        private final Set<String> considered = new HashSet<>();
+        private final List<Candidate> bitmapCandidates = new ArrayList<>();
+        private final List<Candidate> btreeCandidates = new ArrayList<>();
+        private AccessPath best;
+        private AccessPath forced;
+
+        PathSearch(Table table, Map<String, ColumnStatistics> stats, long totalRows,
+                   Set<String> projection, long matchingRows, AccessPath best) {
+            this.table = table;
+            this.stats = stats;
+            this.totalRows = totalRows;
+            this.projection = projection;
+            this.matchingRows = matchingRows;
+            this.best = best;
+        }
+
+        /** Returns false when the legacy no-statistics fallback forces an immediate index path. */
+        boolean consider(ColumnFilter filter) {
             String column = normalizeColumn(filter.getColumn());
             if (column == null || !considered.add(column)) {
-                continue;
+                return true;
             }
             boolean indexOnly = canUseIndexOnly(table, column, projection, filter);
             double indexPages = indexPageCount(totalRows, indexOnly);
             long filterRows = Math.max(1, Math.round(selectivity(stats, filter, totalRows) * totalRows));
-
-            if (table.isBitmapIndexOn(column)
-                    && (filter.getOperator() != FilterOperator.EQUALS || filter.getValue() != null)
-                    && QueryOptimizer.bitmapPathAllowed(table.bitmapDistinctValueCount(column))) {
-                long bitmapsRead = bitmapCostModel.bitmapsRead(table, column, filter);
-                if (bitmapsRead >= 0) {
-                    Candidate bitmap = new Candidate(column, filterRows,
-                            bitmapCostModel.cost(bitmapsRead, 0L), filterRows * cpuTupleCost);
-                    bitmapCandidates.add(bitmap);
-                    if (bitmap.totalCost() < best.getTotalCost()) {
-                        best = new BitmapScanPath(table.getName(), List.of(column), List.of(),
-                                filterRows, bitmap.ioCost(), bitmap.cpuCost());
-                    }
-                    continue;
-                }
+            if (tryBitmapPath(column, filter, filterRows)) {
+                return true;
             }
-
             if (stats == null || !stats.containsKey(column)) {
                 // Legacy rule-based fallback: without statistics the index path
                 // is forced for an indexed predicate (prompt4 #67 behaviour).
-                return new IndexScanPath(table.getName(), column, indexOnly, matchingRows,
+                forced = new IndexScanPath(table.getName(), column, indexOnly, matchingRows,
                         indexPages, randomPageCost, seqPageCost, cpuTupleCost);
+                return false;
             }
             IndexScanPath indexScan = new IndexScanPath(table.getName(), column, indexOnly, filterRows,
                     indexPages, randomPageCost, seqPageCost, cpuTupleCost);
@@ -158,9 +183,44 @@ public final class CostEstimator {
             if (indexScan.getTotalCost() < best.getTotalCost()) {
                 best = indexScan;
             }
+            return true;
         }
 
-        if (!bitmapCandidates.isEmpty() && !btreeCandidates.isEmpty()) {
+        AccessPath forcedPath() {
+            return forced;
+        }
+
+        private boolean tryBitmapPath(String column, ColumnFilter filter, long filterRows) {
+            if (!table.isBitmapIndexOn(column)
+                    || (filter.getOperator() == FilterOperator.EQUALS && filter.getValue() == null)
+                    || !QueryOptimizer.bitmapPathAllowed(table.bitmapDistinctValueCount(column))) {
+                return false;
+            }
+            long bitmapsRead = bitmapCostModel.bitmapsRead(table, column, filter);
+            if (bitmapsRead < 0) {
+                return false;
+            }
+            Candidate bitmap = new Candidate(column, filterRows,
+                    bitmapCostModel.cost(bitmapsRead, 0L), filterRows * cpuTupleCost);
+            bitmapCandidates.add(bitmap);
+            if (bitmap.totalCost() < best.getTotalCost()) {
+                best = new BitmapScanPath(table.getName(), List.of(column), List.of(),
+                        filterRows, bitmap.ioCost(), bitmap.cpuCost());
+            }
+            return true;
+        }
+
+        AccessPath bestWithCombinedBitmap() {
+            if (!bitmapCandidates.isEmpty() && !btreeCandidates.isEmpty()) {
+                AccessPath combined = combinedBitmapPath();
+                if (combined.getTotalCost() < best.getTotalCost()) {
+                    best = combined;
+                }
+            }
+            return best;
+        }
+
+        private AccessPath combinedBitmapPath() {
             List<String> bitmapColumns = bitmapCandidates.stream().map(Candidate::column).toList();
             List<String> lookupColumns = btreeCandidates.stream().map(Candidate::column).toList();
             double io = 0;
@@ -170,13 +230,9 @@ public final class CostEstimator {
             // The B-tree lookup runs on the row ids already narrowed by the
             // bitmap, so only the intersection rows pay per-tuple CPU.
             double lookupCpu = matchingRows * cpuTupleCost * (1 + lookupColumns.size());
-            BitmapScanPath combined = new BitmapScanPath(table.getName(), bitmapColumns, lookupColumns,
+            return new BitmapScanPath(table.getName(), bitmapColumns, lookupColumns,
                     matchingRows, io, lookupCpu);
-            if (combined.getTotalCost() < best.getTotalCost()) {
-                best = combined;
-            }
         }
-        return best;
     }
 
     public boolean shouldAutoIndex(Table table, String column, ColumnFilter filter) {
@@ -230,30 +286,41 @@ public final class CostEstimator {
     private double selectivity(Map<String, ColumnStatistics> stats, ColumnFilter filter, long totalRows) {
         FilterOperator operator = filter.getOperator();
         if (operator == FilterOperator.IS_NULL || operator == FilterOperator.IS_NOT_NULL) {
-            ColumnStatistics columnStats = stats == null ? null : stats.get(normalizeColumn(filter.getColumn()));
-            double nullFraction = columnStats == null ? 0.0 : columnStats.getNullFraction();
-            return operator == FilterOperator.IS_NULL ? nullFraction : 1.0 - nullFraction;
+            return nullFractionSelectivity(stats, filter, operator);
         }
         ColumnStatistics columnStats = stats == null ? null : stats.get(normalizeColumn(filter.getColumn()));
         if (operator == FilterOperator.EQUALS) {
             return equalitySelectivity(columnStats, filter.getValue(), totalRows);
         }
         if (operator == FilterOperator.IN) {
-            double result = 0.0;
-            for (Object value : filter.getInValues()) {
-                result += equalitySelectivity(columnStats, value, totalRows);
-            }
-            return Math.min(1.0, result);
+            return inSelectivity(columnStats, filter.getInValues(), totalRows);
         }
-        if (operator == FilterOperator.LESS_THAN || operator == FilterOperator.GREATER_THAN
-                || operator == FilterOperator.LESS_THAN_OR_EQUALS
-                || operator == FilterOperator.GREATER_THAN_OR_EQUALS) {
+        if (isRangeOperator(operator)) {
             return rangeSelectivity(columnStats, operator, filter.getValue(), totalRows);
         }
-        if (operator == FilterOperator.LIKE || operator == FilterOperator.NOT_LIKE) {
-            return DEFAULT_LIKE_SELECTIVITY;
+        return operator == FilterOperator.LIKE || operator == FilterOperator.NOT_LIKE
+                ? DEFAULT_LIKE_SELECTIVITY : 1.0;
+    }
+
+    private double nullFractionSelectivity(Map<String, ColumnStatistics> stats, ColumnFilter filter,
+                                           FilterOperator operator) {
+        ColumnStatistics columnStats = stats == null ? null : stats.get(normalizeColumn(filter.getColumn()));
+        double nullFraction = columnStats == null ? 0.0 : columnStats.getNullFraction();
+        return operator == FilterOperator.IS_NULL ? nullFraction : 1.0 - nullFraction;
+    }
+
+    private double inSelectivity(ColumnStatistics columnStats, List<Object> values, long totalRows) {
+        double result = 0.0;
+        for (Object value : values) {
+            result += equalitySelectivity(columnStats, value, totalRows);
         }
-        return 1.0;
+        return Math.min(1.0, result);
+    }
+
+    private boolean isRangeOperator(FilterOperator operator) {
+        return operator == FilterOperator.LESS_THAN || operator == FilterOperator.GREATER_THAN
+                || operator == FilterOperator.LESS_THAN_OR_EQUALS
+                || operator == FilterOperator.GREATER_THAN_OR_EQUALS;
     }
 
     private double equalitySelectivity(ColumnStatistics stats, Object value, long totalRows) {

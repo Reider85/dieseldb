@@ -207,38 +207,36 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
     }
 
     private Map<String, Object> buildRowFromSource(Table table, Map<String, Object> sourceRow) {
-        Map<String, Object> built = new HashMap<>();
+        Map<String, Object> built = columns != null
+                ? buildExplicitColumns(table, sourceRow)
+                : mapRowColumns(table.getColumnTypes(), sourceRow);
+        applyDefaults(table, built);
+        return built;
+    }
+
+    private Map<String, Object> buildExplicitColumns(Table table, Map<String, Object> sourceRow) {
         Map<String, Class<?>> columnTypes = table.getColumnTypes();
-        if (columns != null) {
-            for (String column : columns) {
-                Class<?> expectedType = columnTypes.get(column);
-                if (expectedType == null) {
-                    throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
-                }
-                built.put(column, convertValue(valueFor(sourceRow, column), column, expectedType));
-            }
-            applyDefaults(table, built);
-            return built;
-        }
-        for (Map.Entry<String, Object> entry : sourceRow.entrySet()) {
-            String column = entry.getKey();
+        Map<String, Object> built = new HashMap<>();
+        for (String column : columns) {
             Class<?> expectedType = columnTypes.get(column);
-            if (expectedType == null) {
-                for (Map.Entry<String, Class<?>> candidate : columnTypes.entrySet()) {
-                    if (candidate.getKey().equalsIgnoreCase(column)) {
-                        column = candidate.getKey();
-                        expectedType = candidate.getValue();
-                        break;
-                    }
-                }
-            }
             if (expectedType == null) {
                 throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
             }
-            built.put(column, convertValue(entry.getValue(), column, expectedType));
+            built.put(column, convertValue(valueFor(sourceRow, column), column, expectedType));
         }
-        applyDefaults(table, built);
         return built;
+    }
+
+    private static String resolveColumn(Map<String, Class<?>> columnTypes, String column) {
+        if (columnTypes.get(column) != null) {
+            return column;
+        }
+        for (Map.Entry<String, Class<?>> candidate : columnTypes.entrySet()) {
+            if (candidate.getKey().equalsIgnoreCase(column)) {
+                return candidate.getKey();
+            }
+        }
+        return null;
     }
 
     static void applyDefaults(Table table, Map<String, Object> row) {
@@ -277,26 +275,22 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
      * left for the normal INSERT validation (defaults are applied here).
      */
     static Map<String, Object> buildRowFromMap(Table table, Map<String, Object> sourceRow) {
+        Map<String, Object> built = mapRowColumns(table.getColumnTypes(), sourceRow);
+        applyDefaults(table, built);
+        return built;
+    }
+
+    private static Map<String, Object> mapRowColumns(Map<String, Class<?>> columnTypes,
+                                                     Map<String, Object> sourceRow) {
         Map<String, Object> built = new HashMap<>();
-        Map<String, Class<?>> columnTypes = table.getColumnTypes();
         for (Map.Entry<String, Object> entry : sourceRow.entrySet()) {
-            String column = entry.getKey();
-            Class<?> expectedType = columnTypes.get(column);
+            String column = resolveColumn(columnTypes, entry.getKey());
+            Class<?> expectedType = column == null ? null : columnTypes.get(column);
             if (expectedType == null) {
-                for (Map.Entry<String, Class<?>> candidate : columnTypes.entrySet()) {
-                    if (candidate.getKey().equalsIgnoreCase(column)) {
-                        column = candidate.getKey();
-                        expectedType = candidate.getValue();
-                        break;
-                    }
-                }
-            }
-            if (expectedType == null) {
-                throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + column);
+                throw new IllegalArgumentException(ErrorMessages.UNKNOWN_COLUMN_PREFIX + entry.getKey());
             }
             built.put(column, convertValue(entry.getValue(), column, expectedType));
         }
-        applyDefaults(table, built);
         return built;
     }
 
@@ -311,6 +305,8 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         return result;
     }
 
+    private record ConflictMatch(int index, Map<String, Object> row) {}
+
     private List<Map<String, Object>> executeWithConflict(Table table) {
         validateInput();
         if (valueRows != null) {
@@ -320,35 +316,9 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         writeLock.lock();
         try {
             Map<String, Object> candidate = buildRow(table);
-            List<String> conflictColumns;
-            if (onConflict.targetColumn != null) {
-                conflictColumns = List.of(onConflict.targetColumn);
-            } else if (onConflict.constraintName != null) {
-                conflictColumns = List.of(table.resolveConflictColumn(onConflict.constraintName));
-            } else {
-                conflictColumns = uniqueColumns(table);
-            }
-            List<Map<String, Object>> rows = table.getRows();
-            int matchedIndex = -1;
-            Map<String, Object> matchedRow = null;
-            for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
-                if (!table.isRowVisibleToReader(rowIndex)) {
-                    continue;
-                }
-                Map<String, Object> visibleRow = table.getVisibleRowForReader(rowIndex, rows.get(rowIndex));
-                for (String column : conflictColumns) {
-                    Object key = candidate.get(column);
-                    if (key != null && Objects.equals(key, visibleRow.get(column))) {
-                        matchedIndex = rowIndex;
-                        matchedRow = visibleRow;
-                        break;
-                    }
-                }
-                if (matchedIndex >= 0) {
-                    break;
-                }
-            }
-            if (matchedIndex < 0) {
+            List<String> conflictColumns = resolveConflictColumns(table);
+            ConflictMatch match = findConflictMatch(table, candidate, conflictColumns);
+            if (match.index() < 0) {
                 Map<String, Object> storedRow = insertRow(table, candidate);
                 lastAffectedRows = 1;
                 return returningRows(table, List.of(storedRow));
@@ -357,23 +327,65 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
                 lastAffectedRows = 0;
                 return returningColumns == null ? null : List.of();
             }
-            Map<String, Object> updates = new LinkedHashMap<>();
-            for (Map.Entry<String, Expression> assignment : onConflict.assignments.entrySet()) {
-                updates.put(assignment.getKey(),
-                        assignment.getValue().evaluate(matchedRow, candidate));
-            }
-            String conflictColumn = conflictColumns.get(0);
-            QueryParser.Condition condition = new QueryParser.Condition(
-                    conflictColumn,
-                    candidate.get(conflictColumn),
-                    QueryParser.Operator.EQUALS, "AND", false);
-            List<Map<String, Object>> updatedRows =
-                    new UpdateQuery(updates, List.of(condition), returningColumns).execute(table);
-            lastAffectedRows = 1;
-            return updatedRows;
+            return applyConflictUpdate(table, candidate, match.row(), conflictColumns);
         } finally {
             writeLock.unlock();
         }
+    }
+
+    private List<String> resolveConflictColumns(Table table) {
+        if (onConflict.targetColumn != null) {
+            return List.of(onConflict.targetColumn);
+        }
+        if (onConflict.constraintName != null) {
+            return List.of(table.resolveConflictColumn(onConflict.constraintName));
+        }
+        return uniqueColumns(table);
+    }
+
+    private ConflictMatch findConflictMatch(Table table, Map<String, Object> candidate,
+                                            List<String> conflictColumns) {
+        List<Map<String, Object>> rows = table.getRows();
+        for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
+            if (!table.isRowVisibleToReader(rowIndex)) {
+                continue;
+            }
+            Map<String, Object> visibleRow = table.getVisibleRowForReader(rowIndex, rows.get(rowIndex));
+            if (matchesConflictKey(candidate, visibleRow, conflictColumns)) {
+                return new ConflictMatch(rowIndex, visibleRow);
+            }
+        }
+        return new ConflictMatch(-1, null);
+    }
+
+    private boolean matchesConflictKey(Map<String, Object> candidate, Map<String, Object> visibleRow,
+                                       List<String> conflictColumns) {
+        for (String column : conflictColumns) {
+            Object key = candidate.get(column);
+            if (key != null && Objects.equals(key, visibleRow.get(column))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private List<Map<String, Object>> applyConflictUpdate(Table table, Map<String, Object> candidate,
+                                                          Map<String, Object> matchedRow,
+                                                          List<String> conflictColumns) {
+        Map<String, Object> updates = new LinkedHashMap<>();
+        for (Map.Entry<String, Expression> assignment : onConflict.assignments.entrySet()) {
+            updates.put(assignment.getKey(),
+                    assignment.getValue().evaluate(matchedRow, candidate));
+        }
+        String conflictColumn = conflictColumns.get(0);
+        QueryParser.Condition condition = new QueryParser.Condition(
+                conflictColumn,
+                candidate.get(conflictColumn),
+                QueryParser.Operator.EQUALS, "AND", false);
+        List<Map<String, Object>> updatedRows =
+                new UpdateQuery(updates, List.of(condition), returningColumns).execute(table);
+        lastAffectedRows = 1;
+        return updatedRows;
     }
 
     private static List<String> uniqueColumns(Table table) {
@@ -404,29 +416,10 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
      * outside an MVCC transaction).
      */
     private List<Map<String, Object>> executeMultiRow(Table table) {
-        List<Map<String, Object>> builtRows = new ArrayList<>(valueRows.size());
-        for (List<Object> rowValues : valueRows) {
-            if (columns.size() != rowValues.size()) {
-                throw new IllegalArgumentException("Column and value counts mismatch");
-            }
-            builtRows.add(buildRow(table, rowValues));
-        }
+        List<Map<String, Object>> builtRows = buildAllRows(table);
         List<Map<String, Object>> storedRows = new ArrayList<>(builtRows.size());
-
         if (builtRows.size() >= BULK_INSERT_THRESHOLD) {
-            String clusteredColumn = table.getClusteredIndexColumn();
-            if (clusteredColumn != null && !builtRows.isEmpty()
-                    && builtRows.get(0).containsKey(clusteredColumn)) {
-                sortByPrimaryKey(builtRows, clusteredColumn);
-            }
-            table.beginBulkUpdate();
-            try {
-                for (Map<String, Object> row : builtRows) {
-                    storedRows.add(insertRow(table, row));
-                }
-            } finally {
-                table.endBulkUpdate();
-            }
+            storeBulkRows(table, builtRows, storedRows);
         } else {
             for (Map<String, Object> row : builtRows) {
                 storedRows.add(insertRow(table, row));
@@ -436,6 +429,34 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         LOGGER.debug("Inserted {} rows into table {}",
                 builtRows.size(), table.getName());
         return returningRows(table, storedRows);
+    }
+
+    private List<Map<String, Object>> buildAllRows(Table table) {
+        List<Map<String, Object>> builtRows = new ArrayList<>(valueRows.size());
+        for (List<Object> rowValues : valueRows) {
+            if (columns.size() != rowValues.size()) {
+                throw new IllegalArgumentException("Column and value counts mismatch");
+            }
+            builtRows.add(buildRow(table, rowValues));
+        }
+        return builtRows;
+    }
+
+    private void storeBulkRows(Table table, List<Map<String, Object>> builtRows,
+                               List<Map<String, Object>> storedRows) {
+        String clusteredColumn = table.getClusteredIndexColumn();
+        if (clusteredColumn != null && !builtRows.isEmpty()
+                && builtRows.get(0).containsKey(clusteredColumn)) {
+            sortByPrimaryKey(builtRows, clusteredColumn);
+        }
+        table.beginBulkUpdate();
+        try {
+            for (Map<String, Object> row : builtRows) {
+                storedRows.add(insertRow(table, row));
+            }
+        } finally {
+            table.endBulkUpdate();
+        }
     }
 
     /** Stable-sorts the built rows by their clustered-key value (natural order). */

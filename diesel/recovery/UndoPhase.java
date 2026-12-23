@@ -88,108 +88,136 @@ public final class UndoPhase {
         }
 
         long endLsn = wal.getLastLsn();
-        long undoneInserts = 0;
-        long undoneUpdates = 0;
-        long undoneDeletes = 0;
-        long undoneTruncates = 0;
-        long ignored = 0;
+        Counters counts = new Counters();
 
         // Reverse segment order: newest segment number first.
         for (WALSegment segment : wal.getSegments().descendingMap().values()) {
-            if (segment.getFirstLsn() > endLsn && segment.getFirstLsn() != 0) {
-                continue; // segment created after our end-of-log snapshot
-            }
-            List<WALEntry> entries = wal.readAllCached(segment.getNumber());
-            // Entries within a segment are LSN-ascending: walk them backwards.
-            for (int i = entries.size() - 1; i >= 0; i--) {
-                WALEntry entry = entries.get(i);
-                long lsn = entry.getLsn();
-                if (lsn > endLsn) {
-                    continue; // appended after the snapshot
-                }
-                if (!activeTxids.contains(entry.getTxid())) {
-                    // Committed/aborted/system transaction: scanned, no undo work.
-                    ignored++;
-                    continue;
-                }
-                switch (entry.getOp()) {
-                    case INSERT -> {
-                        if (!entry.hasAfterImage()) {
-                            LOGGER.warn(
-                                    "Skipping INSERT record without after-image at LSN " + lsn);
-                            ignored++;
-                            continue;
-                        }
-                        DmlPayload payload = decode(entry.getAfterImage(), lsn);
-                        if (payload == null) {
-                            ignored++;
-                            continue;
-                        }
-                        sink.onInsertUndo(entry.getTxid(), payload.getTableName(),
-                                payload.getRowIndex(), payload.getValues());
-                        undoneInserts++;
-                    }
-                    case UPDATE -> {
-                        if (!entry.hasBeforeImage() || !entry.hasAfterImage()) {
-                            LOGGER.warn(
-                                    "Skipping UPDATE record with missing image at LSN " + lsn);
-                            ignored++;
-                            continue;
-                        }
-                        DmlPayload before = decode(entry.getBeforeImage(), lsn);
-                        DmlPayload after = decode(entry.getAfterImage(), lsn);
-                        if (before == null || after == null) {
-                            ignored++;
-                            continue;
-                        }
-                        sink.onUpdateUndo(entry.getTxid(), after.getTableName(),
-                                after.getRowIndex(), before.getValues(), after.getValues());
-                        undoneUpdates++;
-                    }
-                    case DELETE -> {
-                        if (!entry.hasBeforeImage()) {
-LOGGER.warn("Skipping DELETE record without before-image at LSN " + lsn);
-                            ignored++;
-                            continue;
-                        }
-                        DmlPayload payload = decode(entry.getBeforeImage(), lsn);
-                        if (payload == null) {
-                            ignored++;
-                            continue;
-                        }
-                        sink.onDeleteUndo(entry.getTxid(), payload.getTableName(),
-                                payload.getRowIndex(), payload.getValues());
-                        undoneDeletes++;
-                    }
-                    case TRUNCATE -> {
-                        if (!entry.hasAfterImage()) {
-                            LOGGER.warn("Skipping TRUNCATE record without after-image at LSN " + lsn);
-                            ignored++;
-                            continue;
-                        }
-                        TruncatePayload payload;
-                        try {
-                            payload = TruncatePayload.deserialize(entry.getAfterImage());
-                        } catch (RuntimeException e) {
-                            LOGGER.warn("Skipping undecodable TRUNCATE payload at LSN "
-                                    + lsn + ": " + e.getMessage());
-                            ignored++;
-                            continue;
-                        }
-                        sink.onTruncateUndo(entry.getTxid(), payload.getTableName(),
-                                payload.getRows(), payload.getSequenceValues());
-                        undoneTruncates++;
-                    }
-                    default -> {
-                        // BEGIN/ABORT/COMMIT/CHECKPOINT/PAGE_IMAGE: no undo work.
-                        ignored++;
-                    }
-                }
-            }
+            scanSegment(segment, endLsn, wal, activeTxids, sink, counts);
         }
 
-        return new UndoResult(undoneInserts, undoneUpdates, undoneDeletes, undoneTruncates,
-                ignored, endLsn);
+        return new UndoResult(counts.undoneInserts, counts.undoneUpdates,
+                counts.undoneDeletes, counts.undoneTruncates, counts.ignored, endLsn);
+    }
+
+    /** Scans one segment backwards, keeping exact reverse-LSN delivery order. */
+    private static void scanSegment(WALSegment segment, long endLsn, WALManager wal,
+                                    Set<Long> activeTxids, MvccUndoSink sink, Counters counts)
+            throws IOException {
+        if (segment.getFirstLsn() > endLsn && segment.getFirstLsn() != 0) {
+            return; // segment created after our end-of-log snapshot
+        }
+        List<WALEntry> entries = wal.readAllCached(segment.getNumber());
+        // Entries within a segment are LSN-ascending: walk them backwards.
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            WALEntry entry = entries.get(i);
+            long lsn = entry.getLsn();
+            if (lsn > endLsn) {
+                continue; // appended after the snapshot
+            }
+            if (!activeTxids.contains(entry.getTxid())) {
+                // Committed/aborted/system transaction: scanned, no undo work.
+                counts.ignored++;
+                continue;
+            }
+            applyEntry(entry, lsn, sink, counts);
+        }
+    }
+
+    /** Dispatches one active transaction's WAL entry to its undo operation. */
+    private static void applyEntry(WALEntry entry, long lsn, MvccUndoSink sink, Counters counts)
+            throws IOException {
+        switch (entry.getOp()) {
+            case INSERT -> undoInsert(entry, lsn, sink, counts);
+            case UPDATE -> undoUpdate(entry, lsn, sink, counts);
+            case DELETE -> undoDelete(entry, lsn, sink, counts);
+            case TRUNCATE -> undoTruncate(entry, lsn, sink, counts);
+            default -> {
+                // BEGIN/ABORT/COMMIT/CHECKPOINT/PAGE_IMAGE: no undo work.
+                counts.ignored++;
+            }
+        }
+    }
+
+    private static void undoInsert(WALEntry entry, long lsn, MvccUndoSink sink, Counters counts)
+            throws IOException {
+        if (!entry.hasAfterImage()) {
+            LOGGER.warn("Skipping INSERT record without after-image at LSN " + lsn);
+            counts.ignored++;
+            return;
+        }
+        DmlPayload payload = decode(entry.getAfterImage(), lsn);
+        if (payload == null) {
+            counts.ignored++;
+            return;
+        }
+        sink.onInsertUndo(entry.getTxid(), payload.getTableName(),
+                payload.getRowIndex(), payload.getValues());
+        counts.undoneInserts++;
+    }
+
+    private static void undoUpdate(WALEntry entry, long lsn, MvccUndoSink sink, Counters counts)
+            throws IOException {
+        if (!entry.hasBeforeImage() || !entry.hasAfterImage()) {
+            LOGGER.warn("Skipping UPDATE record with missing image at LSN " + lsn);
+            counts.ignored++;
+            return;
+        }
+        DmlPayload before = decode(entry.getBeforeImage(), lsn);
+        DmlPayload after = decode(entry.getAfterImage(), lsn);
+        if (before == null || after == null) {
+            counts.ignored++;
+            return;
+        }
+        sink.onUpdateUndo(entry.getTxid(), after.getTableName(),
+                after.getRowIndex(), before.getValues(), after.getValues());
+        counts.undoneUpdates++;
+    }
+
+    private static void undoDelete(WALEntry entry, long lsn, MvccUndoSink sink, Counters counts)
+            throws IOException {
+        if (!entry.hasBeforeImage()) {
+            LOGGER.warn("Skipping DELETE record without before-image at LSN " + lsn);
+            counts.ignored++;
+            return;
+        }
+        DmlPayload payload = decode(entry.getBeforeImage(), lsn);
+        if (payload == null) {
+            counts.ignored++;
+            return;
+        }
+        sink.onDeleteUndo(entry.getTxid(), payload.getTableName(),
+                payload.getRowIndex(), payload.getValues());
+        counts.undoneDeletes++;
+    }
+
+    private static void undoTruncate(WALEntry entry, long lsn, MvccUndoSink sink, Counters counts)
+            throws IOException {
+        if (!entry.hasAfterImage()) {
+            LOGGER.warn("Skipping TRUNCATE record without after-image at LSN " + lsn);
+            counts.ignored++;
+            return;
+        }
+        TruncatePayload payload;
+        try {
+            payload = TruncatePayload.deserialize(entry.getAfterImage());
+        } catch (RuntimeException e) {
+            LOGGER.warn("Skipping undecodable TRUNCATE payload at LSN "
+                    + lsn + ": " + e.getMessage());
+            counts.ignored++;
+            return;
+        }
+        sink.onTruncateUndo(entry.getTxid(), payload.getTableName(),
+                payload.getRows(), payload.getSequenceValues());
+        counts.undoneTruncates++;
+    }
+
+    /** Mutable undo pass counters, threaded through the per-entry helpers. */
+    private static final class Counters {
+        long undoneInserts;
+        long undoneUpdates;
+        long undoneDeletes;
+        long undoneTruncates;
+        long ignored;
     }
 
     /**

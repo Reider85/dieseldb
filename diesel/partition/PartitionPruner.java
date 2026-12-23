@@ -63,183 +63,213 @@ public static PruningResult prunePartitions(PartitionManager partitionManager,
     /**
      * Prunes range partitions based on filter conditions.
      */
-    private static PruningResult pruneRangePartitions(PartitionManager partitionManager, 
+    private static PruningResult pruneRangePartitions(PartitionManager partitionManager,
                                                     Map<String, Object> filterValues) {
         String partitionColumn = partitionManager.getPartitionColumn();
-        Object filterValue = null;
-        
-        // Get the filter value with the appropriate suffix
-        if (filterValues.containsKey(partitionColumn + "_lt")) {
-            filterValue = filterValues.get(partitionColumn + "_lt");
-        } else if (filterValues.containsKey(partitionColumn + "_lte")) {
-            filterValue = filterValues.get(partitionColumn + "_lte");
-        } else if (filterValues.containsKey(partitionColumn + "_gt")) {
-            filterValue = filterValues.get(partitionColumn + "_gt");
-        } else if (filterValues.containsKey(partitionColumn + "_gte")) {
-            filterValue = filterValues.get(partitionColumn + "_gte");
-        } else if (filterValues.containsKey(partitionColumn + "_eq")) {
-            filterValue = filterValues.get(partitionColumn + "_eq");
-        }
-        
+        Object filterValue = rangeFilterValue(filterValues, partitionColumn);
         List<PartitionManager.Partition> allPartitions = getAllPartitions(partitionManager);
+
+        LOGGER.info("Pruning range partitions for table {} with filter {} = {}",
+                partitionManager.getParentTableName(), partitionColumn, filterValue);
+
         List<PartitionManager.Partition> matchingPartitions = new ArrayList<>();
         int skippedCount = 0;
-        
-        LOGGER.info("Pruning range partitions for table {} with filter {} = {}", 
-                partitionManager.getParentTableName(), partitionColumn, filterValue);
-        
         // Check each partition to see if it can be skipped
         for (PartitionManager.Partition partition : allPartitions) {
-            if (partition instanceof RangePartition) {
-                RangePartition rangePartition = (RangePartition) partition;
-                
-                LOGGER.info("Checking range partition {} with min={}, max={} for filter {} = {}", 
-                        rangePartition.getName(), rangePartition.getMinValue(), rangePartition.getMaxValue(), 
-                        partitionColumn, filterValue);
-                
-                if (canSkipRangePartition(rangePartition, filterValues, partitionColumn)) {
-                    skippedCount++;
-                    LOGGER.info("SKIPPING range partition {} for filter {} = {}", 
-                            rangePartition.getName(), partitionColumn, filterValue);
-                } else {
-                    LOGGER.info("INCLUDING range partition {} for filter {} = {}", 
-                            rangePartition.getName(), partitionColumn, filterValue);
-                    matchingPartitions.add(partition);
-                }
-            } else {
-                // Not a range partition - include it
-                LOGGER.info("Including non-range partition {}", partition.getName());
-                matchingPartitions.add(partition);
+            if (partition instanceof RangePartition rangePartition
+                    && shouldSkipRangePartition(rangePartition, filterValues, partitionColumn, filterValue)) {
+                skippedCount++;
+                continue;
             }
+            if (!(partition instanceof RangePartition)) {
+                LOGGER.info("Including non-range partition {}", partition.getName());
+            }
+            matchingPartitions.add(partition);
         }
-        
-        String reason = String.format("Range pruning: %d partitions skipped, %d to scan", 
+
+        String reason = String.format("Range pruning: %d partitions skipped, %d to scan",
                 skippedCount, matchingPartitions.size());
         return new PruningResult(matchingPartitions, skippedCount, allPartitions.size(), reason);
+    }
+
+    /** Gets the filter value with the highest-precedence range suffix. */
+    private static Object rangeFilterValue(Map<String, Object> filterValues, String partitionColumn) {
+        if (filterValues.containsKey(partitionColumn + "_lt")) {
+            return filterValues.get(partitionColumn + "_lt");
+        } else if (filterValues.containsKey(partitionColumn + "_lte")) {
+            return filterValues.get(partitionColumn + "_lte");
+        } else if (filterValues.containsKey(partitionColumn + "_gt")) {
+            return filterValues.get(partitionColumn + "_gt");
+        } else if (filterValues.containsKey(partitionColumn + "_gte")) {
+            return filterValues.get(partitionColumn + "_gte");
+        } else if (filterValues.containsKey(partitionColumn + "_eq")) {
+            return filterValues.get(partitionColumn + "_eq");
+        }
+        return null;
+    }
+
+    private static boolean shouldSkipRangePartition(RangePartition rangePartition,
+                                                    Map<String, Object> filterValues,
+                                                    String partitionColumn, Object filterValue) {
+        LOGGER.info("Checking range partition {} with min={}, max={} for filter {} = {}",
+                rangePartition.getName(), rangePartition.getMinValue(), rangePartition.getMaxValue(),
+                partitionColumn, filterValue);
+        if (canSkipRangePartition(rangePartition, filterValues, partitionColumn)) {
+            LOGGER.info("SKIPPING range partition {} for filter {} = {}",
+                    rangePartition.getName(), partitionColumn, filterValue);
+            return true;
+        }
+        LOGGER.info("INCLUDING range partition {} for filter {} = {}",
+                rangePartition.getName(), partitionColumn, filterValue);
+        return false;
     }
     
     /**
      * Determines if a range partition can be skipped based on filter conditions.
      */
-    private static boolean canSkipRangePartition(RangePartition partition, 
-                                               Map<String, Object> filterValues, 
+    private static boolean canSkipRangePartition(RangePartition partition,
+                                               Map<String, Object> filterValues,
                                                String partitionColumn) {
-        // Check various filter patterns
-        Object filterValue = filterValues.get(partitionColumn);
-        
         // Handle equality filters (for single point queries)
         if (filterValues.containsKey(partitionColumn + "_eq")) {
             Object eqValue = filterValues.get(partitionColumn + "_eq");
             return !partition.containsValue(eqValue);
         }
-        
-        // Handle less than filters
-        if (filterValues.containsKey(partitionColumn + "_lt")) {
-            Object ltValue = filterValues.get(partitionColumn + "_lt");
-            if (ltValue instanceof Comparable) {
-                Comparable<?> ltComparable = (Comparable<?>) ltValue;
-                // If partition's min >= filter value, skip this partition
-                try {
-                    @SuppressWarnings("unchecked")
-                    Comparable<Object> minComparable = (Comparable<Object>) partition.getMinValue();
-                    boolean shouldSkip = minComparable != null && minComparable.compareTo(ltValue) >= 0;
-                    LOGGER.info("LT check for partition {}: min={}, ltValue={}, shouldSkip={}", 
-                            partition.getName(), minComparable, ltValue, shouldSkip);
-                    if (shouldSkip) {
-                        return true;
-                    }
-                } catch (ClassCastException e) {
-                    LOGGER.warn("Cannot compare {} with range bounds", ltValue);
-                }
-                return false;
-            }
+        Boolean lessThan = skipByLessThan(partition, filterValues, partitionColumn);
+        if (lessThan != null) {
+            return lessThan;
         }
-        
-        // Handle less than or equal filters
-        if (filterValues.containsKey(partitionColumn + "_lte")) {
-            Object lteValue = filterValues.get(partitionColumn + "_lte");
-            if (lteValue instanceof Comparable) {
-                // Skip when the partition's lower bound is greater than the filter value
-                try {
-                    @SuppressWarnings("unchecked")
-                    Comparable<Object> minComparable = (Comparable<Object>) partition.getMinValue();
-                    if (minComparable != null) {
-                        return minComparable.compareTo(lteValue) > 0;
-                    }
-                } catch (ClassCastException e) {
-                    LOGGER.warn("Cannot compare {} with range bounds", lteValue);
-                }
-                return false;
-            }
+        Boolean lessThanOrEqual = skipByLessThanOrEqual(partition, filterValues, partitionColumn);
+        if (lessThanOrEqual != null) {
+            return lessThanOrEqual;
         }
-        
-        // Handle greater than filters
-        if (filterValues.containsKey(partitionColumn + "_gt")) {
-            Object gtValue = filterValues.get(partitionColumn + "_gt");
-            if (gtValue instanceof Comparable) {
-                // Skip when the partition's upper bound is at or below the filter value
-                try {
-                    @SuppressWarnings("unchecked")
-                    Comparable<Object> maxComparable = (Comparable<Object>) partition.getMaxValue();
-                    if (maxComparable != null) {
-                        return maxComparable.compareTo(gtValue) <= 0;
-                    }
-                } catch (ClassCastException e) {
-                    LOGGER.warn("Cannot compare {} with range bounds", gtValue);
-                }
-                return false;
-            }
+        Boolean greaterThan = skipByGreaterThan(partition, filterValues, partitionColumn);
+        if (greaterThan != null) {
+            return greaterThan;
         }
-        
-        // Handle greater than or equal filters
-        if (filterValues.containsKey(partitionColumn + "_gte")) {
-            Object gteValue = filterValues.get(partitionColumn + "_gte");
-            if (gteValue instanceof Comparable) {
-                // Skip when the partition's upper bound is below the filter value
-                try {
-                    @SuppressWarnings("unchecked")
-                    Comparable<Object> maxComparable = (Comparable<Object>) partition.getMaxValue();
-                    if (maxComparable != null) {
-                        return maxComparable.compareTo(gteValue) < 0;
-                    }
-                } catch (ClassCastException e) {
-                    LOGGER.warn("Cannot compare {} with range bounds", gteValue);
-                }
-                return false;
-            }
+        Boolean greaterThanOrEqual = skipByGreaterThanOrEqual(partition, filterValues, partitionColumn);
+        if (greaterThanOrEqual != null) {
+            return greaterThanOrEqual;
         }
-        
-        // Handle BETWEEN filters
-        if (filterValues.containsKey(partitionColumn + "_between_start") && 
-            filterValues.containsKey(partitionColumn + "_between_end")) {
-            Object startValue = filterValues.get(partitionColumn + "_between_start");
-            Object endValue = filterValues.get(partitionColumn + "_between_end");
-            
-            if (startValue instanceof Comparable && endValue instanceof Comparable) {
-                @SuppressWarnings("unchecked")
-                Comparable<Object> startComparable = (Comparable<Object>) startValue;
-                @SuppressWarnings("unchecked")
-                Comparable<Object> endComparable = (Comparable<Object>) endValue;
-                
-                // Skip when the partition lies entirely before or after the BETWEEN range
-                try {
-                    @SuppressWarnings("unchecked")
-                    Comparable<Object> maxComparable = (Comparable<Object>) partition.getMaxValue();
-                    @SuppressWarnings("unchecked")
-                    Comparable<Object> minComparable = (Comparable<Object>) partition.getMinValue();
-                    
-                    boolean beforeRange = maxComparable != null && maxComparable.compareTo(startComparable) <= 0;
-                    boolean afterRange = minComparable != null && minComparable.compareTo(endComparable) >= 0;
-                    return beforeRange || afterRange;
-                } catch (ClassCastException e) {
-                    LOGGER.warn("Cannot compare range with BETWEEN bounds");
-                    return false;
-                }
-            }
+        // Handle BETWEEN filters, otherwise don't skip the partition
+        return skipByBetween(partition, filterValues, partitionColumn);
+    }
+
+    /** Returns null when the suffix is absent or its value is not comparable, so the next pattern applies. */
+    private static Boolean skipByLessThan(RangePartition partition, Map<String, Object> filterValues,
+                                          String partitionColumn) {
+        String key = partitionColumn + "_lt";
+        if (!filterValues.containsKey(key)) {
+            return null;
         }
-        
-        // Default: don't skip the partition
-        return false;
+        Object ltValue = filterValues.get(key);
+        if (!(ltValue instanceof Comparable)) {
+            return null;
+        }
+        // If partition's min >= filter value, skip this partition
+        try {
+            boolean shouldSkip = skipByBound(partition.getMinValue(), ltValue, true, true);
+            LOGGER.info("LT check for partition {}: min={}, ltValue={}, shouldSkip={}",
+                    partition.getName(), partition.getMinValue(), ltValue, shouldSkip);
+            return shouldSkip;
+        } catch (ClassCastException e) {
+            LOGGER.warn("Cannot compare {} with range bounds", ltValue);
+            return false;
+        }
+    }
+
+    private static Boolean skipByLessThanOrEqual(RangePartition partition, Map<String, Object> filterValues,
+                                                 String partitionColumn) {
+        String key = partitionColumn + "_lte";
+        if (!filterValues.containsKey(key)) {
+            return null;
+        }
+        Object lteValue = filterValues.get(key);
+        if (!(lteValue instanceof Comparable)) {
+            return null;
+        }
+        // Skip when the partition's lower bound is greater than the filter value
+        try {
+            return skipByBound(partition.getMinValue(), lteValue, true, false);
+        } catch (ClassCastException e) {
+            LOGGER.warn("Cannot compare {} with range bounds", lteValue);
+            return false;
+        }
+    }
+
+    private static Boolean skipByGreaterThan(RangePartition partition, Map<String, Object> filterValues,
+                                             String partitionColumn) {
+        String key = partitionColumn + "_gt";
+        if (!filterValues.containsKey(key)) {
+            return null;
+        }
+        Object gtValue = filterValues.get(key);
+        if (!(gtValue instanceof Comparable)) {
+            return null;
+        }
+        // Skip when the partition's upper bound is at or below the filter value
+        try {
+            return skipByBound(partition.getMaxValue(), gtValue, false, true);
+        } catch (ClassCastException e) {
+            LOGGER.warn("Cannot compare {} with range bounds", gtValue);
+            return false;
+        }
+    }
+
+    private static Boolean skipByGreaterThanOrEqual(RangePartition partition, Map<String, Object> filterValues,
+                                                    String partitionColumn) {
+        String key = partitionColumn + "_gte";
+        if (!filterValues.containsKey(key)) {
+            return null;
+        }
+        Object gteValue = filterValues.get(key);
+        if (!(gteValue instanceof Comparable)) {
+            return null;
+        }
+        // Skip when the partition's upper bound is below the filter value
+        try {
+            return skipByBound(partition.getMaxValue(), gteValue, false, false);
+        } catch (ClassCastException e) {
+            LOGGER.warn("Cannot compare {} with range bounds", gteValue);
+            return false;
+        }
+    }
+
+    private static boolean skipByBetween(RangePartition partition, Map<String, Object> filterValues,
+                                         String partitionColumn) {
+        String startKey = partitionColumn + "_between_start";
+        String endKey = partitionColumn + "_between_end";
+        if (!filterValues.containsKey(startKey) || !filterValues.containsKey(endKey)) {
+            return false;
+        }
+        Object startValue = filterValues.get(startKey);
+        Object endValue = filterValues.get(endKey);
+        if (!(startValue instanceof Comparable) || !(endValue instanceof Comparable)) {
+            return false;
+        }
+        // Skip when the partition lies entirely before or after the BETWEEN range
+        try {
+            boolean beforeRange = skipByBound(partition.getMaxValue(), startValue, false, true);
+            boolean afterRange = skipByBound(partition.getMinValue(), endValue, true, true);
+            return beforeRange || afterRange;
+        } catch (ClassCastException e) {
+            LOGGER.warn("Cannot compare range with BETWEEN bounds");
+            return false;
+        }
+    }
+
+    /** Compares a partition bound with a filter value; lowerBound uses >=/>, upperBound uses <=/<. */
+    private static boolean skipByBound(Object bound, Object value, boolean lowerBound, boolean inclusive) {
+        if (bound == null) {
+            return false;
+        }
+        @SuppressWarnings("unchecked")
+        Comparable<Object> comparable = (Comparable<Object>) bound;
+        int comparison = comparable.compareTo(value);
+        if (lowerBound) {
+            return inclusive ? comparison >= 0 : comparison > 0;
+        }
+        return inclusive ? comparison <= 0 : comparison < 0;
     }
     
     /**
@@ -262,63 +292,80 @@ public static PruningResult prunePartitions(PartitionManager partitionManager,
             if (partition == defaultPartition) {
                 continue;
             }
-            if (partition instanceof ListPartition) {
-                ListPartition listPartition = (ListPartition) partition;
-                
-                if (canSkipListPartition(listPartition, filterValues, partitionColumn)) {
-                    skippedCount++;
-                    LOGGER.debug("Skipping list partition {} for filter {} = {}", 
-                            listPartition.getName(), partitionColumn, filterValue);
-                } else {
-                    matchingPartitions.add(partition);
-                }
+            if (shouldSkipListPartitionLogged(partition, filterValues, partitionColumn, filterValue)) {
+                skippedCount++;
             } else {
-                // Not a list partition - include it
                 matchingPartitions.add(partition);
             }
         }
-        
+
         // The default partition is only needed when no defined partition can serve the filter
-        if (defaultPartition != null) {
-            if (matchingPartitions.isEmpty()) {
-                matchingPartitions.add(defaultPartition);
-            } else {
-                skippedCount++;
-            }
-        }
-        
-        String reason = String.format("List pruning: %d partitions skipped, %d to scan", 
+        skippedCount += appendDefaultPartition(matchingPartitions, defaultPartition);
+
+        String reason = String.format("List pruning: %d partitions skipped, %d to scan",
                 skippedCount, matchingPartitions.size());
         return new PruningResult(matchingPartitions, skippedCount, allPartitions.size(), reason);
     }
-    
+
+    private static boolean shouldSkipListPartitionLogged(PartitionManager.Partition partition,
+                                                         Map<String, Object> filterValues,
+                                                         String partitionColumn, Object filterValue) {
+        if (partition instanceof ListPartition listPartition
+                && canSkipListPartition(listPartition, filterValues, partitionColumn)) {
+            LOGGER.debug("Skipping list partition {} for filter {} = {}",
+                    listPartition.getName(), partitionColumn, filterValue);
+            return true;
+        }
+        return false;
+    }
+
+    private static int appendDefaultPartition(List<PartitionManager.Partition> matchingPartitions,
+                                              PartitionManager.Partition defaultPartition) {
+        if (defaultPartition == null) {
+            return 0;
+        }
+        if (matchingPartitions.isEmpty()) {
+            matchingPartitions.add(defaultPartition);
+            return 0;
+        }
+        return 1;
+    }
+
     /**
      * Determines if a list partition can be skipped based on filter conditions.
      */
-    private static boolean canSkipListPartition(ListPartition partition, 
-                                             Map<String, Object> filterValues, 
+    private static boolean canSkipListPartition(ListPartition partition,
+                                             Map<String, Object> filterValues,
                                              String partitionColumn) {
-        // Handle IN filters (check if any value matches)
-        if (filterValues.containsKey(partitionColumn + "_in")) {
-            Object inValue = filterValues.get(partitionColumn + "_in");
-            if (inValue instanceof Collection) {
-                Collection<?> inValues = (Collection<?>) inValue;
-                for (Object value : inValues) {
-                    if (partition.containsValue(value)) {
-                        return false; // Can't skip - partition contains a matching value
-                    }
-                }
-                return true; // Can skip - no values match this partition
-            }
+        Boolean skipByIn = skipByIn(partition, filterValues, partitionColumn);
+        if (skipByIn != null) {
+            return skipByIn;
         }
-        
         // Handle equality filters, including IS NULL
         if (filterValues.containsKey(partitionColumn)) {
             return !partition.containsValue(filterValues.get(partitionColumn));
         }
-        
         // Default: don't skip the partition
         return false;
+    }
+
+    /** Returns null when no applicable IN filter exists, so equality checks apply next. */
+    private static Boolean skipByIn(ListPartition partition, Map<String, Object> filterValues,
+                                    String partitionColumn) {
+        String key = partitionColumn + "_in";
+        if (!filterValues.containsKey(key)) {
+            return null;
+        }
+        Object inValue = filterValues.get(key);
+        if (!(inValue instanceof Collection<?> inValues)) {
+            return null;
+        }
+        for (Object value : inValues) {
+            if (partition.containsValue(value)) {
+                return false; // Can't skip - partition contains a matching value
+            }
+        }
+        return true; // Can skip - no values match this partition
     }
     
     /**

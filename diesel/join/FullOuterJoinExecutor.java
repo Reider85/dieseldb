@@ -25,28 +25,43 @@ public final class FullOuterJoinExecutor {
                                  BiPredicate<Map<String, Object>, Map<String, Object>> matches,
                                  OuterMode mode) {
         boolean exhaustive = buildColumnKey == null || probeColumnKey == null;
-        Map<Object, List<Map<String, Object>>> buildBuckets = new HashMap<>();
-        if (!exhaustive) {
-            for (Map<String, Object> row : buildRows) {
-                Object key = row.get(buildColumnKey);
-                if (key != null) {
-                    buildBuckets.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row);
-                }
-            }
-        }
+        Map<Object, List<Map<String, Object>>> buildBuckets = exhaustive
+                ? Map.of() : buildBuckets(buildRows, buildColumnKey);
 
         Set<Map<String, Object>> matchedBuild = Collections.newSetFromMap(new IdentityHashMap<>());
         Set<Map<String, Object>> matchedProbe = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<MatchedPair> matched = collectMatches(buildRows, probeRows, probeColumnKey,
+                exhaustive, buildBuckets, matches, matchedBuild, matchedProbe);
+
+        List<Map<String, Object>> unmatchedProbe = (mode == OuterMode.LEFT || mode == OuterMode.FULL)
+                ? unmatchedRows(probeRows, matchedProbe) : new ArrayList<>();
+        List<Map<String, Object>> unmatchedBuild = (mode == OuterMode.RIGHT || mode == OuterMode.FULL)
+                ? unmatchedRows(buildRows, matchedBuild) : new ArrayList<>();
+        return new Result(matched, unmatchedProbe, unmatchedBuild);
+    }
+
+    private static Map<Object, List<Map<String, Object>>> buildBuckets(
+            List<Map<String, Object>> buildRows, String buildColumnKey) {
+        Map<Object, List<Map<String, Object>>> buckets = new HashMap<>();
+        for (Map<String, Object> row : buildRows) {
+            Object key = row.get(buildColumnKey);
+            if (key != null) {
+                buckets.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row);
+            }
+        }
+        return buckets;
+    }
+
+    private static List<MatchedPair> collectMatches(
+            List<Map<String, Object>> buildRows, List<Map<String, Object>> probeRows,
+            String probeColumnKey, boolean exhaustive,
+            Map<Object, List<Map<String, Object>>> buildBuckets,
+            BiPredicate<Map<String, Object>, Map<String, Object>> matches,
+            Set<Map<String, Object>> matchedBuild, Set<Map<String, Object>> matchedProbe) {
         List<MatchedPair> matched = new ArrayList<>();
         for (Map<String, Object> probeRow : probeRows) {
-            Iterable<Map<String, Object>> candidates;
-            if (exhaustive) {
-                candidates = buildRows;
-            } else {
-                Object key = probeRow.get(probeColumnKey);
-                List<Map<String, Object>> bucket = key == null ? null : buildBuckets.get(key);
-                candidates = bucket == null ? List.of() : bucket;
-            }
+            Iterable<Map<String, Object>> candidates = candidatesFor(probeRow, buildRows,
+                    probeColumnKey, exhaustive, buildBuckets);
             for (Map<String, Object> buildRow : candidates) {
                 if (matches.test(probeRow, buildRow)) {
                     matched.add(new MatchedPair(probeRow, buildRow));
@@ -55,23 +70,29 @@ public final class FullOuterJoinExecutor {
                 }
             }
         }
+        return matched;
+    }
 
-        List<Map<String, Object>> unmatchedProbe = new ArrayList<>();
-        List<Map<String, Object>> unmatchedBuild = new ArrayList<>();
-        if (mode == OuterMode.LEFT || mode == OuterMode.FULL) {
-            for (Map<String, Object> row : probeRows) {
-                if (!matchedProbe.contains(row)) {
-                    unmatchedProbe.add(row);
-                }
+    private static Iterable<Map<String, Object>> candidatesFor(
+            Map<String, Object> probeRow, List<Map<String, Object>> buildRows,
+            String probeColumnKey, boolean exhaustive,
+            Map<Object, List<Map<String, Object>>> buildBuckets) {
+        if (exhaustive) {
+            return buildRows;
+        }
+        Object key = probeRow.get(probeColumnKey);
+        List<Map<String, Object>> bucket = key == null ? null : buildBuckets.get(key);
+        return bucket == null ? List.of() : bucket;
+    }
+
+    private static List<Map<String, Object>> unmatchedRows(
+            List<Map<String, Object>> rows, Set<Map<String, Object>> matched) {
+        List<Map<String, Object>> unmatched = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            if (!matched.contains(row)) {
+                unmatched.add(row);
             }
         }
-        if (mode == OuterMode.RIGHT || mode == OuterMode.FULL) {
-            for (Map<String, Object> row : buildRows) {
-                if (!matchedBuild.contains(row)) {
-                    unmatchedBuild.add(row);
-                }
-            }
-        }
-        return new Result(matched, unmatchedProbe, unmatchedBuild);
+        return unmatched;
     }
 }

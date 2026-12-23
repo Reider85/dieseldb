@@ -109,38 +109,13 @@ public final class StreamingApplier implements WalApplier {
             return;
         }
 
-        WALOpcode op = entry.getOp();
         long txid = entry.getTxid();
-        switch (op) {
+        switch (entry.getOp()) {
             case INSERT, UPDATE, DELETE -> {
                 pending.computeIfAbsent(txid, k -> new ArrayList<>(2)).add(entry);
-                highestSeenLsn = lsn;
-                advanceAppliedLsn(); // still blocked by this transaction's first entry
+                // still blocked by this transaction's first entry
             }
-            case COMMIT -> {
-                List<WALEntry> buffered = pending.remove(txid);
-                try {
-                    if (buffered != null) {
-                        for (WALEntry dml : buffered) {
-                            applyDml(txid, dml);
-                        }
-                    }
-                    CommitPayload payload = decodeCommit(entry, lsn);
-                    if (payload != null) {
-                        sink.onCommit(remapPayload(payload));
-                    }
-                } catch (IOException | RuntimeException e) {
-                    // Restore the buffer and leave the water mark behind: the
-                    // reconnect replay retries this COMMIT, and the sink's
-                    // value guards make the already-applied part a no-op.
-                    if (buffered != null && !buffered.isEmpty()) {
-                        pending.put(txid, buffered);
-                    }
-                    throw e;
-                }
-                highestSeenLsn = lsn;
-                advanceAppliedLsn();
-            }
+            case COMMIT -> applyCommit(txid, entry, lsn);
             case ABORT -> {
                 List<WALEntry> discarded = pending.remove(txid);
                 if (discarded != null) {
@@ -148,15 +123,46 @@ public final class StreamingApplier implements WalApplier {
                 }
                 sink.onAbort(txid);
                 abortedTransactions++;
-                highestSeenLsn = lsn;
-                advanceAppliedLsn();
             }
             default -> {
                 // BEGIN/CHECKPOINT/PAGE_IMAGE/SAVEPOINT/RELEASE/TRUNCATE:
                 // no logical effect on the standby's row store.
-                highestSeenLsn = lsn;
-                advanceAppliedLsn();
             }
+        }
+        highestSeenLsn = lsn;
+        advanceAppliedLsn();
+    }
+
+    /** Replays buffered DML of a committing transaction and finalizes with onCommit. */
+    private void applyCommit(long txid, WALEntry entry, long lsn) throws IOException {
+        List<WALEntry> buffered = pending.remove(txid);
+        try {
+            replayBuffered(txid, buffered, entry, lsn);
+        } catch (IOException | RuntimeException e) {
+            // Restore the buffer and leave the water mark behind: the
+            // reconnect replay retries this COMMIT, and the sink's
+            // value guards make the already-applied part a no-op.
+            restoreBuffered(txid, buffered);
+            throw e;
+        }
+    }
+
+    private void replayBuffered(long txid, List<WALEntry> buffered, WALEntry entry, long lsn)
+            throws IOException {
+        if (buffered != null) {
+            for (WALEntry dml : buffered) {
+                applyDml(txid, dml);
+            }
+        }
+        CommitPayload payload = decodeCommit(entry, lsn);
+        if (payload != null) {
+            sink.onCommit(remapPayload(payload));
+        }
+    }
+
+    private void restoreBuffered(long txid, List<WALEntry> buffered) {
+        if (buffered != null && !buffered.isEmpty()) {
+            pending.put(txid, buffered);
         }
     }
 
@@ -196,38 +202,9 @@ public final class StreamingApplier implements WalApplier {
     // ── helpers ─────────────────────────────────────────────────────────
 
     private void applyDml(long txid, WALEntry entry) throws IOException {
-        WALOpcode op = entry.getOp();
-        switch (op) {
-            case INSERT -> {
-                DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn(), op);
-                if (after == null) {
-                    return;
-                }
-                int actual = sink.applyInsert(txid, after.getTableName(),
-                        resolve(after.getTableName(), after.getRowIndex()), after.getValues());
-                if (actual >= 0) {
-                    remap.computeIfAbsent(after.getTableName(), k -> new HashMap<>())
-                            .put(after.getRowIndex(), actual);
-                    appliedInserts++;
-                } else {
-                    skippedEntries++;
-                }
-            }
-            case UPDATE -> {
-                DmlPayload before = decodeDml(entry.getBeforeImage(), entry.getLsn(), op);
-                DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn(), op);
-                if (before == null || after == null) {
-                    return;
-                }
-                int applied = sink.applyUpdate(txid, after.getTableName(),
-                        resolve(after.getTableName(), after.getRowIndex()),
-                        before.getValues(), after.getValues());
-                if (applied > 0) {
-                    appliedUpdates++;
-                } else {
-                    skippedEntries++;
-                }
-            }
+        switch (entry.getOp()) {
+            case INSERT -> applyInsertDml(txid, entry);
+            case UPDATE -> applyUpdateDml(txid, entry);
             case DELETE -> {
                 // Physical tombstoning happens inside onCommit from the
                 // COMMIT payload's deletedRows (same split as PITR's apply
@@ -236,6 +213,40 @@ public final class StreamingApplier implements WalApplier {
             default -> {
                 // Defensive: only DML reaches the buffer by construction.
             }
+        }
+    }
+
+    private void applyInsertDml(long txid, WALEntry entry) throws IOException {
+        WALOpcode op = entry.getOp();
+        DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn(), op);
+        if (after == null) {
+            return;
+        }
+        int actual = sink.applyInsert(txid, after.getTableName(),
+                resolve(after.getTableName(), after.getRowIndex()), after.getValues());
+        if (actual >= 0) {
+            remap.computeIfAbsent(after.getTableName(), k -> new HashMap<>())
+                    .put(after.getRowIndex(), actual);
+            appliedInserts++;
+        } else {
+            skippedEntries++;
+        }
+    }
+
+    private void applyUpdateDml(long txid, WALEntry entry) throws IOException {
+        WALOpcode op = entry.getOp();
+        DmlPayload before = decodeDml(entry.getBeforeImage(), entry.getLsn(), op);
+        DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn(), op);
+        if (before == null || after == null) {
+            return;
+        }
+        int applied = sink.applyUpdate(txid, after.getTableName(),
+                resolve(after.getTableName(), after.getRowIndex()),
+                before.getValues(), after.getValues());
+        if (applied > 0) {
+            appliedUpdates++;
+        } else {
+            skippedEntries++;
         }
     }
 

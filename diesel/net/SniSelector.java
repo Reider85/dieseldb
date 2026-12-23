@@ -94,8 +94,32 @@ public final class SniSelector {
      */
     public static SniSelector fromConfig(Properties config, List<Tenant> tableTenants)
             throws IOException, GeneralSecurityException {
+        Map<String, TenantSpec> specs = loadTenantSpecs(config, tableTenants);
+        if (specs.isEmpty()) {
+            return null;
+        }
+        // Default keystore for the SNI fallback (unknown/absent hostname)
+        String defaultPath = config.getProperty(SslContextFactory.KEYSTORE_PATH_KEY, "").trim();
+        if (defaultPath.isEmpty()) {
+            throw new IOException("SNI tenants are configured but " + SslContextFactory.KEYSTORE_PATH_KEY
+                    + " is not set (needed as the fallback certificate)");
+        }
+        javax.net.ssl.KeyManager[] defaultKms = loadDefaultKeyManagers(config, defaultPath);
+        Map<String, javax.net.ssl.KeyManager[]> tenants = loadTenantKeyManagers(specs);
+        LOGGER.info("SNI TLS enabled: {} tenant(s), fallback keystore {}",
+                tenants.size(), defaultPath);
+        return new SniSelector(tenants, defaultKms);
+    }
+
+    private static Map<String, TenantSpec> loadTenantSpecs(Properties config, List<Tenant> tableTenants) {
         Map<String, TenantSpec> specs = new HashMap<>();
-        // Source 1: tls.sni.<hostname>.keystore.* config keys
+        addConfigTenants(config, specs);
+        addTableTenants(tableTenants, specs);
+        return specs;
+    }
+
+    /** Source 1: tls.sni.<hostname>.keystore.* config keys. */
+    private static void addConfigTenants(Properties config, Map<String, TenantSpec> specs) {
         for (String key : config.stringPropertyNames()) {
             if (!key.startsWith(SNI_PREFIX) || !key.endsWith(KEYSTORE_PATH_SUFFIX)) {
                 continue;
@@ -116,30 +140,31 @@ public final class SniSelector {
             specs.put(hostname.toLowerCase(Locale.ROOT),
                     new TenantSpec(hostname, path, password, type));
         }
-        // Source 2: DIESEL_TENANTS rows (config wins on hostname conflicts)
-        if (tableTenants != null) {
-            for (Tenant tenant : tableTenants) {
-                String normalized = tenant.sniHostname().toLowerCase(Locale.ROOT);
-                specs.putIfAbsent(normalized,
-                        new TenantSpec(tenant.sniHostname(), tenant.keystorePath(),
-                                tenant.keystorePassword(), SslContextFactory.DEFAULT_KEYSTORE_TYPE));
-            }
+    }
+
+    /** Source 2: DIESEL_TENANTS rows (config wins on hostname conflicts). */
+    private static void addTableTenants(List<Tenant> tableTenants, Map<String, TenantSpec> specs) {
+        if (tableTenants == null) {
+            return;
         }
-        if (specs.isEmpty()) {
-            return null;
+        for (Tenant tenant : tableTenants) {
+            String normalized = tenant.sniHostname().toLowerCase(Locale.ROOT);
+            specs.putIfAbsent(normalized,
+                    new TenantSpec(tenant.sniHostname(), tenant.keystorePath(),
+                            tenant.keystorePassword(), SslContextFactory.DEFAULT_KEYSTORE_TYPE));
         }
-        // Default keystore for the SNI fallback (unknown/absent hostname)
-        String defaultPath = config.getProperty(SslContextFactory.KEYSTORE_PATH_KEY, "").trim();
-        if (defaultPath.isEmpty()) {
-            throw new IOException("SNI tenants are configured but " + SslContextFactory.KEYSTORE_PATH_KEY
-                    + " is not set (needed as the fallback certificate)");
-        }
+    }
+
+    private static javax.net.ssl.KeyManager[] loadDefaultKeyManagers(Properties config, String defaultPath)
+            throws IOException, GeneralSecurityException {
         String defaultPassword = config.getProperty(SslContextFactory.KEYSTORE_PASSWORD_KEY, "");
         String defaultType = config.getProperty(SslContextFactory.KEYSTORE_TYPE_KEY,
                 SslContextFactory.DEFAULT_KEYSTORE_TYPE).trim();
-        javax.net.ssl.KeyManager[] defaultKms =
-                SslContextFactory.serverKeyManagers(Path.of(defaultPath), defaultType, defaultPassword);
+        return SslContextFactory.serverKeyManagers(Path.of(defaultPath), defaultType, defaultPassword);
+    }
 
+    private static Map<String, javax.net.ssl.KeyManager[]> loadTenantKeyManagers(
+            Map<String, TenantSpec> specs) throws IOException, GeneralSecurityException {
         Map<String, javax.net.ssl.KeyManager[]> tenants = new HashMap<>();
         for (Map.Entry<String, TenantSpec> entry : specs.entrySet()) {
             TenantSpec spec = entry.getValue();
@@ -149,9 +174,7 @@ public final class SniSelector {
             tenants.put(entry.getKey(),
                     SslContextFactory.serverKeyManagers(Path.of(spec.path()), type, spec.password()));
         }
-        LOGGER.info("SNI TLS enabled: {} tenant(s), fallback keystore {}",
-                tenants.size(), defaultPath);
-        return new SniSelector(tenants, defaultKms);
+        return tenants;
     }
 
     /**

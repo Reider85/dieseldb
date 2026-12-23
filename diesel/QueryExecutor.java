@@ -140,46 +140,41 @@ public class QueryExecutor {
         if (query == null || query.isEmpty()) {
             return tables;
         }
-        
+
         String upperQuery = query.toUpperCase().trim();
-        
+
         // Extract tables from SELECT ... FROM ...
-        int fromIndex = upperQuery.indexOf(MessageConstants.SQL_FROM_SPACED);
-        if (fromIndex != -1) {
-            int endIndex = findNextClauseStart(upperQuery, fromIndex + 6);
-            String fromClause = upperQuery.substring(fromIndex + 6, 
-                    endIndex != -1 ? endIndex : upperQuery.length());
+        String fromClause = clauseAfter(upperQuery, MessageConstants.SQL_FROM_SPACED);
+        if (fromClause != null) {
             tables.addAll(extractTablesFromFromClause(fromClause));
         }
-        
         // Extract tables from INSERT INTO ...
-        int insertIndex = upperQuery.indexOf("INSERT INTO ");
-        if (insertIndex != -1) {
-            int endIndex = findNextClauseStart(upperQuery, insertIndex + 12);
-            String intoClause = upperQuery.substring(insertIndex + 12, 
-                    endIndex != -1 ? endIndex : upperQuery.length());
+        String intoClause = clauseAfter(upperQuery, "INSERT INTO ");
+        if (intoClause != null) {
             tables.add(extractFirstTable(intoClause));
         }
-        
         // Extract tables from UPDATE ...
-        int updateIndex = upperQuery.indexOf("UPDATE ");
-        if (updateIndex != -1) {
-            int endIndex = findNextClauseStart(upperQuery, updateIndex + 7);
-            String updateClause = upperQuery.substring(updateIndex + 7, 
-                    endIndex != -1 ? endIndex : upperQuery.length());
+        String updateClause = clauseAfter(upperQuery, "UPDATE ");
+        if (updateClause != null) {
             tables.add(extractFirstTable(updateClause));
         }
-        
         // Extract tables from DELETE FROM ...
-        int deleteFromIndex = upperQuery.indexOf("DELETE FROM ");
-        if (deleteFromIndex != -1) {
-            int endIndex = findNextClauseStart(upperQuery, deleteFromIndex + 12);
-            String fromClause = upperQuery.substring(deleteFromIndex + 12, 
-                    endIndex != -1 ? endIndex : upperQuery.length());
-            tables.add(extractFirstTable(fromClause));
+        String deleteClause = clauseAfter(upperQuery, "DELETE FROM ");
+        if (deleteClause != null) {
+            tables.add(extractFirstTable(deleteClause));
         }
-        
+
         return tables;
+    }
+
+    private String clauseAfter(String upperQuery, String marker) {
+        int index = upperQuery.indexOf(marker);
+        if (index == -1) {
+            return null;
+        }
+        int start = index + marker.length();
+        int endIndex = findNextClauseStart(upperQuery, start);
+        return upperQuery.substring(start, endIndex != -1 ? endIndex : upperQuery.length());
     }
     
     /**
@@ -257,39 +252,41 @@ public class QueryExecutor {
     private List<List<Integer>> groupIndependentQueries(List<Set<String>> queryTables) {
         List<List<Integer>> groups = new ArrayList<>();
         boolean[] assigned = new boolean[queryTables.size()];
-        
-        IntStream.range(0, queryTables.size()).filter(i -> !assigned[i]).forEach(i -> {
-            List<Integer> group = new ArrayList<>();
-            group.add(i);
-            assigned[i] = true;
-            boolean changed;
-            do {
-                changed = false;
-                Set<String> groupTables = new HashSet<>();
-                for (int queryIdx : group) {
-                    groupTables.addAll(queryTables.get(queryIdx));
-                }
-                for (int j = 0; j < queryTables.size(); j++) {
-                    if (!assigned[j]) {
-                        Set<String> queryJTables = queryTables.get(j);
-                        boolean sharesTable = false;
-                        for (String table : queryJTables) {
-                            if (groupTables.contains(table)) {
-                                sharesTable = true;
-                                break;
-                            }
-                        }
-                        if (sharesTable) {
-                            group.add(j);
-                            assigned[j] = true;
-                            changed = true;
-                        }
-                    }
-                }
-            } while (changed);
-            groups.add(group);
-        });
-        
+
+        IntStream.range(0, queryTables.size()).filter(i -> !assigned[i])
+                .forEach(i -> groups.add(buildConflictGroup(i, queryTables, assigned)));
+
         return groups;
+    }
+
+    private List<Integer> buildConflictGroup(int seed, List<Set<String>> queryTables, boolean[] assigned) {
+        List<Integer> group = new ArrayList<>();
+        group.add(seed);
+        assigned[seed] = true;
+        boolean changed;
+        do {
+            changed = false;
+            Set<String> groupTables = new HashSet<>();
+            for (int queryIdx : group) {
+                groupTables.addAll(queryTables.get(queryIdx));
+            }
+            for (int j = 0; j < queryTables.size(); j++) {
+                if (!assigned[j] && sharesTable(queryTables.get(j), groupTables)) {
+                    group.add(j);
+                    assigned[j] = true;
+                    changed = true;
+                }
+            }
+        } while (changed);
+        return group;
+    }
+
+    private boolean sharesTable(Set<String> queryTables, Set<String> groupTables) {
+        for (String table : queryTables) {
+            if (groupTables.contains(table)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

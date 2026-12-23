@@ -21,23 +21,8 @@ public final class OuterApplyExecutor {
         List<PendingRow> pending = new ArrayList<>(outerRows.size());
         Set<String> observedColumns = new LinkedHashSet<>();
         for (Map<String, Map<String, Object>> outerRow : outerRows) {
-            Map<String, Object> flatOuter = new HashMap<>();
-            for (Map.Entry<String, Map<String, Object>> part : outerRow.entrySet()) {
-                Map<String, Object> values = part.getValue();
-                if (values != null) {
-                    for (Map.Entry<String, Object> value : values.entrySet()) {
-                        flatOuter.put(part.getKey() + "." + value.getKey(), value.getValue());
-                    }
-                }
-            }
-            List<Map<String, Object>> innerRows = innerRowSupplier.apply(flatOuter);
-            if (innerRows != null) {
-                for (Map<String, Object> innerRow : innerRows) {
-                    if (innerRow != null) {
-                        observedColumns.addAll(innerRow.keySet());
-                    }
-                }
-            }
+            List<Map<String, Object>> innerRows = innerRowSupplier.apply(flattenOuterRow(outerRow));
+            observeColumns(innerRows, observedColumns);
             pending.add(new PendingRow(outerRow, innerRows));
         }
 
@@ -49,23 +34,51 @@ public final class OuterApplyExecutor {
 
         List<Map<String, Map<String, Object>>> result = new ArrayList<>();
         for (PendingRow row : pending) {
-            if (row.innerRows == null || row.innerRows.isEmpty()) {
-                Map<String, Map<String, Object>> joined = new HashMap<>(row.outerRow);
-                Map<String, Object> nullRow = new HashMap<>(columns.size());
-                for (String column : columns) {
-                    nullRow.put(column, null);
-                }
-                joined.put(alias, nullRow);
-                result.add(joined);
-            } else {
-                for (Map<String, Object> innerRow : row.innerRows) {
-                    Map<String, Map<String, Object>> joined = new HashMap<>(row.outerRow);
-                    joined.put(alias, innerRow);
-                    result.add(joined);
+            appendJoinedRows(result, row, alias, columns);
+        }
+        return result;
+    }
+
+    private static Map<String, Object> flattenOuterRow(Map<String, Map<String, Object>> outerRow) {
+        Map<String, Object> flatOuter = new HashMap<>();
+        for (Map.Entry<String, Map<String, Object>> part : outerRow.entrySet()) {
+            Map<String, Object> values = part.getValue();
+            if (values != null) {
+                for (Map.Entry<String, Object> value : values.entrySet()) {
+                    flatOuter.put(part.getKey() + "." + value.getKey(), value.getValue());
                 }
             }
         }
-        return result;
+        return flatOuter;
+    }
+
+    private static void observeColumns(List<Map<String, Object>> innerRows, Set<String> observedColumns) {
+        if (innerRows != null) {
+            for (Map<String, Object> innerRow : innerRows) {
+                if (innerRow != null) {
+                    observedColumns.addAll(innerRow.keySet());
+                }
+            }
+        }
+    }
+
+    private static void appendJoinedRows(List<Map<String, Map<String, Object>>> result, PendingRow row,
+                                         String alias, Set<String> columns) {
+        if (row.innerRows == null || row.innerRows.isEmpty()) {
+            Map<String, Map<String, Object>> joined = new HashMap<>(row.outerRow);
+            Map<String, Object> nullRow = new HashMap<>(columns.size());
+            for (String column : columns) {
+                nullRow.put(column, null);
+            }
+            joined.put(alias, nullRow);
+            result.add(joined);
+        } else {
+            for (Map<String, Object> innerRow : row.innerRows) {
+                Map<String, Map<String, Object>> joined = new HashMap<>(row.outerRow);
+                joined.put(alias, innerRow);
+                result.add(joined);
+            }
+        }
     }
 
     private record PendingRow(Map<String, Map<String, Object>> outerRow,

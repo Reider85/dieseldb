@@ -85,164 +85,201 @@ public final class PointInTimeRecovery {
                     0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
-        // ── Classification pass ─────────────────────────────────────────
-        Map<Long, CommitPayload> commits = new HashMap<>();
-        Set<Long> hidden = new LinkedHashSet<>();
-        long maxTxid = 0;
-        long maxCommitCsn = 0;
-        long legacyCommits = 0;
+        PassState state = new PassState();
+        classify(window, targetTimestampMs, state);
+        applyForward(window, sink, state);
+        hideReverse(window, sink, state);
 
+        // ── Abort hidden transactions in the tracker ────────────────────
+        for (Long txid : state.hidden) {
+            sink.onAbort(txid);
+        }
+
+        PitrResult result = new PitrResult(targetTimestampMs, wal.getLastLsn(),
+                state.commits.size(), state.hidden.size(), state.appliedInserts,
+                state.appliedUpdates, state.hiddenTombstones, state.hiddenRestores,
+                state.commitTombstones, state.skipped, state.legacyCommits,
+                state.maxTxid, state.maxCommitCsn);
+        LOGGER.info("PITR done: {}", result);
+        return result;
+    }
+
+    /** ── Classification pass: resolves commit visibility at the target ── */
+    private static void classify(List<WALEntry> window, long targetTimestampMs, PassState state) {
         for (WALEntry entry : window) {
             long txid = entry.getTxid();
-            maxTxid = Math.max(maxTxid, txid);
+            state.maxTxid = Math.max(state.maxTxid, txid);
             WALOpcode op = entry.getOp();
             if (op == WALOpcode.COMMIT) {
-                CommitPayload payload = decodeCommit(entry);
-                if (payload == null) {
-                    hidden.add(txid); // undecodable: never apply its effects
-                    continue;
-                }
-                long commitTs = payload.getCommitTimestampMs();
-                boolean visible;
-                if (commitTs == 0) {
-                    // Legacy pre-PITR payload: no timestamp, cannot decide.
-                    visible = true;
-                    legacyCommits++;
-                    LOGGER.warn("PITR: legacy COMMIT without timestamp for txid {} (LSN {}) — treated as visible", txid, entry.getLsn());
-                } else {
-                    visible = commitTs <= targetTimestampMs;
-                }
-                if (visible) {
-                    commits.put(txid, payload);
-                    hidden.remove(txid);
-                    maxCommitCsn = Math.max(maxCommitCsn, payload.getCommitCsn());
-                } else {
-                    commits.remove(txid);
-                    hidden.add(txid);
-                }
+                classifyCommit(entry, targetTimestampMs, state);
             } else if (op == WALOpcode.ABORT) {
-                commits.remove(txid);
-                hidden.add(txid);
+                state.commits.remove(txid);
+                state.hidden.add(txid);
             }
         }
-        // Transactions seen in DML but without COMMIT/ABORT in the window are
-        // active at the target — hidden (never committed at/before target).
+        markActiveDmlAsHidden(window, state);
+    }
+
+    private static void classifyCommit(WALEntry entry, long targetTimestampMs, PassState state) {
+        long txid = entry.getTxid();
+        CommitPayload payload = decodeCommit(entry);
+        if (payload == null) {
+            state.hidden.add(txid); // undecodable: never apply its effects
+            return;
+        }
+        long commitTs = payload.getCommitTimestampMs();
+        boolean visible;
+        if (commitTs == 0) {
+            // Legacy pre-PITR payload: no timestamp, cannot decide.
+            visible = true;
+            state.legacyCommits++;
+            LOGGER.warn("PITR: legacy COMMIT without timestamp for txid {} (LSN {}) — treated as visible", txid, entry.getLsn());
+        } else {
+            visible = commitTs <= targetTimestampMs;
+        }
+        if (visible) {
+            state.commits.put(txid, payload);
+            state.hidden.remove(txid);
+            state.maxCommitCsn = Math.max(state.maxCommitCsn, payload.getCommitCsn());
+        } else {
+            state.commits.remove(txid);
+            state.hidden.add(txid);
+        }
+    }
+
+    /** Transactions seen in DML but without COMMIT/ABORT in the window are active at the target. */
+    private static void markActiveDmlAsHidden(List<WALEntry> window, PassState state) {
         for (WALEntry entry : window) {
             WALOpcode op = entry.getOp();
             if (op == WALOpcode.INSERT || op == WALOpcode.UPDATE || op == WALOpcode.DELETE) {
                 long txid = entry.getTxid();
-                if (!commits.containsKey(txid)) {
-                    hidden.add(txid);
+                if (!state.commits.containsKey(txid)) {
+                    state.hidden.add(txid);
                 }
             }
         }
+    }
 
-        // ── Apply pass (forward LSN order, visible transactions) ────────
-        Map<String, Map<Integer, Integer>> remap = new HashMap<>();
-        long appliedInserts = 0;
-        long appliedUpdates = 0;
-        long commitTombstones = 0;
-        long skipped = 0;
-
+    /** ── Apply pass (forward LSN order, visible transactions) ────────── */
+    private static void applyForward(List<WALEntry> window, PitrSink sink, PassState state)
+            throws IOException {
         for (WALEntry entry : window) {
             long txid = entry.getTxid();
-            if (hidden.contains(txid)) {
+            if (state.hidden.contains(txid)) {
                 continue;
             }
-            WALOpcode op = entry.getOp();
-            switch (op) {
-                case INSERT -> {
-                    DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn());
-                    if (after == null) {
-                        skipped++;
-                        continue;
-                    }
-                    int sourceIndex = after.getRowIndex();
-                    int actual = sink.applyInsert(txid, after.getTableName(),
-                            resolve(remap, after.getTableName(), sourceIndex), after.getValues());
-                    if (actual >= 0) {
-                        remap.computeIfAbsent(after.getTableName(), k -> new HashMap<>())
-                                .put(sourceIndex, actual);
-                    }
-                    appliedInserts++;
-                }
-                case UPDATE -> {
-                    DmlPayload before = decodeDml(entry.getBeforeImage(), entry.getLsn());
-                    DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn());
-                    if (before == null || after == null) {
-                        skipped++;
-                        continue;
-                    }
-                    int applied = sink.applyUpdate(txid, after.getTableName(),
-                            resolve(remap, after.getTableName(), after.getRowIndex()),
-                            before.getValues(), after.getValues());
-                    if (applied > 0) {
-                        appliedUpdates++;
-                    } else {
-                        skipped++;
-                    }
-                }
-                case COMMIT -> {
-                    CommitPayload payload = commits.get(txid);
-                    if (payload == null) {
-                        continue; // reclassified mid-pass; defensive
-                    }
-                    CommitPayload remapped = remapPayload(payload, remap);
-                    commitTombstones += sink.onCommit(remapped);
-                }
+            switch (entry.getOp()) {
+                case INSERT -> applyVisibleInsert(entry, txid, sink, state);
+                case UPDATE -> applyVisibleUpdate(entry, txid, sink, state);
+                case COMMIT -> applyVisibleCommit(txid, sink, state);
                 default -> {
                     // BEGIN/CHECKPOINT/PAGE_IMAGE/SAVEPOINT/TRUNCATE: no PITR effect
                 }
             }
         }
+    }
 
-        // ── Hide pass (reverse LSN order, hidden transactions) ──────────
-        long hiddenTombstones = 0;
-        long hiddenRestores = 0;
+    private static void applyVisibleInsert(WALEntry entry, long txid, PitrSink sink, PassState state)
+            throws IOException {
+        DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn());
+        if (after == null) {
+            state.skipped++;
+            return;
+        }
+        int sourceIndex = after.getRowIndex();
+        int actual = sink.applyInsert(txid, after.getTableName(),
+                resolve(state.remap, after.getTableName(), sourceIndex), after.getValues());
+        if (actual >= 0) {
+            state.remap.computeIfAbsent(after.getTableName(), k -> new HashMap<>())
+                    .put(sourceIndex, actual);
+        }
+        state.appliedInserts++;
+    }
+
+    private static void applyVisibleUpdate(WALEntry entry, long txid, PitrSink sink, PassState state)
+            throws IOException {
+        DmlPayload before = decodeDml(entry.getBeforeImage(), entry.getLsn());
+        DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn());
+        if (before == null || after == null) {
+            state.skipped++;
+            return;
+        }
+        int applied = sink.applyUpdate(txid, after.getTableName(),
+                resolve(state.remap, after.getTableName(), after.getRowIndex()),
+                before.getValues(), after.getValues());
+        if (applied > 0) {
+            state.appliedUpdates++;
+        } else {
+            state.skipped++;
+        }
+    }
+
+    private static void applyVisibleCommit(long txid, PitrSink sink, PassState state)
+            throws IOException {
+        CommitPayload payload = state.commits.get(txid);
+        if (payload == null) {
+            return; // reclassified mid-pass; defensive
+        }
+        CommitPayload remapped = remapPayload(payload, state.remap);
+        state.commitTombstones += sink.onCommit(remapped);
+    }
+
+    /** ── Hide pass (reverse LSN order, hidden transactions) ────────── */
+    private static void hideReverse(List<WALEntry> window, PitrSink sink, PassState state)
+            throws IOException {
         for (int i = window.size() - 1; i >= 0; i--) {
             WALEntry entry = window.get(i);
             long txid = entry.getTxid();
-            if (!hidden.contains(txid)) {
+            if (!state.hidden.contains(txid)) {
                 continue;
             }
-            WALOpcode op = entry.getOp();
             try {
-                if (op == WALOpcode.INSERT) {
-                    DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn());
-                    if (after == null) {
-                        continue;
-                    }
-                    hiddenTombstones += sink.hideInsert(txid, after.getTableName(),
-                            after.getRowIndex(), after.getValues());
-                } else if (op == WALOpcode.UPDATE) {
-                    DmlPayload before = decodeDml(entry.getBeforeImage(), entry.getLsn());
-                    DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn());
-                    if (before == null || after == null) {
-                        continue;
-                    }
-                    hiddenRestores += sink.hideUpdate(txid, after.getTableName(),
-                            after.getRowIndex(), before.getValues(), after.getValues());
-                }
+                hideEntry(entry, txid, sink, state);
             } catch (IOException e) {
                 // A hide failure must not abort the pass: the row stays as the
                 // backup left it (same tolerance as the crash-recovery undo).
                 LOGGER.warn("PITR: hide failed for txid " + txid
                         + " at LSN " + entry.getLsn() + ": " + e.getMessage(), e);
-                skipped++;
+                state.skipped++;
             }
         }
+    }
 
-        // ── Abort hidden transactions in the tracker ────────────────────
-        for (Long txid : hidden) {
-            sink.onAbort(txid);
+    private static void hideEntry(WALEntry entry, long txid, PitrSink sink, PassState state)
+            throws IOException {
+        WALOpcode op = entry.getOp();
+        if (op == WALOpcode.INSERT) {
+            DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn());
+            if (after == null) {
+                return;
+            }
+            state.hiddenTombstones += sink.hideInsert(txid, after.getTableName(),
+                    after.getRowIndex(), after.getValues());
+        } else if (op == WALOpcode.UPDATE) {
+            DmlPayload before = decodeDml(entry.getBeforeImage(), entry.getLsn());
+            DmlPayload after = decodeDml(entry.getAfterImage(), entry.getLsn());
+            if (before == null || after == null) {
+                return;
+            }
+            state.hiddenRestores += sink.hideUpdate(txid, after.getTableName(),
+                    after.getRowIndex(), before.getValues(), after.getValues());
         }
+    }
 
-        PitrResult result = new PitrResult(targetTimestampMs, wal.getLastLsn(),
-                commits.size(), hidden.size(), appliedInserts, appliedUpdates,
-                hiddenTombstones, hiddenRestores, commitTombstones,
-                skipped, legacyCommits, maxTxid, maxCommitCsn);
-        LOGGER.info("PITR done: {}", result);
-        return result;
+    /** Mutable pass state shared by the classification, apply and hide passes. */
+    private static final class PassState {
+        final Map<Long, CommitPayload> commits = new HashMap<>();
+        final Set<Long> hidden = new LinkedHashSet<>();
+        final Map<String, Map<Integer, Integer>> remap = new HashMap<>();
+        long maxTxid;
+        long maxCommitCsn;
+        long legacyCommits;
+        long appliedInserts;
+        long appliedUpdates;
+        long commitTombstones;
+        long skipped;
+        long hiddenTombstones;
+        long hiddenRestores;
     }
 
     /** Reads the post-backup WAL window in ascending LSN order. */

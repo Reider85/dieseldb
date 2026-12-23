@@ -323,7 +323,7 @@ public class LibpqClientHandler implements Runnable {
     
     private void handleSimpleQuery(LibpqMessage message) throws IOException {
         String query = new String(message.getPayload(), StandardCharsets.UTF_8).trim();
-        
+
         // Handle psql meta-commands
         if (query.startsWith("\\")) {
             handlePsqlMetaCommand(query);
@@ -339,52 +339,60 @@ public class LibpqClientHandler implements Runnable {
             exportCopyToStdout(query);
             return;
         }
-        
+
         // Execute the query
         try {
             Object result = database.executeQuery(query, UUID.randomUUID());
-            
-            // Send row description if it's a SELECT query
-            if (result instanceof java.util.List) {
-                java.util.List<?> rows = (java.util.List<?>) result;
-                if (!rows.isEmpty()) {
-                    // Prompt55: derive real column metadata from Map rows so JDBC
-                    // clients see matching RowDescription/DataRow column order.
-                    LibpqMessage.FieldDescription[] fields = createFieldDescriptions(rows);
-                    byte[] rowDesc = LibpqProtocol.encodeRowDescription(fields);
-                    output.write(rowDesc);
-                    
-                    // Send rows
-                    for (Object row : rows) {
-                        if (row instanceof Object[]) {
-                            sendDataRow((Object[]) row);
-                        } else if (row instanceof java.util.Map) {
-                            @SuppressWarnings("unchecked")
-                            java.util.Map<String, Object> mapRow =
-                                    (java.util.Map<String, Object>) row;
-                            Object[] values = new Object[fields.length];
-                            for (int i = 0; i < fields.length; i++) {
-                                values[i] = mapRow.get(fields[i].name);
-                            }
-                            sendDataRow(values);
-                        }
-                    }
-                }
-            }
-            
-            // Send command complete
-            String tag = result instanceof String text && text.startsWith("COPY ")
-                    ? text : getCommandCompleteTag(query);
-            byte[] complete = LibpqProtocol.encodeCommandComplete(tag);
-            output.write(complete);
-            
+            sendQueryResult(query, result);
         } catch (Exception e) {
             System.err.println("Query failed: " + query);
             e.printStackTrace(System.err);
             sendErrorResponse("Query execution error: " + e);
         }
-        
+
         sendReadyForQuery(LibpqProtocol.IDLE);
+    }
+
+    /** Emits RowDescription/DataRow for list results and the CommandComplete tag. */
+    private void sendQueryResult(String query, Object result) throws IOException {
+        // Send row description if it's a SELECT query
+        if (result instanceof java.util.List) {
+            java.util.List rows = (java.util.List) result;
+            if (!rows.isEmpty()) {
+                sendRows(rows);
+            }
+        }
+
+        // Send command complete
+        String tag = result instanceof String text && text.startsWith("COPY ")
+                ? text : getCommandCompleteTag(query);
+        byte[] complete = LibpqProtocol.encodeCommandComplete(tag);
+        output.write(complete);
+    }
+
+    private void sendRows(java.util.List rows) throws IOException {
+        // Prompt55: derive real column metadata from Map rows so JDBC
+        // clients see matching RowDescription/DataRow column order.
+        LibpqMessage.FieldDescription[] fields = createFieldDescriptions(rows);
+        byte[] rowDesc = LibpqProtocol.encodeRowDescription(fields);
+        output.write(rowDesc);
+
+        for (Object row : rows) {
+            if (row instanceof Object[]) {
+                sendDataRow((Object[]) row);
+            } else if (row instanceof java.util.Map) {
+                sendMapRow(row, fields);
+            }
+        }
+    }
+
+    private void sendMapRow(Object row, LibpqMessage.FieldDescription[] fields) throws IOException {
+        java.util.Map mapRow = (java.util.Map) row;
+        Object[] values = new Object[fields.length];
+        for (int i = 0; i < fields.length; i++) {
+            values[i] = mapRow.get(fields[i].name);
+        }
+        sendDataRow(values);
     }
     
     /**

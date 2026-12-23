@@ -85,36 +85,49 @@ public final class AnalysisPhase {
         // not part of this analysis run.
         long endLsn = wal.getLastLsn();
         long startLsn = checkpoint != null ? checkpoint.getLastLSN() + 1 : 1L;
-
-        Set<Long> active = checkpoint != null 
-                ? new LinkedHashSet<>(checkpoint.getActiveTxidCount())
-                : new LinkedHashSet<>();
+        Set<Long> active = seedActive(checkpoint);
         Set<Long> committed = new LinkedHashSet<>();
-        if (checkpoint != null) {
-            for (long txid : checkpoint.getActiveTxids()) {
-                active.add(txid);
-            }
-        }
 
         // Segment-by-segment scan: only one segment body is materialized at a time.
         for (WALSegment segment : wal.getSegments().values()) {
             if (segment.getFirstLsn() > endLsn && segment.getFirstLsn() != 0) {
                 break; // segment created after our end-of-log snapshot
             }
-            List<WALEntry> entries = wal.readAllCached(segment.getNumber());
-            for (WALEntry entry : entries) {
-                long lsn = entry.getLsn();
-                if (lsn > endLsn) {
-                    break;
-                }
-                if (lsn < startLsn) {
-                    continue;
-                }
-                active = apply(entry, committed, active);
-            }
+            active = scanSegment(segment, startLsn, endLsn, wal, committed, active);
         }
 
         return new AnalysisResult(committed, active, endLsn);
+    }
+
+    /** Seeds the active set from the checkpoint's embedded active-txid list. */
+    private static Set<Long> seedActive(CheckpointRecord checkpoint) {
+        Set<Long> active = checkpoint != null
+                ? new LinkedHashSet<>(checkpoint.getActiveTxidCount())
+                : new LinkedHashSet<>();
+        if (checkpoint != null) {
+            for (long txid : checkpoint.getActiveTxids()) {
+                active.add(txid);
+            }
+        }
+        return active;
+    }
+
+    /** Folds one segment's in-window entries into the analysis sets. */
+    private static Set<Long> scanSegment(WALSegment segment, long startLsn, long endLsn,
+                                         WALManager wal, Set<Long> committed, Set<Long> active)
+            throws IOException {
+        List<WALEntry> entries = wal.readAllCached(segment.getNumber());
+        for (WALEntry entry : entries) {
+            long lsn = entry.getLsn();
+            if (lsn > endLsn) {
+                break;
+            }
+            if (lsn < startLsn) {
+                continue;
+            }
+            active = apply(entry, committed, active);
+        }
+        return active;
     }
 
     /**

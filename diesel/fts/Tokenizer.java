@@ -70,23 +70,21 @@ public final class Tokenizer implements Serializable {
                 continue;
             }
             int start = i;
-            while (i < text.length()) {
-                int current = text.codePointAt(i);
-                if (!isTokenCharacter(current)) {
-                    break;
-                }
-                i += Character.charCount(current);
-            }
+            i = tokenEnd(text, start);
             position++;
-            String term = text.substring(start, i).toLowerCase(Locale.ROOT);
-            if (!isStopWord(term)) {
-                String lexeme = stem(term);
-                if (!lexeme.isEmpty()) {
-                    result.add(new Lexeme(lexeme, position, start));
-                }
-            }
+            addLexeme(result, text, start, i, position);
         }
         return List.copyOf(result);
+    }
+
+    private void addLexeme(List<Lexeme> result, String text, int start, int end, int position) {
+        String term = text.substring(start, end).toLowerCase(Locale.ROOT);
+        if (!isStopWord(term)) {
+            String lexeme = stem(term);
+            if (!lexeme.isEmpty()) {
+                result.add(new Lexeme(lexeme, position, start));
+            }
+        }
     }
 
     public List<String> tokenize(String text) {
@@ -102,31 +100,43 @@ public final class Tokenizer implements Serializable {
         if (text == null || text.isEmpty() || terms == null || terms.isEmpty()) {
             return List.of();
         }
+        Set<String> wanted = normalizeTerms(terms);
+        if (wanted.isEmpty()) {
+            return List.of();
+        }
+        List<int[]> ranges = new ArrayList<>();
+        for (Lexeme lexeme : lexemes(text)) {
+            if (wanted.contains(lexeme.term())) {
+                ranges.add(new int[]{lexeme.startOffset(), tokenEnd(text, lexeme.startOffset())});
+            }
+        }
+        ranges.sort(Comparator.comparingInt(range -> range[0]));
+        return mergeRanges(ranges);
+    }
+
+    private Set<String> normalizeTerms(Collection<String> terms) {
         Set<String> wanted = new HashSet<>();
         for (String term : terms) {
             if (term != null && !term.isEmpty()) {
                 wanted.add(stem(term.toLowerCase(Locale.ROOT)));
             }
         }
-        if (wanted.isEmpty()) {
-            return List.of();
-        }
-        List<int[]> ranges = new ArrayList<>();
-        for (Lexeme lexeme : lexemes(text)) {
-            if (!wanted.contains(lexeme.term())) {
-                continue;
+        return wanted;
+    }
+
+    private static int tokenEnd(String text, int start) {
+        int end = start;
+        while (end < text.length()) {
+            int codePoint = text.codePointAt(end);
+            if (!isTokenCharacter(codePoint)) {
+                break;
             }
-            int end = lexeme.startOffset();
-            while (end < text.length()) {
-                int codePoint = text.codePointAt(end);
-                if (!isTokenCharacter(codePoint)) {
-                    break;
-                }
-                end += Character.charCount(codePoint);
-            }
-            ranges.add(new int[]{lexeme.startOffset(), end});
+            end += Character.charCount(codePoint);
         }
-        ranges.sort(Comparator.comparingInt(range -> range[0]));
+        return end;
+    }
+
+    private static List<int[]> mergeRanges(List<int[]> ranges) {
         List<int[]> merged = new ArrayList<>();
         for (int[] range : ranges) {
             if (!merged.isEmpty() && range[0] <= merged.get(merged.size() - 1)[1]) {

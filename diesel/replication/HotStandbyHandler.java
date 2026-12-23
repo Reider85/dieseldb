@@ -85,39 +85,54 @@ public final class HotStandbyHandler {
         if (query == null) {
             return null;
         }
+        int start = skipTrivia(query);
+        if (start < 0) {
+            return null;
+        }
+        int end = keywordEnd(query, start);
+        if (start == end) {
+            return null;
+        }
+        return query.substring(start, end).toUpperCase(Locale.ROOT);
+    }
+
+    /** Returns the index of the first non-trivia character, or -1 for blank/comment-only input. */
+    private static int skipTrivia(String query) {
         int i = 0;
         int n = query.length();
         while (i < n) {
-            char c = query.charAt(i);
-            if (Character.isWhitespace(c)) {
+            if (Character.isWhitespace(query.charAt(i))) {
                 i++;
-            } else if (c == '-' && i + 1 < n && query.charAt(i + 1) == '-') {
-                int nl = query.indexOf('\n', i + 2);
-                if (nl < 0) {
-                    return null; // comment runs to end of input
+            } else if (query.startsWith("--", i) || query.startsWith("/*", i)) {
+                i = skipComment(query, i);
+                if (i < 0) {
+                    return -1; // unterminated comment runs to end of input
                 }
-                i = nl + 1;
-            } else if (c == '/' && i + 1 < n && query.charAt(i + 1) == '*') {
-                int end = query.indexOf("*/", i + 2);
-                if (end < 0) {
-                    return null;
-                }
-                i = end + 2;
             } else {
-                break;
+                return i;
             }
         }
-        if (i >= n) {
-            return null;
+        return -1;
+    }
+
+    /** Returns the index just past a leading line or block comment, or -1 if unterminated. */
+    private static int skipComment(String query, int start) {
+        if (query.startsWith("--", start)) {
+            int nl = query.indexOf('\n', start + 2);
+            return nl < 0 ? -1 : nl + 1;
         }
-        int start = i;
+        int end = query.indexOf("*/", start + 2);
+        return end < 0 ? -1 : end + 2;
+    }
+
+    /** Returns the index just past the leading identifier characters starting at {@code start}. */
+    private static int keywordEnd(String query, int start) {
+        int i = start;
+        int n = query.length();
         while (i < n && (Character.isLetterOrDigit(query.charAt(i))
                 || query.charAt(i) == '_')) {
             i++;
         }
-        if (start == i) {
-            return null;
-        }
-        return query.substring(start, i).toUpperCase(Locale.ROOT);
+        return i;
     }
 }

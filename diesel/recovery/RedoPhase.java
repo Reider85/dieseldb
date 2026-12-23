@@ -115,75 +115,112 @@ public final class RedoPhase {
         long endLsn = wal.getLastLsn();
         long startLsn = checkpoint != null ? checkpoint.getLastLSN() + 1 : 1L;
 
-        long applied = 0;
-        long skipped = 0;
-        long commitsReplayed = 0;
-        long truncatesReplayed = 0;
-        long ignored = 0;
-
+        Counters counts = new Counters();
         for (WALSegment segment : wal.getSegments().values()) {
-            if (segment.getFirstLsn() > endLsn && segment.getFirstLsn() != 0) {
-                break; // segment created after our end-of-log snapshot
-            }
-            List<WALEntry> entries = wal.readAllCached(segment.getNumber());
-            for (WALEntry entry : entries) {
-                long lsn = entry.getLsn();
-                if (lsn > endLsn) {
-                    break;
-                }
-                if (lsn < startLsn) {
-                    continue;
-                }
-
-                WALOpcode op = entry.getOp();
-                if (op == WALOpcode.PAGE_IMAGE) {
-                    if (!entry.hasAfterImage()) {
-                        // Structurally valid record with a missing image: treat
-                        // as corrupt, never install a partial page.
-                        LOGGER.warn("Skipping PAGE_IMAGE record without after-image at LSN " + lsn);
-                        ignored++;
-                        continue;
-                    }
-                    if (pages.applyRedo(entry)) {
-                        applied++;
-                    } else {
-                        skipped++;
-                    }
-                } else if (op == WALOpcode.COMMIT && mvccSink != null && entry.hasAfterImage()) {
-                    CommitPayload payload;
-                    try {
-                        payload = CommitPayload.deserialize(entry.getAfterImage());
-                    } catch (RuntimeException e) {
-                        // Legacy or corrupt payload: physical redo must not fail.
-                        LOGGER.warn("Skipping undecodable COMMIT payload at LSN "
-                                + lsn + ": " + e.getMessage());
-                        ignored++;
-                        continue;
-                    }
-                    mvccSink.onCommit(payload);
-                    commitsReplayed++;
-                } else if (op == WALOpcode.TRUNCATE && mvccSink != null && entry.hasAfterImage()) {
-                    TruncatePayload payload;
-                    try {
-                        payload = TruncatePayload.deserialize(entry.getAfterImage());
-                    } catch (RuntimeException e) {
-                        LOGGER.warn("Skipping undecodable TRUNCATE payload at LSN "
-                                + lsn + ": " + e.getMessage());
-                        ignored++;
-                        continue;
-                    }
-                    mvccSink.onTruncateRedo(payload.getTableName());
-                    truncatesReplayed++;
-                } else {
-                    ignored++;
-                }
-            }
+            scanSegment(segment, startLsn, endLsn, wal, pages, mvccSink, counts);
         }
 
         // Redone pages must survive a crash that happens before the next flush.
         pages.flush();
 
-        return new RedoResult(applied, skipped, commitsReplayed, truncatesReplayed,
-                ignored, endLsn);
+        return new RedoResult(counts.applied, counts.skipped, counts.commitsReplayed,
+                counts.truncatesReplayed, counts.ignored, endLsn);
+    }
+
+    /** Scans one segment's entries within the snapshot window, preserving LSN order. */
+    private static void scanSegment(WALSegment segment, long startLsn, long endLsn,
+                                    WALManager wal, PageManager pages,
+                                    MvccRedoSink mvccSink, Counters counts) throws IOException {
+        if (segment.getFirstLsn() > endLsn && segment.getFirstLsn() != 0) {
+            return; // segment created after our end-of-log snapshot
+        }
+        List<WALEntry> entries = wal.readAllCached(segment.getNumber());
+        for (WALEntry entry : entries) {
+            long lsn = entry.getLsn();
+            if (lsn > endLsn) {
+                break;
+            }
+            if (lsn < startLsn) {
+                continue;
+            }
+            applyEntry(entry, lsn, pages, mvccSink, counts);
+        }
+    }
+
+    /** Folds a single in-window WAL entry into the redo counters. */
+    private static void applyEntry(WALEntry entry, long lsn, PageManager pages,
+                                   MvccRedoSink mvccSink, Counters counts) throws IOException {
+        WALOpcode op = entry.getOp();
+        if (op == WALOpcode.PAGE_IMAGE) {
+            applyPageImage(entry, lsn, pages, counts);
+            return;
+        }
+        if (mvccSink == null || !entry.hasAfterImage()) {
+            counts.ignored++;
+            return;
+        }
+        if (op == WALOpcode.COMMIT) {
+            replayCommit(entry, lsn, mvccSink, counts);
+        } else if (op == WALOpcode.TRUNCATE) {
+            replayTruncate(entry, lsn, mvccSink, counts);
+        } else {
+            counts.ignored++;
+        }
+    }
+
+    private static void applyPageImage(WALEntry entry, long lsn, PageManager pages,
+                                       Counters counts) throws IOException {
+        if (!entry.hasAfterImage()) {
+            // Structurally valid record with a missing image: treat
+            // as corrupt, never install a partial page.
+            LOGGER.warn("Skipping PAGE_IMAGE record without after-image at LSN " + lsn);
+            counts.ignored++;
+            return;
+        }
+        if (pages.applyRedo(entry)) {
+            counts.applied++;
+        } else {
+            counts.skipped++;
+        }
+    }
+
+    private static void replayCommit(WALEntry entry, long lsn, MvccRedoSink mvccSink,
+                                     Counters counts) throws IOException {
+        CommitPayload payload;
+        try {
+            payload = CommitPayload.deserialize(entry.getAfterImage());
+        } catch (RuntimeException e) {
+            // Legacy or corrupt payload: physical redo must not fail.
+            LOGGER.warn("Skipping undecodable COMMIT payload at LSN "
+                    + lsn + ": " + e.getMessage());
+            counts.ignored++;
+            return;
+        }
+        mvccSink.onCommit(payload);
+        counts.commitsReplayed++;
+    }
+
+    private static void replayTruncate(WALEntry entry, long lsn, MvccRedoSink mvccSink,
+                                       Counters counts) throws IOException {
+        TruncatePayload payload;
+        try {
+            payload = TruncatePayload.deserialize(entry.getAfterImage());
+        } catch (RuntimeException e) {
+            LOGGER.warn("Skipping undecodable TRUNCATE payload at LSN "
+                    + lsn + ": " + e.getMessage());
+            counts.ignored++;
+            return;
+        }
+        mvccSink.onTruncateRedo(payload.getTableName());
+        counts.truncatesReplayed++;
+    }
+
+    /** Mutable redo pass counters, threaded through the per-entry helpers. */
+    private static final class Counters {
+        long applied;
+        long skipped;
+        long commitsReplayed;
+        long truncatesReplayed;
+        long ignored;
     }
 }

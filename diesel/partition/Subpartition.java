@@ -91,9 +91,7 @@ public final class Subpartition {
     public PruningResult prune(Map<String, Object> filterValues) {
         List<Partition> all = allPartitions();
         if (type == PartitionType.HASH || filterValues == null || filterValues.isEmpty()) {
-            return new PruningResult(new ArrayList<>(all), 0, all.size(),
-                    type == PartitionType.HASH ? "HASH subpartitioning cannot be pruned" : "No subpartition filter",
-                    0.0);
+            return noPruningResult(all);
         }
 
         Object eq = filterValues.containsKey(column + "_eq")
@@ -104,18 +102,20 @@ public final class Subpartition {
             return new PruningResult(new ArrayList<>(all), 0, all.size(),
                     "No filter on subpartition column " + column, 0.0);
         }
+        return pruneByList(all, eq, in);
+    }
 
+    private PruningResult noPruningResult(List<Partition> all) {
+        return new PruningResult(new ArrayList<>(all), 0, all.size(),
+                type == PartitionType.HASH ? "HASH subpartitioning cannot be pruned" : "No subpartition filter",
+                0.0);
+    }
+
+    private PruningResult pruneByList(List<Partition> all, Object eq, Object in) {
         List<Partition> toScan = new ArrayList<>();
         int skipped = 0;
         for (Partition partition : partitions) {
-            boolean skip;
-            if (partition instanceof ListPartition list) {
-                skip = in instanceof Collection<?> collection
-                        ? list.canSkipByIn(collection) : list.canSkipByFilter(eq);
-            } else {
-                skip = false;
-            }
-            if (skip) {
+            if (canSkip(partition, eq, in)) {
                 skipped++;
             } else {
                 toScan.add(partition);
@@ -128,6 +128,14 @@ public final class Subpartition {
         double ratio = total == 0 ? 0.0 : (double) skipped / total;
         return new PruningResult(toScan, skipped, total,
                 "LIST subpartition pruning on " + column, ratio);
+    }
+
+    private boolean canSkip(Partition partition, Object eq, Object in) {
+        if (partition instanceof ListPartition list) {
+            return in instanceof Collection<?> collection
+                    ? list.canSkipByIn(collection) : list.canSkipByFilter(eq);
+        }
+        return false;
     }
 
     private List<Partition> allPartitions() {

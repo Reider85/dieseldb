@@ -233,86 +233,44 @@ public class ReplicationApplyPipeline {
         }
         
         // Build UPDATE query with actual values
-        StringBuilder setClause = new StringBuilder();
-        StringBuilder whereClause = new StringBuilder();
-        
-        boolean firstSet = true;
-        boolean firstWhere = true;
-        
-        // Build SET clause with actual values
-        for (Map.Entry<String, Object> entry : afterValues.entrySet()) {
-            String column = entry.getKey();
-            Object value = entry.getValue();
-            
-            if (!firstSet) {
-                setClause.append(", ");
-            }
-            setClause.append(column).append(" = ");
-            
-            // Format the value properly
-            if (value instanceof String) {
-                setClause.append("'").append(value).append("'");
-            } else if (value instanceof Character) {
-                setClause.append("'").append(value).append("'");
-            } else {
-                setClause.append(value);
-            }
-            firstSet = false;
-        }
-        
-        // Build WHERE clause with actual values
-        if (beforeValues != null) {
-            for (Map.Entry<String, Object> entry : beforeValues.entrySet()) {
-                String column = entry.getKey();
-                Object value = entry.getValue();
-                
-                if (!firstWhere) {
-                    whereClause.append(" AND ");
-                }
-                whereClause.append(column).append(" = ");
-                
-                // Format the value properly
-                if (value instanceof String) {
-                    whereClause.append("'").append(value).append("'");
-                } else if (value instanceof Character) {
-                    whereClause.append("'").append(value).append("'");
-                } else {
-                    whereClause.append(value);
-                }
-                firstWhere = false;
-            }
-        }
-        
-        if (whereClause.length() == 0) {
+        String setClause = buildAssignmentClause(afterValues, ", ");
+        String whereClause = beforeValues != null
+                ? buildAssignmentClause(beforeValues, " AND ")
+                : "";
+        if (whereClause.isEmpty()) {
             // If no before values, use the after values as a fallback
-            for (Map.Entry<String, Object> entry : afterValues.entrySet()) {
-                String column = entry.getKey();
-                Object value = entry.getValue();
-                
-                if (!firstWhere) {
-                    whereClause.append(" AND ");
-                }
-                whereClause.append(column).append(" = ");
-                
-                // Format the value properly
-                if (value instanceof String) {
-                    whereClause.append("'").append(value).append("'");
-                } else if (value instanceof Character) {
-                    whereClause.append("'").append(value).append("'");
-                } else {
-                    whereClause.append(value);
-                }
-                firstWhere = false;
-            }
+            whereClause = buildAssignmentClause(afterValues, " AND ");
         }
         
         String query = String.format("UPDATE %s SET %s WHERE %s", 
-            change.getTableName(), setClause.toString(), whereClause.toString());
+            change.getTableName(), setClause, whereClause);
         
         System.out.println("DEBUG: Applying UPDATE query: " + query);
         
         // Execute the UPDATE
         subscriberDatabase.executeQuery(query, null);
+    }
+    
+    /** Builds a comma/AND-separated column = literal clause in map iteration order. */
+    private static String buildAssignmentClause(Map<String, Object> values, String separator) {
+        StringBuilder clause = new StringBuilder();
+        boolean first = true;
+        for (Map.Entry<String, Object> entry : values.entrySet()) {
+            if (!first) {
+                clause.append(separator);
+            }
+            clause.append(entry.getKey()).append(" = ").append(formatLiteral(entry.getValue()));
+            first = false;
+        }
+        return clause.toString();
+    }
+    
+    /** Quotes string and character values; appends all other values verbatim. */
+    private static String formatLiteral(Object value) {
+        if (value instanceof String || value instanceof Character) {
+            return "'" + value + "'";
+        }
+        return String.valueOf(value);
     }
     
     /**

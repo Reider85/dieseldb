@@ -32,6 +32,25 @@ public final class WahCompressor {
     private WahCompressor() {
     }
 
+    /** Growable accumulator for emitted WAH words. */
+    private static final class Words {
+        private long[] data;
+        private int size;
+
+        Words(int capacity) {
+            this.data = new long[capacity];
+        }
+
+        void add(long word) {
+            data = ensureCapacity(data, size + 1);
+            data[size++] = word;
+        }
+
+        long[] copy() {
+            return Arrays.copyOf(data, size);
+        }
+    }
+
     /**
      * Compresses the first {@code length} bits of {@code bits} into WAH words.
      *
@@ -44,37 +63,47 @@ public final class WahCompressor {
         if (length < 0) {
             throw new IllegalArgumentException("Negative bitmap length: " + length);
         }
-        long[] out = new long[Math.max(4, length / LITERAL_BITS + 2)];
-        int size = 0;
+        Words out = new Words(Math.max(4, length / LITERAL_BITS + 2));
         int position = 0;
         while (position < length) {
-            boolean value = bits.get(position);
-            int runEnd = position + 1;
-            while (runEnd < length && bits.get(runEnd) == value) {
-                runEnd++;
-            }
+            int runEnd = runEnd(bits, length, position);
             int run = runEnd - position;
             if (run >= MIN_FILL_RUN) {
-                if (run > FILL_RUN_MASK) {
-                    throw new IllegalArgumentException("WAH fill run too long: " + run);
-                }
-                out = ensureCapacity(out, size + 1);
-                out[size++] = value ? FILL_ONE_FLAG | run : run;
+                out.add(fillWord(bits.get(position), run));
                 position = runEnd;
             } else {
                 int chunk = Math.min(LITERAL_BITS, length - position);
-                long literal = 0;
-                for (int i = 0; i < chunk; i++) {
-                    if (bits.get(position + i)) {
-                        literal |= 1L << i;
-                    }
-                }
-                out = ensureCapacity(out, size + 1);
-                out[size++] = LITERAL_FLAG | literal;
+                out.add(literalWord(bits, position, chunk));
                 position += chunk;
             }
         }
-        return Arrays.copyOf(out, size);
+        return out.copy();
+    }
+
+    private static int runEnd(BitSet bits, int length, int position) {
+        boolean value = bits.get(position);
+        int runEnd = position + 1;
+        while (runEnd < length && bits.get(runEnd) == value) {
+            runEnd++;
+        }
+        return runEnd;
+    }
+
+    private static long fillWord(boolean value, int run) {
+        if (run > FILL_RUN_MASK) {
+            throw new IllegalArgumentException("WAH fill run too long: " + run);
+        }
+        return value ? FILL_ONE_FLAG | run : run;
+    }
+
+    private static long literalWord(BitSet bits, int position, int chunk) {
+        long literal = 0;
+        for (int i = 0; i < chunk; i++) {
+            if (bits.get(position + i)) {
+                literal |= 1L << i;
+            }
+        }
+        return LITERAL_FLAG | literal;
     }
 
     /**
@@ -92,24 +121,32 @@ public final class WahCompressor {
                 break;
             }
             if (isLiteral(word)) {
-                long payload = word & Long.MAX_VALUE;
-                int count = Math.min(LITERAL_BITS, length - position);
-                for (int i = 0; i < count; i++) {
-                    if ((payload & (1L << i)) != 0) {
-                        bits.set(position + i);
-                    }
-                }
+                applyLiteral(bits, word, position, length);
                 position += LITERAL_BITS;
             } else {
-                long run = fillRun(word);
-                if (isFillOne(word)) {
-                    int end = (int) Math.min((long) length, (long) position + run);
-                    bits.set(position, end);
-                }
-                position += (int) Math.min(run, (long) Integer.MAX_VALUE - position);
+                position += applyFill(bits, word, position, length);
             }
         }
         return bits;
+    }
+
+    private static void applyLiteral(BitSet bits, long word, int position, int length) {
+        long payload = word & Long.MAX_VALUE;
+        int count = Math.min(LITERAL_BITS, length - position);
+        for (int i = 0; i < count; i++) {
+            if ((payload & (1L << i)) != 0) {
+                bits.set(position + i);
+            }
+        }
+    }
+
+    private static int applyFill(BitSet bits, long word, int position, int length) {
+        long run = fillRun(word);
+        if (isFillOne(word)) {
+            int end = (int) Math.min((long) length, (long) position + run);
+            bits.set(position, end);
+        }
+        return (int) Math.min(run, (long) Integer.MAX_VALUE - position);
     }
 
     /** Returns the number of set bits encoded in the WAH words. */
