@@ -726,50 +726,17 @@ public final class AvroTransactionManager {
         List<WalEntry> allEntries = readAllWalEntries();
         int corrupted = lastReadSkippedCount;
 
-        // Group by transaction id
-        Map<UUID, List<WalEntry>> byTx = new java.util.LinkedHashMap<>();
-        for (WalEntry e : allEntries) {
-            byTx.computeIfAbsent(e.transactionId(), k -> new ArrayList<>()).add(e);
-        }
+        Map<UUID, List<WalEntry>> byTx = groupEntriesByTransaction(allEntries);
 
         int replayed = 0;
         int recovered = 0;
         int aborted = 0;
 
         for (Map.Entry<UUID, List<WalEntry>> entry : byTx.entrySet()) {
-            UUID txId = entry.getKey();
-            List<WalEntry> txEntries = entry.getValue();
-
-            boolean hasBegin = txEntries.stream().anyMatch(e -> e.operation() == WalOperation.BEGIN);
-            boolean hasCommit = txEntries.stream().anyMatch(e -> e.operation() == WalOperation.COMMIT);
-            boolean hasAbort = txEntries.stream().anyMatch(e -> e.operation() == WalOperation.ABORT);
-
-            if (!hasBegin) {
-                continue;
-            }
-
-            if (hasCommit && !hasAbort) {
-                // Committed transaction — check if it needs replay
-                WalEntry commitEntry = txEntries.stream()
-                        .filter(e -> e.operation() == WalOperation.COMMIT)
-                        .findFirst().orElse(null);
-                if (commitEntry != null) {
-                    // Replay mutations (best-effort — table may not exist yet)
-                    for (WalEntry we : txEntries) {
-                        if (we.operation() == WalOperation.INSERT
-                                || we.operation() == WalOperation.UPDATE
-                                || we.operation() == WalOperation.DELETE) {
-                            replayed++;
-                        }
-                    }
-                    recovered++;
-                    LOGGER.info("Recovering committed AVRO transaction {}", txId);
-                }
-            } else if (!hasCommit) {
-                // Uncommitted — abort
-                aborted++;
-                LOGGER.info("Aborting uncommitted AVRO transaction {} during recovery", txId);
-            }
+            int[] counts = recoverTransaction(entry.getKey(), entry.getValue());
+            replayed += counts[0];
+            recovered += counts[1];
+            aborted += counts[2];
         }
 
         long elapsed = System.currentTimeMillis() - start;
@@ -778,6 +745,54 @@ public final class AvroTransactionManager {
                 replayed, recovered, aborted, corrupted, elapsed);
 
         return new RecoveryReport(replayed, recovered, aborted, corrupted, elapsed);
+    }
+
+    private static Map<UUID, List<WalEntry>> groupEntriesByTransaction(List<WalEntry> allEntries) {
+        Map<UUID, List<WalEntry>> byTx = new java.util.LinkedHashMap<>();
+        for (WalEntry e : allEntries) {
+            byTx.computeIfAbsent(e.transactionId(), k -> new ArrayList<>()).add(e);
+        }
+        return byTx;
+    }
+
+    /** Returns {replayedEntries, recoveredTransactions, abortedTransactions} for one transaction. */
+    private int[] recoverTransaction(UUID txId, List<WalEntry> txEntries) {
+        boolean hasBegin = txEntries.stream().anyMatch(e -> e.operation() == WalOperation.BEGIN);
+        boolean hasCommit = txEntries.stream().anyMatch(e -> e.operation() == WalOperation.COMMIT);
+        boolean hasAbort = txEntries.stream().anyMatch(e -> e.operation() == WalOperation.ABORT);
+
+        if (!hasBegin) {
+            return new int[]{0, 0, 0};
+        }
+
+        if (hasCommit && !hasAbort) {
+            // Committed transaction — check if it needs replay
+            WalEntry commitEntry = txEntries.stream()
+                    .filter(e -> e.operation() == WalOperation.COMMIT)
+                    .findFirst().orElse(null);
+            if (commitEntry != null) {
+                int replayed = countMutationEntries(txEntries);
+                LOGGER.info("Recovering committed AVRO transaction {}", txId);
+                return new int[]{replayed, 1, 0};
+            }
+        } else if (!hasCommit) {
+            // Uncommitted — abort
+            LOGGER.info("Aborting uncommitted AVRO transaction {} during recovery", txId);
+            return new int[]{0, 0, 1};
+        }
+        return new int[]{0, 0, 0};
+    }
+
+    private static int countMutationEntries(List<WalEntry> txEntries) {
+        int replayed = 0;
+        for (WalEntry we : txEntries) {
+            if (we.operation() == WalOperation.INSERT
+                    || we.operation() == WalOperation.UPDATE
+                    || we.operation() == WalOperation.DELETE) {
+                replayed++;
+            }
+        }
+        return replayed;
     }
 
     /**

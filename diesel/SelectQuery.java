@@ -1378,7 +1378,96 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
         Map<String, Class<?>> combinedColumnTypes = new HashMap<>();
         table.getColumnTypes().forEach((col, type) -> combinedColumnTypes.put(mainTableName + "." + col, type));
+        collectJoinTables(database, tables, combinedColumnTypes);
+        initializeExecutionState(tables);
+        projectionPlan = buildProjectionPlan();
+        lastPlanNanos = System.nanoTime() - planStart;
+        execStart = System.nanoTime();
 
+        try {
+            boolean bitmapScan = bitmapScanEligible(table);
+            List<Map<String, Object>> mainRows = resolveInitialMainRows(table, combinedColumnTypes, bitmapScan);
+            // Prompt4 #133: a fused parallel scan+aggregate produces the result
+            // rows directly, so main-row production is skipped entirely.
+            boolean parallelAggregate = parallelAggregateEligible(table);
+            mainRows = applyMainScanHooks(table, mainRows, bitmapScan, parallelAggregate);
+
+            List<Map<String, Map<String, Object>>> joinedRows = wrapMainRows(mainRows);
+
+            boolean useStreaming = shouldUseStreaming(table);
+            SpillState spill = createSpillState(useStreaming);
+            if (RuntimeStatisticsCollector.isActive()) {
+                int scannedRows = parallelAggregate ? table.rowCount() : mainRows.size();
+                RuntimeStatisticsCollector.record(table, RuntimeStats.SCAN,
+                        RuntimeStatisticsCollector.estimatedRows(table, RuntimeStats.SCAN), scannedRows,
+                        System.nanoTime() - execStart);
+            }
+
+            JoinContext joinCtx = new JoinContext(spill.iterator, spill.active, spill.fallback, conditions,
+                    combinedColumnTypes, tables, acquiredLocks);
+            long joinStart = System.nanoTime();
+            joinedRows = applyJoins(mainRows, joinedRows, useStreaming, joinCtx, database);
+            long joinNanos = System.nanoTime() - joinStart;
+            recordJoinStatistics(table, tables, joinedRows.size(), joinNanos);
+
+            List<Map<String, Object>> filteredRows = applyWhereFilter(joinedRows, useStreaming,
+                    spill.iterator, spill.active, spill.fallback, combinedColumnTypes, tables);
+
+            AggregationPhase aggregation = aggregateResultRows(table, combinedColumnTypes,
+                    parallelAggregate, filteredRows, database);
+
+            beforeSort = System.nanoTime();
+            lastExecuteNanos += beforeSort - execStart;
+            applyOrderBy(aggregation.finalRows, useStreaming);
+            sortStart = System.nanoTime();
+            if (!orderBy.isEmpty()) {
+                lastSortNanos = sortStart - beforeSort;
+            } else {
+                lastSortNanos = 0;
+            }
+            execStart = sortStart;
+
+            applyWindowFunctions(aggregation.finalRows);
+            List<Map<String, Object>> result = applyLimitOffset(aggregation.finalRows, combinedColumnTypes,
+                    aggregation.usedFusedAggregate);
+
+            LOGGER.debug("Selected {} rows from table {} with joins {}, aggregates {}, groupBy={}, having={}, limit={}, offset={}, orderBy={}",
+                    result.size(), mainTableName, joins, aggregates, groupBy, havingConditions, limit, offset, orderBy);
+            lastExecuteNanos += System.nanoTime() - execStart;
+            recordQueryCompletion(table, database, feedbackHash, feedbackStarted, result);
+
+            return result;
+        } finally {
+            for (ReentrantReadWriteLock lock : acquiredLocks) {
+                lock.readLock().unlock();
+            }
+        }
+    }
+
+    private static final class SpillState {
+        final StreamingResultIterator iterator;
+        final List<Map<String, Object>> fallback;
+        final boolean[] active;
+
+        SpillState(StreamingResultIterator iterator, List<Map<String, Object>> fallback, boolean[] active) {
+            this.iterator = iterator;
+            this.fallback = fallback;
+            this.active = active;
+        }
+    }
+
+    private static final class AggregationPhase {
+        final List<Map<String, Object>> finalRows;
+        final boolean usedFusedAggregate;
+
+        AggregationPhase(List<Map<String, Object>> finalRows, boolean usedFusedAggregate) {
+            this.finalRows = finalRows;
+            this.usedFusedAggregate = usedFusedAggregate;
+        }
+    }
+
+    private void collectJoinTables(Database database, Map<String, Table> tables,
+            Map<String, Class<?>> combinedColumnTypes) {
         for (QueryParser.JoinInfo join : joins) {
             if (QueryParser.isCorrelatedSubqueryJoin(join.joinType)) {
                 tableAliases.put(join.tableName, join.tableName);
@@ -1394,7 +1483,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 tableAliases.put(join.alias, join.tableName);
             }
         }
+    }
 
+    private void initializeExecutionState(Map<String, Table> tables) {
         reorderJoinsForNestedLoop(tables);
         normalizeCache.clear();
         likePatternCache.clear();
@@ -1426,190 +1517,175 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         } else {
             adaptiveState = null;
         }
-        projectionPlan = buildProjectionPlan();
-        lastPlanNanos = System.nanoTime() - planStart;
-        execStart = System.nanoTime();
+    }
 
+    private List<Map<String, Object>> resolveInitialMainRows(Table table,
+            Map<String, Class<?>> combinedColumnTypes, boolean bitmapScan) {
+        List<Map<String, Object>> mainRows = prepareFtsAndTryPushdown(table, mainTableName);
+        if (mainRows == null && !bitmapScan) {
+            ensureWhereIndexes(table, conditions, mainTableName);
+            mainRows = selectAccessPathRows(table, combinedColumnTypes);
+            if (mainRows == null) {
+                mainRows = selectFallbackMainRows(table, combinedColumnTypes);
+            }
+        }
+        return mainRows;
+    }
+
+    private List<Map<String, Object>> selectAccessPathRows(Table table,
+            Map<String, Class<?>> combinedColumnTypes) {
+        AccessPath selectedPath = chooseAccessPath(table, mainTableName);
+        if (selectedPath == null) {
+            return null;
+        }
+        if (selectedPath.getType() == AccessPath.Type.SEQ_SCAN) {
+            return table.getLiveRows();
+        }
+        if (selectedPath.getType() == AccessPath.Type.BITMAP_SCAN) {
+            return getBitmapRows(table, conditions, mainTableName);
+        }
+        return getIndexedRows(table, conditions, mainTableName, combinedColumnTypes);
+    }
+
+    private List<Map<String, Object>> selectFallbackMainRows(Table table,
+            Map<String, Class<?>> combinedColumnTypes) {
+        // Prompt 91: Avro pushdown — detect Avro-backed tables and use
+        // the optimised path that applies column projection and predicate
+        // pushdown at the Avro binary level.
+        if (table.getStorage() instanceof AvroRowStorage avroStorage) {
+            return selectAvroOrLiveRows(avroStorage, table, combinedColumnTypes);
+        }
+        // Non-Avro tables: in-memory visible-row scan (shared-map
+        // fast path, no per-row materialization).
+        return table.getLiveRows();
+    }
+
+    private List<Map<String, Object>> selectAvroOrLiveRows(AvroRowStorage avroStorage, Table table,
+            Map<String, Class<?>> combinedColumnTypes) {
+        // Use in-memory scan for small tables or tables with pending changes
+        // to avoid flush overhead and ensure read-your-writes correctness
+        int threshold = Integer.parseInt(System.getProperty("avro.pushdown.min.rows", "1000"));
+        // persistSaving must be checked LAST: the writer sets it before
+        // clearing persistDirty, so a reader that saw the cleared flag is
+        // guaranteed to then observe isPersistSaving()==true (in-flight) or
+        // false (rename already landed). During a save the on-disk file is
+        // the previous version — scanning it returned COUNT(*)=999 once.
+        if (table.getDeletedCount() > 0 || table.hasPendingPersist() || table.getLiveRowCount() < threshold
+                || table.isPersistSaving()) {
+            // Tombstoned rows or small/dirty tables: scan in memory
+            // so deleted rows never leak back into results and RYW
+            // is guaranteed (shared-map fast path).
+            return table.getLiveRows();
+        }
+        // Clean, large table: use Avro pushdown for better performance
+        return executeAvroPushdown(avroStorage, table, conditions, combinedColumnTypes);
+    }
+
+    private List<Map<String, Object>> applyMainScanHooks(Table table, List<Map<String, Object>> mainRows,
+            boolean bitmapScan, boolean parallelAggregate) {
+        // Prompt4 #136: the bitmap scan combines bitmap-indexed WHERE
+        // predicates with bitwise operations. It takes precedence over the
+        // parallel and vectorized main-row hooks when explicitly enabled.
+        if (bitmapScan) {
+            List<Map<String, Object>> bitmapRows = bitmapMainRows(table);
+            if (bitmapRows != null) {
+                return bitmapRows;
+            }
+        }
+        if (parallelAggregate) {
+            return mainRows;
+        }
+        // Prompt4 #127: opt-in batch path. Replaces only main-row production;
+        // joins, WHERE, GROUP BY, ORDER BY and projection stay unchanged.
+        // Prompt4 #132: the parallel main scan takes precedence over the
+        // vectorized scan; the two main-row hooks are mutually exclusive.
+        if (parallelScanEligible(table)) {
+            return parallelMainRows(table);
+        }
+        if (vectorizedShapeEligible(table)) {
+            List<Map<String, Object>> vectorizedRows = vectorizedMainRows(table);
+            if (vectorizedRows != null) {
+                return vectorizedRows;
+            }
+        }
+        return mainRows;
+    }
+
+    private List<Map<String, Map<String, Object>>> wrapMainRows(List<Map<String, Object>> mainRows) {
+        List<Map<String, Map<String, Object>>> joinedRows = new ArrayList<>();
+        for (Map<String, Object> mainRow : mainRows) {
+            checkResultRowLimit(joinedRows.size(), "main scan");
+            Map<String, Map<String, Object>> wrapped = HashMap.newHashMap(2);
+            wrapped.put(mainTableName, mainRow);
+            joinedRows.add(wrapped);
+        }
+        return joinedRows;
+    }
+
+    private SpillState createSpillState(boolean useStreaming) {
+        if (!useStreaming) {
+            return new SpillState(null, null, new boolean[]{false});
+        }
+        List<Map<String, Object>> fallback = new ArrayList<>();
         try {
-            List<Map<String, Object>> mainRows = prepareFtsAndTryPushdown(table, mainTableName);
-            boolean bitmapScan = bitmapScanEligible(table);
-            if (mainRows == null && !bitmapScan) {
-                ensureWhereIndexes(table, conditions, mainTableName);
-                AccessPath selectedPath = chooseAccessPath(table, mainTableName);
-                if (selectedPath != null) {
-                    if (selectedPath.getType() == AccessPath.Type.SEQ_SCAN) {
-                        mainRows = table.getLiveRows();
-                    } else if (selectedPath.getType() == AccessPath.Type.BITMAP_SCAN) {
-                        mainRows = getBitmapRows(table, conditions, mainTableName);
-                    } else {
-                        mainRows = getIndexedRows(table, conditions, mainTableName, combinedColumnTypes);
-                    }
-                }
-                if (mainRows == null) {
-                    // Prompt 91: Avro pushdown — detect Avro-backed tables and use
-                    // the optimised path that applies column projection and predicate
-                    // pushdown at the Avro binary level.
-                    if (table.getStorage() instanceof AvroRowStorage avroStorage) {
-                        // Use in-memory scan for small tables or tables with pending changes
-                        // to avoid flush overhead and ensure read-your-writes correctness
-                        int threshold = Integer.parseInt(System.getProperty("avro.pushdown.min.rows", "1000"));
-                        // persistSaving must be checked LAST: the writer sets it before
-                        // clearing persistDirty, so a reader that saw the cleared flag is
-                        // guaranteed to then observe isPersistSaving()==true (in-flight) or
-                        // false (rename already landed). During a save the on-disk file is
-                        // the previous version — scanning it returned COUNT(*)=999 once.
-                        if (table.getDeletedCount() > 0 || table.hasPendingPersist() || table.getLiveRowCount() < threshold
-                                || table.isPersistSaving()) {
-                            // Tombstoned rows or small/dirty tables: scan in memory
-                            // so deleted rows never leak back into results and RYW
-                            // is guaranteed (shared-map fast path).
-                            mainRows = table.getLiveRows();
-                        } else {
-                            // Clean, large table: use Avro pushdown for better performance
-                            mainRows = executeAvroPushdown(avroStorage, table, conditions, combinedColumnTypes);
-                        }
-                    } else {
-                        // Non-Avro tables: in-memory visible-row scan (shared-map
-                        // fast path, no per-row materialization).
-                        mainRows = table.getLiveRows();
-                    }
+            StreamingResultIterator iterator = new StreamingResultIterator(maxInMemoryRows);
+            return new SpillState(iterator, fallback, new boolean[]{true});
+        } catch (IOException e) {
+            return new SpillState(null, fallback, new boolean[]{false});
+        }
+    }
+
+    private void recordJoinStatistics(Table table, Map<String, Table> tables,
+            int joinedRowCount, long joinNanos) {
+        if (RuntimeStatisticsCollector.isActive() && !joins.isEmpty()) {
+            long joinEstimate = 0;
+            for (QueryParser.JoinInfo join : joins) {
+                Table joinTable = tables.get(join.tableName);
+                if (joinTable != null) {
+                    joinEstimate += RuntimeStatisticsCollector.estimatedRows(joinTable, RuntimeStats.JOIN);
                 }
             }
+            Table statsTable = tables.get(joins.get(0).tableName);
+            RuntimeStatisticsCollector.record(statsTable != null ? statsTable : table,
+                    RuntimeStats.JOIN, joinEstimate, joinedRowCount, joinNanos);
+        }
+    }
 
-            // Prompt4 #136: the bitmap scan combines bitmap-indexed WHERE
-            // predicates with bitwise operations. It takes precedence over the
-            // parallel and vectorized main-row hooks when explicitly enabled.
-            boolean bitmapRowsApplied = false;
-            if (bitmapScan) {
-                List<Map<String, Object>> bitmapRows = bitmapMainRows(table);
-                if (bitmapRows != null) {
-                    mainRows = bitmapRows;
-                    bitmapRowsApplied = true;
-                }
-            }
-            // Prompt4 #133: a fused parallel scan+aggregate produces the result
-            // rows directly, so main-row production is skipped entirely.
-            boolean parallelAggregate = parallelAggregateEligible(table);
-            // Prompt4 #127: opt-in batch path. Replaces only main-row production;
-            // joins, WHERE, GROUP BY, ORDER BY and projection stay unchanged.
-            // Prompt4 #132: the parallel main scan takes precedence over the
-            // vectorized scan; the two main-row hooks are mutually exclusive.
-            if (!parallelAggregate && !bitmapRowsApplied) {
-                if (parallelScanEligible(table)) {
-                    mainRows = parallelMainRows(table);
-                } else if (vectorizedShapeEligible(table)) {
-                    List<Map<String, Object>> vectorizedRows = vectorizedMainRows(table);
-                    if (vectorizedRows != null) {
-                        mainRows = vectorizedRows;
-                    }
-                }
-            }
+    private AggregationPhase aggregateResultRows(Table table, Map<String, Class<?>> combinedColumnTypes,
+            boolean parallelAggregate, List<Map<String, Object>> filteredRows, Database database) {
+        List<Map<String, Object>> parallelGroups = parallelAggregate
+                ? parallelAggregateRows(table, combinedColumnTypes) : null;
+        List<Map<String, Object>> vectorizedGroups = null;
+        if (parallelGroups == null && vectorizedAggregateEligible(table)) {
+            vectorizedGroups = vectorizedAggregateRows(table, filteredRows, combinedColumnTypes);
+        }
+        List<Map<String, Object>> finalRows = parallelGroups != null
+                ? parallelGroups
+                : vectorizedGroups != null ? vectorizedGroups
+                : applyGroupBy(filteredRows, database, combinedColumnTypes);
+        for (Map<String, Object> finalRow : finalRows) {
+            attachSqlMarkers(finalRow, true, database);
+        }
+        return new AggregationPhase(finalRows, parallelGroups != null || vectorizedGroups != null);
+    }
 
-            List<Map<String, Map<String, Object>>> joinedRows = new ArrayList<>();
-            for (Map<String, Object> mainRow : mainRows) {
-                checkResultRowLimit(joinedRows.size(), "main scan");
-                Map<String, Map<String, Object>> wrapped = HashMap.newHashMap(2);
-                wrapped.put(mainTableName, mainRow);
-                joinedRows.add(wrapped);
+    private void recordQueryCompletion(Table table, Database database, String feedbackHash,
+            boolean feedbackStarted, List<Map<String, Object>> result) {
+        QUERY_MEMORY.get().sample(result.size());
+        if (RuntimeStatisticsCollector.isActive()) {
+            RuntimeStatisticsCollector.record(table, RuntimeStats.SELECT,
+                    RuntimeStatisticsCollector.estimatedRows(table, RuntimeStats.SELECT), result.size(),
+                    lastExecuteNanos);
+        }
+        if (feedbackStarted) {
+            List<RuntimeStats> samples = RuntimeStatisticsCollector.endQuery();
+            if (database != null && feedbackHash != null) {
+                database.getPlanFeedbackStore().learn(database, feedbackHash, samples);
             }
-
-            boolean useStreaming = shouldUseStreaming(table);
-            StreamingResultIterator spill = null;
-            List<Map<String, Object>> spillFallback = null;
-            boolean[] spillActive = { false };
-            if (useStreaming) {
-                spillFallback = new ArrayList<>();
-                try {
-                    spill = new StreamingResultIterator(maxInMemoryRows);
-                    spillActive[0] = true;
-                } catch (IOException e) {
-                    spillActive[0] = false;
-                }
-            }
-
-            if (RuntimeStatisticsCollector.isActive()) {
-                int scannedRows = parallelAggregate ? table.rowCount() : mainRows.size();
-                RuntimeStatisticsCollector.record(table, RuntimeStats.SCAN,
-                        RuntimeStatisticsCollector.estimatedRows(table, RuntimeStats.SCAN), scannedRows,
-                        System.nanoTime() - execStart);
-            }
-
-            JoinContext joinCtx = new JoinContext(spill, spillActive, spillFallback, conditions,
-                    combinedColumnTypes, tables, acquiredLocks);
-            long joinStart = System.nanoTime();
-            joinedRows = applyJoins(mainRows, joinedRows, useStreaming, joinCtx, database);
-            long joinNanos = System.nanoTime() - joinStart;
-            if (RuntimeStatisticsCollector.isActive() && !joins.isEmpty()) {
-                long joinEstimate = 0;
-                for (QueryParser.JoinInfo join : joins) {
-                    Table joinTable = tables.get(join.tableName);
-                    if (joinTable != null) {
-                        joinEstimate += RuntimeStatisticsCollector.estimatedRows(joinTable, RuntimeStats.JOIN);
-                    }
-                }
-                Table statsTable = tables.get(joins.get(0).tableName);
-                RuntimeStatisticsCollector.record(statsTable != null ? statsTable : table,
-                        RuntimeStats.JOIN, joinEstimate, joinedRows.size(), joinNanos);
-            }
-
-            List<Map<String, Object>> filteredRows = applyWhereFilter(joinedRows, useStreaming,
-                    spill, spillActive, spillFallback, combinedColumnTypes, tables);
-
-            List<Map<String, Object>> parallelGroups = parallelAggregate
-                    ? parallelAggregateRows(table, combinedColumnTypes) : null;
-            List<Map<String, Object>> vectorizedGroups = null;
-            if (parallelGroups == null && vectorizedAggregateEligible(table)) {
-                vectorizedGroups = vectorizedAggregateRows(table, filteredRows, combinedColumnTypes);
-            }
-            List<Map<String, Object>> finalRows = parallelGroups != null
-                    ? parallelGroups
-                    : vectorizedGroups != null ? vectorizedGroups
-                    : applyGroupBy(filteredRows, database, combinedColumnTypes);
-            for (Map<String, Object> finalRow : finalRows) {
-                attachSqlMarkers(finalRow, true, database);
-            }
-
-            beforeSort = System.nanoTime();
-            lastExecuteNanos += beforeSort - execStart;
-            applyOrderBy(finalRows, useStreaming);
-            sortStart = System.nanoTime();
-            if (!orderBy.isEmpty()) {
-                lastSortNanos = sortStart - beforeSort;
-            } else {
-                lastSortNanos = 0;
-            }
-            execStart = sortStart;
-
-            applyWindowFunctions(finalRows);
-            List<Map<String, Object>> result = applyLimitOffset(finalRows, combinedColumnTypes,
-                    parallelGroups != null || vectorizedGroups != null);
-
-            LOGGER.debug("Selected {} rows from table {} with joins {}, aggregates {}, groupBy={}, having={}, limit={}, offset={}, orderBy={}",
-                    result.size(), mainTableName, joins, aggregates, groupBy, havingConditions, limit, offset, orderBy);
-            lastExecuteNanos += System.nanoTime() - execStart;
-            QUERY_MEMORY.get().sample(result.size());
-            if (RuntimeStatisticsCollector.isActive()) {
-                RuntimeStatisticsCollector.record(table, RuntimeStats.SELECT,
-                        RuntimeStatisticsCollector.estimatedRows(table, RuntimeStats.SELECT), result.size(),
-                        lastExecuteNanos);
-            }
-            if (feedbackStarted) {
-                List<RuntimeStats> samples = RuntimeStatisticsCollector.endQuery();
-                if (database != null && feedbackHash != null) {
-                    database.getPlanFeedbackStore().learn(database, feedbackHash, samples);
-                }
-            }
-
-            // Prompt 82: record execution outcome for adaptive learning.
-            if (adaptiveState != null) {
-                OPTIMIZER.recordExecution(adaptiveState, result.size());
-            }
-
-            return result;
-        } finally {
-            for (ReentrantReadWriteLock lock : acquiredLocks) {
-                lock.readLock().unlock();
-            }
+        }
+        // Prompt 82: record execution outcome for adaptive learning.
+        if (adaptiveState != null) {
+            OPTIMIZER.recordExecution(adaptiveState, result.size());
         }
     }
 
@@ -1625,22 +1701,16 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                         || table.isPersistSaving()) {
                     // Tombstoned rows or small/dirty tables: scan in memory
                     // (shared-map fast path, no per-row materialization).
-                    for (Map<String, Object> row : table.getLiveRows()) {
-                        iterator.add(row);
-                    }
+                    addLiveRowsToIterator(table, iterator);
                 } else {
                     // Clean, large table: use Avro pushdown for better performance
                     List<Map<String, Object>> pushdownRows = executeAvroPushdown(avroStorage, table, conditions, combinedColumnTypes);
-                    for (Map<String, Object> row : pushdownRows) {
-                        iterator.add(row);
-                    }
+                    addRowsToIterator(pushdownRows, iterator);
                 }
             } else {
                 // Non-Avro tables: scan in memory with tombstone and MVCC filtering
                 // (shared-map fast path, no per-row materialization).
-                for (Map<String, Object> row : table.getLiveRows()) {
-                    iterator.add(row);
-                }
+                addLiveRowsToIterator(table, iterator);
             }
 
             iterator.finishWriting();
@@ -1650,6 +1720,16 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             if (!success) {
                 iterator.close();
             }
+        }
+    }
+
+    private void addLiveRowsToIterator(Table table, StreamingResultIterator iterator) throws IOException {
+        addRowsToIterator(table.getLiveRows(), iterator);
+    }
+
+    private void addRowsToIterator(List<Map<String, Object>> rows, StreamingResultIterator iterator) throws IOException {
+        for (Map<String, Object> row : rows) {
+            iterator.add(row);
         }
     }
 
@@ -1956,60 +2036,50 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         }
     }
 
-    private List<Map<String, Map<String, Object>>> executeOuterJoin(QueryParser.JoinInfo join,
-            Table joinTable, List<Map<String, Object>> mainRows, JoinContext ctx,
-            FullOuterJoinExecutor.OuterMode mode) {
-        Table mainTable = ctx.tables.get(mainTableName);
-        Table buildTable = joinTable.rowCount() <= mainRows.size() ? joinTable : mainTable;
-        Table probeTable = buildTable == joinTable ? mainTable : joinTable;
-        String buildTableName = buildTable == joinTable ? join.tableName : mainTableName;
-        String probeTableName = probeTable == joinTable ? join.tableName : mainTableName;
+    private static final class OuterJoinKeys {
+        final String buildColumnKey;
+        final String probeColumnKey;
+        final boolean onlyEquality;
 
+        OuterJoinKeys(String buildColumnKey, String probeColumnKey, boolean onlyEquality) {
+            this.buildColumnKey = buildColumnKey;
+            this.probeColumnKey = probeColumnKey;
+            this.onlyEquality = onlyEquality;
+        }
+    }
+
+    private OuterJoinKeys resolveOuterJoinKeys(QueryParser.JoinInfo join,
+            String buildTableName, String probeTableName) {
         QueryParser.Condition equalityCondition = join.onConditions.stream()
                 .filter(c -> c.operator == QueryParser.Operator.EQUALS && c.isColumnComparison())
                 .findFirst()
                 .orElse(null);
-        String buildColumnKey = null;
-        String probeColumnKey = null;
-        boolean onlyEquality = false;
-        if (equalityCondition != null) {
-            String buildColumn = resolveJoinColumn(equalityCondition, buildTableName);
-            String probeColumn = resolveJoinColumn(equalityCondition, probeTableName);
-            if (buildColumn != null && probeColumn != null) {
-                buildColumnKey = normalizeColumnKey(buildColumn, buildTableName);
-                probeColumnKey = normalizeColumnKey(probeColumn, probeTableName);
-                onlyEquality = join.onConditions.size() == 1 && !equalityCondition.not;
-            }
+        if (equalityCondition == null) {
+            return new OuterJoinKeys(null, null, false);
         }
+        String buildColumn = resolveJoinColumn(equalityCondition, buildTableName);
+        String probeColumn = resolveJoinColumn(equalityCondition, probeTableName);
+        if (buildColumn == null || probeColumn == null) {
+            return new OuterJoinKeys(null, null, false);
+        }
+        String buildColumnKey = normalizeColumnKey(buildColumn, buildTableName);
+        String probeColumnKey = normalizeColumnKey(probeColumn, probeTableName);
+        boolean onlyEquality = join.onConditions.size() == 1 && !equalityCondition.not;
+        return new OuterJoinKeys(buildColumnKey, probeColumnKey, onlyEquality);
+    }
 
-        List<Map<String, Object>> joinRows = joinTable.getLiveRows();
-        List<Map<String, Object>> buildRows = buildTable == joinTable ? joinRows : mainTable.getLiveRows();
-        List<Map<String, Object>> probeRows = probeTable == joinTable ? joinRows : mainTable.getLiveRows();
-        for (int j = 0; j < joinRows.size(); j++) {
+    private void lockJoinTableRows(JoinContext ctx, Table joinTable, int rowCount) {
+        for (int j = 0; j < rowCount; j++) {
             ReentrantReadWriteLock joinLock = joinTable.getRowLock(j);
             joinLock.readLock().lock();
             ctx.acquiredLocks.add(joinLock);
         }
+    }
 
-        ctx.forJoin(join, onlyEquality, false, buildTableName, probeTableName);
-        boolean equalityOnly = onlyEquality;
-        BiPredicate<Map<String, Object>, Map<String, Object>> matches = (probeRow, buildRow) -> {
-            if (equalityOnly) {
-                return true;
-            }
-            Map<String, Object> flat = flattenJoinedPair(probeRow, probeTableName, buildRow, buildTableName);
-            return evaluateConditions(flat, join.onConditions, ctx.combinedColumnTypes, ctx.tables);
-        };
-        FullOuterJoinExecutor.Result result = FullOuterJoinExecutor.execute(
-                buildRows, buildColumnKey, probeRows, probeColumnKey, matches, mode);
-
-        List<Map<String, Map<String, Object>>> newJoinedRows = new ArrayList<>();
-        for (FullOuterJoinExecutor.MatchedPair pair : result.matched()) {
-            emitHashJoinMatch(pair.probeRow(), pair.buildRow(), newJoinedRows, ctx);
-        }
-        boolean probeIsMain = probeTableName.equals(mainTableName);
-        List<Map<String, Object>> unmatchedMain = probeIsMain ? result.unmatchedProbe() : result.unmatchedBuild();
-        List<Map<String, Object>> unmatchedJoin = probeIsMain ? result.unmatchedBuild() : result.unmatchedProbe();
+    private void emitUnmatchedOuterRows(FullOuterJoinExecutor.OuterMode mode,
+            List<Map<String, Object>> unmatchedMain, List<Map<String, Object>> unmatchedJoin,
+            Table mainTable, QueryParser.JoinInfo join, Table joinTable,
+            List<Map<String, Map<String, Object>>> newJoinedRows, JoinContext ctx) {
         if (mode == FullOuterJoinExecutor.OuterMode.LEFT || mode == FullOuterJoinExecutor.OuterMode.FULL) {
             for (Map<String, Object> row : unmatchedMain) {
                 emitOuterJoinUnmatched(mainTableName, row, join.tableName, joinTable, newJoinedRows, ctx);
@@ -2020,9 +2090,80 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 emitOuterJoinUnmatched(join.tableName, row, mainTableName, mainTable, newJoinedRows, ctx);
             }
         }
+    }
+
+    private List<Map<String, Map<String, Object>>> executeOuterJoin(QueryParser.JoinInfo join,
+            Table joinTable, List<Map<String, Object>> mainRows, JoinContext ctx,
+            FullOuterJoinExecutor.OuterMode mode) {
+        Table mainTable = ctx.tables.get(mainTableName);
+        Table buildTable = joinTable.rowCount() <= mainRows.size() ? joinTable : mainTable;
+        Table probeTable = buildTable == joinTable ? mainTable : joinTable;
+        String buildTableName = buildTable == joinTable ? join.tableName : mainTableName;
+        String probeTableName = probeTable == joinTable ? join.tableName : mainTableName;
+
+        OuterJoinKeys keys = resolveOuterJoinKeys(join, buildTableName, probeTableName);
+        List<Map<String, Object>> joinRows = joinTable.getLiveRows();
+        List<Map<String, Object>> buildRows = buildTable == joinTable ? joinRows : mainTable.getLiveRows();
+        List<Map<String, Object>> probeRows = probeTable == joinTable ? joinRows : mainTable.getLiveRows();
+        lockJoinTableRows(ctx, joinTable, joinRows.size());
+
+        ctx.forJoin(join, keys.onlyEquality, false, buildTableName, probeTableName);
+        boolean equalityOnly = keys.onlyEquality;
+        BiPredicate<Map<String, Object>, Map<String, Object>> matches = (probeRow, buildRow) -> {
+            if (equalityOnly) {
+                return true;
+            }
+            Map<String, Object> flat = flattenJoinedPair(probeRow, probeTableName, buildRow, buildTableName);
+            return evaluateConditions(flat, join.onConditions, ctx.combinedColumnTypes, ctx.tables);
+        };
+        FullOuterJoinExecutor.Result result = FullOuterJoinExecutor.execute(
+                buildRows, keys.buildColumnKey, probeRows, keys.probeColumnKey, matches, mode);
+
+        List<Map<String, Map<String, Object>>> newJoinedRows = new ArrayList<>();
+        for (FullOuterJoinExecutor.MatchedPair pair : result.matched()) {
+            emitHashJoinMatch(pair.probeRow(), pair.buildRow(), newJoinedRows, ctx);
+        }
+        boolean probeIsMain = probeTableName.equals(mainTableName);
+        List<Map<String, Object>> unmatchedMain = probeIsMain ? result.unmatchedProbe() : result.unmatchedBuild();
+        List<Map<String, Object>> unmatchedJoin = probeIsMain ? result.unmatchedBuild() : result.unmatchedProbe();
+        emitUnmatchedOuterRows(mode, unmatchedMain, unmatchedJoin, mainTable, join, joinTable, newJoinedRows, ctx);
         LOGGER.debug("Outer join on {}: mode={}, matched={}, unmatchedMain={}, unmatchedJoin={}",
                 join.tableName, mode, result.matched().size(), unmatchedMain.size(), unmatchedJoin.size());
         return newJoinedRows;
+    }
+
+    private boolean resolveUseHashJoin(QueryParser.JoinInfo join, Map<String, Table> tables) {
+        boolean useHashJoin = canUseHashJoin(join, tables);
+        if (hasOrInOnConditions(join)) {
+            LOGGER.warn("WARNING: JOIN with OR condition may produce large result set");
+            // Check if we can use a specialized hash join for OR conditions
+            if (canUseSpecializedHashJoinForOrConditions(join)) {
+                useHashJoin = true;
+                LOGGER.info("Using specialized hash join for OR conditions on {}", join.tableName);
+            }
+        }
+        if (shouldReplanToNestedLoop() && useHashJoin) {
+            useHashJoin = false;
+            adaptiveState.markReplanned();
+            LOGGER.info("Adaptive replan: switching to nested loop for join on {} (previous deviation={})",
+                    join.tableName, String.format("%.2f", adaptiveState.maxDeviation));
+        }
+        return useHashJoin;
+    }
+
+    private List<Map<String, Map<String, Object>>> executeHashOrNestedLoopJoin(
+            QueryParser.JoinInfo join, Table joinTable, List<Map<String, Object>> mainRows,
+            List<Map<String, Map<String, Object>>> joinedRows, boolean lastStream,
+            boolean useHashJoin, JoinContext ctx) {
+        if (useHashJoin) {
+            try {
+                return executeHashJoin(join, joinTable, mainRows, joinedRows, lastStream, ctx);
+            } catch (IOException e) {
+                throw new QuerySyntaxException("", e.getMessage());
+            }
+        }
+        ctx.forJoin(join, false, lastStream, null, null);
+        return runBlockNestedLoopJoin(joinedRows, joinTable, ctx);
     }
 
     // Prompt 29: applies every JOIN (hash / partitioned hash / block nested
@@ -2036,63 +2177,34 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         pushedJoinConditions = collectPushedJoinConditions(ctx.tables);
         for (QueryParser.JoinInfo join : joins) {
             Table joinTable = ctx.tables.get(join.tableName);
-            List<Map<String, Map<String, Object>>> newJoinedRows = new ArrayList<>();
             boolean lastStream = useStreaming && join == joins.get(joins.size() - 1);
 
             if (QueryParser.isCorrelatedSubqueryJoin(join.joinType)) {
-                newJoinedRows = switch (join.joinType) {
+                joinedRows = switch (join.joinType) {
                     case CROSS_APPLY -> executeCrossApplyJoin(join, joinedRows, database);
                     case OUTER_APPLY -> executeOuterApplyJoin(join, joinedRows, database, ctx);
                     default -> executeLateralJoin(join, joinedRows, database);
                 };
-                joinedRows = newJoinedRows;
                 continue;
             }
 
-            boolean useHashJoin = canUseHashJoin(join, ctx.tables);
-            boolean hasOrConditions = hasOrInOnConditions(join);
-            
-            if (hasOrConditions) {
-                LOGGER.warn("WARNING: JOIN with OR condition may produce large result set");
-                // Check if we can use a specialized hash join for OR conditions
-                if (canUseSpecializedHashJoinForOrConditions(join)) {
-                    useHashJoin = true;
-                    LOGGER.info("Using specialized hash join for OR conditions on {}", join.tableName);
-                }
-            }
-
-            if (shouldReplanToNestedLoop() && useHashJoin) {
-                useHashJoin = false;
-                adaptiveState.markReplanned();
-                LOGGER.info("Adaptive replan: switching to nested loop for join on {} (previous deviation={})",
-                        join.tableName, String.format("%.2f", adaptiveState.maxDeviation));
-            }
-
-            LOGGER.debug("Join on {}: useHashJoin={}, hasOrConditions={}", 
-                    join.tableName, useHashJoin, hasOrConditions);
-
+            boolean useHashJoin = resolveUseHashJoin(join, ctx.tables);
+            LOGGER.debug("Join on {}: useHashJoin={}, hasOrConditions={}",
+                    join.tableName, useHashJoin, hasOrInOnConditions(join));
             ensureJoinColumnIndexes(ctx.tables, join);
 
             FullOuterJoinExecutor.OuterMode outerMode = outerMode(join.joinType);
             if (outerMode != FullOuterJoinExecutor.OuterMode.NONE) {
-                newJoinedRows = executeOuterJoin(join, joinTable, mainRows, ctx, outerMode);
-                joinedRows = newJoinedRows;
-                recordJoinAdaptiveMetrics(join, joinTable, true, newJoinedRows);
+                List<Map<String, Map<String, Object>>> outerRows =
+                        executeOuterJoin(join, joinTable, mainRows, ctx, outerMode);
+                joinedRows = outerRows;
+                recordJoinAdaptiveMetrics(join, joinTable, true, outerRows);
                 continue;
             }
 
-            if (useHashJoin) {
-                try {
-                    newJoinedRows = executeHashJoin(join, joinTable, mainRows, joinedRows, lastStream, ctx);
-                } catch (IOException e) {
-                    throw new QuerySyntaxException("", e.getMessage());
-                }
-            } else {
-                ctx.forJoin(join, false, lastStream, null, null);
-                newJoinedRows = runBlockNestedLoopJoin(joinedRows, joinTable, ctx);
-            }
+            List<Map<String, Map<String, Object>>> newJoinedRows = executeHashOrNestedLoopJoin(
+                    join, joinTable, mainRows, joinedRows, lastStream, useHashJoin, ctx);
             joinedRows = newJoinedRows;
-
             recordJoinAdaptiveMetrics(join, joinTable, useHashJoin, newJoinedRows);
         }
         return joinedRows;
@@ -2148,17 +2260,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         return innerRows;
     }
 
-    private Map<String, List<QueryParser.Condition>> collectPushedJoinConditions(Map<String, Table> tables) {
-        if (!CboSettings.enabled()) {
-            return Map.of();
-        }
-        if (joins.isEmpty() || conditions == null || conditions.isEmpty()) {
-            return Map.of();
-        }
-        if (!hasCostStatistics(tables.get(mainTableName))
-                || !joins.stream().allMatch(join -> hasCostStatistics(tables.get(join.tableName)))) {
-            return Map.of();
-        }
+    private Set<String> collectJoinTableNames() {
         Set<String> names = new HashSet<>();
         for (QueryParser.JoinInfo join : joins) {
             names.add(join.tableName);
@@ -2166,7 +2268,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 names.add(join.alias);
             }
         }
-        Map<String, List<ColumnFilter>> pushed = PredicatePushDown.pushDown(costFilters(mainTableName), names);
+        return names;
+    }
+
+    private Map<String, List<QueryParser.Condition>> convertPushedFilters(
+            Map<String, List<ColumnFilter>> pushed) {
         Map<String, List<QueryParser.Condition>> result = new HashMap<>();
         for (Map.Entry<String, List<ColumnFilter>> entry : pushed.entrySet()) {
             List<QueryParser.Condition> converted = new ArrayList<>();
@@ -2181,6 +2287,22 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             }
         }
         return result;
+    }
+
+    private Map<String, List<QueryParser.Condition>> collectPushedJoinConditions(Map<String, Table> tables) {
+        if (!CboSettings.enabled()) {
+            return Map.of();
+        }
+        if (joins.isEmpty() || conditions == null || conditions.isEmpty()) {
+            return Map.of();
+        }
+        if (!hasCostStatistics(tables.get(mainTableName))
+                || !joins.stream().allMatch(join -> hasCostStatistics(tables.get(join.tableName)))) {
+            return Map.of();
+        }
+        Map<String, List<ColumnFilter>> pushed = PredicatePushDown.pushDown(
+                costFilters(mainTableName), collectJoinTableNames());
+        return convertPushedFilters(pushed);
     }
 
     private QueryParser.Condition toPushdownCondition(ColumnFilter filter, String tableName) {
@@ -2222,6 +2344,55 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         return conditions;
     }
 
+    private List<Map<String, Object>> drainSpillRows(StreamingResultIterator spill,
+            boolean[] spillActive, List<Map<String, Object>> spillFallback) {
+        List<Map<String, Object>> filteredRows = new ArrayList<>();
+        if (spillActive[0] && spill != null) {
+            try {
+                spill.finishWriting();
+                while (spill.hasNext()) {
+                    checkResultRowLimit(filteredRows.size(), "filter");
+                    filteredRows.add(spill.next());
+                }
+            } catch (IOException e) {
+                spillActive[0] = false;
+            } finally {
+                spill.close();
+            }
+        }
+        if (!spillActive[0] && spillFallback != null) {
+            return spillFallback;
+        }
+        return filteredRows;
+    }
+
+    private boolean matchesWhereAndActivePredicates(Map<String, Object> flattenedRow,
+            Map<String, Class<?>> combinedColumnTypes, Map<String, Table> tables) {
+        return (conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
+                && matchesActiveFts(flattenedRow) && matchesActiveJsonb(flattenedRow);
+    }
+
+    private void filterJoinedRows(List<Map<String, Map<String, Object>>> joinedRows,
+            List<Map<String, Object>> filteredRows,
+            Map<String, Class<?>> combinedColumnTypes, Map<String, Table> tables) {
+        // Only join processing feeds the spill iterator (and streaming
+        // joins leave joinedRows empty). A single-table query has no join
+        // stage, so its rows are still sitting in joinedRows — filter them
+        // here, otherwise a no-join query over a table larger than
+        // max.inmemory.rows drains an empty spill and returns nothing.
+        for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
+            Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
+            attachSqlMarkers(flattenedRow, false, currentDatabase);
+            attachFunctionComputedValues(flattenedRow);
+            if (matchesWhereAndActivePredicates(flattenedRow, combinedColumnTypes, tables)) {
+                checkResultRowLimit(filteredRows.size(), "filter");
+                attachFtsComputedValues(flattenedRow);
+                attachJsonbComputedValues(flattenedRow);
+                filteredRows.add(flattenedRow);
+            }
+        }
+    }
+
     // Prompt 29: applies the WHERE filter (streaming drain or flatten +
     // evaluate per joined row) and returns the filtered rows.
     private List<Map<String, Object>> applyWhereFilter(
@@ -2232,57 +2403,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             List<Map<String, Object>> spillFallback,
             Map<String, Class<?>> combinedColumnTypes,
             Map<String, Table> tables) {
-        List<Map<String, Object>> filteredRows;
-        if (useStreaming) {
-            filteredRows = new ArrayList<>();
-            if (spillActive[0] && spill != null) {
-                try {
-                    spill.finishWriting();
-                    while (spill.hasNext()) {
-                        checkResultRowLimit(filteredRows.size(), "filter");
-                        filteredRows.add(spill.next());
-                    }
-                } catch (IOException e) {
-                    spillActive[0] = false;
-                } finally {
-                    spill.close();
-                }
-            }
-            if (!spillActive[0] && spillFallback != null) {
-                filteredRows = spillFallback;
-            }
-            // Only join processing feeds the spill iterator (and streaming
-            // joins leave joinedRows empty). A single-table query has no join
-            // stage, so its rows are still sitting in joinedRows — filter them
-            // here, otherwise a no-join query over a table larger than
-            // max.inmemory.rows drains an empty spill and returns nothing.
-            for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
-                Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
-                attachSqlMarkers(flattenedRow, false, currentDatabase);
-                attachFunctionComputedValues(flattenedRow);
-                if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
-                        && matchesActiveFts(flattenedRow) && matchesActiveJsonb(flattenedRow)) {
-                    checkResultRowLimit(filteredRows.size(), "filter");
-                    attachFtsComputedValues(flattenedRow);
-                    attachJsonbComputedValues(flattenedRow);
-                    filteredRows.add(flattenedRow);
-                }
-            }
-        } else {
-            filteredRows = new ArrayList<>();
-            for (Map<String, Map<String, Object>> joinedRow : joinedRows) {
-                Map<String, Object> flattenedRow = flattenJoinedRow(joinedRow);
-                attachSqlMarkers(flattenedRow, false, currentDatabase);
-                attachFunctionComputedValues(flattenedRow);
-                if ((conditions.isEmpty() || evaluateConditions(flattenedRow, conditions, combinedColumnTypes, tables))
-                        && matchesActiveFts(flattenedRow) && matchesActiveJsonb(flattenedRow)) {
-                    checkResultRowLimit(filteredRows.size(), "filter");
-                    attachFtsComputedValues(flattenedRow);
-                    attachJsonbComputedValues(flattenedRow);
-                    filteredRows.add(flattenedRow);
-                }
-            }
-        }
+        List<Map<String, Object>> filteredRows = useStreaming
+                ? drainSpillRows(spill, spillActive, spillFallback) : new ArrayList<>();
+        filterJoinedRows(joinedRows, filteredRows, combinedColumnTypes, tables);
         return filteredRows;
     }
 
@@ -2380,38 +2503,103 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         }
     }
 
+    private Comparator<Map<String, Object>> windowRowComparator(List<String> orderColumns,
+            List<Boolean> ascending) {
+        return (left, right) -> {
+            for (int i = 0; i < orderColumns.size(); i++) {
+                int comparison = compareValues(left.get(orderColumns.get(i)), right.get(orderColumns.get(i)));
+                if (comparison != 0) {
+                    return ascending.get(i) ? comparison : -comparison;
+                }
+            }
+            return 0;
+        };
+    }
+
+    private WindowSpec buildWindowSpec(QueryParser.WindowFunctionCall call) {
+        List<String> partitionColumns = new ArrayList<>(call.partitionColumns.size());
+        for (String column : call.partitionColumns) {
+            partitionColumns.add(normalizeColumnName(column, mainTableName));
+        }
+        List<String> orderColumns = new ArrayList<>(call.orderBy.size());
+        List<Boolean> ascending = new ArrayList<>(call.orderBy.size());
+        for (QueryParser.OrderByInfo info : call.orderBy) {
+            orderColumns.add(normalizeColumnName(info.column, mainTableName));
+            ascending.add(info.ascending);
+        }
+        Comparator<Map<String, Object>> comparator = windowRowComparator(orderColumns, ascending);
+        String valueColumn = call.valueColumn == null ? null : normalizeColumnName(call.valueColumn, mainTableName);
+        windowResultKeys.add(call.outputKey());
+        return new WindowSpec(call.functionName, call.argument, valueColumn, call.offset,
+                call.defaultValue, partitionColumns, orderColumns, ascending, comparator, call.frame,
+                call.alias, call.canonicalKey);
+    }
+
     private void applyWindowFunctions(List<Map<String, Object>> finalRows) {
         if (windowFunctions.isEmpty() || finalRows.isEmpty()) {
             return;
         }
         List<WindowSpec> specs = new ArrayList<>(windowFunctions.size());
         for (QueryParser.WindowFunctionCall call : windowFunctions) {
-            List<String> partitionColumns = new ArrayList<>(call.partitionColumns.size());
-            for (String column : call.partitionColumns) {
-                partitionColumns.add(normalizeColumnName(column, mainTableName));
-            }
-            List<String> orderColumns = new ArrayList<>(call.orderBy.size());
-            List<Boolean> ascending = new ArrayList<>(call.orderBy.size());
-            for (QueryParser.OrderByInfo info : call.orderBy) {
-                orderColumns.add(normalizeColumnName(info.column, mainTableName));
-                ascending.add(info.ascending);
-            }
-            Comparator<Map<String, Object>> comparator = (left, right) -> {
-                for (int i = 0; i < orderColumns.size(); i++) {
-                    int comparison = compareValues(left.get(orderColumns.get(i)), right.get(orderColumns.get(i)));
-                    if (comparison != 0) {
-                        return ascending.get(i) ? comparison : -comparison;
-                    }
-                }
-                return 0;
-            };
-            String valueColumn = call.valueColumn == null ? null : normalizeColumnName(call.valueColumn, mainTableName);
-            specs.add(new WindowSpec(call.functionName, call.argument, valueColumn, call.offset,
-                    call.defaultValue, partitionColumns, orderColumns, ascending, comparator, call.frame,
-                    call.alias, call.canonicalKey));
-            windowResultKeys.add(call.outputKey());
+            specs.add(buildWindowSpec(call));
         }
         new WindowFunctionEvaluator(specs).apply(finalRows);
+    }
+
+    private Map<String, Object> buildSingleAggregateRow(List<Map<String, Object>> finalRows,
+            Map<String, Class<?>> combinedColumnTypes, boolean aggregateComputed) {
+        if (aggregateComputed) {
+            return finalRows.isEmpty() ? new LinkedHashMap<>() : finalRows.get(0);
+        }
+        Map<String, Object> resultRow = new LinkedHashMap<>();
+        for (QueryParser.AggregateFunction agg : aggregates) {
+            String resultKey = agg.alias != null ? agg.alias : agg.toString();
+            resultRow.put(resultKey, computeAggregate(agg, finalRows, combinedColumnTypes));
+        }
+        return resultRow;
+    }
+
+    private void addSingleAggregateResult(List<Map<String, Object>> result, Map<String, Object> resultRow) {
+        int rowsSkipped = (offset != null) ? offset : 0;
+        int maxRows = (limit != null) ? limit : Integer.MAX_VALUE;
+        if (rowsSkipped == 0 && maxRows > 0) {
+            checkResultRowLimit(result.size(), ErrorMessages.STAGE_RESULT);
+            result.add(resultRow);
+        }
+    }
+
+    private List<Map<String, Object>> selectOffsetLimitRows(List<Map<String, Object>> finalRows) {
+        int rowsSkipped = (offset != null) ? offset : 0;
+        int maxRows = (limit != null) ? limit : Integer.MAX_VALUE;
+        return IntStream.range(0, finalRows.size())
+                .skip(rowsSkipped)
+                .limit(maxRows)
+                .mapToObj(finalRows::get)
+                .collect(Collectors.toList());
+    }
+
+    private Map<String, Object> projectComputedKeys(Map<String, Object> row, Map<String, Object> filteredRow) {
+        for (String aggregateKey : groupAggregateKeys) {
+            if (row.containsKey(aggregateKey)) {
+                filteredRow.put(aggregateKey, row.get(aggregateKey));
+            }
+        }
+        for (String windowKey : windowResultKeys) {
+            if (row.containsKey(windowKey)) {
+                filteredRow.put(windowKey, row.get(windowKey));
+            }
+        }
+        return filteredRow;
+    }
+
+    private void projectSelectedRows(List<Map<String, Object>> selectedRows, List<Map<String, Object>> result) {
+        boolean hasComputedKeys = !groupAggregateKeys.isEmpty() || !windowResultKeys.isEmpty();
+        for (Map<String, Object> row : selectedRows) {
+            Map<String, Object> filteredRow = hasComputedKeys
+                    ? projectComputedKeys(row, filterColumns(row, columns)) : filterColumns(row, columns);
+            checkResultRowLimit(result.size(), ErrorMessages.STAGE_RESULT);
+            result.add(filteredRow);
+        }
     }
 
     // Prompt 29: applies LIMIT/OFFSET (and the single-row aggregates-without-
@@ -2429,52 +2617,10 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             // then applies to that single result row, so
             // SELECT COUNT(*) FROM t LIMIT 1 returns the full count and
             // SELECT COUNT(*) FROM t LIMIT 0 returns an empty result.
-            Map<String, Object> resultRow;
-            if (aggregateComputed) {
-                resultRow = finalRows.isEmpty() ? new LinkedHashMap<>() : finalRows.get(0);
-            } else {
-                resultRow = new LinkedHashMap<>();
-                for (QueryParser.AggregateFunction agg : aggregates) {
-                    String resultKey = agg.alias != null ? agg.alias : agg.toString();
-                    resultRow.put(resultKey, computeAggregate(agg, finalRows, combinedColumnTypes));
-                }
-            }
-            int rowsSkipped = (offset != null) ? offset : 0;
-            int maxRows = (limit != null) ? limit : Integer.MAX_VALUE;
-            if (rowsSkipped == 0 && maxRows > 0) {
-                checkResultRowLimit(result.size(), ErrorMessages.STAGE_RESULT);
-                result.add(resultRow);
-            }
+            Map<String, Object> resultRow = buildSingleAggregateRow(finalRows, combinedColumnTypes, aggregateComputed);
+            addSingleAggregateResult(result, resultRow);
         } else {
-            int rowsSkipped = (offset != null) ? offset : 0;
-            int maxRows = (limit != null) ? limit : Integer.MAX_VALUE;
-            List<Map<String, Object>> selectedRows = IntStream.range(0, finalRows.size())
-                    .skip(rowsSkipped)
-                    .limit(maxRows)
-                    .mapToObj(finalRows::get)
-                    .collect(Collectors.toList());
-            if (groupAggregateKeys.isEmpty() && windowResultKeys.isEmpty()) {
-                for (Map<String, Object> row : selectedRows) {
-                    checkResultRowLimit(result.size(), ErrorMessages.STAGE_RESULT);
-                    result.add(filterColumns(row, columns));
-                }
-            } else {
-                for (Map<String, Object> row : selectedRows) {
-                    Map<String, Object> filteredRow = filterColumns(row, columns);
-                    for (String aggregateKey : groupAggregateKeys) {
-                        if (row.containsKey(aggregateKey)) {
-                            filteredRow.put(aggregateKey, row.get(aggregateKey));
-                        }
-                    }
-                    for (String windowKey : windowResultKeys) {
-                        if (row.containsKey(windowKey)) {
-                            filteredRow.put(windowKey, row.get(windowKey));
-                        }
-                    }
-                    checkResultRowLimit(result.size(), ErrorMessages.STAGE_RESULT);
-                    result.add(filteredRow);
-                }
-            }
+            projectSelectedRows(selectOffsetLimitRows(finalRows), result);
         }
         return result;
     }
@@ -2550,25 +2696,23 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
      * of {@code probeTable}. Records the hash table size and the build/probe
      * times as metrics.
      */
-    private List<Map<String, Map<String, Object>>> runInMemoryHashJoin(
-            List<Map<String, Object>> buildRows, Table buildTable, Table probeTable,
-            String buildColumnKey, String probeColumnKey, JoinContext ctx) {
-
-        // Additional memory safety check for OR conditions
-        if (hasOrInOnConditions(ctx.join)) {
-            LOGGER.warn("Using in-memory hash join with OR conditions - monitoring memory usage");
-            
-            // Check if we're approaching memory limits
-            long estimatedMemoryUsage = estimateHashTableSizeBytes(buildRows.size(), buildTable);
-            if (estimatedMemoryUsage > maxHashTableSizeBytes * 0.7) { // 70% of limit for OR conditions
-                LOGGER.warn("Hash table memory usage high for OR conditions: " + estimatedMemoryUsage + 
-                        " bytes (limit: " + maxHashTableSizeBytes + ")");
-                // Fall back to nested loop join
-                return runBlockNestedLoopJoin(null, probeTable, ctx);
-            }
+    private boolean shouldFallbackForOrConditions(List<Map<String, Object>> buildRows,
+            Table buildTable, JoinContext ctx) {
+        if (!hasOrInOnConditions(ctx.join)) {
+            return false;
         }
+        LOGGER.warn("Using in-memory hash join with OR conditions - monitoring memory usage");
+        long estimatedMemoryUsage = estimateHashTableSizeBytes(buildRows.size(), buildTable);
+        if (estimatedMemoryUsage > maxHashTableSizeBytes * 0.7) { // 70% of limit for OR conditions
+            LOGGER.warn("Hash table memory usage high for OR conditions: " + estimatedMemoryUsage +
+                    " bytes (limit: " + maxHashTableSizeBytes + ")");
+            return true;
+        }
+        return false;
+    }
 
-        long buildStart = System.nanoTime();
+    private Map<Object, List<Map<String, Object>>> buildHashTable(
+            List<Map<String, Object>> buildRows, Table buildTable, String buildColumnKey, JoinContext ctx) {
         Map<Object, List<Map<String, Object>>> hashTable = new HashMap<>();
         for (int i = 0; i < buildRows.size(); i++) {
             Map<String, Object> row = buildRows.get(i);
@@ -2580,14 +2724,13 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 ctx.acquiredLocks.add(lock);
             }
         }
-        long buildTimeMs = (System.nanoTime() - buildStart) / 1_000_000;
+        return hashTable;
+    }
 
-        long probeStart = System.nanoTime();
+    private List<Map<String, Map<String, Object>>> probeInMemoryHashTable(
+            List<Map<String, Object>> probeRows, String probeColumnKey,
+            Map<Object, List<Map<String, Object>>> hashTable, JoinContext ctx) {
         List<Map<String, Map<String, Object>>> newJoinedRows = new ArrayList<>();
-        List<Map<String, Object>> probeRows = getIndexedRowsForJoin(probeTable, conditionsForJoin(ctx.join, ctx.probeTableName), ctx.probeTableName, ctx.combinedColumnTypes);
-        if (probeRows == null) {
-            probeRows = probeTable.getLiveRows();
-        }
         for (Map<String, Object> probeRow : probeRows) {
             Object probeKey = probeRow.get(probeColumnKey);
             if (probeKey != null) {
@@ -2599,6 +2742,30 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 }
             }
         }
+        return newJoinedRows;
+    }
+
+    private List<Map<String, Map<String, Object>>> runInMemoryHashJoin(
+            List<Map<String, Object>> buildRows, Table buildTable, Table probeTable,
+            String buildColumnKey, String probeColumnKey, JoinContext ctx) {
+
+        // Additional memory safety check for OR conditions
+        if (shouldFallbackForOrConditions(buildRows, buildTable, ctx)) {
+            // Fall back to nested loop join
+            return runBlockNestedLoopJoin(null, probeTable, ctx);
+        }
+
+        long buildStart = System.nanoTime();
+        Map<Object, List<Map<String, Object>>> hashTable = buildHashTable(buildRows, buildTable, buildColumnKey, ctx);
+        long buildTimeMs = (System.nanoTime() - buildStart) / 1_000_000;
+
+        long probeStart = System.nanoTime();
+        List<Map<String, Object>> probeRows = getIndexedRowsForJoin(probeTable, conditionsForJoin(ctx.join, ctx.probeTableName), ctx.probeTableName, ctx.combinedColumnTypes);
+        if (probeRows == null) {
+            probeRows = probeTable.getLiveRows();
+        }
+        List<Map<String, Map<String, Object>>> newJoinedRows =
+                probeInMemoryHashTable(probeRows, probeColumnKey, hashTable, ctx);
         long probeTimeMs = (System.nanoTime() - probeStart) / 1_000_000;
 
         lastHashJoinTableSize = hashTable.size();
@@ -2682,6 +2849,40 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         }
     }
 
+    private Map<Object, List<Map<String, Object>>> loadBuildPartition(
+            File buildFile, String buildColumnKey) throws IOException {
+        Map<Object, List<Map<String, Object>>> partitionHash = new HashMap<>();
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(buildFile), 1 << 20))) {
+            Map<String, Object> row;
+            while ((row = readBinaryRow(in)) != null) {
+                Object key = row.get(buildColumnKey);
+                if (key != null) {
+                    partitionHash.computeIfAbsent(key, k -> new ArrayList<>()).add(row);
+                }
+            }
+        }
+        return partitionHash;
+    }
+
+    private void probePartition(File probeFile, String probeColumnKey,
+            Map<Object, List<Map<String, Object>>> partitionHash,
+            List<Map<String, Map<String, Object>>> newJoinedRows, JoinContext ctx) throws IOException {
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(probeFile), 1 << 20))) {
+            Map<String, Object> probeRow;
+            while ((probeRow = readBinaryRow(in)) != null) {
+                Object probeKey = probeRow.get(probeColumnKey);
+                if (probeKey != null) {
+                    List<Map<String, Object>> matches = partitionHash.get(probeKey);
+                    if (matches != null) {
+                        for (Map<String, Object> buildRow : matches) {
+                            emitHashJoinMatch(probeRow, buildRow, newJoinedRows, ctx);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private long joinPartitions(int partitionCount, File tempDir, String buildColumnKey,
             String probeColumnKey, List<Map<String, Map<String, Object>>> newJoinedRows, JoinContext ctx) throws IOException {
         long totalHashEntries = 0;
@@ -2692,32 +2893,9 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 continue;
             }
 
-            Map<Object, List<Map<String, Object>>> partitionHash = new HashMap<>();
-            try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(buildFile), 1 << 20))) {
-                Map<String, Object> row;
-                while ((row = readBinaryRow(in)) != null) {
-                    Object key = row.get(buildColumnKey);
-                    if (key != null) {
-                        partitionHash.computeIfAbsent(key, k -> new ArrayList<>()).add(row);
-                    }
-                }
-            }
+            Map<Object, List<Map<String, Object>>> partitionHash = loadBuildPartition(buildFile, buildColumnKey);
             totalHashEntries += partitionHash.size();
-
-            try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(probeFile), 1 << 20))) {
-                Map<String, Object> probeRow;
-                while ((probeRow = readBinaryRow(in)) != null) {
-                    Object probeKey = probeRow.get(probeColumnKey);
-                    if (probeKey != null) {
-                        List<Map<String, Object>> matches = partitionHash.get(probeKey);
-                        if (matches != null) {
-                            for (Map<String, Object> buildRow : matches) {
-                                emitHashJoinMatch(probeRow, buildRow, newJoinedRows, ctx);
-                            }
-                        }
-                    }
-                }
-            }
+            probePartition(probeFile, probeColumnKey, partitionHash, newJoinedRows, ctx);
         }
         return totalHashEntries;
     }
@@ -2937,6 +3115,23 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
      * built from {@code buildRows}, based on the build table's column types
      * plus the per-entry {@link HashMap} overhead.
      */
+    private static long estimateColumnBytes(Class<?> type) {
+        if (type == Long.class || type == Double.class) {
+            return 8;
+        }
+        if (type == Integer.class || type == Float.class) {
+            return 4;
+        }
+        if (type == Boolean.class) {
+            return 1;
+        }
+        if (type == BigDecimal.class) {
+            return 16;
+        }
+        // String/Character/LocalDate/LocalDateTime/UUID/other objects
+        return 32;
+    }
+
     private long estimateHashTableSizeBytes(List<Map<String, Object>> buildRows, Table buildTable) {
         if (buildRows == null || buildRows.isEmpty()) {
             return 0;
@@ -2947,22 +3142,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             avgRowBytes = 64;
         } else {
             for (Class<?> type : columnTypes.values()) {
-                if (type == Long.class) {
-                    avgRowBytes += 8;
-                } else if (type == Integer.class) {
-                    avgRowBytes += 4;
-                } else if (type == Double.class) {
-                    avgRowBytes += 8;
-                } else if (type == Float.class) {
-                    avgRowBytes += 4;
-                } else if (type == Boolean.class) {
-                    avgRowBytes += 1;
-                } else if (type == BigDecimal.class) {
-                    avgRowBytes += 16;
-                } else {
-                    // String/Character/LocalDate/LocalDateTime/UUID/other objects
-                    avgRowBytes += 32;
-                }
+                avgRowBytes += estimateColumnBytes(type);
             }
         }
         return buildRows.size() * (avgRowBytes + 48L);
@@ -3624,23 +3804,25 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return JOIN_COST_MODEL.hasStatistics(table);
     }
 
-    private boolean canUseHashJoin(QueryParser.JoinInfo join, Map<String, Table> tables) {
-        if (join.joinType != QueryParser.JoinType.INNER &&
-                join.joinType != QueryParser.JoinType.LEFT_INNER &&
-                join.joinType != QueryParser.JoinType.RIGHT_INNER) {
-            return false;
-        }
-        boolean hasEquality = false;
+    private boolean hasEqualityColumnComparison(QueryParser.JoinInfo join) {
         for (QueryParser.Condition condition : join.onConditions) {
             if (condition.operator == QueryParser.Operator.EQUALS && condition.isColumnComparison()) {
-                hasEquality = true;
+                return true;
             }
         }
-        if (!hasEquality) {
+        return false;
+    }
+
+    private boolean isHashJoinableType(QueryParser.JoinType joinType) {
+        return joinType == QueryParser.JoinType.INNER
+                || joinType == QueryParser.JoinType.LEFT_INNER
+                || joinType == QueryParser.JoinType.RIGHT_INNER;
+    }
+
+    private boolean exceedsMemoryForOrJoin(QueryParser.JoinInfo join, Map<String, Table> tables) {
+        if (!hasOrInOnConditions(join)) {
             return false;
         }
-
-        // Additional memory safety check
         Table buildTable = null;
         Table probeTable = null;
         for (QueryParser.Condition condition : join.onConditions) {
@@ -3648,7 +3830,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 // Find the tables involved in the join
                 String leftTable = normalizeColumnName(condition.column, mainTableName).split("\\.")[0];
                 String rightTable = normalizeColumnName(condition.rightColumn, mainTableName).split("\\.")[0];
-                
+
                 // This is a simplified check - in a real implementation we'd need to properly
                 // identify which table is the build side and which is the probe side
                 if (buildTable == null) {
@@ -3658,20 +3840,24 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 break;
             }
         }
-
-        if (buildTable != null && probeTable != null && hasOrInOnConditions(join)) {
-            // Check if the join would exceed memory limits. Only OR joins are
-            // disabled here: a plain equality join that exceeds the budget is
-            // routed to the partitioned (spill-to-disk) hash join inside
-            // executeHashJoin instead of being downgraded to a nested loop
-            // (HashJoinMemoryTest: zero-byte budget must force partitioning).
-            if (wouldJoinExceedMemory(join, buildTable, probeTable)) {
-                LOGGER.warn("Hash join disabled due to memory constraints for join on " + join.tableName);
-                return false;
-            }
+        // Check if the join would exceed memory limits. Only OR joins are
+        // disabled here: a plain equality join that exceeds the budget is
+        // routed to the partitioned (spill-to-disk) hash join inside
+        // executeHashJoin instead of being downgraded to a nested loop
+        // (HashJoinMemoryTest: zero-byte budget must force partitioning).
+        if (buildTable != null && probeTable != null && wouldJoinExceedMemory(join, buildTable, probeTable)) {
+            LOGGER.warn("Hash join disabled due to memory constraints for join on " + join.tableName);
+            return true;
         }
+        return false;
+    }
 
-        return true;
+    private boolean canUseHashJoin(QueryParser.JoinInfo join, Map<String, Table> tables) {
+        if (!isHashJoinableType(join.joinType) || !hasEqualityColumnComparison(join)) {
+            return false;
+        }
+        // Additional memory safety check
+        return !exceedsMemoryForOrJoin(join, tables);
     }
 
     /**
@@ -3679,18 +3865,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
      * Used for explain plans and planning purposes.
      */
     private boolean canUseHashJoin(QueryParser.JoinInfo join) {
-        if (join.joinType != QueryParser.JoinType.INNER &&
-                join.joinType != QueryParser.JoinType.LEFT_INNER &&
-                join.joinType != QueryParser.JoinType.RIGHT_INNER) {
-            return false;
-        }
-        boolean hasEquality = false;
-        for (QueryParser.Condition condition : join.onConditions) {
-            if (condition.operator == QueryParser.Operator.EQUALS && condition.isColumnComparison()) {
-                hasEquality = true;
-            }
-        }
-        return hasEquality;
+        return isHashJoinableType(join.joinType) && hasEqualityColumnComparison(join);
     }
 
     /**
@@ -3806,28 +3981,18 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         }
     }
 
-    private List<QueryParser.JoinInfo> planJoinOrder(Map<String, Table> tables) {
-        List<QueryParser.JoinInfo> ordered = new ArrayList<>(joins);
-        if (ordered.size() <= 1 || !CboSettings.enabled()) {
-            return ordered;
-        }
-        boolean allInner = ordered.stream().allMatch(j -> j.joinType == QueryParser.JoinType.INNER
-                || j.joinType == QueryParser.JoinType.LEFT_INNER
-                || j.joinType == QueryParser.JoinType.RIGHT_INNER);
+    private boolean canEnumerateJoinOrder(List<QueryParser.JoinInfo> ordered, Map<String, Table> tables) {
         Table mainTable = tables.get(mainTableName);
-        if (!allInner || mainTable == null || !hasCostStatistics(mainTable)
-                || !ordered.stream().allMatch(j -> hasCostStatistics(tables.get(j.tableName)))) {
-            ordered.sort(Comparator.comparingInt(j -> {
-                Table table = tables.get(j.tableName);
-                return table != null ? table.rowCount() : 0;
-            }));
-            return ordered;
-        }
+        return ordered.stream().allMatch(j -> isHashJoinableType(j.joinType))
+                && mainTable != null && hasCostStatistics(mainTable)
+                && ordered.stream().allMatch(j -> hasCostStatistics(tables.get(j.tableName)));
+    }
 
-        Map<String, Long> rowCounts = new HashMap<>();
-        Map<String, Long> distinctCounts = new HashMap<>();
+    private List<JoinOrderEnumerator.JoinEdge> collectJoinOrderEdges(
+            List<QueryParser.JoinInfo> ordered, Map<String, Table> tables,
+            Map<String, Long> rowCounts, Map<String, Long> distinctCounts) {
         List<JoinOrderEnumerator.JoinEdge> edges = new ArrayList<>();
-        rowCounts.put(mainTableName, (long) mainTable.getLiveRowCount());
+        rowCounts.put(mainTableName, (long) tables.get(mainTableName).getLiveRowCount());
         for (QueryParser.JoinInfo join : ordered) {
             Table table = tables.get(join.tableName);
             rowCounts.put(join.tableName, table == null ? 0L : (long) table.getLiveRowCount());
@@ -3842,8 +4007,11 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 distinctCounts.put(right, JOIN_COST_MODEL.distinctCount(tables.get(right), condition.rightColumn));
             }
         }
-        List<String> names = ordered.stream().map(join -> join.tableName).collect(Collectors.toList());
-        List<String> best = JOIN_ORDER_ENUMERATOR.enumerate(mainTableName, names, rowCounts, distinctCounts, edges);
+        return edges;
+    }
+
+    private List<QueryParser.JoinInfo> orderByEnumeratedNames(
+            List<QueryParser.JoinInfo> ordered, List<String> best) {
         Map<String, QueryParser.JoinInfo> byName = new HashMap<>();
         for (QueryParser.JoinInfo join : ordered) {
             byName.put(join.tableName, join);
@@ -3861,6 +4029,28 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             }
         }
         return result;
+    }
+
+    private List<QueryParser.JoinInfo> planJoinOrder(Map<String, Table> tables) {
+        List<QueryParser.JoinInfo> ordered = new ArrayList<>(joins);
+        if (ordered.size() <= 1 || !CboSettings.enabled()) {
+            return ordered;
+        }
+        if (!canEnumerateJoinOrder(ordered, tables)) {
+            ordered.sort(Comparator.comparingInt(j -> {
+                Table table = tables.get(j.tableName);
+                return table != null ? table.rowCount() : 0;
+            }));
+            return ordered;
+        }
+
+        Map<String, Long> rowCounts = new HashMap<>();
+        Map<String, Long> distinctCounts = new HashMap<>();
+        List<JoinOrderEnumerator.JoinEdge> edges =
+                collectJoinOrderEdges(ordered, tables, rowCounts, distinctCounts);
+        List<String> names = ordered.stream().map(join -> join.tableName).collect(Collectors.toList());
+        List<String> best = JOIN_ORDER_ENUMERATOR.enumerate(mainTableName, names, rowCounts, distinctCounts, edges);
+        return orderByEnumeratedNames(ordered, best);
     }
 
     private String resolveJoinColumn(QueryParser.Condition condition, String tableName) {
@@ -3933,37 +4123,51 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
      * index — WHERE patterns are more varied and auto-indexing could pollute
      * the index space.  It only emits an INFO-level warning.
      */
+    private boolean isIndexableWhereCondition(QueryParser.Condition condition) {
+        return !Objects.equals(condition.conjunction, SqlKeywords.OR) && !condition.not
+                && condition.operator != QueryParser.Operator.NOT_EQUALS
+                && !condition.isGrouped() && !condition.isColumnComparison()
+                && condition.operator != QueryParser.Operator.LIKE
+                && condition.operator != QueryParser.Operator.NOT_LIKE
+                && condition.operator != QueryParser.Operator.IS_NULL
+                && condition.operator != QueryParser.Operator.IS_NOT_NULL;
+    }
+
+    private boolean shouldAutoIndexWhereColumn(Table table, String unqualified,
+            QueryParser.Condition condition, String tableName) {
+        return table.getIndex(unqualified) == null
+                && !(table.hasClusteredIndex() && unqualified.equals(table.getClusteredIndexColumn()))
+                && (!CboSettings.enabled()
+                        || COST_ESTIMATOR.shouldAutoIndex(table, unqualified, toCostFilter(condition, tableName)));
+    }
+
+    private void autoIndexWhereColumn(Table table, String columnName,
+            QueryParser.Condition condition, String tableName) {
+        if (columnName == null) {
+            return;
+        }
+        String unqualified = normalizeColumnKey(columnName, tableName);
+        if (!shouldAutoIndexWhereColumn(table, unqualified, condition, tableName)) {
+            return;
+        }
+        try {
+            table.createBTreeIndex(unqualified);
+            LOGGER.warn("Auto-created index on " + tableName + "." + unqualified + " for WHERE filtering");
+        } catch (RuntimeException e) {
+            LOGGER.debug("Skipped auto-creating index on {}.{}: {}",
+                    tableName, unqualified, e.getMessage());
+        }
+    }
+
     private void ensureWhereIndexes(Table table, List<QueryParser.Condition> conditions, String tableName) {
         if (conditions == null || conditions.isEmpty()) {
             return;
         }
         for (QueryParser.Condition condition : conditions) {
-            if (Objects.equals(condition.conjunction, SqlKeywords.OR) || condition.not
-                    || condition.operator == QueryParser.Operator.NOT_EQUALS
-                    || condition.isGrouped() || condition.isColumnComparison()
-                    || condition.operator == QueryParser.Operator.LIKE
-                    || condition.operator == QueryParser.Operator.NOT_LIKE
-                    || condition.operator == QueryParser.Operator.IS_NULL
-                    || condition.operator == QueryParser.Operator.IS_NOT_NULL) {
-                // skip conditions unsuitable for auto-indexing
-            } else {
-                String columnName = normalizeColumnName(condition.column, tableName);
-                if (columnName != null) {
-                    String unqualified = normalizeColumnKey(columnName, tableName);
-                    if (table.getIndex(unqualified) == null
-                            && !(table.hasClusteredIndex() && unqualified.equals(table.getClusteredIndexColumn()))
-                            && (!CboSettings.enabled()
-                                || COST_ESTIMATOR.shouldAutoIndex(table, unqualified, toCostFilter(condition, tableName)))) {
-                        try {
-                            table.createBTreeIndex(unqualified);
-                            LOGGER.warn("Auto-created index on " + tableName + "." + unqualified + " for WHERE filtering");
-                        } catch (RuntimeException e) {
-                            LOGGER.debug("Skipped auto-creating index on {}.{}: {}",
-                                    tableName, unqualified, e.getMessage());
-                        }
-                    }
-                }
+            if (!isIndexableWhereCondition(condition)) {
+                continue;
             }
+            autoIndexWhereColumn(table, normalizeColumnName(condition.column, tableName), condition, tableName);
         }
     }
 
@@ -3989,32 +4193,79 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 && !context.isBatch() && transaction.getTxid() > 0;
     }
 
+    private boolean shouldBypassAvroPushdown(Table table, List<QueryParser.Condition> conditions) {
+        // Prompt 4 #49: the binary pushdown predicate is case-sensitive
+        // (it never sees the collation map), so a table that declares any
+        // COLLATE CASE_INSENSITIVE column bypasses it when a WHERE filter
+        // is present - the in-memory scan applies the collation-aware
+        // condition evaluation instead.
+        if (conditions != null && !conditions.isEmpty()
+                && !table.getColumnCollations().isEmpty()) {
+            return true;
+        }
+        // Prompt: when rows have been lazily deleted in memory, the on-disk
+        // Avro file still contains those tombstoned rows and the pushdown
+        // reader is not aware of them. Bypass pushdown and use the in-memory
+        // scan (which filters via Table.isDeleted) so deleted rows never leak
+        // back into results. MVCC pending changes and explicit transactions
+        // bypass it too: the file cannot represent their shadow state (pre-
+        // images, pending inserts) and holds rows committed after their
+        // snapshot — the in-memory scan applies isRowVisibleToReader to all
+        // of that. Auto-commit readers keep the binary pushdown.
+        return table.getDeletedCount() > 0 || table.hasPendingPersist()
+                || table.hasUncommittedMvccChanges() || inExplicitTransaction()
+                || table.isMvccDirtySincePersist() || table.isPersistSaving();
+    }
+
+    private void collectAvroAggregateAndGroupColumns(Set<String> required) {
+        // Aggregate argument columns (e.g. SUM(AGE)) live in the aggregates
+        // list, not in the SELECT projection; they must survive the pushdown
+        // projection or the GROUP BY/aggregate computation sees nulls.
+        for (QueryParser.AggregateFunction agg : aggregates) {
+            if (agg.column != null) {
+                required.add(agg.column);
+            }
+        }
+        // GROUP BY columns are not always part of the SELECT projection but
+        // are needed to build the groups.
+        for (String groupCol : groupBy) {
+            if (groupCol != null && !groupCol.contains("(")) {
+                required.add(groupCol);
+            }
+        }
+    }
+
+    private void collectAvroOrderByColumns(Set<String> required) {
+        // ORDER BY columns are not part of the SELECT projection but are
+        // needed for the post-pushdown sort; without them the comparator
+        // sees nulls and returns the insertion order unchanged.
+        if (orderBy == null) {
+            return;
+        }
+        for (QueryParser.OrderByInfo order : orderBy) {
+            String col = order.column;
+            if (col == null || col.contains("(")) {
+                continue;
+            }
+            // Avro record fields are unqualified; strip any TABLE. prefix.
+            String unqualified = col.contains(".")
+                    ? col.substring(col.lastIndexOf('.') + 1)
+                    : col;
+            required.add(unqualified);
+        }
+    }
+
+    private void collectAvroRequiredColumns(Set<String> required) {
+        collectAvroAggregateAndGroupColumns(required);
+        collectAvroOrderByColumns(required);
+    }
+
     private List<Map<String, Object>> executeAvroPushdown(AvroRowStorage avroStorage,
                                                            Table table,
                                                            List<QueryParser.Condition> conditions,
                                                            Map<String, Class<?>> combinedColumnTypes) {
         try {
-            // Prompt 4 #49: the binary pushdown predicate is case-sensitive
-            // (it never sees the collation map), so a table that declares any
-            // COLLATE CASE_INSENSITIVE column bypasses it when a WHERE filter
-            // is present - the in-memory scan applies the collation-aware
-            // condition evaluation instead.
-            if (conditions != null && !conditions.isEmpty()
-                    && !table.getColumnCollations().isEmpty()) {
-                return table.getLiveRows();
-            }
-            // Prompt: when rows have been lazily deleted in memory, the on-disk
-            // Avro file still contains those tombstoned rows and the pushdown
-            // reader is not aware of them. Bypass pushdown and use the in-memory
-            // scan (which filters via Table.isDeleted) so deleted rows never leak
-            // back into results. MVCC pending changes and explicit transactions
-            // bypass it too: the file cannot represent their shadow state (pre-
-            // images, pending inserts) and holds rows committed after their
-            // snapshot — the in-memory scan applies isRowVisibleToReader to all
-            // of that. Auto-commit readers keep the binary pushdown.
-            if (table.getDeletedCount() > 0 || table.hasPendingPersist()
-                    || table.hasUncommittedMvccChanges() || inExplicitTransaction()
-                    || table.isMvccDirtySincePersist() || table.isPersistSaving()) {
+            if (shouldBypassAvroPushdown(table, conditions)) {
                 return table.getLiveRows();
             }
 
@@ -4025,37 +4276,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             }
 
             Set<String> required = buildAvroRequiredColumns(conditions, selectCols, table.getColumns());
-            // Aggregate argument columns (e.g. SUM(AGE)) live in the aggregates
-            // list, not in the SELECT projection; they must survive the pushdown
-            // projection or the GROUP BY/aggregate computation sees nulls.
-            for (QueryParser.AggregateFunction agg : aggregates) {
-                if (agg.column != null) {
-                    required.add(agg.column);
-                }
-            }
-            // GROUP BY columns are not always part of the SELECT projection but
-            // are needed to build the groups.
-            for (String groupCol : groupBy) {
-                if (groupCol != null && !groupCol.contains("(")) {
-                    required.add(groupCol);
-                }
-            }
-            // ORDER BY columns are not part of the SELECT projection but are
-            // needed for the post-pushdown sort; without them the comparator
-            // sees nulls and returns the insertion order unchanged.
-            if (orderBy != null) {
-                for (QueryParser.OrderByInfo order : orderBy) {
-                    String col = order.column;
-                    if (col == null || col.contains("(")) {
-                        continue;
-                    }
-                    // Avro record fields are unqualified; strip any TABLE. prefix.
-                    String unqualified = col.contains(".")
-                            ? col.substring(col.lastIndexOf('.') + 1)
-                            : col;
-                    required.add(unqualified);
-                }
-            }
+            collectAvroRequiredColumns(required);
             java.util.function.Predicate<org.apache.avro.generic.GenericRecord> predicate =
                     buildAvroPredicate(conditions, combinedColumnTypes);
 
@@ -4145,6 +4366,55 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return combined;
     }
 
+    private static java.util.function.Predicate<org.apache.avro.generic.GenericRecord> avroEqualsPredicate(
+            String colName, Class<?> targetType, Object value) {
+        if (value == null) {
+            return rec -> rec.get(colName) == null;
+        }
+        Object converted = convertAvroValue(value, targetType);
+        return rec -> {
+            Object val = convertAvroRecordValue(rec, colName, targetType);
+            return val != null && avroValuesEqual(val, converted);
+        };
+    }
+
+    private static java.util.function.Predicate<org.apache.avro.generic.GenericRecord> avroNotEqualsPredicate(
+            String colName, Class<?> targetType, Object value) {
+        if (value == null) {
+            return rec -> rec.get(colName) != null;
+        }
+        Object converted = convertAvroValue(value, targetType);
+        return rec -> {
+            Object val = convertAvroRecordValue(rec, colName, targetType);
+            return val == null || !avroValuesEqual(val, converted);
+        };
+    }
+
+    private static java.util.function.Predicate<org.apache.avro.generic.GenericRecord> avroRangePredicate(
+            String colName, Class<?> targetType, Object value, java.util.function.IntPredicate comparison) {
+        Object converted = convertAvroValue(value, targetType);
+        return rec -> {
+            Object val = convertAvroRecordValue(rec, colName, targetType);
+            return val != null && comparison.test(avroCompareValues(val, converted));
+        };
+    }
+
+    private static java.util.function.Predicate<org.apache.avro.generic.GenericRecord> avroInPredicate(
+            String colName, Class<?> targetType, Set<Object> inValues) {
+        if (inValues == null || inValues.isEmpty()) {
+            return rec -> false;
+        }
+        Set<Object> convertedSet = new HashSet<>();
+        for (Object v : inValues) {
+            convertedSet.add(convertAvroValue(v, targetType));
+        }
+        return rec -> {
+            Object val = convertAvroRecordValue(rec, colName, targetType);
+            if (val == null) return false;
+            return convertedSet.stream().anyMatch(e -> avroValuesEqual(val, e));
+        };
+    }
+
     private java.util.function.Predicate<org.apache.avro.generic.GenericRecord> buildAvroSinglePredicate(
             QueryParser.Condition c,
             Map<String, Class<?>> columnTypes) {
@@ -4158,72 +4428,38 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         Class<?> targetType = resolveAvroColumnType(colName, columnTypes);
 
         return switch (c.operator) {
-            case EQUALS -> {
-                if (c.value == null) {
-                    yield rec -> rec.get(colName) == null;
-                }
-                Object converted = convertAvroValue(c.value, targetType);
-                yield rec -> {
-                    Object val = convertAvroRecordValue(rec, colName, targetType);
-                    return val != null && avroValuesEqual(val, converted);
-                };
-            }
-            case NOT_EQUALS -> {
-                if (c.value == null) {
-                    yield rec -> rec.get(colName) != null;
-                }
-                Object converted = convertAvroValue(c.value, targetType);
-                yield rec -> {
-                    Object val = convertAvroRecordValue(rec, colName, targetType);
-                    return val == null || !avroValuesEqual(val, converted);
-                };
-            }
-            case LESS_THAN -> {
-                Object converted = convertAvroValue(c.value, targetType);
-                yield rec -> {
-                    Object val = convertAvroRecordValue(rec, colName, targetType);
-                    return val != null && avroCompareValues(val, converted) < 0;
-                };
-            }
-            case GREATER_THAN -> {
-                Object converted = convertAvroValue(c.value, targetType);
-                yield rec -> {
-                    Object val = convertAvroRecordValue(rec, colName, targetType);
-                    return val != null && avroCompareValues(val, converted) > 0;
-                };
-            }
-            case LESS_THAN_OR_EQUALS -> {
-                Object converted = convertAvroValue(c.value, targetType);
-                yield rec -> {
-                    Object val = convertAvroRecordValue(rec, colName, targetType);
-                    return val != null && avroCompareValues(val, converted) <= 0;
-                };
-            }
-            case GREATER_THAN_OR_EQUALS -> {
-                Object converted = convertAvroValue(c.value, targetType);
-                yield rec -> {
-                    Object val = convertAvroRecordValue(rec, colName, targetType);
-                    return val != null && avroCompareValues(val, converted) >= 0;
-                };
-            }
-            case IN -> {
-                if (c.inValueSet == null || c.inValueSet.isEmpty()) {
-                    yield rec -> false;
-                }
-                Set<Object> convertedSet = new HashSet<>();
-                for (Object v : c.inValueSet) {
-                    convertedSet.add(convertAvroValue(v, targetType));
-                }
-                yield rec -> {
-                    Object val = convertAvroRecordValue(rec, colName, targetType);
-                    if (val == null) return false;
-                    return convertedSet.stream().anyMatch(e -> avroValuesEqual(val, e));
-                };
-            }
+            case EQUALS -> avroEqualsPredicate(colName, targetType, c.value);
+            case NOT_EQUALS -> avroNotEqualsPredicate(colName, targetType, c.value);
+            case LESS_THAN -> avroRangePredicate(colName, targetType, c.value, cmp -> cmp < 0);
+            case GREATER_THAN -> avroRangePredicate(colName, targetType, c.value, cmp -> cmp > 0);
+            case LESS_THAN_OR_EQUALS -> avroRangePredicate(colName, targetType, c.value, cmp -> cmp <= 0);
+            case GREATER_THAN_OR_EQUALS -> avroRangePredicate(colName, targetType, c.value, cmp -> cmp >= 0);
+            case IN -> avroInPredicate(colName, targetType, c.inValueSet);
             case IS_NULL -> rec -> rec.get(colName) == null;
             case IS_NOT_NULL -> rec -> rec.get(colName) != null;
             default -> null;
         };
+    }
+
+    private static int resolveAvroDecimalScale(org.apache.avro.generic.GenericRecord rec, String colName) {
+        int scale = 18; // default
+        org.apache.avro.Schema.Field field = rec.getSchema().getField(colName);
+        if (field != null) {
+            org.apache.avro.Schema base = field.schema();
+            if (base.getType() == org.apache.avro.Schema.Type.UNION) {
+                for (org.apache.avro.Schema branch : base.getTypes()) {
+                    if (branch.getType() == org.apache.avro.Schema.Type.BYTES
+                            && branch.getLogicalType() != null) {
+                        base = branch;
+                        break;
+                    }
+                }
+            }
+            if (base.getLogicalType() instanceof org.apache.avro.LogicalTypes.Decimal d) {
+                scale = d.getScale();
+            }
+        }
+        return scale;
     }
 
     /**
@@ -4240,23 +4476,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             return targetType == String.class ? utf8.toString() : val;
         }
         if (val instanceof java.nio.ByteBuffer bb && targetType == BigDecimal.class) {
-            int scale = 18; // default
-            org.apache.avro.Schema.Field field = rec.getSchema().getField(colName);
-            if (field != null) {
-                org.apache.avro.Schema base = field.schema();
-                if (base.getType() == org.apache.avro.Schema.Type.UNION) {
-                    for (org.apache.avro.Schema branch : base.getTypes()) {
-                        if (branch.getType() == org.apache.avro.Schema.Type.BYTES
-                                && branch.getLogicalType() != null) {
-                            base = branch;
-                            break;
-                        }
-                    }
-                }
-                if (base.getLogicalType() instanceof org.apache.avro.LogicalTypes.Decimal d) {
-                    scale = d.getScale();
-                }
-            }
+            int scale = resolveAvroDecimalScale(rec, colName);
             return new BigDecimal(new java.math.BigInteger(bb.array()), scale).stripTrailingZeros();
         }
         if (targetType == String.class && val instanceof java.nio.ByteBuffer) {
@@ -4326,20 +4546,38 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return a.toString().equals(b.toString());
     }
 
+    private static Object convertAvroNumericValue(Object value, String simpleName) {
+        return switch (simpleName) {
+            case "Long" -> value instanceof Number n ? n.longValue() : Long.parseLong(value.toString());
+            case "Integer" -> value instanceof Number n ? n.intValue() : Integer.parseInt(value.toString());
+            case "Double" -> value instanceof Number n ? n.doubleValue() : Double.parseDouble(value.toString());
+            case "Float" -> value instanceof Number n ? n.floatValue() : Float.parseFloat(value.toString());
+            case "BigDecimal" -> value instanceof BigDecimal bd ? bd : new BigDecimal(value.toString());
+            default -> value;
+        };
+    }
+
+    private static Object convertAvroStringOrBooleanValue(Object value, String simpleName) {
+        return switch (simpleName) {
+            case "String" -> value.toString();
+            case "Boolean" -> value instanceof Boolean b ? b : SqlParsingUtils.parseBooleanLiteral(value.toString());
+            default -> value;
+        };
+    }
+
+    private static boolean isAvroNumericType(String simpleName) {
+        return "Long".equals(simpleName) || "Integer".equals(simpleName)
+                || "Double".equals(simpleName) || "Float".equals(simpleName)
+                || "BigDecimal".equals(simpleName);
+    }
+
     private static Object convertAvroValue(Object value, Class<?> targetType) {
         if (value == null || targetType == null) return value;
         try {
-            return switch (targetType.getSimpleName()) {
-                case "Long" -> value instanceof Number n ? n.longValue() : Long.parseLong(value.toString());
-                case "Integer" -> value instanceof Number n ? n.intValue() : Integer.parseInt(value.toString());
-                case "Double" -> value instanceof Number n ? n.doubleValue() : Double.parseDouble(value.toString());
-                case "Float" -> value instanceof Number n ? n.floatValue() : Float.parseFloat(value.toString());
-                case "BigDecimal" -> value instanceof BigDecimal bd ? bd
-                        : new BigDecimal(value.toString());
-                case "String" -> value.toString();
-                case "Boolean" -> value instanceof Boolean b ? b : SqlParsingUtils.parseBooleanLiteral(value.toString());
-                default -> value;
-            };
+            String simpleName = targetType.getSimpleName();
+            return isAvroNumericType(simpleName)
+                    ? convertAvroNumericValue(value, simpleName)
+                    : convertAvroStringOrBooleanValue(value, simpleName);
         } catch (Exception e) {
             return value;
         }
@@ -4371,14 +4609,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return null;
     }
 
-    private List<Map<String, Object>> prepareFtsAndTryPushdown(Table table, String mainTableName) {
-        ftsPushedDown = false;
-        activeJsonb = List.copyOf(jsonbPredicates);
-        if (ftsPredicates.isEmpty()) {
-            activeFts = List.of();
-            prepareFtsComputedValues(table);
-            return prepareJsonbAndTryPushdown(table, mainTableName);
-        }
+    private List<CompiledFts> compileFtsPredicates(Table table, String mainTableName) {
         List<CompiledFts> compiled = new ArrayList<>(ftsPredicates.size());
         for (FtsPredicate predicate : ftsPredicates) {
             String columnKey = normalizeColumnKey(predicate.column(), mainTableName);
@@ -4388,18 +4619,24 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             FullTextIndex matcher = adapter != null ? adapter.fullText() : new FullTextIndex(columnKey, Language.EN);
             compiled.add(new CompiledFts(lookupKey, columnKey, predicate.compile(matcher.language()), matcher, adapter));
         }
-        activeFts = List.copyOf(compiled);
-        prepareFtsComputedValues(table);
-        for (FtsPredicate predicate : ftsPredicates) {
-            if (!predicate.column().contains(".")) {
+        return compiled;
+    }
+
+    private boolean predicatesTargetMainTable(List<String> columns, String mainTableName) {
+        for (String column : columns) {
+            if (!column.contains(".")) {
                 continue;
             }
-            String prefix = predicate.column().split("\\.", 2)[0];
+            String prefix = column.split("\\.", 2)[0];
             String resolved = resolveTableOrAlias(prefix);
             if (resolved == null || !resolved.equalsIgnoreCase(mainTableName)) {
-                return null;
+                return false;
             }
         }
+        return true;
+    }
+
+    private Set<Integer> resolveFtsHits() {
         FullTextIndex shared = null;
         Set<Integer> result = null;
         for (CompiledFts candidate : activeFts) {
@@ -4418,31 +4655,40 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 result.retainAll(hits);
             }
             if (result.isEmpty()) {
-                ftsPushedDown = true;
-                return List.of();
+                return Set.of();
             }
         }
-        List<Integer> sorted = new ArrayList<>(result);
-        Collections.sort(sorted);
+        return result;
+    }
+
+    private List<Map<String, Object>> prepareFtsAndTryPushdown(Table table, String mainTableName) {
+        ftsPushedDown = false;
+        activeJsonb = List.copyOf(jsonbPredicates);
+        if (ftsPredicates.isEmpty()) {
+            activeFts = List.of();
+            prepareFtsComputedValues(table);
+            return prepareJsonbAndTryPushdown(table, mainTableName);
+        }
+        activeFts = List.copyOf(compileFtsPredicates(table, mainTableName));
+        prepareFtsComputedValues(table);
+        if (!predicatesTargetMainTable(
+                ftsPredicates.stream().map(FtsPredicate::column).collect(Collectors.toList()), mainTableName)) {
+            return null;
+        }
+        Set<Integer> hits = resolveFtsHits();
+        if (hits == null) {
+            return null;
+        }
         ftsPushedDown = true;
+        if (hits.isEmpty()) {
+            return List.of();
+        }
+        List<Integer> sorted = new ArrayList<>(hits);
+        Collections.sort(sorted);
         return collectRowsFromIndices(table, sorted);
     }
 
-    private List<Map<String, Object>> prepareJsonbAndTryPushdown(Table table, String mainTableName) {
-        jsonbPushedDown = false;
-        if (jsonbPredicates.isEmpty()) {
-            return null;
-        }
-        for (JsonbPredicate predicate : jsonbPredicates) {
-            if (!predicate.column().contains(".")) {
-                continue;
-            }
-            String prefix = predicate.column().split("\\.", 2)[0];
-            String resolved = resolveTableOrAlias(prefix);
-            if (resolved == null || !resolved.equalsIgnoreCase(mainTableName)) {
-                return null;
-            }
-        }
+    private Set<Integer> resolveJsonbHits(Table table, String mainTableName) {
         Set<Integer> result = null;
         for (JsonbPredicate predicate : jsonbPredicates) {
             String columnKey = normalizeColumnKey(predicate.column(), mainTableName);
@@ -4461,16 +4707,31 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 result.retainAll(hits);
             }
             if (result.isEmpty()) {
-                jsonbPushedDown = true;
-                return List.of();
+                return Set.of();
             }
         }
+        return result;
+    }
+
+    private List<Map<String, Object>> prepareJsonbAndTryPushdown(Table table, String mainTableName) {
+        jsonbPushedDown = false;
+        if (jsonbPredicates.isEmpty()) {
+            return null;
+        }
+        if (!predicatesTargetMainTable(
+                jsonbPredicates.stream().map(JsonbPredicate::column).collect(Collectors.toList()), mainTableName)) {
+            return null;
+        }
+        Set<Integer> result = resolveJsonbHits(table, mainTableName);
         if (result == null) {
             return null;
         }
+        jsonbPushedDown = true;
+        if (result.isEmpty()) {
+            return List.of();
+        }
         List<Integer> sorted = new ArrayList<>(result);
         Collections.sort(sorted);
-        jsonbPushedDown = true;
         return collectRowsFromIndices(table, sorted);
     }
 
@@ -4558,6 +4819,44 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return null;
     }
 
+    private void applyJsonbExtractProjection(JsonbProjection projection,
+            Map<String, Object> row, JsonbValue document) {
+        switch (projection.kind()) {
+            case EXTRACT -> row.put(projection.resultKey(),
+                    document == null ? null : document.extract(projection.path()));
+            case EXTRACT_TEXT -> row.put(projection.resultKey(),
+                    document == null ? null : document.extractText(projection.path()));
+            case HAS_KEY -> row.put(projection.resultKey(),
+                    document != null && document.hasKey(projection.path()));
+            default -> throw new IllegalStateException("Unreachable JSONB projection kind");
+        }
+    }
+
+    private void applyJsonbTransformProjection(JsonbProjection projection,
+            Map<String, Object> row, Object value, String jsonText) {
+        switch (projection.kind()) {
+            case JSONB_SET -> row.put(projection.resultKey(),
+                    JsonbType.set(jsonText, projection.path(), projection.valueLiteral()));
+            case ARRAY_CONCAT -> row.put(projection.resultKey(),
+                    diesel.types.ArrayType.concat(value, diesel.types.ArrayType.coerceLike(
+                            value, diesel.types.ArrayType.parse(projection.valueLiteral()))));
+            case INET_SUBNET -> row.put(projection.resultKey(), diesel.types.InetType.contains(
+                    diesel.types.TypeOperatorSql.unescape(projection.valueLiteral()), jsonText));
+            case INET_SUPERNET -> row.put(projection.resultKey(), diesel.types.InetType.contains(
+                    jsonText, diesel.types.TypeOperatorSql.unescape(projection.valueLiteral())));
+            case INET_OVERLAP -> row.put(projection.resultKey(), diesel.types.InetType.overlaps(
+                    jsonText, diesel.types.TypeOperatorSql.unescape(projection.valueLiteral())));
+            case BIT_AND -> row.put(projection.resultKey(), diesel.types.BitType.and(
+                    jsonText, diesel.types.TypeOperatorSql.bitValue(projection.valueLiteral())));
+            case BIT_OR -> row.put(projection.resultKey(), diesel.types.BitType.or(
+                    jsonText, diesel.types.TypeOperatorSql.bitValue(projection.valueLiteral())));
+            case BIT_XOR -> row.put(projection.resultKey(), diesel.types.BitType.xor(
+                    jsonText, diesel.types.TypeOperatorSql.bitValue(projection.valueLiteral())));
+            case BIT_NOT -> row.put(projection.resultKey(), diesel.types.BitType.not(jsonText));
+            default -> throw new IllegalStateException("Unreachable JSONB projection kind");
+        }
+    }
+
     private void attachJsonbComputedValues(Map<String, Object> row) {
         if (jsonbProjections.isEmpty()) {
             return;
@@ -4585,35 +4884,9 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                         document = parseJsonbDocument(jsonText);
                         parsed = true;
                     }
-                    switch (projection.kind()) {
-                        case EXTRACT -> row.put(projection.resultKey(),
-                                document == null ? null : document.extract(projection.path()));
-                        case EXTRACT_TEXT -> row.put(projection.resultKey(),
-                                document == null ? null : document.extractText(projection.path()));
-                        case HAS_KEY -> row.put(projection.resultKey(),
-                                document != null && document.hasKey(projection.path()));
-                        default -> throw new IllegalStateException("Unreachable JSONB projection kind");
-                    }
+                    applyJsonbExtractProjection(projection, row, document);
                 }
-                case JSONB_SET -> row.put(projection.resultKey(),
-                        JsonbType.set(jsonText, projection.path(), projection.valueLiteral()));
-                case ARRAY_CONCAT -> row.put(projection.resultKey(),
-                        diesel.types.ArrayType.concat(value, diesel.types.ArrayType.coerceLike(
-                                value, diesel.types.ArrayType.parse(projection.valueLiteral()))));
-                case INET_SUBNET -> row.put(projection.resultKey(), diesel.types.InetType.contains(
-                        diesel.types.TypeOperatorSql.unescape(projection.valueLiteral()), jsonText));
-                case INET_SUPERNET -> row.put(projection.resultKey(), diesel.types.InetType.contains(
-                        jsonText, diesel.types.TypeOperatorSql.unescape(projection.valueLiteral())));
-                case INET_OVERLAP -> row.put(projection.resultKey(), diesel.types.InetType.overlaps(
-                        jsonText, diesel.types.TypeOperatorSql.unescape(projection.valueLiteral())));
-                case BIT_AND -> row.put(projection.resultKey(), diesel.types.BitType.and(
-                        jsonText, diesel.types.TypeOperatorSql.bitValue(projection.valueLiteral())));
-                case BIT_OR -> row.put(projection.resultKey(), diesel.types.BitType.or(
-                        jsonText, diesel.types.TypeOperatorSql.bitValue(projection.valueLiteral())));
-                case BIT_XOR -> row.put(projection.resultKey(), diesel.types.BitType.xor(
-                        jsonText, diesel.types.TypeOperatorSql.bitValue(projection.valueLiteral())));
-                case BIT_NOT -> row.put(projection.resultKey(), diesel.types.BitType.not(jsonText));
-                default -> throw new IllegalStateException("Unreachable JSONB projection kind");
+                default -> applyJsonbTransformProjection(projection, row, value, jsonText);
             }
         }
     }
@@ -4791,29 +5064,45 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return null;
     }
 
+    private static final class IndexLookupTarget {
+        final Index index;
+        final String column;
+
+        IndexLookupTarget(Index index, String column) {
+            this.index = index;
+            this.column = column;
+        }
+    }
+
+    private IndexLookupTarget resolveIndexTarget(Table table, String unqualifiedColumn) {
+        Index index = table.getIndex(unqualifiedColumn);
+        ExpressionIndexMatch expressionMatch = expressionIndexFor(table, unqualifiedColumn);
+        if (expressionMatch != null) {
+            index = expressionMatch.index();
+            unqualifiedColumn = expressionMatch.hiddenKey();
+        }
+        if (index == null && expressionMatch == null && table.hasClusteredIndex()
+                && unqualifiedColumn.equals(table.getClusteredIndexColumn())) {
+            index = table.getClusteredIndex();
+        }
+        return index == null ? null : new IndexLookupTarget(index, unqualifiedColumn);
+    }
+
     private List<Set<Integer>> collectIndexRowSets(List<QueryParser.Condition> conditions, Table table, String tableName) {
         List<Set<Integer>> indexedSets = new ArrayList<>();
         for (QueryParser.Condition condition : conditions) {
-            if (!condition.isGrouped() && !condition.isColumnComparison() && !condition.not) {
-                String columnName = normalizeColumnName(condition.column, tableName);
-                String unqualifiedColumn = normalizeColumnKey(columnName, tableName);
-                Index index = table.getIndex(unqualifiedColumn);
-                ExpressionIndexMatch expressionMatch = expressionIndexFor(table, unqualifiedColumn);
-                if (expressionMatch != null) {
-                    index = expressionMatch.index();
-                    unqualifiedColumn = expressionMatch.hiddenKey();
-                }
-                if (index == null && expressionMatch == null && table.hasClusteredIndex()
-                        && unqualifiedColumn.equals(table.getClusteredIndexColumn())) {
-                    index = table.getClusteredIndex();
-                }
-                if (index != null) {
-                    List<Integer> rowIndices = lookupIndex(index, condition, tableName, unqualifiedColumn, table);
-                    if (rowIndices != null && !rowIndices.isEmpty()) {
-                        indexedSets.add(new LinkedHashSet<>(rowIndices));
-                        lastIndexLookupCount++;
-                    }
-                }
+            if (!isCoverableCondition(condition)) {
+                continue;
+            }
+            String columnName = normalizeColumnName(condition.column, tableName);
+            IndexLookupTarget target = resolveIndexTarget(table, normalizeColumnKey(columnName, tableName));
+            if (target == null) {
+                continue;
+            }
+            List<Integer> rowIndices = lookupIndex(target.index, condition, tableName, target.column, table);
+            if (rowIndices != null && !rowIndices.isEmpty()) {
+                indexedSets.add(new LinkedHashSet<>(rowIndices));
+                lastIndexLookupCount++;
             }
         }
         return indexedSets;
@@ -4861,42 +5150,58 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
      * Attempts to use a composite index for multi-column WHERE conditions.
      * Returns the matching row indices, or null if no composite index applies.
      */
-    private List<Integer> lookupCompositeIndex(Table table, List<QueryParser.Condition> conditions, String tableName) {
+    private Map<String, Object> collectCompositeEqualityColumns(
+            Table table, List<QueryParser.Condition> conditions, String tableName) {
         // Collect AND-connected equality conditions
         Map<String, Object> equalityColumns = new LinkedHashMap<>();
+        ConditionEvaluator evaluator = new ConditionEvaluator();
         for (QueryParser.Condition condition : conditions) {
-            if (!condition.isGrouped() && !condition.isColumnComparison() && !condition.not
-                    && condition.operator == QueryParser.Operator.EQUALS && condition.value != null) {
-                String columnName = normalizeColumnName(condition.column, tableName);
-                if (columnName != null) {
-                    String unqualified = normalizeColumnKey(columnName, tableName);
-                    // Convert condition value to the column's actual type so it matches
-                    // the typed keys stored in the composite index (e.g. Integer→Long).
-                    Class<?> colType = table.getColumnTypes().get(unqualified);
-                    Object converted = colType != null
-                            ? new ConditionEvaluator().convertConditionValue(condition.value, unqualified, colType)
-                            : condition.value;
-                    equalityColumns.put(unqualified, converted);
-                }
+            if (!isCoverableCondition(condition) || condition.operator != QueryParser.Operator.EQUALS
+                    || condition.value == null) {
+                continue;
             }
+            String columnName = normalizeColumnName(condition.column, tableName);
+            if (columnName == null) {
+                continue;
+            }
+            String unqualified = normalizeColumnKey(columnName, tableName);
+            // Convert condition value to the column's actual type so it matches
+            // the typed keys stored in the composite index (e.g. Integer→Long).
+            Class<?> colType = table.getColumnTypes().get(unqualified);
+            Object converted = colType != null
+                    ? evaluator.convertConditionValue(condition.value, unqualified, colType)
+                    : condition.value;
+            equalityColumns.put(unqualified, converted);
         }
+        return equalityColumns;
+    }
+
+    private List<Object> buildCompositeKey(CompositeBTreeIndex compIndex, Map<String, Object> equalityColumns) {
+        List<String> compCols = compIndex.getColumns();
+        if (compCols.size() > equalityColumns.size()) {
+            return null;
+        }
+        // Check if all composite columns are in the equality conditions
+        List<Object> compositeKey = new ArrayList<>(compCols.size());
+        for (String col : compCols) {
+            if (!equalityColumns.containsKey(col)) {
+                return null;
+            }
+            compositeKey.add(equalityColumns.get(col));
+        }
+        return compositeKey;
+    }
+
+    private List<Integer> lookupCompositeIndex(Table table, List<QueryParser.Condition> conditions, String tableName) {
+        Map<String, Object> equalityColumns = collectCompositeEqualityColumns(table, conditions, tableName);
         if (equalityColumns.size() < 2) return null;
 
         // Find best matching composite index
         for (Map.Entry<String, Index> entry : table.getIndexes().entrySet()) {
             if (entry.getValue() instanceof CompositeBTreeIndex compIndex) {
-                List<String> compCols = compIndex.getColumns();
-                // Check if all composite columns are in the equality conditions
-                if (compCols.size() <= equalityColumns.size()) {
-                    List<Object> compositeKey = new ArrayList<>(compCols.size());
-                    boolean allMatch = true;
-                    for (String col : compCols) {
-                        if (!equalityColumns.containsKey(col)) { allMatch = false; break; }
-                        compositeKey.add(equalityColumns.get(col));
-                    }
-                    if (allMatch) {
-                        return compIndex.search(compositeKey);
-                    }
+                List<Object> compositeKey = buildCompositeKey(compIndex, equalityColumns);
+                if (compositeKey != null) {
+                    return compIndex.search(compositeKey);
                 }
             }
         }
@@ -4919,56 +5224,86 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return requiredColumns;
     }
 
-private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> rowIndices,
-                                                          List<QueryParser.Condition> conditions, String tableName) {
-        Set<String> requiredColumns = collectRequiredSelectColumns();
-        if (requiredColumns.isEmpty()) {
-            return null;
-        }
+    private Set<String> collectUpperSelectColumns(Set<String> requiredColumns) {
         Set<String> upperColumns = new HashSet<>();
         for (String column : requiredColumns) {
             String simple = column.contains(".") ? column.substring(column.lastIndexOf('.') + 1) : column;
             upperColumns.add(simple.trim().toUpperCase(Locale.ROOT));
         }
+        return upperColumns;
+    }
+
+    private List<Map<String, Object>> tryCoveringIndexScan(Table table, Set<Integer> rowIndices,
+            Index index, Set<String> requiredColumns, Set<String> upperColumns) {
+        if (index instanceof CoveringIndex coveringIndex
+                && (coveringIndex.coversColumns(requiredColumns) || coveringIndex.coversColumns(upperColumns))) {
+            List<Map<String, Object>> coveredRows = IndexOnlyScanExecutor.scan(table, coveringIndex, rowIndices);
+            lastIndexOnlyScanCount++;
+            return coveredRows;
+        }
+        return null;
+    }
+
+    private List<Map<String, Object>> tryUniqueIndexProjection(Table table, Set<Integer> rowIndices,
+            Index index, QueryParser.Condition condition, String unqualified, Set<String> upperColumns) {
+        boolean uniqueKey = index instanceof UniqueIndex || index == table.getClusteredIndex();
+        boolean singleProjectedKey = upperColumns.size() == 1
+                && upperColumns.contains(unqualified.toUpperCase(Locale.ROOT));
+        if (!uniqueKey || !singleProjectedKey || condition.operator != QueryParser.Operator.EQUALS
+                || condition.value == null) {
+            return null;
+        }
+        Class<?> columnType = table.getColumnTypes().get(unqualified);
+        Object key = new ConditionEvaluator().convertConditionValue(condition.value, unqualified, columnType);
+        List<Map<String, Object>> coveredRows = new ArrayList<>(rowIndices.size());
+        int tableSize = table.getRawRowCount();
+        for (int idx : rowIndices) {
+            if (idx >= 0 && idx < tableSize && table.isRowVisibleToReader(idx)) {
+                Map<String, Object> covered = new HashMap<>();
+                covered.put(unqualified.toUpperCase(Locale.ROOT), key);
+                coveredRows.add(table.getVisibleRowForReader(idx, covered));
+            }
+        }
+        lastIndexOnlyScanCount++;
+        return coveredRows;
+    }
+
+    private List<Map<String, Object>> tryCoveringForCondition(Table table, Set<Integer> rowIndices,
+            QueryParser.Condition condition, String tableName,
+            Set<String> requiredColumns, Set<String> upperColumns) {
+        String columnName = normalizeColumnName(condition.column, tableName);
+        if (columnName == null) {
+            return null;
+        }
+        String unqualified = normalizeColumnKey(columnName, tableName);
+        Index index = table.getIndex(unqualified);
+        if (index == null && table.hasClusteredIndex()
+                && unqualified.equalsIgnoreCase(table.getClusteredIndexColumn())) {
+            index = table.getClusteredIndex();
+        }
+        List<Map<String, Object>> coveredRows =
+                tryCoveringIndexScan(table, rowIndices, index, requiredColumns, upperColumns);
+        if (coveredRows != null) {
+            return coveredRows;
+        }
+        return tryUniqueIndexProjection(table, rowIndices, index, condition, unqualified, upperColumns);
+    }
+
+    private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> rowIndices,
+                                                          List<QueryParser.Condition> conditions, String tableName) {
+        Set<String> requiredColumns = collectRequiredSelectColumns();
+        if (requiredColumns.isEmpty()) {
+            return null;
+        }
+        Set<String> upperColumns = collectUpperSelectColumns(requiredColumns);
         for (QueryParser.Condition condition : conditions) {
-            if (isCoverableCondition(condition)) {
-                String columnName = normalizeColumnName(condition.column, tableName);
-                if (columnName != null) {
-                    String unqualified = normalizeColumnKey(columnName, tableName);
-                    Index index = table.getIndex(unqualified);
-                    if (index == null && table.hasClusteredIndex()
-                            && unqualified.equalsIgnoreCase(table.getClusteredIndexColumn())) {
-                        index = table.getClusteredIndex();
-                    }
-                    if (index instanceof CoveringIndex coveringIndex
-                            && (coveringIndex.coversColumns(requiredColumns)
-                                || coveringIndex.coversColumns(upperColumns))) {
-                        List<Map<String, Object>> coveredRows =
-                                IndexOnlyScanExecutor.scan(table, coveringIndex, rowIndices);
-                        lastIndexOnlyScanCount++;
-                        return coveredRows;
-                    }
-                    boolean uniqueKey = index instanceof UniqueIndex || index == table.getClusteredIndex();
-                    boolean singleProjectedKey = upperColumns.size() == 1
-                            && upperColumns.contains(unqualified.toUpperCase(Locale.ROOT));
-                    if (uniqueKey && singleProjectedKey && condition.operator == QueryParser.Operator.EQUALS
-                            && condition.value != null) {
-                        Class<?> columnType = table.getColumnTypes().get(unqualified);
-                        Object key = new ConditionEvaluator().convertConditionValue(
-                                condition.value, unqualified, columnType);
-                        List<Map<String, Object>> coveredRows = new ArrayList<>(rowIndices.size());
-                        int tableSize = table.getRawRowCount();
-                        for (int idx : rowIndices) {
-                            if (idx >= 0 && idx < tableSize && table.isRowVisibleToReader(idx)) {
-                                Map<String, Object> covered = new HashMap<>();
-                                covered.put(unqualified.toUpperCase(Locale.ROOT), key);
-                                coveredRows.add(table.getVisibleRowForReader(idx, covered));
-                            }
-                        }
-                        lastIndexOnlyScanCount++;
-                        return coveredRows;
-                    }
-                }
+            if (!isCoverableCondition(condition)) {
+                continue;
+            }
+            List<Map<String, Object>> coveredRows = tryCoveringForCondition(
+                    table, rowIndices, condition, tableName, requiredColumns, upperColumns);
+            if (coveredRows != null) {
+                return coveredRows;
             }
         }
         return null;
@@ -4983,6 +5318,29 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * matching row indices, or {@code null} if the condition cannot use an
      * index.
      */
+    private List<Integer> lookupIndexInValues(Index index, QueryParser.Condition condition,
+            String tableName, String unqualifiedColumn, Class<?> colType, ConditionEvaluator evaluator) {
+        List<Integer> rowIndices = new ArrayList<>();
+        for (Object inValue : condition.inValues) {
+            Object val = colType != null ? evaluator.convertConditionValue(inValue, unqualifiedColumn, colType) : inValue;
+            rowIndices.addAll(index.search(val));
+        }
+        LOGGER.debug("Used index on {}.{} for IN condition, found {} rows",
+                tableName, unqualifiedColumn, rowIndices.size());
+        return rowIndices;
+    }
+
+    private List<Integer> lookupBTreeRangeForCondition(BTreeIndex bTreeIndex, QueryParser.Condition condition,
+            String tableName, String unqualifiedColumn, Class<?> colType, ConditionEvaluator evaluator) {
+        // Convert condition value for range searches too.
+        if (colType != null && condition.value != null) {
+            Object converted = evaluator.convertConditionValue(condition.value, unqualifiedColumn, colType);
+            QueryParser.Condition adjusted = new QueryParser.Condition(condition.column, converted, condition.operator, condition.conjunction, condition.not);
+            return lookupBTreeRange(bTreeIndex, adjusted, tableName, unqualifiedColumn);
+        }
+        return lookupBTreeRange(bTreeIndex, condition, tableName, unqualifiedColumn);
+    }
+
     private List<Integer> lookupIndex(Index index, QueryParser.Condition condition, String tableName, String unqualifiedColumn, Table table) {
         // Convert condition value to the column's actual type so it matches
         // the typed keys stored in the index (e.g. parsed Integer → stored Long).
@@ -5002,23 +5360,10 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             return rowIndices;
         }
         if (condition.isInOperator() && condition.inValues != null) {
-            List<Integer> rowIndices = new ArrayList<>();
-            for (Object inValue : condition.inValues) {
-                Object val = colType != null ? evaluator.convertConditionValue(inValue, unqualifiedColumn, colType) : inValue;
-                rowIndices.addAll(index.search(val));
-            }
-            LOGGER.debug("Used index on {}.{} for IN condition, found {} rows",
-                    tableName, unqualifiedColumn, rowIndices.size());
-            return rowIndices;
+            return lookupIndexInValues(index, condition, tableName, unqualifiedColumn, colType, evaluator);
         }
         if (index instanceof BTreeIndex bTreeIndex) {
-            // Convert condition value for range searches too.
-            if (colType != null && condition.value != null) {
-                Object converted = evaluator.convertConditionValue(condition.value, unqualifiedColumn, colType);
-                QueryParser.Condition adjusted = new QueryParser.Condition(condition.column, converted, condition.operator, condition.conjunction, condition.not);
-                return lookupBTreeRange(bTreeIndex, adjusted, tableName, unqualifiedColumn);
-            }
-            return lookupBTreeRange(bTreeIndex, condition, tableName, unqualifiedColumn);
+            return lookupBTreeRangeForCondition(bTreeIndex, condition, tableName, unqualifiedColumn, colType, evaluator);
         }
         return null;
     }
@@ -5136,20 +5481,16 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * so a WHERE filter cannot be applied before aggregation. Everything else
      * keeps the proven sequential or vectorized aggregate path.
      */
-    private boolean parallelAggregateEligible(Table table) {
-        Database database = table.getDatabase();
-        if (!sqlMarkers.isEmpty() || !ConfigLoader.getParallelAggregationEnabled() || database == null
-                || database.getMaxParallelWorkers() <= 1
-                || aggregates.isEmpty() || !conditions.isEmpty()
-                || !joins.isEmpty() || derivedMainTable != null
+    private boolean hasUnsupportedFastPathFeatures(Table table) {
+        return !joins.isEmpty() || derivedMainTable != null
                 || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
-                || !groupBySubQueries.isEmpty()
                 || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
                 || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()
                 || !functionCalls.isEmpty() || table.getColumns().isEmpty()
-                || table.getStorage() instanceof AvroRowStorage) {
-            return false;
-        }
+                || table.getStorage() instanceof AvroRowStorage;
+    }
+
+    private boolean areParallelAggregatesSupported() {
         for (QueryParser.AggregateFunction agg : aggregates) {
             if (agg.subQuery != null || !vectorizedAggregateFunction(agg.functionName)) {
                 return false;
@@ -5162,10 +5503,28 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                 return false;
             }
         }
+        return true;
+    }
+
+    private boolean areGroupByColumnsResolvable() {
         for (String column : groupBy) {
             if (normalizeColumnName(column, mainTableName) == null) {
                 return false;
             }
+        }
+        return true;
+    }
+
+    private boolean parallelAggregateEligible(Table table) {
+        Database database = table.getDatabase();
+        if (!sqlMarkers.isEmpty() || !ConfigLoader.getParallelAggregationEnabled() || database == null
+                || database.getMaxParallelWorkers() <= 1
+                || aggregates.isEmpty() || !conditions.isEmpty()
+                || !groupBySubQueries.isEmpty() || hasUnsupportedFastPathFeatures(table)) {
+            return false;
+        }
+        if (!areParallelAggregatesSupported() || !areGroupByColumnsResolvable()) {
+            return false;
         }
         AccessPath path = chooseAccessPath(table, mainTableName);
         if (path != null && path.getType() != AccessPath.Type.SEQ_SCAN) {
@@ -5219,12 +5578,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      */
     private boolean bitmapScanEligible(Table table) {
         if (!ConfigLoader.getBitmapScanEnabled() || table == null
-                || !joins.isEmpty() || derivedMainTable != null
-                || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
-                || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
-                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()
-                || !functionCalls.isEmpty() || table.getColumns().isEmpty()
-                || conditions.isEmpty() || table.getStorage() instanceof AvroRowStorage) {
+                || hasUnsupportedFastPathFeatures(table) || conditions.isEmpty()) {
             return false;
         }
         for (QueryParser.Condition condition : conditions) {
@@ -5235,43 +5589,36 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         return true;
     }
 
-    /**
-     * Builds a length-normalised bitmap for one WHERE predicate. Returns null
-     * when the predicate cannot be served by a bitmap index.
-     */
-    private BitSet bitmapConditionBitmap(Table table, QueryParser.Condition condition) {
+    private boolean isBitmapSupportedCondition(QueryParser.Condition condition) {
         if (condition == null || condition.isGrouped() || condition.isColumnComparison()
                 || condition.isSubQueryCondition() || condition.operator == null) {
-            return null;
+            return false;
         }
         QueryParser.Operator operator = condition.operator;
         if (operator != QueryParser.Operator.EQUALS && operator != QueryParser.Operator.NOT_EQUALS
                 && operator != QueryParser.Operator.IN && operator != QueryParser.Operator.IS_NULL
                 && operator != QueryParser.Operator.IS_NOT_NULL) {
-            return null;
+            return false;
         }
         if ((operator == QueryParser.Operator.EQUALS || operator == QueryParser.Operator.NOT_EQUALS)
                 && condition.value == null) {
-            return null;
+            return false;
         }
-        if (operator == QueryParser.Operator.IN && condition.inValues == null) {
-            return null;
-        }
-        String columnName = normalizeColumnName(condition.column, mainTableName);
-        String unqualified = normalizeColumnKey(columnName, mainTableName);
-        Index index = table.getIndex(unqualified);
-        if (!(index instanceof BitmapIndexAdapter bitmapAdapter)) {
-            return null;
-        }
-        int rowCount = Math.max(0, table.getRawRowCount());
-        Class<?> colType = table.getColumnTypes().get(unqualified);
+        return operator != QueryParser.Operator.IN || condition.inValues != null;
+    }
+
+    private BitSet computeBitmapBits(QueryParser.Condition condition, BitmapIndexAdapter bitmapAdapter,
+            int rowCount, String unqualified, Class<?> colType) {
+        QueryParser.Operator operator = condition.operator;
         ConditionEvaluator evaluator = new ConditionEvaluator();
-        BitSet result;
         if (operator == QueryParser.Operator.IS_NULL) {
-            result = BitmapOperations.valueBits(bitmapAdapter.bitmap(), null);
-        } else if (operator == QueryParser.Operator.IS_NOT_NULL) {
-            result = BitmapOperations.notBits(BitmapOperations.valueBits(bitmapAdapter.bitmap(), null), rowCount);
-        } else if (operator == QueryParser.Operator.IN) {
+            return BitmapOperations.valueBits(bitmapAdapter.bitmap(), null);
+        }
+        if (operator == QueryParser.Operator.IS_NOT_NULL) {
+            return BitmapOperations.notBits(BitmapOperations.valueBits(bitmapAdapter.bitmap(), null), rowCount);
+        }
+        BitSet result;
+        if (operator == QueryParser.Operator.IN) {
             result = new BitSet(rowCount);
             for (Object inValue : condition.inValues) {
                 Object converted = colType != null
@@ -5287,6 +5634,26 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                 result = BitmapOperations.notBits(result, rowCount);
             }
         }
+        return result;
+    }
+
+    /**
+     * Builds a length-normalised bitmap for one WHERE predicate. Returns null
+     * when the predicate cannot be served by a bitmap index.
+     */
+    private BitSet bitmapConditionBitmap(Table table, QueryParser.Condition condition) {
+        if (!isBitmapSupportedCondition(condition)) {
+            return null;
+        }
+        String columnName = normalizeColumnName(condition.column, mainTableName);
+        String unqualified = normalizeColumnKey(columnName, mainTableName);
+        Index index = table.getIndex(unqualified);
+        if (!(index instanceof BitmapIndexAdapter bitmapAdapter)) {
+            return null;
+        }
+        int rowCount = Math.max(0, table.getRawRowCount());
+        BitSet result = computeBitmapBits(condition, bitmapAdapter, rowCount, unqualified,
+                table.getColumnTypes().get(unqualified));
         if (condition.not) {
             result = BitmapOperations.notBits(result, rowCount);
         }
@@ -5335,12 +5702,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         Database database = table.getDatabase();
         if (!ConfigLoader.getParallelScanEnabled() || database == null
                 || database.getMaxParallelWorkers() <= 1
-                || !joins.isEmpty() || derivedMainTable != null
-                || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
-                || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
-                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()
-                || !functionCalls.isEmpty() || table.getColumns().isEmpty()
-                || table.getStorage() instanceof AvroRowStorage) {
+                || hasUnsupportedFastPathFeatures(table)) {
             return false;
         }
         AccessPath path = chooseAccessPath(table, mainTableName);
@@ -5378,13 +5740,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * Everything else keeps the proven row-at-a-time execution path.
      */
     private boolean vectorizedShapeEligible(Table table) {
-        if (!vectorizedExecutionEnabled()
-                || !joins.isEmpty() || derivedMainTable != null
-                || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
-                || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
-                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()
-                || !functionCalls.isEmpty() || table.getColumns().isEmpty()
-                || table.getStorage() instanceof AvroRowStorage) {
+        if (!vectorizedExecutionEnabled() || hasUnsupportedFastPathFeatures(table)) {
             return false;
         }
         for (Class<?> type : table.getColumnTypes().values()) {
@@ -5404,16 +5760,24 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                 || type == float.class || type == Float.class;
     }
 
+    private VectorizedExpression combineVectorizedOrSegment(
+            VectorizedExpression orPart, VectorizedExpression andPart) {
+        if (andPart == null) {
+            return null;
+        }
+        return orPart == null ? andPart : VectorizedExpression.or(orPart, andPart);
+    }
+
     private VectorizedExpression compileVectorizedConditions(List<QueryParser.Condition> list, Table table) {
         VectorizedExpression orPart = null;
         VectorizedExpression andPart = null;
         for (int i = 0; i < list.size(); i++) {
             QueryParser.Condition condition = list.get(i);
             if (i > 0 && Objects.equals(condition.conjunction, SqlKeywords.OR)) {
-                if (andPart == null) {
+                orPart = combineVectorizedOrSegment(orPart, andPart);
+                if (orPart == null) {
                     return null;
                 }
-                orPart = orPart == null ? andPart : VectorizedExpression.or(orPart, andPart);
                 andPart = null;
             }
             VectorizedExpression term = compileVectorizedCondition(condition, table);
@@ -5422,10 +5786,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             }
             andPart = andPart == null ? term : VectorizedExpression.and(andPart, term);
         }
-        if (andPart == null) {
-            return null;
-        }
-        return orPart == null ? andPart : VectorizedExpression.or(orPart, andPart);
+        return combineVectorizedOrSegment(orPart, andPart);
     }
 
     private VectorizedExpression compileVectorizedCondition(QueryParser.Condition condition, Table table) {
@@ -5483,17 +5844,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * MIN/MAX over supported column types. Everything else keeps the original
      * row-at-a-time GROUP BY and aggregate pipeline.
      */
-    private boolean vectorizedAggregateEligible(Table table) {
-        if (!sqlMarkers.isEmpty() || !vectorizedExecutionEnabled() || aggregates.isEmpty()
-                || !joins.isEmpty() || derivedMainTable != null
-                || !windowFunctions.isEmpty() || !havingConditions.isEmpty()
-                || !groupBySubQueries.isEmpty()
-                || !ftsPredicates.isEmpty() || !snippetFunctions.isEmpty()
-                || !jsonbPredicates.isEmpty() || !jsonbProjections.isEmpty()
-                || !functionCalls.isEmpty() || table.getColumns().isEmpty()
-                || table.getStorage() instanceof AvroRowStorage) {
-            return false;
-        }
+    private boolean areVectorizedAggregatesSupported(Table table) {
         for (QueryParser.AggregateFunction agg : aggregates) {
             if (agg.subQuery != null || !vectorizedAggregateFunction(agg.functionName)) {
                 return false;
@@ -5509,16 +5860,28 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                 }
             }
         }
+        return true;
+    }
+
+    private boolean areVectorizedGroupByColumnsSupported(Table table) {
         for (String column : groupBy) {
             String name = vectorizedColumnName(column, table);
             if (name == null || !vectorizedTypeSupported(table.getColumnTypes().get(name))) {
                 return false;
             }
         }
-        if (!conditions.isEmpty() && compileVectorizedConditions(conditions, table) == null) {
+        return true;
+    }
+
+    private boolean vectorizedAggregateEligible(Table table) {
+        if (!sqlMarkers.isEmpty() || !vectorizedExecutionEnabled() || aggregates.isEmpty()
+                || !groupBySubQueries.isEmpty() || hasUnsupportedFastPathFeatures(table)) {
             return false;
         }
-        return true;
+        if (!areVectorizedAggregatesSupported(table) || !areVectorizedGroupByColumnsSupported(table)) {
+            return false;
+        }
+        return conditions.isEmpty() || compileVectorizedConditions(conditions, table) != null;
     }
 
     private static boolean vectorizedAggregateFunction(String function) {
@@ -5562,28 +5925,45 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         };
     }
 
-    private List<Map<String, Object>> vectorizedAggregateRows(Table table, List<Map<String, Object>> filteredRows,
-            Map<String, Class<?>> combinedColumnTypes) {
+    private List<VectorizedAggregate.Spec> buildVectorizedSpecs(Table table) {
         List<VectorizedAggregate.Spec> specs = new ArrayList<>(aggregates.size());
         for (QueryParser.AggregateFunction agg : aggregates) {
             String column = agg.column == null ? null : vectorizedColumnName(agg.column, table);
             specs.add(new VectorizedAggregate.Spec(agg.functionName, column,
                     agg.alias != null ? agg.alias : agg.toString()));
         }
+        return specs;
+    }
 
-        Iterator<Batch> batches = vectorizedRowBatches(table, filteredRows);
-        Batch result;
+    private Batch applyVectorizedAggregation(Table table,
+            List<VectorizedAggregate.Spec> specs, Iterator<Batch> batches) {
         if (groupBy.isEmpty()) {
-            result = new VectorizedAggregate(specs).apply(batches);
-        } else {
-            List<String> groupColumns = new ArrayList<>(groupBy.size());
-            for (String column : groupBy) {
-                groupColumns.add(vectorizedColumnName(column, table));
-            }
-            result = new VectorizedGroupBy(groupColumns, specs).apply(batches);
+            return new VectorizedAggregate(specs).apply(batches);
         }
-        List<Map<String, Object>> rows = RowBatchAdapter.toRows(result);
+        List<String> groupColumns = new ArrayList<>(groupBy.size());
+        for (String column : groupBy) {
+            groupColumns.add(vectorizedColumnName(column, table));
+        }
+        return new VectorizedGroupBy(groupColumns, specs).apply(batches);
+    }
 
+    private void coerceVectorizedAggregateRow(QueryParser.AggregateFunction agg,
+            String alias, Class<?> type, Map<String, Object> row) {
+        Object value = row.get(alias);
+        if (!(value instanceof Number number)) {
+            return;
+        }
+        BigDecimal decimal = number instanceof Long exact
+                ? BigDecimal.valueOf(exact) : BigDecimal.valueOf(number.doubleValue());
+        if (SqlKeywords.AVG.equals(agg.functionName) && isIntegralColumnType(type)) {
+            row.put(alias, decimal.setScale(AVG_SCALE, RoundingMode.HALF_UP));
+        } else {
+            row.put(alias, coerceNumericResult(decimal, type));
+        }
+    }
+
+    private void coerceVectorizedAggregateResults(List<VectorizedAggregate.Spec> specs,
+            List<Map<String, Object>> rows, Map<String, Class<?>> combinedColumnTypes) {
         for (int i = 0; i < aggregates.size(); i++) {
             QueryParser.AggregateFunction agg = aggregates.get(i);
             if (agg.column == null) {
@@ -5592,47 +5972,56 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             String alias = specs.get(i).alias;
             Class<?> type = combinedColumnTypes.get(normalizeColumnName(agg.column, mainTableName));
             for (Map<String, Object> row : rows) {
-                Object value = row.get(alias);
-                if (!(value instanceof Number number)) {
-                    continue;
-                }
-                BigDecimal decimal = number instanceof Long exact
-                        ? BigDecimal.valueOf(exact) : BigDecimal.valueOf(number.doubleValue());
-                if (SqlKeywords.AVG.equals(agg.functionName) && isIntegralColumnType(type)) {
-                    row.put(alias, decimal.setScale(AVG_SCALE, RoundingMode.HALF_UP));
-                } else {
-                    row.put(alias, coerceNumericResult(decimal, type));
-                }
+                coerceVectorizedAggregateRow(agg, alias, type, row);
             }
         }
+    }
 
+    private void qualifyVectorizedGroupRow(Map<String, Object> row, Table table,
+            Set<String> aliases, List<Map<String, Object>> filteredRows) {
+        Map<String, Object> qualified = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            String key = entry.getKey();
+            String column = aliases.contains(key.toLowerCase(Locale.ROOT)) ? null
+                    : vectorizedColumnName(key, table);
+            qualified.put(column == null ? key : normalizeColumnName(column, mainTableName),
+                    entry.getValue());
+        }
+        row.clear();
+        row.putAll(qualified);
+        if (filteredRows.isEmpty()) {
+            return;
+        }
+        Map<String, Object> first = filteredRows.get(0);
+        for (String column : columns) {
+            String key = normalizeColumnName(column, mainTableName);
+            if (!row.containsKey(key)) {
+                row.put(key, first.get(key));
+            }
+        }
+    }
+
+    private void qualifyVectorizedGroupRows(List<Map<String, Object>> rows, Table table,
+            List<Map<String, Object>> filteredRows, List<VectorizedAggregate.Spec> specs) {
+        initializeGroupAggregateKeys();
+        Set<String> aliases = new HashSet<>();
+        for (VectorizedAggregate.Spec spec : specs) {
+            aliases.add(spec.alias.toLowerCase(Locale.ROOT));
+        }
+        for (Map<String, Object> row : rows) {
+            qualifyVectorizedGroupRow(row, table, aliases, filteredRows);
+        }
+    }
+
+    private List<Map<String, Object>> vectorizedAggregateRows(Table table, List<Map<String, Object>> filteredRows,
+            Map<String, Class<?>> combinedColumnTypes) {
+        List<VectorizedAggregate.Spec> specs = buildVectorizedSpecs(table);
+        Iterator<Batch> batches = vectorizedRowBatches(table, filteredRows);
+        Batch result = applyVectorizedAggregation(table, specs, batches);
+        List<Map<String, Object>> rows = RowBatchAdapter.toRows(result);
+        coerceVectorizedAggregateResults(specs, rows, combinedColumnTypes);
         if (!groupBy.isEmpty()) {
-            initializeGroupAggregateKeys();
-            Set<String> aliases = new HashSet<>();
-            for (VectorizedAggregate.Spec spec : specs) {
-                aliases.add(spec.alias.toLowerCase(Locale.ROOT));
-            }
-            for (Map<String, Object> row : rows) {
-                Map<String, Object> qualified = new LinkedHashMap<>();
-                for (Map.Entry<String, Object> entry : row.entrySet()) {
-                    String key = entry.getKey();
-                    String column = aliases.contains(key.toLowerCase(Locale.ROOT)) ? null
-                            : vectorizedColumnName(key, table);
-                    qualified.put(column == null ? key : normalizeColumnName(column, mainTableName),
-                            entry.getValue());
-                }
-                row.clear();
-                row.putAll(qualified);
-                if (!filteredRows.isEmpty()) {
-                    Map<String, Object> first = filteredRows.get(0);
-                    for (String column : columns) {
-                        String key = normalizeColumnName(column, mainTableName);
-                        if (!row.containsKey(key)) {
-                            row.put(key, first.get(key));
-                        }
-                    }
-                }
-            }
+            qualifyVectorizedGroupRows(rows, table, filteredRows, specs);
         }
         return rows;
     }
@@ -5672,6 +6061,22 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * (см. {@link ThreeValuedLogic}). Правый операнд не вычисляется, если левый
      * уже определяет результат: {@code TRUE OR X = TRUE}, {@code FALSE AND X = FALSE}.
      */
+    private int skipDeterminedAndSegment(List<QueryParser.Condition> conditions, int index) {
+        int i = index;
+        while (i + 1 < conditions.size()) {
+            if (Objects.equals(conditions.get(i + 1).conjunction, SqlKeywords.OR)) {
+                break;
+            }
+            i++;
+        }
+        return i;
+    }
+
+    private ThreeValuedLogic mergeOrResult(ThreeValuedLogic orResult,
+            boolean orInitialized, ThreeValuedLogic andResult) {
+        return orInitialized ? orResult.or(andResult) : andResult;
+    }
+
     private ThreeValuedLogic evaluateConditions3vl(Map<String, Object> row, List<QueryParser.Condition> conditions,
                                            Map<String, Class<?>> combinedColumnTypes, Map<String, Table> tables) {
         if (conditions.isEmpty()) {
@@ -5692,11 +6097,10 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
 
         for (int i = 0; i < conditions.size(); i++) {
             QueryParser.Condition condition = conditions.get(i);
-            String conjunction = condition.conjunction;
-            boolean orBoundary = i > 0 && Objects.equals(conjunction, SqlKeywords.OR);
+            boolean orBoundary = i > 0 && Objects.equals(condition.conjunction, SqlKeywords.OR);
 
             if (orBoundary) {
-                orResult = orInitialized ? orResult.or(andResult) : andResult;
+                orResult = mergeOrResult(orResult, orInitialized, andResult);
                 orInitialized = true;
                 if (orResult.orIsDetermined()) {
                     return orResult;
@@ -5709,20 +6113,14 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                 andResult = evaluateCondition3vl(row, condition, combinedColumnTypes, tables);
                 andInitialized = true;
             } else if (andResult.andIsDetermined()) {
-                while (i + 1 < conditions.size()) {
-                    String nextConj = conditions.get(i + 1).conjunction;
-                    if (Objects.equals(nextConj, SqlKeywords.OR)) {
-                        break;
-                    }
-                    i++;
-                }
+                i = skipDeterminedAndSegment(conditions, i);
             } else {
                 ThreeValuedLogic value = evaluateCondition3vl(row, condition, combinedColumnTypes, tables);
                 andResult = andResult.and(value);
             }
         }
 
-        return orInitialized ? orResult.or(andResult) : andResult;
+        return mergeOrResult(orResult, orInitialized, andResult);
     }
 
     private void logConditionEvaluation(List<QueryParser.Condition> conditions) {
@@ -5799,6 +6197,30 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         return result ? TRUE : FALSE;
     }
 
+    private List<Object> tryResolveUnnestedInValues(String subQueryString,
+            Map<String, Object> row, Database database) {
+        if (!CboSettings.enabled()) {
+            return null;
+        }
+        SubqueryUnnester.Correlation correlation = SubqueryUnnester.detect(subQueryString);
+        if (correlation == null) {
+            return null;
+        }
+        try {
+            Map<Object, List<Object>> grouped = unnestedInCache.computeIfAbsent(
+                    subQueryString, key -> executeUnnestedIn(key, correlation, database));
+            Object outerValue = resolveRowValue(row,
+                    normalizeColumnName(correlation.outerReference(), mainTableName));
+            List<Object> values = grouped.get(outerValue);
+            markUnnested();
+            return values == null ? List.of() : values;
+        } catch (RuntimeException e) {
+            LOGGER.debug("Unnesting failed, falling back to correlated execution: {}", e.getMessage());
+            unnestedInCache.remove(subQueryString);
+            return null;
+        }
+    }
+
     private List<Object> resolveInValues(QueryParser.Condition condition, Map<String, Object> row, Map<String, Table> tables) {
         if (condition.subQuery != null) {
             Database database = Objects.requireNonNull(tables.get(mainTableName).getDatabase(),
@@ -5807,27 +6229,26 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             if (subQueryString.startsWith("(") && subQueryString.endsWith(")")) {
                 subQueryString = subQueryString.substring(1, subQueryString.length() - 1).trim();
             }
-            if (CboSettings.enabled()) {
-                SubqueryUnnester.Correlation correlation = SubqueryUnnester.detect(subQueryString);
-                if (correlation != null) {
-                    try {
-                        Map<Object, List<Object>> grouped = unnestedInCache.computeIfAbsent(
-                                subQueryString, key -> executeUnnestedIn(key, correlation, database));
-                        Object outerValue = resolveRowValue(row,
-                                normalizeColumnName(correlation.outerReference(), mainTableName));
-                        List<Object> values = grouped.get(outerValue);
-                        markUnnested();
-                        return values == null ? List.of() : values;
-                    } catch (RuntimeException e) {
-                        LOGGER.debug("Unnesting failed, falling back to correlated execution: {}", e.getMessage());
-                        unnestedInCache.remove(subQueryString);
-                    }
-                }
+            List<Object> unnested = tryResolveUnnestedInValues(subQueryString, row, database);
+            if (unnested != null) {
+                return unnested;
             }
             String resolvedSubQuery = substituteOuterReferences(subQueryString, row);
             return inSubQueryCache.computeIfAbsent(resolvedSubQuery, key -> executeSubQueryForIn(key, database));
         }
         return condition.inValues;
+    }
+
+    private void groupUnnestedInRow(Object item, Map<Object, List<Object>> grouped) {
+        if (!(item instanceof Map<?, ?> subRow) || subRow.isEmpty()) {
+            return;
+        }
+        Iterator<?> values = subRow.values().iterator();
+        Object value = values.next();
+        Object joinKey = values.hasNext() ? values.next() : value;
+        if (joinKey != null) {
+            grouped.computeIfAbsent(joinKey, ignored -> new ArrayList<>()).add(value);
+        }
     }
 
     private Map<Object, List<Object>> executeUnnestedIn(String key, SubqueryUnnester.Correlation correlation,
@@ -5839,15 +6260,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         }
         Map<Object, List<Object>> grouped = new HashMap<>();
         for (Object item : rows) {
-            if (!(item instanceof Map<?, ?> subRow) || subRow.isEmpty()) {
-                continue;
-            }
-            Iterator<?> values = subRow.values().iterator();
-            Object value = values.next();
-            Object joinKey = values.hasNext() ? values.next() : value;
-            if (joinKey != null) {
-                grouped.computeIfAbsent(joinKey, ignored -> new ArrayList<>()).add(value);
-            }
+            groupUnnestedInRow(item, grouped);
         }
         return grouped;
     }
@@ -5942,19 +6355,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         return evaluateNestedCondition(condition.not, comparisonResult);
     }
 
-    private int compareValues(Object left, Object right) {
-        if (left == null || right == null) {
-            return evaluateNestedCondition(left == right, 0, left == null, -1, 1);
-        }
-        if (left instanceof BigDecimal lbd && right instanceof BigDecimal rbd) {
-            return lbd.compareTo(rbd);
-        }
-        if (left instanceof Number lNum && right instanceof Number rNum) {
-            if (isIntegral(left) && isIntegral(right)) {
-                return Long.compare(lNum.longValue(), rNum.longValue());
-            }
-            return new BigDecimal(lNum.toString()).compareTo(new BigDecimal(rNum.toString()));
-        }
+    private int compareSameTypeValues(Object left, Object right) {
         if (left instanceof LocalDate ld1 && right instanceof LocalDate ld2) {
             return ld1.compareTo(ld2);
         }
@@ -5974,6 +6375,22 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             return c1.compareTo(rc);
         }
         throw new IllegalArgumentException("Incompatible types for comparison: " + left.getClass() + " and " + right.getClass());
+    }
+
+    private int compareValues(Object left, Object right) {
+        if (left == null || right == null) {
+            return evaluateNestedCondition(left == right, 0, left == null, -1, 1);
+        }
+        if (left instanceof BigDecimal lbd && right instanceof BigDecimal rbd) {
+            return lbd.compareTo(rbd);
+        }
+        if (left instanceof Number lNum && right instanceof Number rNum) {
+            if (isIntegral(left) && isIntegral(right)) {
+                return Long.compare(lNum.longValue(), rNum.longValue());
+            }
+            return new BigDecimal(lNum.toString()).compareTo(new BigDecimal(rNum.toString()));
+        }
+        return compareSameTypeValues(left, right);
     }
 
     private int applySortDirection(int c, boolean ascending) {
@@ -6022,34 +6439,57 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         return compiled.matcher(valueStr).matches();
     }
 
+    private ColumnProjection buildSingleColumnProjection(String column) {
+        String[] parts = column.trim().split("\\s+AS\\s+|\\s+", 2);
+        String selectKey = parts[0].trim();
+        String normalizedColumn = resolveSelectKey(selectKey);
+        String columnAlias = normalizeColumnKey(column, mainTableName);
+        if (parts.length > 1) {
+            columnAlias = parts[1].trim();
+            if (!CharOps.isAsciiIdentifier(columnAlias)) {
+                columnAlias = normalizeColumnKey(column, mainTableName);
+            }
+        }
+        List<String> fallbackKeys = new ArrayList<>();
+        if (!selectKey.contains(".")) {
+            for (Map.Entry<String, String> aliasEntry : tableAliases.entrySet()) {
+                fallbackKeys.add(aliasEntry.getValue() + "." + selectKey);
+            }
+        }
+        return new ColumnProjection(normalizedColumn, columnAlias, fallbackKeys);
+    }
+
     private List<ColumnProjection> buildProjectionPlan() {
         List<ColumnProjection> plan = new ArrayList<>(columns.size());
-        columns.forEach(column -> {
-            String trimmed = column.trim();
-            if (trimmed.equals("*")) {
+        for (String column : columns) {
+            if (column.trim().equals("*")) {
                 plan.add(new ColumnProjection(null, null, Collections.emptyList()));
             } else {
-                String[] parts = trimmed.split("\\s+AS\\s+|\\s+", 2);
-                String selectKey = parts[0].trim();
-                String normalizedColumn = resolveSelectKey(selectKey);
-                String columnAlias = normalizeColumnKey(column, mainTableName);
-                if (parts.length > 1) {
-                    columnAlias = parts[1].trim();
-                    if (!CharOps.isAsciiIdentifier(columnAlias)) {
-                        columnAlias = normalizeColumnKey(column, mainTableName);
-                    }
-                }
-                List<String> fallbackKeys = new ArrayList<>();
-                if (!selectKey.contains(".")) {
-                    String unqualifiedColumn = selectKey;
-                    for (Map.Entry<String, String> aliasEntry : tableAliases.entrySet()) {
-                        fallbackKeys.add(aliasEntry.getValue() + "." + unqualifiedColumn);
-                    }
-                }
-                plan.add(new ColumnProjection(normalizedColumn, columnAlias, fallbackKeys));
+                plan.add(buildSingleColumnProjection(column));
             }
-        });
+        }
         return plan;
+    }
+
+    private void applyColumnProjection(ColumnProjection proj, Map<String, Object> row,
+            Map<String, Object> filtered) {
+        if (proj.normalized != null && row.containsKey(proj.normalized)
+                && !isHiddenDroppedColumn(proj.normalized)) {
+            filtered.put(proj.alias, row.get(proj.normalized));
+        } else if (proj.normalized == null) {
+            extractAllColumns(row, filtered);
+        } else {
+            // Hidden dropped keys fall through here (prompt4 #39): the
+            // projection resolves exactly as it would once the background
+            // strip removed the key - typically to nothing.
+            Object value = findFallbackValue(row, proj.fallbackKeys);
+            if (value == null && proj.normalized.contains(".") && !isHiddenDroppedColumn(proj.normalized)) {
+                value = resolveRowValue(row, proj.normalized);
+            }
+            if (value != null) {
+                filtered.put(proj.alias, value);
+            }
+        }
     }
 
     private Map<String, Object> filterColumns(Map<String, Object> row, List<String> columns) {
@@ -6062,25 +6502,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         // result columns positionally the way JDBC clients expect.
         Map<String, Object> filtered = new LinkedHashMap<>();
         for (int ci = 0; ci < columns.size(); ci++) {
-            ColumnProjection proj = plan.get(ci);
-            if (proj.normalized != null && row.containsKey(proj.normalized)
-                    && !isHiddenDroppedColumn(proj.normalized)) {
-                filtered.put(proj.alias, row.get(proj.normalized));
-            } else if (proj.normalized == null) {
-                extractAllColumns(row, filtered);
-            } else {
-                // Hidden dropped keys fall through here (prompt4 #39): the
-                // projection resolves exactly as it would once the background
-                // strip removed the key - typically to nothing.
-                Object value = findFallbackValue(row, proj.fallbackKeys);
-                if (value == null && proj.normalized != null && proj.normalized.contains(".")
-                        && !isHiddenDroppedColumn(proj.normalized)) {
-                    value = resolveRowValue(row, proj.normalized);
-                }
-                if (value != null) {
-                    filtered.put(proj.alias, value);
-                }
-            }
+            applyColumnProjection(plan.get(ci), row, filtered);
         }
         return filtered;
     }
@@ -6197,66 +6619,76 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * column (json_column nested mode) resolve to the longest matching column
      * prefix and extract the leaf from its compact JSON text.
      */
+    private JsonPathResolver.ResolvedPath resolveBaseColumnJsonPath(String key,
+            List<String> columns, TreeMap<String, Integer> indexByName) {
+        String baseColumn = key.split("\\.")[0];
+        // Try to find the base column in the available columns
+        for (String col : columns) {
+            if (col.equals(baseColumn) || col.endsWith("." + baseColumn)) {
+                // Create a resolved path for the base column with the remaining parts as JSON segments
+                String jsonPath = key.substring(key.indexOf(".") + 1);
+                List<String> segments = Arrays.asList(jsonPath.split("\\."));
+                return new JsonPathResolver.ResolvedPath(indexByName.get(col), col, segments);
+            }
+        }
+        return JsonPathResolver.UNRESOLVED;
+    }
+
+    private JsonPathResolver.ResolvedPath resolveFlattenExactPath(String actualColumnKey,
+            List<String> columns, TreeMap<String, Integer> indexByName) {
+        // Look for an exact match of the actualColumnKey in the columns
+        for (String col : columns) {
+            if (col.equals(actualColumnKey)) {
+                return new JsonPathResolver.ResolvedPath(indexByName.get(col), col, Collections.emptyList());
+            }
+        }
+        return JsonPathResolver.UNRESOLVED;
+    }
+
+    private JsonPathResolver.ResolvedPath resolveJsonPath(Map<String, Object> row, String actualColumnKey) {
+        List<String> columns = new ArrayList<>(row.keySet());
+        TreeMap<String, Integer> indexByName = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (int i = 0; i < columns.size(); i++) {
+            indexByName.put(columns.get(i), i);
+        }
+        JsonPathResolver.SchemaIndex schemaIndex = new JsonPathResolver.SchemaIndex(columns, indexByName);
+        JsonPathResolver.ResolvedPath resolvedPath = schemaIndex.resolve(actualColumnKey);
+
+        // If the direct resolution fails, try to find a base column that matches the first part of the key
+        if (resolvedPath.columnIndex() < 0 && actualColumnKey.contains(".")) {
+            resolvedPath = resolveBaseColumnJsonPath(actualColumnKey, columns, indexByName);
+        }
+        // If we still haven't resolved it and we're in FLATTEN mode, check if there's an exact match for the full key
+        if (resolvedPath.columnIndex() < 0 && jsonConfig != null
+                && jsonConfig.nestedMode() == JsonParserConfig.NestedMode.FLATTEN) {
+            resolvedPath = resolveFlattenExactPath(actualColumnKey, columns, indexByName);
+        }
+        return resolvedPath.columnIndex() < 0 ? JsonPathResolver.UNRESOLVED : resolvedPath;
+    }
+
     private Object resolveRowValue(Map<String, Object> row, String columnKey) {
         // Strip table prefix if present (e.g., "JPF.PROFL.user.address.city" -> "PROFL.user.address.city")
         String actualColumnKey = columnKey.contains(".") ? columnKey.split("\\.", 2)[1] : columnKey;
-        
+
         // First try to find the column without table prefix
         Object direct = row.get(actualColumnKey);
         if (direct != null) {
             return direct;
         }
-        
+
         // If not found, try to find the column with table prefix
         direct = row.get(columnKey);
         if (direct != null) {
             return direct;
         }
-        JsonPathResolver.ResolvedPath resolved = pathResolutionCache.computeIfAbsent(actualColumnKey, key -> {
-            List<String> columns = new ArrayList<>(row.keySet());
-            TreeMap<String, Integer> indexByName = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-            for (int i = 0; i < columns.size(); i++) {
-                indexByName.put(columns.get(i), i);
-            }
-            JsonPathResolver.SchemaIndex schemaIndex = new JsonPathResolver.SchemaIndex(columns, indexByName);
-            JsonPathResolver.ResolvedPath resolvedPath = schemaIndex.resolve(key);
-            
-            // If the direct resolution fails, try to find a base column that matches the first part of the key
-            if (resolvedPath.columnIndex() < 0 && key.contains(".")) {
-                String baseColumn = key.split("\\.")[0];
-                
-                // Try to find the base column in the available columns
-                for (String col : columns) {
-                    if (col.equals(baseColumn) || col.endsWith("." + baseColumn)) {
-                        // Create a resolved path for the base column with the remaining parts as JSON segments
-                        String jsonPath = key.substring(key.indexOf(".") + 1);
-                        List<String> segments = Arrays.asList(jsonPath.split("\\."));
-                        resolvedPath = new JsonPathResolver.ResolvedPath(indexByName.get(col), col, segments);
-                        break;
-                    }
-                }
-            }
-            
-            // If we still haven't resolved it and we're in FLATTEN mode, check if there's an exact match for the full key
-            if (resolvedPath.columnIndex() < 0 && jsonConfig != null && jsonConfig.nestedMode() == JsonParserConfig.NestedMode.FLATTEN) {
-                // Look for an exact match of the actualColumnKey in the columns
-                for (String col : columns) {
-                    if (col.equals(actualColumnKey)) {
-                        resolvedPath = new JsonPathResolver.ResolvedPath(indexByName.get(col), col, Collections.emptyList());
-                        break;
-                    }
-                }
-            }
-            
-            return resolvedPath.columnIndex() < 0 ? JsonPathResolver.UNRESOLVED : resolvedPath;
-        });
+        JsonPathResolver.ResolvedPath resolved =
+                pathResolutionCache.computeIfAbsent(actualColumnKey, key -> resolveJsonPath(row, actualColumnKey));
         if (resolved.columnIndex() < 0 || resolved.segments().isEmpty()) {
             return null;
         }
         Object baseValue = row.get(resolved.column());
         if (baseValue instanceof String jsonText) {
-            Object result = JsonPathResolver.extract(jsonText, resolved.segments(), jsonConfig);
-            return result;
+            return JsonPathResolver.extract(jsonText, resolved.segments(), jsonConfig);
         }
         return null;
     }
@@ -6379,6 +6811,24 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                 condition.not, false, false);
     }
 
+    private BitSet rowsToBitSet(Collection<Integer> rowIds, int tableSize) {
+        BitSet current = new BitSet(tableSize);
+        for (Integer row : rowIds) {
+            if (row != null && row >= 0) {
+                current.set(row);
+            }
+        }
+        return current;
+    }
+
+    private List<Integer> bitSetToOrderedRows(BitSet bitmap) {
+        List<Integer> orderedRows = new ArrayList<>();
+        for (int row = bitmap.nextSetBit(0); row >= 0; row = bitmap.nextSetBit(row + 1)) {
+            orderedRows.add(row);
+        }
+        return orderedRows;
+    }
+
     private List<Map<String, Object>> getBitmapRows(Table table, List<QueryParser.Condition> conditions,
                                                     String tableName) {
         List<Set<Integer>> indexedSets = collectIndexRowSets(conditions, table, tableName);
@@ -6390,12 +6840,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         BitSet bitmap = new BitSet(tableSize);
         boolean initialized = false;
         for (Set<Integer> rowSet : indexedSets) {
-            BitSet current = new BitSet(tableSize);
-            for (Integer row : rowSet) {
-                if (row != null && row >= 0) {
-                    current.set(row);
-                }
-            }
+            BitSet current = rowsToBitSet(rowSet, tableSize);
             if (!initialized) {
                 bitmap.or(current);
                 initialized = true;
@@ -6404,23 +6849,14 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             }
         }
         if (compositeRows != null && !compositeRows.isEmpty()) {
-            BitSet current = new BitSet(tableSize);
-            for (Integer row : compositeRows) {
-                if (row != null && row >= 0) {
-                    current.set(row);
-                }
-            }
+            BitSet current = rowsToBitSet(compositeRows, tableSize);
             if (!initialized) {
                 bitmap.or(current);
             } else {
                 bitmap.and(current);
             }
         }
-        List<Integer> orderedRows = new ArrayList<>();
-        for (int row = bitmap.nextSetBit(0); row >= 0; row = bitmap.nextSetBit(row + 1)) {
-            orderedRows.add(row);
-        }
-        return collectRowsFromIndices(table, orderedRows);
+        return collectRowsFromIndices(table, bitSetToOrderedRows(bitmap));
     }
 
     private Object evaluateGroupBySubQuery(String subQueryString, Map<String, Object> outerRow, Database database) {
@@ -6689,7 +7125,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         }
     }
 
-    private void appendPlanClauses(StringBuilder sb) {
+    private void appendPlanFtsAndJsonbClauses(StringBuilder sb) {
         if (!ftsPredicates.isEmpty()) {
             sb.append("  Full-text filter: ").append(ftsPredicates.stream()
                     .map(FtsPredicate::toString)
@@ -6708,6 +7144,9 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         if (!jsonbProjections.isEmpty()) {
             sb.append("  JSONB expressions: ").append(jsonbProjections.size()).append('\n');
         }
+    }
+
+    private void appendPlanWhereAndGroupClauses(StringBuilder sb) {
         if (!conditions.isEmpty()) {
             sb.append("  Filter (WHERE): ").append(conditions.stream()
                     .map(QueryParser.Condition::toString)
@@ -6732,27 +7171,42 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
         }
     }
 
+    private void appendPlanClauses(StringBuilder sb) {
+        appendPlanFtsAndJsonbClauses(sb);
+        appendPlanWhereAndGroupClauses(sb);
+    }
+
     String describePlan(Table mainTable) {
         return describePlan(mainTable, false);
     }
 
-    String describePlan(Table mainTable, boolean verbose) {
-        // Prompt 22 (java:S2259): the owning database is documented-nullable
-        // and is dereferenced for every join table below.
-        Objects.requireNonNull(mainTable, "Main table must not be null");
-        Database database = Objects.requireNonNull(mainTable.getDatabase(),
-                ErrorMessages.TABLE_PREFIX + mainTableName + ErrorMessages.NOT_ATTACHED_TO_DB);
+    private void registerPlanTableAliases() {
         for (QueryParser.JoinInfo join : joins) {
             tableAliases.putIfAbsent(join.tableName, join.tableName);
             if (join.alias != null) {
                 tableAliases.put(join.alias, join.tableName);
             }
         }
+    }
 
-        String scanName = derivedMainTable != null ? mainTable.getName() : mainTableName;
-        StringBuilder sb = new StringBuilder("Execution Plan\n");
-        sb.append("  Operation: ").append(SqlKeywords.SELECT).append('\n');
-        sb.append("  Scan ").append(scanName).append(" (estimated rows: ").append(mainTable.rowCount()).append(")\n");
+    private void appendPlanParallelismDetails(StringBuilder sb, Table mainTable) {
+        if (!ConfigLoader.getParallelScanEnabled() && !ConfigLoader.getParallelAggregationEnabled()) {
+            return;
+        }
+        ParallelCostModel.Decision decision = lastParallelDecision != null ? lastParallelDecision
+                : parallelDecision(mainTable, chooseAccessPath(mainTable, mainTableName));
+        sb.append("  Parallelism: rows=").append(decision.rows())
+                .append(", threshold=").append(decision.threshold())
+                .append(", workers=").append(decision.workers())
+                .append(", sequential cost=")
+                .append(String.format(java.util.Locale.ROOT, "%.3f", decision.sequentialCost()))
+                .append(", parallel cost=")
+                .append(String.format(java.util.Locale.ROOT, "%.3f", decision.parallelCost()))
+                .append(", decision=").append(decision.parallel() ? "parallel" : "sequential")
+                .append('\n');
+    }
+
+    private void appendPlanScanStrategies(StringBuilder sb, Table mainTable, String scanName) {
         if (bitmapScanEligible(mainTable)) {
             sb.append("  Bitmap Scan ").append(scanName).append('\n');
         }
@@ -6770,19 +7224,7 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                     .append(", ranges=").append(parallelRangeCount(mainTable, workers))
                     .append(")\n");
         }
-        if (ConfigLoader.getParallelScanEnabled() || ConfigLoader.getParallelAggregationEnabled()) {
-            ParallelCostModel.Decision decision = lastParallelDecision != null ? lastParallelDecision
-                    : parallelDecision(mainTable, chooseAccessPath(mainTable, mainTableName));
-            sb.append("  Parallelism: rows=").append(decision.rows())
-                    .append(", threshold=").append(decision.threshold())
-                    .append(", workers=").append(decision.workers())
-                    .append(", sequential cost=")
-                    .append(String.format(java.util.Locale.ROOT, "%.3f", decision.sequentialCost()))
-                    .append(", parallel cost=")
-                    .append(String.format(java.util.Locale.ROOT, "%.3f", decision.parallelCost()))
-                    .append(", decision=").append(decision.parallel() ? "parallel" : "sequential")
-                    .append('\n');
-        }
+        appendPlanParallelismDetails(sb, mainTable);
         AccessPath accessPath = chooseAccessPath(mainTable, mainTableName);
         if (accessPath != null) {
             sb.append("  Access path: ").append(accessPath.describe()).append('\n');
@@ -6797,7 +7239,9 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             sb.append("  Vectorized aggregate: enabled (batch=")
                     .append(ConfigLoader.getExecutorBatchSize()).append(")\n");
         }
+    }
 
+    private Map<String, Table> collectPlanTables(Database database, Table mainTable) {
         Map<String, Table> planTables = new HashMap<>();
         planTables.put(mainTableName, mainTable);
         for (QueryParser.JoinInfo join : joins) {
@@ -6809,7 +7253,24 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
                 }
             }
         }
-        pushedJoinConditions = collectPushedJoinConditions(planTables);
+        return planTables;
+    }
+
+    String describePlan(Table mainTable, boolean verbose) {
+        // Prompt 22 (java:S2259): the owning database is documented-nullable
+        // and is dereferenced for every join table below.
+        Objects.requireNonNull(mainTable, "Main table must not be null");
+        Database database = Objects.requireNonNull(mainTable.getDatabase(),
+                ErrorMessages.TABLE_PREFIX + mainTableName + ErrorMessages.NOT_ATTACHED_TO_DB);
+        registerPlanTableAliases();
+
+        String scanName = derivedMainTable != null ? mainTable.getName() : mainTableName;
+        StringBuilder sb = new StringBuilder("Execution Plan\n");
+        sb.append("  Operation: ").append(SqlKeywords.SELECT).append('\n');
+        sb.append("  Scan ").append(scanName).append(" (estimated rows: ").append(mainTable.rowCount()).append(")\n");
+        appendPlanScanStrategies(sb, mainTable, scanName);
+
+        pushedJoinConditions = collectPushedJoinConditions(collectPlanTables(database, mainTable));
         appendPlanJoins(sb, orderPlanJoins(database), scanName, mainTable);
         appendPlanClauses(sb);
         if (verbose) {
@@ -6865,27 +7326,41 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * in the ON clause, and when the estimated hash table would exceed the
      * memory budget the plan shows the spill-to-disk partitioned variant.
      */
+    private String describeJoinTypeStrategy(QueryParser.JoinType joinType) {
+        return switch (joinType) {
+            case FULL_OUTER -> "Hash Join (full outer)";
+            case LEFT_OUTER -> "Hash Join (left outer)";
+            case RIGHT_OUTER -> "Hash Join (right outer)";
+            case CROSS -> "Nested Loop (cross join)";
+            case LATERAL -> "Nested Loop (lateral, per outer row)";
+            case CROSS_APPLY -> "Nested Loop (cross apply, per outer row)";
+            case OUTER_APPLY -> "Nested Loop (outer apply, per outer row)";
+            default -> null;
+        };
+    }
+
+    private String describeCostBasedJoinAlgorithm(Table buildTable, Table probeTable) {
+        if (CboSettings.enabled() && hasCostStatistics(buildTable) && hasCostStatistics(probeTable)) {
+            JoinAlgorithm chosen = JOIN_COST_MODEL.chooseAlgorithm(
+                    Math.max(1, buildTable.getStatistics().getRowCount()),
+                    Math.max(1, probeTable.getStatistics().getRowCount()), false);
+            if (chosen == JoinAlgorithm.NESTED_LOOP) {
+                return "Nested Loop (chosen by statistics)";
+            }
+            if (chosen == JoinAlgorithm.MERGE) {
+                return "Merge Join";
+            }
+        }
+        if (probeTable != null && preferNestedLoopByStatistics(buildTable, probeTable)) {
+            return "Nested Loop (chosen by statistics)";
+        }
+        return null;
+    }
+
     private String describeJoinAlgorithm(QueryParser.JoinInfo join, Table joinTable, Table mainTable) {
-        if (join.joinType == QueryParser.JoinType.FULL_OUTER) {
-            return "Hash Join (full outer)";
-        }
-        if (join.joinType == QueryParser.JoinType.LEFT_OUTER) {
-            return "Hash Join (left outer)";
-        }
-        if (join.joinType == QueryParser.JoinType.RIGHT_OUTER) {
-            return "Hash Join (right outer)";
-        }
-        if (join.joinType == QueryParser.JoinType.CROSS) {
-            return "Nested Loop (cross join)";
-        }
-        if (join.joinType == QueryParser.JoinType.LATERAL) {
-            return "Nested Loop (lateral, per outer row)";
-        }
-        if (join.joinType == QueryParser.JoinType.CROSS_APPLY) {
-            return "Nested Loop (cross apply, per outer row)";
-        }
-        if (join.joinType == QueryParser.JoinType.OUTER_APPLY) {
-            return "Nested Loop (outer apply, per outer row)";
+        String fixedStrategy = describeJoinTypeStrategy(join.joinType);
+        if (fixedStrategy != null) {
+            return fixedStrategy;
         }
         if (!canUseHashJoin(join)) {
             if (hasOrInOnConditions(join)) {
@@ -6900,19 +7375,9 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             throw new QueryParseException("Cannot determine build table for join strategy");
         }
         Table probeTable = buildTable == joinTable ? mainTable : joinTable;
-        if (CboSettings.enabled() && hasCostStatistics(buildTable) && hasCostStatistics(probeTable)) {
-            JoinAlgorithm chosen = JOIN_COST_MODEL.chooseAlgorithm(
-                    Math.max(1, buildTable.getStatistics().getRowCount()),
-                    Math.max(1, probeTable.getStatistics().getRowCount()), false);
-            if (chosen == JoinAlgorithm.NESTED_LOOP) {
-                return "Nested Loop (chosen by statistics)";
-            }
-            if (chosen == JoinAlgorithm.MERGE) {
-                return "Merge Join";
-            }
-        }
-        if (probeTable != null && preferNestedLoopByStatistics(buildTable, probeTable)) {
-            return "Nested Loop (chosen by statistics)";
+        String costBased = describeCostBasedJoinAlgorithm(buildTable, probeTable);
+        if (costBased != null) {
+            return costBased;
         }
         long estimatedRows = buildTable.rowCount();
         long estimatedBytes = estimateHashTableSizeBytes(buildTable.getLiveRows(), buildTable);
@@ -6957,24 +7422,18 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
      * or {@code null} when the condition should be skipped (grouped, column
      * comparison, negated, or no matching index).
      */
-    private String tryResolveIndexHint(QueryParser.Condition condition, String tableName, Table table) {
-        if (condition.isGrouped() || condition.isColumnComparison() || condition.not) {
-            return null;
-        }
-        String unqualifiedColumn = normalizeColumnKey(normalizeColumnName(condition.column, tableName), tableName);
-        Index index = table.getIndex(unqualifiedColumn);
-        ExpressionIndexMatch expressionMatch = expressionIndexFor(table, unqualifiedColumn);
-        if (expressionMatch != null) {
-            index = expressionMatch.index();
-        }
+    private Index resolvePlanIndex(Table table, String unqualifiedColumn,
+            ExpressionIndexMatch expressionMatch) {
+        Index index = expressionMatch != null ? expressionMatch.index() : table.getIndex(unqualifiedColumn);
         if (index == null && expressionMatch == null && table.hasClusteredIndex()
                 && unqualifiedColumn.equals(table.getClusteredIndexColumn())) {
             index = table.getClusteredIndex();
         }
-        if (index == null) {
-            return null;
-        }
-        String displayColumn = expressionMatch == null ? unqualifiedColumn : expressionMatch.canonicalKey();
+        return index;
+    }
+
+    private String formatIndexHint(QueryParser.Condition condition, Index index,
+            String tableName, String displayColumn) {
         String hint;
         if (condition.operator == QueryParser.Operator.EQUALS || condition.isInOperator()) {
             hint = indexTypeName(index) + MessageConstants.SQL_INDEX_ON + tableName + "." + displayColumn;
@@ -6992,6 +7451,20 @@ private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> row
             hint += " (covers " + String.join(", ", coverIndex.getCoverColumns()) + ")";
         }
         return hint;
+    }
+
+    private String tryResolveIndexHint(QueryParser.Condition condition, String tableName, Table table) {
+        if (condition.isGrouped() || condition.isColumnComparison() || condition.not) {
+            return null;
+        }
+        String unqualifiedColumn = normalizeColumnKey(normalizeColumnName(condition.column, tableName), tableName);
+        ExpressionIndexMatch expressionMatch = expressionIndexFor(table, unqualifiedColumn);
+        Index index = resolvePlanIndex(table, unqualifiedColumn, expressionMatch);
+        if (index == null) {
+            return null;
+        }
+        String displayColumn = expressionMatch == null ? unqualifiedColumn : expressionMatch.canonicalKey();
+        return formatIndexHint(condition, index, tableName, displayColumn);
     }
 
     /**

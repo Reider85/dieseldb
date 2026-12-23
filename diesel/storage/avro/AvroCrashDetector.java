@@ -217,6 +217,21 @@ public final class AvroCrashDetector {
         List<BakFile> backups = new ArrayList<>();
         List<EmptyFile> empties = new ArrayList<>();
 
+        classifyFiles(listSortedFiles(dataDir), temps, backups, empties, corrupted);
+
+        long nanos = System.nanoTime() - start;
+        CrashDetectionReport report = new CrashDetectionReport(
+                dataDir,
+                Collections.unmodifiableList(temps),
+                Collections.unmodifiableList(corrupted),
+                Collections.unmodifiableList(backups),
+                Collections.unmodifiableList(empties),
+                Instant.now(), nanos);
+        logDetectionResult(report, dataDir, temps, corrupted, empties);
+        return report;
+    }
+
+    private static List<File> listSortedFiles(File dataDir) {
         List<File> files = new ArrayList<>();
         File[] listed = dataDir.listFiles();
         if (listed != null) {
@@ -227,7 +242,11 @@ public final class AvroCrashDetector {
             }
         }
         files.sort(Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
+        return files;
+    }
 
+    private void classifyFiles(List<File> files, List<TempArtifact> temps, List<BakFile> backups,
+                               List<EmptyFile> empties, List<CorruptedFile> corrupted) {
         for (File f : files) {
             String name = f.getName();
             String lower = name.toLowerCase(Locale.ROOT);
@@ -241,15 +260,11 @@ public final class AvroCrashDetector {
                 classifyAvroFile(f, empties, corrupted);
             }
         }
+    }
 
-        long nanos = System.nanoTime() - start;
-        CrashDetectionReport report = new CrashDetectionReport(
-                dataDir,
-                Collections.unmodifiableList(temps),
-                Collections.unmodifiableList(corrupted),
-                Collections.unmodifiableList(backups),
-                Collections.unmodifiableList(empties),
-                Instant.now(), nanos);
+    private static void logDetectionResult(CrashDetectionReport report, File dataDir,
+                                           List<TempArtifact> temps, List<CorruptedFile> corrupted,
+                                           List<EmptyFile> empties) {
         if (report.hasIssues()) {
             LOGGER.warn("Avro crash detection: {} issue(s) found in {} ({} orphaned temp(s), "
                             + "{} corrupt/truncated file(s), {} empty file(s))",
@@ -257,7 +272,6 @@ public final class AvroCrashDetector {
         } else {
             LOGGER.info("Avro crash detection: {} is clean ({})", dataDir.getPath(), report);
         }
-        return report;
     }
 
     private static Instant modifiedOf(File file) {

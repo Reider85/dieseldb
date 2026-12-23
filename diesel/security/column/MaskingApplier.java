@@ -22,6 +22,9 @@ public final class MaskingApplier {
     private MaskingApplier() {
     }
 
+    private record MaskedRow(Object row, boolean changed) {
+    }
+
     public static Object apply(String sql, Object result, MaskingPolicyRegistry registry, String user) {
         if (registry.isEmpty() || !(result instanceof List<?> rows)) {
             return result;
@@ -33,28 +36,44 @@ public final class MaskingApplier {
         if (!from.find()) {
             return result;
         }
-        String table = unquote(from.group(1));
+        return maskRows(result, rows, registry, user, unquote(from.group(1)));
+    }
+
+    private static Object maskRows(Object result, List<?> rows, MaskingPolicyRegistry registry,
+                                   String user, String table) {
         List<Object> masked = new ArrayList<>(rows.size());
         boolean changed = false;
         for (Object item : rows) {
-            if (!(item instanceof Map<?, ?> source)) {
-                masked.add(item);
-                continue;
-            }
-            Map<String, Object> copy = new LinkedHashMap<>();
-            for (Map.Entry<?, ?> entry : source.entrySet()) {
-                copy.put(String.valueOf(entry.getKey()), entry.getValue());
-            }
-            for (String key : new ArrayList<>(copy.keySet())) {
-                List<MaskingPolicy> policies = registry.policiesFor(table, unqualify(key));
-                for (MaskingPolicy policy : policies) {
-                    copy.put(key, policy.apply(copy, user));
-                    changed = true;
-                }
-            }
-            masked.add(copy);
+            MaskedRow maskedRow = maskRow(item, registry, user, table);
+            masked.add(maskedRow.row());
+            changed |= maskedRow.changed();
         }
         return changed ? masked : result;
+    }
+
+    private static MaskedRow maskRow(Object item, MaskingPolicyRegistry registry,
+                                     String user, String table) {
+        if (!(item instanceof Map<?, ?> source)) {
+            return new MaskedRow(item, false);
+        }
+        Map<String, Object> copy = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : source.entrySet()) {
+            copy.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        return new MaskedRow(copy, applyPolicies(copy, registry, user, table));
+    }
+
+    private static boolean applyPolicies(Map<String, Object> copy, MaskingPolicyRegistry registry,
+                                         String user, String table) {
+        boolean changed = false;
+        for (String key : new ArrayList<>(copy.keySet())) {
+            List<MaskingPolicy> policies = registry.policiesFor(table, unqualify(key));
+            for (MaskingPolicy policy : policies) {
+                copy.put(key, policy.apply(copy, user));
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private static String unquote(String identifier) {

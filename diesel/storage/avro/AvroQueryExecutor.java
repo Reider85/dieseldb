@@ -254,37 +254,44 @@ private static Map<String, Object> convertRecordToMap(GenericRecord avroRecord,
                 if (val instanceof org.apache.avro.util.Utf8 utf8) {
                     map.put(col, utf8.toString());
                 } else if (val instanceof ByteBuffer bb) {
-                    Class<?> targetType = columnTypes.get(col);
-                    if (targetType == BigDecimal.class && field != null) {
-                        int scale = 18; // default
-                        org.apache.avro.LogicalType lt = field.schema().getLogicalType();
-                        if (lt != null) {
-                            org.apache.avro.Schema base = field.schema();
-                            if (base.getType() == Schema.Type.UNION) {
-                                for (Schema branch : base.getTypes()) {
-                                    if (branch.getType() == Schema.Type.BYTES
-                                            && branch.getLogicalType() != null) {
-                                        base = branch;
-                                        break;
-                                    }
-                                }
-                            }
-                            if (base.getLogicalType() instanceof org.apache.avro.LogicalTypes.Decimal d) {
-                                scale = d.getScale();
-                            }
-                        }
-                        map.put(col, new BigDecimal(new BigInteger(bb.array()), scale).stripTrailingZeros());
-                    } else {
-                        byte[] arr = new byte[bb.remaining()];
-                        bb.get(arr);
-                        map.put(col, arr);
-                    }
+                    map.put(col, convertByteBufferValue(bb, columnTypes.get(col), field));
                 } else {
                     map.put(col, val);
                 }
             }
         }
         return map;
+    }
+
+    private static Object convertByteBufferValue(ByteBuffer bb, Class<?> targetType, Schema.Field field) {
+        if (targetType == BigDecimal.class && field != null) {
+            int scale = resolveDecimalScale(field.schema());
+            return new BigDecimal(new BigInteger(bb.array()), scale).stripTrailingZeros();
+        }
+        byte[] arr = new byte[bb.remaining()];
+        bb.get(arr);
+        return arr;
+    }
+
+    private static int resolveDecimalScale(org.apache.avro.Schema schema) {
+        int scale = 18; // default
+        org.apache.avro.LogicalType lt = schema.getLogicalType();
+        if (lt != null) {
+            org.apache.avro.Schema base = schema;
+            if (base.getType() == Schema.Type.UNION) {
+                for (Schema branch : base.getTypes()) {
+                    if (branch.getType() == Schema.Type.BYTES
+                            && branch.getLogicalType() != null) {
+                        base = branch;
+                        break;
+                    }
+                }
+            }
+            if (base.getLogicalType() instanceof org.apache.avro.LogicalTypes.Decimal d) {
+                scale = d.getScale();
+            }
+        }
+        return scale;
     }
 
     private static Map<String, Class<?>> buildColumnTypeLookup(Map<String, Class<?>> columnTypes) {

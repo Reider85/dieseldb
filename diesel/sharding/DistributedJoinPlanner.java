@@ -47,6 +47,17 @@ public final class DistributedJoinPlanner {
     private record Reference(int position, ShardedTableDefinition definition) {
     }
 
+    private record JoinTables(ShardedTableDefinition first, ShardedTableDefinition second,
+                              ShardedTableDefinition fact, ShardedTableDefinition dimension,
+                              boolean broadcast) {
+        private boolean isValid(String joinKey) {
+            if (broadcast) {
+                return dimension == (first.isBroadcast() ? first : second);
+            }
+            return ColocatedJoinChecker.areColocated(first, second, joinKey);
+        }
+    }
+
     public static JoinPlan plan(String rawSql, ShardMap shardMap) {
         if (rawSql == null || shardMap == null || shardMap.all().isEmpty()) {
             return null;
@@ -60,15 +71,7 @@ public final class DistributedJoinPlanner {
         if (!statement.toUpperCase(Locale.ROOT).startsWith("SELECT") || !JOIN.matcher(statement).find()) {
             return null;
         }
-        List<Reference> references = new ArrayList<>();
-        for (ShardedTableDefinition definition : shardMap.all()) {
-            Pattern reference = Pattern.compile("(?i)(?:\\bFROM|\\bJOIN)\\s+\"?" + Pattern.quote(definition.getTableName())
-                    + "\"?(?=\\s|$|[,;])");
-            Matcher matcher = reference.matcher(statement);
-            if (matcher.find()) {
-                references.add(new Reference(matcher.start(), definition));
-            }
-        }
+        List<Reference> references = collectReferences(statement, shardMap.all());
         if (references.size() != 2) {
             return null;
         }
@@ -77,34 +80,59 @@ public final class DistributedJoinPlanner {
         ShardedTableDefinition second = references.get(1).definition();
         ShardedTableDefinition fact = first.isBroadcast() ? second : first;
         ShardedTableDefinition dimension = first.isBroadcast() ? first : second;
-        boolean broadcast = fact.isBroadcast() != dimension.isBroadcast();
+        JoinTables tables = new JoinTables(first, second, fact, dimension,
+                fact.isBroadcast() != dimension.isBroadcast());
         String[] columns = ColocatedJoinChecker.joinKeyColumns(statement);
         String joinKey = columns == null ? null
                 : (columns[0].replace("\"", "") + "=" + columns[1].replace("\"", "")).toUpperCase(Locale.ROOT);
-        if (broadcast) {
-            if (dimension != (first.isBroadcast() ? first : second)) {
-                return null;
-            }
-        } else if (!ColocatedJoinChecker.areColocated(first, second, joinKey)) {
+        if (!tables.isValid(joinKey)) {
             return null;
         }
         Object key = ShardRouter.extractShardKey(statement, fact.getShardKey());
-        List<ShardRouter.Target> targets = explain
-                ? explainTargets(fact, key)
-                : broadcast
-                        ? BroadcastJoinExecutor.targets(fact, dimension, statement, key)
-                        : DistributedJoinExecutor.coLocatedTargets(first == fact ? first : second,
-                                first == fact ? second : first, statement, key);
+        List<ShardRouter.Target> targets = buildTargets(explain, tables, statement, key);
         if (targets.isEmpty()) {
             return null;
         }
-        String kind = broadcast ? "broadcast" : "co-located";
-        String description = "  Distributed JOIN: " + kind + ", fact=" + fact.getTableName()
-                + ", joined=" + (broadcast ? dimension.getTableName() + " (broadcast)" : second.getTableName())
-                + ", shard key=" + fact.getShardKey() + (key == null ? ", fan-out" : ", keyed")
-                + (broadcast ? "" : ", no repartition");
+        String kind = tables.broadcast() ? "broadcast" : "co-located";
+        String description = describeJoin(kind, tables, key);
         ShardRouter.Route route = new ShardRouter.Route(fact, key, targets, key == null, false);
         return new JoinPlan(targets, description + "\n" + route.describe(), explain, kind);
+    }
+
+    private static List<Reference> collectReferences(String statement,
+                                                     Iterable<ShardedTableDefinition> definitions) {
+        List<Reference> references = new ArrayList<>();
+        for (ShardedTableDefinition definition : definitions) {
+            Pattern reference = Pattern.compile("(?i)(?:\\bFROM|\\bJOIN)\\s+\"?" + Pattern.quote(definition.getTableName())
+                    + "\"?(?=\\s|$|[,;])");
+            Matcher matcher = reference.matcher(statement);
+            if (matcher.find()) {
+                references.add(new Reference(matcher.start(), definition));
+            }
+        }
+        return references;
+    }
+
+    private static List<ShardRouter.Target> buildTargets(boolean explain, JoinTables tables,
+                                                         String statement, Object key) {
+        if (explain) {
+            return explainTargets(tables.fact(), key);
+        }
+        if (tables.broadcast()) {
+            return BroadcastJoinExecutor.targets(tables.fact(), tables.dimension(), statement, key);
+        }
+        boolean firstIsFact = tables.first() == tables.fact();
+        return DistributedJoinExecutor.coLocatedTargets(
+                firstIsFact ? tables.first() : tables.second(),
+                firstIsFact ? tables.second() : tables.first(), statement, key);
+    }
+
+    private static String describeJoin(String kind, JoinTables tables, Object key) {
+        return "  Distributed JOIN: " + kind + ", fact=" + tables.fact().getTableName()
+                + ", joined=" + (tables.broadcast()
+                        ? tables.dimension().getTableName() + " (broadcast)" : tables.second().getTableName())
+                + ", shard key=" + tables.fact().getShardKey() + (key == null ? ", fan-out" : ", keyed")
+                + (tables.broadcast() ? "" : ", no repartition");
     }
 
     private static List<ShardRouter.Target> explainTargets(ShardedTableDefinition fact, Object key) {

@@ -2,6 +2,7 @@ package diesel;
 
 import diesel.materializedview.RefreshPolicy;
 import diesel.storage.page.CatalogSchema;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -71,57 +72,70 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
     private String generateCreateTableDdl(Table table) {
         StringBuilder ddl = new StringBuilder();
         ddl.append("CREATE TABLE ").append(table.getName()).append(" (\n");
-        
-        // Add columns
         for (String column : table.getColumns()) {
-            Class<?> type = table.getColumnTypes().get(column);
-            String typeName = getSqlTypeName(type);
-            if (type == diesel.types.EnumType.class) {
-                String enumName = table.getDatabase() == null ? null
-                        : table.getDatabase().getEnumColumnType(table.getName(), column);
-                typeName = enumName == null ? "STRING" : enumName;
-            }
-            if (type == diesel.types.BitType.class || type == diesel.types.BitVaryingType.class) {
-                Table.BitWidth width = Table.bitWidth(table.getName(), column);
-                if (width != null) {
-                    typeName += "(" + width.width() + ")";
-                }
-            }
-            ddl.append("    ").append(column).append(" ").append(typeName);
-            
-            // Add PRIMARY KEY constraint
-            if (column.equals(table.getPrimaryKeyColumn())) {
-                ddl.append(" PRIMARY KEY");
-            }
-            
-            // Add SEQUENCE constraint
-            Map<String, Sequence> sequences = table.getSequences();
-            if (sequences.containsKey(column)) {
-                Sequence sequence = sequences.get(column);
-                ddl.append(" SEQUENCE(").append(sequence.getName()).append(" ");
-                ddl.append(sequence.getStartValue()).append(" ");
-                ddl.append(sequence.getIncrement()).append(")");
-            }
-
-            if (table.getNotNullColumns().contains(column)) {
-                String name = table.getNotNullConstraintNames().get(column);
-                if (name != null) {
-                    ddl.append(" CONSTRAINT ").append(name);
-                }
-                ddl.append(" NOT NULL");
-            }
-            String defaultExpression = table.getDefaultExpression(column);
-            if (defaultExpression != null) {
-                String name = table.getDefaultConstraintNames().get(column);
-                if (name != null) {
-                    ddl.append(" CONSTRAINT ").append(name);
-                }
-                ddl.append(" DEFAULT ").append(defaultExpression);
-            }
-
+            appendColumn(ddl, table, column);
             ddl.append(",\n");
         }
-        
+        appendConstraints(ddl, table);
+        ddl.append(")");
+        return ddl.toString();
+    }
+
+    private void appendColumn(StringBuilder ddl, Table table, String column) {
+        Class<?> type = table.getColumnTypes().get(column);
+        ddl.append("    ").append(column).append(" ").append(resolveColumnTypeName(table, column, type));
+        if (column.equals(table.getPrimaryKeyColumn())) {
+            ddl.append(" PRIMARY KEY");
+        }
+        appendSequence(ddl, table, column);
+        appendNotNullAndDefault(ddl, table, column);
+    }
+
+    private String resolveColumnTypeName(Table table, String column, Class<?> type) {
+        String typeName = getSqlTypeName(type);
+        if (type == diesel.types.EnumType.class) {
+            String enumName = table.getDatabase() == null ? null
+                    : table.getDatabase().getEnumColumnType(table.getName(), column);
+            typeName = enumName == null ? "STRING" : enumName;
+        }
+        if (type == diesel.types.BitType.class || type == diesel.types.BitVaryingType.class) {
+            Table.BitWidth width = Table.bitWidth(table.getName(), column);
+            if (width != null) {
+                typeName += "(" + width.width() + ")";
+            }
+        }
+        return typeName;
+    }
+
+    private void appendSequence(StringBuilder ddl, Table table, String column) {
+        Map<String, Sequence> sequences = table.getSequences();
+        if (sequences.containsKey(column)) {
+            Sequence sequence = sequences.get(column);
+            ddl.append(" SEQUENCE(").append(sequence.getName()).append(" ");
+            ddl.append(sequence.getStartValue()).append(" ");
+            ddl.append(sequence.getIncrement()).append(")");
+        }
+    }
+
+    private void appendNotNullAndDefault(StringBuilder ddl, Table table, String column) {
+        if (table.getNotNullColumns().contains(column)) {
+            String name = table.getNotNullConstraintNames().get(column);
+            if (name != null) {
+                ddl.append(" CONSTRAINT ").append(name);
+            }
+            ddl.append(" NOT NULL");
+        }
+        String defaultExpression = table.getDefaultExpression(column);
+        if (defaultExpression != null) {
+            String name = table.getDefaultConstraintNames().get(column);
+            if (name != null) {
+                ddl.append(" CONSTRAINT ").append(name);
+            }
+            ddl.append(" DEFAULT ").append(defaultExpression);
+        }
+    }
+
+    private void appendConstraints(StringBuilder ddl, Table table) {
         List<diesel.constraint.CheckConstraint> checks = table.getCheckConstraints();
         List<diesel.constraint.ForeignKeyConstraint> foreignKeys = table.getForeignKeys();
         if (!checks.isEmpty() || !foreignKeys.isEmpty()) {
@@ -130,34 +144,44 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
             }
             ddl.append(",\n");
             int total = checks.size() + foreignKeys.size();
-            int written = 0;
-            for (diesel.constraint.CheckConstraint constraint : checks) {
-                ddl.append("    ");
-                if (constraint.getName() != null) {
-                    ddl.append("CONSTRAINT ").append(constraint.getName()).append(' ');
-                }
-                ddl.append(constraint.describe());
-                ddl.append(++written < total ? ",\n" : "\n");
-            }
-            for (diesel.constraint.ForeignKeyConstraint constraint : foreignKeys) {
-                String name = constraint.getName();
-                ddl.append("    ");
-                if (name != null) {
-                    ddl.append("CONSTRAINT ").append(name).append(' ');
-                }
-                ddl.append(constraint.describe());
-                if (!constraint.isValidated()) {
-                    ddl.append(" NOT VALID");
-                }
-                ddl.append(++written < total ? ",\n" : "\n");
-            }
+            int written = appendCheckConstraints(ddl, checks, total, 0);
+            appendForeignKeyConstraints(ddl, foreignKeys, total, written);
         } else if (table.getColumns().size() > 0) {
             ddl.setLength(ddl.length() - 2);
             ddl.append("\n");
         }
-        ddl.append(")");
+    }
 
-        return ddl.toString();
+    private static int appendCheckConstraints(StringBuilder ddl,
+                                              List<diesel.constraint.CheckConstraint> checks,
+                                              int total, int written) {
+        for (diesel.constraint.CheckConstraint constraint : checks) {
+            ddl.append("    ");
+            if (constraint.getName() != null) {
+                ddl.append("CONSTRAINT ").append(constraint.getName()).append(' ');
+            }
+            ddl.append(constraint.describe());
+            ddl.append(++written < total ? ",\n" : "\n");
+        }
+        return written;
+    }
+
+    private static int appendForeignKeyConstraints(StringBuilder ddl,
+                                                   List<diesel.constraint.ForeignKeyConstraint> foreignKeys,
+                                                   int total, int written) {
+        for (diesel.constraint.ForeignKeyConstraint constraint : foreignKeys) {
+            String name = constraint.getName();
+            ddl.append("    ");
+            if (name != null) {
+                ddl.append("CONSTRAINT ").append(name).append(' ');
+            }
+            ddl.append(constraint.describe());
+            if (!constraint.isValidated()) {
+                ddl.append(" NOT VALID");
+            }
+            ddl.append(++written < total ? ",\n" : "\n");
+        }
+        return written;
     }
 
     /**
@@ -166,59 +190,44 @@ class ShowCreateTableQuery implements Query<List<Map<String, Object>>> {
      * @param type the Java type class
      * @return the SQL type name
      */
+    private static final Map<Class<?>, String> SQL_TYPE_NAMES = buildSqlTypeNames();
+
+    private static Map<Class<?>, String> buildSqlTypeNames() {
+        Map<Class<?>, String> names = new HashMap<>();
+        names.put(diesel.types.JsonbType.class, "JSONB");
+        names.put(diesel.types.ArrayType.class, SqlKeywords.TYPE_ARRAY);
+        names.put(diesel.types.IntervalType.class, SqlKeywords.TYPE_INTERVAL);
+        names.put(diesel.types.InetType.class, SqlKeywords.TYPE_INET);
+        names.put(diesel.types.CidrType.class, SqlKeywords.TYPE_CIDR);
+        names.put(diesel.types.BitType.class, SqlKeywords.TYPE_BIT);
+        names.put(diesel.types.BitVaryingType.class, SqlKeywords.TYPE_BIT_VARYING);
+        names.put(String.class, "STRING");
+        names.put(Integer.class, "INTEGER");
+        names.put(int.class, "INTEGER");
+        names.put(Long.class, "LONG");
+        names.put(long.class, "LONG");
+        names.put(Short.class, "SHORT");
+        names.put(short.class, "SHORT");
+        names.put(Byte.class, "BYTE");
+        names.put(byte.class, "BYTE");
+        names.put(java.math.BigDecimal.class, "BIGDECIMAL");
+        names.put(Float.class, "FLOAT");
+        names.put(float.class, "FLOAT");
+        names.put(Double.class, "DOUBLE");
+        names.put(double.class, "DOUBLE");
+        names.put(Character.class, "CHAR");
+        names.put(char.class, "CHAR");
+        names.put(java.util.UUID.class, "UUID");
+        names.put(Boolean.class, "BOOLEAN");
+        names.put(boolean.class, "BOOLEAN");
+        names.put(java.time.LocalDate.class, "DATE");
+        names.put(java.time.LocalDateTime.class, "DATETIME");
+        names.put(java.time.Instant.class, "DATETIME_MS");
+        return names;
+    }
+
     private String getSqlTypeName(Class<?> type) {
-        if (type == diesel.types.JsonbType.class) {
-            return "JSONB";
-        }
-        if (type == diesel.types.ArrayType.class) {
-            return SqlKeywords.TYPE_ARRAY;
-        }
-        if (type == diesel.types.IntervalType.class) {
-            return SqlKeywords.TYPE_INTERVAL;
-        }
-        if (type == diesel.types.InetType.class) {
-            return SqlKeywords.TYPE_INET;
-        }
-        if (type == diesel.types.CidrType.class) {
-            return SqlKeywords.TYPE_CIDR;
-        }
-        if (type == diesel.types.BitType.class) {
-            return SqlKeywords.TYPE_BIT;
-        }
-        if (type == diesel.types.BitVaryingType.class) {
-            return SqlKeywords.TYPE_BIT_VARYING;
-        }
-        if (type == String.class) {
-            return "STRING";
-        } else if (type == Integer.class || type == int.class) {
-            return "INTEGER";
-        } else if (type == Long.class || type == long.class) {
-            return "LONG";
-        } else if (type == Short.class || type == short.class) {
-            return "SHORT";
-        } else if (type == Byte.class || type == byte.class) {
-            return "BYTE";
-        } else if (type == java.math.BigDecimal.class) {
-            return "BIGDECIMAL";
-        } else if (type == Float.class || type == float.class) {
-            return "FLOAT";
-        } else if (type == Double.class || type == double.class) {
-            return "DOUBLE";
-        } else if (type == Character.class || type == char.class) {
-            return "CHAR";
-        } else if (type == java.util.UUID.class) {
-            return "UUID";
-        } else if (type == Boolean.class || type == boolean.class) {
-            return "BOOLEAN";
-        } else if (type == java.time.LocalDate.class) {
-            return "DATE";
-        } else if (type == java.time.LocalDateTime.class) {
-            return "DATETIME";
-        } else if (type == java.time.Instant.class) {
-            return "DATETIME_MS";
-        } else {
-            return "STRING"; // Default fallback
-        }
+        return SQL_TYPE_NAMES.getOrDefault(type, "STRING"); // Default fallback
     }
 
     @Override

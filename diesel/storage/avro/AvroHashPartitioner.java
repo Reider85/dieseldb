@@ -360,46 +360,10 @@ public class AvroHashPartitioner {
                         0L, 0, 0, true, Collections.emptyList());
             }
 
-            List<Map<String, Object>> allRows = new ArrayList<>();
-            for (Path partition : oldPartitions) {
-                try {
-                    allRows.addAll(readPartitionRows(tableName, partition));
-                } catch (Exception e) {
-                    errors.add("Failed to read partition " + partition + ": " + e.getMessage());
-                    logger.warn("Rebalance failed to read partition {}: {}", partition, e.getMessage());
-                }
-            }
-
-            int partitionsCreated = 0;
+            List<Map<String, Object>> allRows = readAllPartitionRows(tableName, oldPartitions, errors);
             Set<Path> writtenPartitions = new HashSet<>();
-            if (!allRows.isEmpty()) {
-                Map<Integer, List<Map<String, Object>>> buckets = bucketize(allRows, targetCount);
-                for (Map.Entry<Integer, List<Map<String, Object>>> entry : buckets.entrySet()) {
-                    int index = entry.getKey();
-                    Path partitionDir = getDataDir(tableName).resolve(tableName)
-                            .resolve(PARTITION_PREFIX + index);
-                    try {
-                        writePartitionRows(tableName, partitionDir, entry.getValue());
-                        partitionsCreated++;
-                        writtenPartitions.add(partitionDir);
-                    } catch (Exception e) {
-                        errors.add("Failed to write partition " + partitionDir + ": " + e.getMessage());
-                        logger.warn("Rebalance failed to write partition {}: {}", partitionDir, e.getMessage());
-                    }
-                }
-            }
-
-            int partitionsRemoved = 0;
-            for (Path partition : oldPartitions) {
-                // Never delete a partition path that was just rewritten (when the
-                // old and new layouts share low indexes of the part= range).
-                if (writtenPartitions.contains(partition)) {
-                    continue;
-                }
-                if (deleteTree(partition)) {
-                    partitionsRemoved++;
-                }
-            }
+            int partitionsCreated = writeBuckets(tableName, allRows, targetCount, errors, writtenPartitions);
+            int partitionsRemoved = deleteOldPartitions(oldPartitions, writtenPartitions);
 
             logger.info("Rebalanced table {} from {} to {} partitions ({} rows moved)",
                     tableName, config.getNumPartitions(), targetCount, allRows.size());
@@ -412,6 +376,58 @@ public class AvroHashPartitioner {
             return new RebalanceReport(config.getNumPartitions(), targetCount,
                     0L, 0, 0, false, Collections.unmodifiableList(errors));
         }
+    }
+
+    private List<Map<String, Object>> readAllPartitionRows(String tableName, List<Path> oldPartitions,
+                                                           List<String> errors) {
+        List<Map<String, Object>> allRows = new ArrayList<>();
+        for (Path partition : oldPartitions) {
+            try {
+                allRows.addAll(readPartitionRows(tableName, partition));
+            } catch (Exception e) {
+                errors.add("Failed to read partition " + partition + ": " + e.getMessage());
+                logger.warn("Rebalance failed to read partition {}: {}", partition, e.getMessage());
+            }
+        }
+        return allRows;
+    }
+
+    private int writeBuckets(String tableName, List<Map<String, Object>> allRows, int targetCount,
+                             List<String> errors, Set<Path> writtenPartitions) {
+        int partitionsCreated = 0;
+        if (allRows.isEmpty()) {
+            return partitionsCreated;
+        }
+        Map<Integer, List<Map<String, Object>>> buckets = bucketize(allRows, targetCount);
+        for (Map.Entry<Integer, List<Map<String, Object>>> entry : buckets.entrySet()) {
+            int index = entry.getKey();
+            Path partitionDir = getDataDir(tableName).resolve(tableName)
+                    .resolve(PARTITION_PREFIX + index);
+            try {
+                writePartitionRows(tableName, partitionDir, entry.getValue());
+                partitionsCreated++;
+                writtenPartitions.add(partitionDir);
+            } catch (Exception e) {
+                errors.add("Failed to write partition " + partitionDir + ": " + e.getMessage());
+                logger.warn("Rebalance failed to write partition {}: {}", partitionDir, e.getMessage());
+            }
+        }
+        return partitionsCreated;
+    }
+
+    private int deleteOldPartitions(List<Path> oldPartitions, Set<Path> writtenPartitions) {
+        int partitionsRemoved = 0;
+        for (Path partition : oldPartitions) {
+            // Never delete a partition path that was just rewritten (when the
+            // old and new layouts share low indexes of the part= range).
+            if (writtenPartitions.contains(partition)) {
+                continue;
+            }
+            if (deleteTree(partition)) {
+                partitionsRemoved++;
+            }
+        }
+        return partitionsRemoved;
     }
 
     /**

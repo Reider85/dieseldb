@@ -224,42 +224,63 @@ public final class AvroSchemaManager {
             return issues;
         }
 
+        Map<String, Schema.Field> existingFields = collectExistingFields(existing);
+        Map<String, Class<?>> types = caseInsensitiveTypes(columnTypes);
+        Set<String> columnNames = collectColumnNames(columns);
+
+        // Check columns in DieselDB schema against existing Avro fields
+        for (String col : columns) {
+            checkColumnCompatibility(col, existingFields, types, issues);
+        }
+
+        // Check fields in Avro that are missing from DieselDB columns
+        checkMissingAvroFields(existing, columnNames, issues);
+
+        return issues;
+    }
+
+    private static Map<String, Schema.Field> collectExistingFields(Schema existing) {
         Map<String, Schema.Field> existingFields = new LinkedHashMap<>();
         for (Schema.Field f : existing.getFields()) {
             existingFields.put(f.name().toLowerCase(), f);
         }
-        Map<String, Class<?>> types = caseInsensitiveTypes(columnTypes);
+        return existingFields;
+    }
+
+    private static Set<String> collectColumnNames(List<String> columns) {
         Set<String> columnNames = new HashSet<>(columns.size());
         for (String col : columns) {
             columnNames.add(col.toLowerCase());
         }
+        return columnNames;
+    }
 
-        // Check columns in DieselDB schema against existing Avro fields
-        for (String col : columns) {
-            Schema.Field avroField = existingFields.get(col.toLowerCase());
-            if (avroField == null) {
-                issues.add("Column '" + col + "' exists in DieselDB but not in Avro schema");
-                continue;
-            }
-            Class<?> expectedType = types.get(col);
-            if (expectedType != null) {
-                Class<?> actualJavaType = AvroTypeMapper.toJavaType(avroField.schema());
-                if (actualJavaType != null && !expectedType.equals(actualJavaType)) {
-                    issues.add("Column '" + col + "': type mismatch — DieselDB="
-                            + expectedType.getSimpleName()
-                            + ", Avro=" + actualJavaType.getSimpleName());
-                }
-            }
+    private static void checkColumnCompatibility(String col, Map<String, Schema.Field> existingFields,
+                                                 Map<String, Class<?>> types, List<String> issues) {
+        Schema.Field avroField = existingFields.get(col.toLowerCase());
+        if (avroField == null) {
+            issues.add("Column '" + col + "' exists in DieselDB but not in Avro schema");
+            return;
         }
+        Class<?> expectedType = types.get(col);
+        if (expectedType == null) {
+            return;
+        }
+        Class<?> actualJavaType = AvroTypeMapper.toJavaType(avroField.schema());
+        if (actualJavaType != null && !expectedType.equals(actualJavaType)) {
+            issues.add("Column '" + col + "': type mismatch — DieselDB="
+                    + expectedType.getSimpleName()
+                    + ", Avro=" + actualJavaType.getSimpleName());
+        }
+    }
 
-        // Check fields in Avro that are missing from DieselDB columns
+    private static void checkMissingAvroFields(Schema existing, Set<String> columnNames,
+                                               List<String> issues) {
         for (Schema.Field f : existing.getFields()) {
             if (!columnNames.contains(f.name().toLowerCase())) {
                 issues.add("Avro field '" + f.name() + "' exists but not in DieselDB columns");
             }
         }
-
-        return issues;
     }
 
     // ─── Internals ──────────────────────────────────────────────────

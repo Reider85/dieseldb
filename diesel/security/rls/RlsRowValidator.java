@@ -34,37 +34,50 @@ public final class RlsRowValidator {
         }
     }
 
+    private static final class PermissiveState {
+        private boolean hasPermissive;
+        private boolean matched;
+        private String firstName;
+        private String firstExpression;
+
+        private void observe(boolean satisfied, String name, String expression) {
+            if (!hasPermissive) {
+                firstName = name;
+                firstExpression = expression;
+            }
+            hasPermissive = true;
+            matched |= satisfied;
+        }
+    }
+
     public static void validate(Table table, Map<String, Object> row) {
         Check check = ACTIVE.get();
         if (check == null || table == null
                 || !table.getName().equalsIgnoreCase(check.tableName())) {
             return;
         }
-        boolean hasPermissive = false;
-        boolean permissiveMatched = false;
-        String firstPermissiveName = null;
-        String firstPermissiveExpression = null;
+        PermissiveState state = new PermissiveState();
         for (int i = 0; i < check.expressions().size(); i++) {
-            String expression = check.expressions().get(i);
-            String name = check.policyNames().get(i);
-            boolean satisfied = ViewConditionEvaluator.satisfies(table, name, expression, row);
-            RowLevelSecurityPolicy.Kind kind = i < check.kinds().size()
-                    ? check.kinds().get(i) : RowLevelSecurityPolicy.Kind.PERMISSIVE;
-            if (kind == RowLevelSecurityPolicy.Kind.RESTRICTIVE) {
-                if (!satisfied) {
-                    throw denied(name, expression, table.getName());
-                }
-            } else {
-                if (!hasPermissive) {
-                    firstPermissiveName = name;
-                    firstPermissiveExpression = expression;
-                }
-                hasPermissive = true;
-                permissiveMatched |= satisfied;
-            }
+            validatePolicy(check, i, table, row, state);
         }
-        if (hasPermissive && !permissiveMatched) {
-            throw denied(firstPermissiveName, firstPermissiveExpression, table.getName());
+        if (state.hasPermissive && !state.matched) {
+            throw denied(state.firstName, state.firstExpression, table.getName());
+        }
+    }
+
+    private static void validatePolicy(Check check, int index, Table table,
+                                       Map<String, Object> row, PermissiveState state) {
+        String expression = check.expressions().get(index);
+        String name = check.policyNames().get(index);
+        boolean satisfied = ViewConditionEvaluator.satisfies(table, name, expression, row);
+        RowLevelSecurityPolicy.Kind kind = index < check.kinds().size()
+                ? check.kinds().get(index) : RowLevelSecurityPolicy.Kind.PERMISSIVE;
+        if (kind == RowLevelSecurityPolicy.Kind.RESTRICTIVE) {
+            if (!satisfied) {
+                throw denied(name, expression, table.getName());
+            }
+        } else {
+            state.observe(satisfied, name, expression);
         }
     }
 

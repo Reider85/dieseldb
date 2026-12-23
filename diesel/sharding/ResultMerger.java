@@ -36,54 +36,74 @@ public final class ResultMerger {
             groups.put(new ArrayList<>(), new Bucket());
         }
         for (Object shardResult : shardResults) {
-            if (!(shardResult instanceof List<?> rows)) {
-                continue;
-            }
-            for (Object rowValue : rows) {
-                if (!(rowValue instanceof Map<?, ?> rawRow)) {
-                    continue;
-                }
-                Map<String, Object> row = new LinkedHashMap<>();
-                rawRow.forEach((key, value) -> row.put(String.valueOf(key), value));
-                List<Object> groupKey = new ArrayList<>();
-                for (OutputColumn column : columns) {
-                    if (column.aggregate == null) {
-                        groupKey.add(groupValue(row, column.partialKey));
-                    }
-                }
-                Bucket bucket = groups.computeIfAbsent(groupKey, ignored -> new Bucket());
-                for (OutputColumn column : columns) {
-                    if (column.aggregate == null) {
-                        bucket.groupValues.putIfAbsent(column.resultKey,
-                                groupValue(row, column.partialKey));
-                    } else {
-                        for (String key : column.aggregate.partialKeys()) {
-                            bucket.partials.computeIfAbsent(key, ignored -> new ArrayList<>())
-                                    .add(row.get(key));
-                        }
-                    }
-                }
+            if (shardResult instanceof List<?> rows) {
+                accumulateShardRows(groups, rows);
             }
         }
         List<Map<String, Object>> merged = new ArrayList<>();
         for (Bucket bucket : groups.values()) {
-            Map<String, Object> result = new LinkedHashMap<>();
-            for (OutputColumn column : columns) {
-                if (column.aggregate == null) {
-                    result.put(column.resultKey, bucket.groupValues.get(column.resultKey));
-                    continue;
-                }
-                List<String> keys = column.aggregate.partialKeys();
-                Object value = keys.size() == 1
-                        ? column.aggregate.mergeValues(bucket.partials.getOrDefault(keys.get(0), List.of()))
-                        : column.aggregate.mergeAvg(
-                                bucket.partials.getOrDefault(keys.get(0), List.of()),
-                                bucket.partials.getOrDefault(keys.get(1), List.of()));
-                result.put(column.resultKey, value);
-            }
-            merged.add(result);
+            merged.add(mergeBucket(bucket));
         }
         return merged;
+    }
+
+    private void accumulateShardRows(Map<List<Object>, Bucket> groups, List<?> rows) {
+        for (Object rowValue : rows) {
+            if (rowValue instanceof Map<?, ?> rawRow) {
+                accumulateRow(groups, rawRow);
+            }
+        }
+    }
+
+    private void accumulateRow(Map<List<Object>, Bucket> groups, Map<?, ?> rawRow) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        rawRow.forEach((key, value) -> row.put(String.valueOf(key), value));
+        Bucket bucket = groups.computeIfAbsent(groupKey(row), ignored -> new Bucket());
+        for (OutputColumn column : columns) {
+            if (column.aggregate == null) {
+                bucket.groupValues.putIfAbsent(column.resultKey,
+                        groupValue(row, column.partialKey));
+            } else {
+                accumulatePartials(bucket, row, column.aggregate);
+            }
+        }
+    }
+
+    private List<Object> groupKey(Map<String, Object> row) {
+        List<Object> groupKey = new ArrayList<>();
+        for (OutputColumn column : columns) {
+            if (column.aggregate == null) {
+                groupKey.add(groupValue(row, column.partialKey));
+            }
+        }
+        return groupKey;
+    }
+
+    private static void accumulatePartials(Bucket bucket, Map<String, Object> row,
+                                           DistributedAggregate aggregate) {
+        for (String key : aggregate.partialKeys()) {
+            bucket.partials.computeIfAbsent(key, ignored -> new ArrayList<>()).add(row.get(key));
+        }
+    }
+
+    private Map<String, Object> mergeBucket(Bucket bucket) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (OutputColumn column : columns) {
+            result.put(column.resultKey, mergeColumn(bucket, column));
+        }
+        return result;
+    }
+
+    private static Object mergeColumn(Bucket bucket, OutputColumn column) {
+        if (column.aggregate == null) {
+            return bucket.groupValues.get(column.resultKey);
+        }
+        List<String> keys = column.aggregate.partialKeys();
+        return keys.size() == 1
+                ? column.aggregate.mergeValues(bucket.partials.getOrDefault(keys.get(0), List.of()))
+                : column.aggregate.mergeAvg(
+                        bucket.partials.getOrDefault(keys.get(0), List.of()),
+                        bucket.partials.getOrDefault(keys.get(1), List.of()));
     }
 
     private static Object groupValue(Map<String, Object> row, String key) {

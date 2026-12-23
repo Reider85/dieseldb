@@ -373,6 +373,23 @@ public final class AvroBufferManager implements Closeable {
         if (value instanceof ByteBuffer bb) {
             return bb.remaining() + 8;
         }
+        int fixed = estimateFixedScalarBytes(value);
+        if (fixed >= 0) {
+            return fixed;
+        }
+        if (value instanceof Map<?, ?> map) {
+            return estimateMapBytes(map);
+        }
+        if (value instanceof Collection<?> col) {
+            return estimateCollectionBytes(col);
+        }
+        if (value instanceof Object[] arr) {
+            return estimateObjectArrayBytes(arr);
+        }
+        return 16;
+    }
+
+    private static int estimateFixedScalarBytes(Object value) {
         if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Float) {
             return 4;
         }
@@ -382,28 +399,31 @@ public final class AvroBufferManager implements Closeable {
         if (value instanceof Boolean) {
             return 1;
         }
-        if (value instanceof Map<?, ?> map) {
-            int sum = 0;
-            for (Map.Entry<?, ?> e : map.entrySet()) {
-                sum += estimateScalarBytes(e.getKey()) + estimateScalarBytes(e.getValue());
-            }
-            return sum;
+        return -1;
+    }
+
+    private static int estimateMapBytes(Map<?, ?> map) {
+        int sum = 0;
+        for (Map.Entry<?, ?> e : map.entrySet()) {
+            sum += estimateScalarBytes(e.getKey()) + estimateScalarBytes(e.getValue());
         }
-        if (value instanceof Collection<?> col) {
-            int sum = 0;
-            for (Object o : col) {
-                sum += estimateScalarBytes(o);
-            }
-            return sum;
+        return sum;
+    }
+
+    private static int estimateCollectionBytes(Collection<?> col) {
+        int sum = 0;
+        for (Object o : col) {
+            sum += estimateScalarBytes(o);
         }
-        if (value instanceof Object[] arr) {
-            int sum = 0;
-            for (Object o : arr) {
-                sum += estimateScalarBytes(o);
-            }
-            return sum;
+        return sum;
+    }
+
+    private static int estimateObjectArrayBytes(Object[] arr) {
+        int sum = 0;
+        for (Object o : arr) {
+            sum += estimateScalarBytes(o);
         }
-        return 16;
+        return sum;
     }
 
     /**

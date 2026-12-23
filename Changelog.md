@@ -1461,3 +1461,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.73 Fix SonarQube S3776 part 1/4: reduce cognitive complexity in 83 methods across 32 files
 
 3.6.74 Fix SonarQube S3776 part 2/4: reduce cognitive complexity in 83 methods across 31 files
+
+3.6.75 Fix SonarQube S3776 part 3/4: reduce cognitive complexity in 83 methods across 36 files

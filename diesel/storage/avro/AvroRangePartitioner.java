@@ -535,56 +535,29 @@ public class AvroRangePartitioner {
         RangeBoundary a = findBoundaryByIndex(indexA);
         RangeBoundary b = findBoundaryByIndex(indexB);
         if (a == null || b == null) {
-            List<String> errs = new ArrayList<>();
-            if (a == null) errs.add(StorageMessageConstants.RANGE_INDEX_PREFIX + indexA + StorageMessageConstants.NOT_FOUND_SUFFIX);
-            if (b == null) errs.add(StorageMessageConstants.RANGE_INDEX_PREFIX + indexB + StorageMessageConstants.NOT_FOUND_SUFFIX);
             return new RangeSplitReport(boundaries.size(), boundaries.size(),
-                    0L, 0, 0, false, Collections.unmodifiableList(errs));
+                    0L, 0, 0, false,
+                    Collections.unmodifiableList(missingBoundaryErrors(a, b, indexA, indexB)));
         }
 
         List<String> errors = new ArrayList<>();
         int oldCount = boundaries.size();
 
         try {
-            double mergedLow = Math.min(a.lowerInclusive(), b.lowerInclusive());
-            double mergedHigh = Math.max(a.upperInclusive(), b.upperInclusive());
-            RangeBoundary merged = new RangeBoundary(-1, mergedLow, mergedHigh);
+            RangeBoundary merged = new RangeBoundary(-1,
+                    Math.min(a.lowerInclusive(), b.lowerInclusive()),
+                    Math.max(a.upperInclusive(), b.upperInclusive()));
 
-            // Read rows from both range directories using strategy
-            List<Map<String, Object>> rows = new ArrayList<>();
-            Path dirA = getDataDir(tableName).resolve(tableName)
-                    .resolve(PARTITION_PREFIX + formatBoundary(a));
-            Path dirB = getDataDir(tableName).resolve(tableName)
-                    .resolve(PARTITION_PREFIX + formatBoundary(b));
-            if (Files.exists(dirA)) {
-                rows.addAll(strategy.readPartitionRows(tableName, dirA));
-            }
-            if (Files.exists(dirB)) {
-                rows.addAll(strategy.readPartitionRows(tableName, dirB));
-            }
+            Path dirA = rangeDir(tableName, a);
+            Path dirB = rangeDir(tableName, b);
+            List<Map<String, Object>> rows = readRangeRows(tableName, dirA, dirB);
 
             // Write to the merged directory using strategy
-            Path mergedDir = getDataDir(tableName).resolve(tableName)
-                    .resolve(PARTITION_PREFIX + formatBoundary(merged));
-            int rangesCreated = 0;
-            if (!rows.isEmpty()) {
-                try {
-                    strategy.writePartitionRows(tableName, mergedDir, rows);
-                    rangesCreated = 1;
-                } catch (Exception e) {
-                    errors.add("Failed to write merged partition: " + e.getMessage());
-                    logger.warn("mergeRanges failed to write {}: {}",
-                            mergedDir, e.getMessage());
-                }
-            }
+            Path mergedDir = rangeDir(tableName, merged);
+            int rangesCreated = writeMergedRows(tableName, mergedDir, rows, errors);
 
             // Remove old range directories
-            int rangesRemoved = 0;
-            for (Path old : List.of(dirA, dirB)) {
-                if (Files.exists(old) && !old.equals(mergedDir) && deleteTree(old)) {
-                    rangesRemoved++;
-                }
-            }
+            int rangesRemoved = removeOldRangeDirs(List.of(dirA, dirB), mergedDir);
 
             // Replace boundaries
             boundaries.removeIf(bb -> bb.index() == indexA || bb.index() == indexB);
@@ -602,6 +575,60 @@ public class AvroRangePartitioner {
             return new RangeSplitReport(oldCount, boundaries.size(),
                     0L, 0, 0, false, Collections.unmodifiableList(errors));
         }
+    }
+
+    private static List<String> missingBoundaryErrors(RangeBoundary a, RangeBoundary b,
+                                                      int indexA, int indexB) {
+        List<String> errs = new ArrayList<>();
+        if (a == null) errs.add(StorageMessageConstants.RANGE_INDEX_PREFIX + indexA + StorageMessageConstants.NOT_FOUND_SUFFIX);
+        if (b == null) errs.add(StorageMessageConstants.RANGE_INDEX_PREFIX + indexB + StorageMessageConstants.NOT_FOUND_SUFFIX);
+        return errs;
+    }
+
+    private Path rangeDir(String tableName, RangeBoundary boundary) {
+        return getDataDir(tableName).resolve(tableName)
+                .resolve(PARTITION_PREFIX + formatBoundary(boundary));
+    }
+
+    private List<Map<String, Object>> readRangeRows(String tableName, Path dirA, Path dirB)
+            throws IOException {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (Files.exists(dirA)) {
+            rows.addAll(strategy.readPartitionRows(tableName, dirA));
+        }
+        if (Files.exists(dirB)) {
+            rows.addAll(strategy.readPartitionRows(tableName, dirB));
+        }
+        return rows;
+    }
+
+    private int writeMergedRows(String tableName, Path mergedDir,
+                                List<Map<String, Object>> rows, List<String> errors) {
+        if (rows.isEmpty()) {
+            return 0;
+        }
+        try {
+            strategy.writePartitionRows(tableName, mergedDir, rows);
+            return 1;
+        } catch (Exception e) {
+            errors.add("Failed to write merged partition: " + e.getMessage());
+            logger.warn("mergeRanges failed to write {}: {}", mergedDir, e.getMessage());
+            return 0;
+        }
+    }
+
+    private int removeOldRangeDirs(List<Path> oldDirs, Path mergedDir) {
+        int rangesRemoved = 0;
+        for (Path old : oldDirs) {
+            if (deleteOldRangeDir(old, mergedDir)) {
+                rangesRemoved++;
+            }
+        }
+        return rangesRemoved;
+    }
+
+    private boolean deleteOldRangeDir(Path old, Path mergedDir) {
+        return Files.exists(old) && !old.equals(mergedDir) && deleteTree(old);
     }
 
     // ─── Range introspection ────────────────────────────────────────

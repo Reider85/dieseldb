@@ -122,40 +122,65 @@ public class AvroDatePartitioner {
      */
     private LocalDate parseDateString(String dateString) {
         String trimmed = dateString.trim();
+        // Try standard ISO-8601 format first
+        LocalDate parsed = tryParseIsoDate(trimmed);
+        if (parsed != null) return parsed;
+        // Try LocalDateTime format (ISO with 'T' separator)
+        parsed = tryParseIsoDateTime(trimmed);
+        if (parsed != null) return parsed;
+        // Try LocalDateTime with a space separator
+        parsed = tryParseSpaceDateTime(trimmed);
+        if (parsed != null) return parsed;
+        // Try with time zone
+        parsed = tryParseZonedDateTime(trimmed);
+        if (parsed != null) return parsed;
+        return parseEpochDate(dateString, trimmed);
+    }
+
+    private static LocalDate tryParseIsoDate(String trimmed) {
         try {
-            // Try standard ISO-8601 format first
             return LocalDate.parse(trimmed);
-        } catch (DateTimeParseException e1) {
-            try {
-                // Try LocalDateTime format (ISO with 'T' separator)
-                LocalDateTime dateTime = LocalDateTime.parse(trimmed);
-                return dateTime.toLocalDate();
-            } catch (DateTimeParseException e2) {
-                try {
-                    // Try LocalDateTime with a space separator
-                    LocalDateTime dateTime = LocalDateTime.parse(trimmed, SPACE_DATE_TIME);
-                    return dateTime.toLocalDate();
-                } catch (DateTimeParseException e3) {
-                    try {
-                        // Try with time zone
-                        ZonedDateTime zonedDateTime = ZonedDateTime.parse(trimmed);
-                        return zonedDateTime.toLocalDate();
-                    } catch (DateTimeParseException e4) {
-try {
-                        // Numeric epoch: epoch-day (small) or epoch-millis (large).
-                        long numeric = Long.parseLong(trimmed);
-                        if (Math.abs(numeric) < 100_000_000_000L) {
-                            return LocalDate.ofEpochDay(numeric);
-                        }
-                        return Instant.ofEpochMilli(numeric)
-                                .atZone(config.getZoneId()).toLocalDate();
-                    } catch (NumberFormatException | DateTimeException nfe) {
-                        logger.warn("Failed to parse date string: {}", dateString);
-                        return null;
-                    }
-                    }
-                }
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    private static LocalDate tryParseIsoDateTime(String trimmed) {
+        try {
+            return LocalDateTime.parse(trimmed).toLocalDate();
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    private static LocalDate tryParseSpaceDateTime(String trimmed) {
+        try {
+            return LocalDateTime.parse(trimmed, SPACE_DATE_TIME).toLocalDate();
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    private static LocalDate tryParseZonedDateTime(String trimmed) {
+        try {
+            return ZonedDateTime.parse(trimmed).toLocalDate();
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    private LocalDate parseEpochDate(String dateString, String trimmed) {
+        try {
+            // Numeric epoch: epoch-day (small) or epoch-millis (large).
+            long numeric = Long.parseLong(trimmed);
+            if (Math.abs(numeric) < 100_000_000_000L) {
+                return LocalDate.ofEpochDay(numeric);
             }
+            return Instant.ofEpochMilli(numeric)
+                    .atZone(config.getZoneId()).toLocalDate();
+        } catch (NumberFormatException | DateTimeException nfe) {
+            logger.warn("Failed to parse date string: {}", dateString);
+            return null;
         }
     }
     

@@ -123,40 +123,55 @@ public final class AvroParallelReader implements Closeable {
             this.blocks = scanBlocks(avroFile, probe.getSyncMarker(), probe.getPosition());
         }
 
+        long[] totals = summarizeBlocks();
+        boolean sequential = shouldRunSequentially(totals[1]);
+        this.parallelEnabled = !sequential;
+        if (sequential) {
+            this.partitions = blocks.isEmpty() ? List.of() : List.of(new int[]{0, blocks.size()});
+            this.partitionLoads = blocks.isEmpty() ? List.of() : List.of(totals[0]);
+        } else {
+            this.partitions = buildPartitions(blocks, resolveWorkerCount());
+            this.partitionLoads = computePartitionLoads();
+        }
+        LOGGER.debug("AvroParallelReader opened {} ({} blocks, {} rows, parallel={}, {} partitions)",
+                avroFile, blocks.size(), totals[1], parallelEnabled, partitions.size());
+    }
+
+    private long[] summarizeBlocks() {
         long totalPayload = 0;
         long totalRows = 0;
         for (BlockEntry b : blocks) {
             totalPayload += b.payloadSize;
             totalRows += b.recordCount;
         }
+        return new long[]{totalPayload, totalRows};
+    }
+
+    private boolean shouldRunSequentially(long totalRows) {
         boolean multiBlock = blocks.size() > 1;
         boolean enoughRows = totalRows >= threshold;
         boolean enoughThreads = maxThreads == 0
                 ? Runtime.getRuntime().availableProcessors() > 1
                 : maxThreads > 1;
-        boolean sequential = !multiBlock || !enoughRows || !enoughThreads;
+        return !multiBlock || !enoughRows || !enoughThreads;
+    }
 
-        if (sequential) {
-            this.parallelEnabled = false;
-            this.partitions = blocks.isEmpty() ? List.of() : List.of(new int[]{0, blocks.size()});
-            this.partitionLoads = blocks.isEmpty() ? List.of() : List.of(totalPayload);
-        } else {
-            int workers = maxThreads == 0
-                    ? Math.min(Runtime.getRuntime().availableProcessors(), blocks.size())
-                    : Math.min(maxThreads, blocks.size());
-            this.parallelEnabled = true;
-            this.partitions = buildPartitions(blocks, workers);
-            this.partitionLoads = new ArrayList<>(partitions.size());
-            for (int[] p : partitions) {
-                long w = 0;
-                for (int i = p[0]; i < p[1]; i++) {
-                    w += blocks.get(i).payloadSize;
-                }
-                partitionLoads.add(w);
+    private int resolveWorkerCount() {
+        return maxThreads == 0
+                ? Math.min(Runtime.getRuntime().availableProcessors(), blocks.size())
+                : Math.min(maxThreads, blocks.size());
+    }
+
+    private List<Long> computePartitionLoads() {
+        List<Long> loads = new ArrayList<>(partitions.size());
+        for (int[] p : partitions) {
+            long w = 0;
+            for (int i = p[0]; i < p[1]; i++) {
+                w += blocks.get(i).payloadSize;
             }
+            loads.add(w);
         }
-        LOGGER.debug("AvroParallelReader opened {} ({} blocks, {} rows, parallel={}, {} partitions)",
-                avroFile, blocks.size(), totalRows, parallelEnabled, partitions.size());
+        return loads;
     }
 
     // ─── Index scan (byte-level walk, no record decoding) ─────────────

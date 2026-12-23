@@ -174,23 +174,7 @@ class SqlParsingUtils {
                     outside.setLength(0);
                 }
                 result.append(c);
-                i++;
-                while (i < n) {
-                    char literalChar = input.charAt(i);
-                    result.append(literalChar);
-                    i++;
-                    if (literalChar == '\\' && i < n) {
-                        result.append(input.charAt(i));
-                        i++;
-                    } else if (literalChar == '\'') {
-                        if (i < n && input.charAt(i) == '\'') {
-                            result.append(input.charAt(i));
-                            i++;
-                        } else {
-                            break;
-                        }
-                    }
-                }
+                i = appendQuotedLiteral(input, i + 1, result);
             } else {
                 outside.append(c);
                 i++;
@@ -200,6 +184,28 @@ class SqlParsingUtils {
             result.append(transform.apply(outside.toString()));
         }
         return result.toString();
+    }
+
+    private static int appendQuotedLiteral(String input, int start, StringBuilder result) {
+        int i = start;
+        int n = input.length();
+        while (i < n) {
+            char literalChar = input.charAt(i);
+            result.append(literalChar);
+            i++;
+            if (literalChar == '\\' && i < n) {
+                result.append(input.charAt(i));
+                i++;
+            } else if (literalChar == '\'') {
+                if (i < n && input.charAt(i) == '\'') {
+                    result.append(input.charAt(i));
+                    i++;
+                } else {
+                    return i;
+                }
+            }
+        }
+        return i;
     }
 
     /**

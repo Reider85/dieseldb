@@ -212,37 +212,40 @@ LOGGER.info("Base backup shipped: {} files, startLsn={}",
                 // Read in maximum possible batches to minimize processing overhead
                 int batchSize = Math.min(1000, (int)(lastLsn - nextLsn + 1));
                 List<WALEntry> batch = source.readRange(nextLsn, nextLsn + batchSize - 1);
-                
-                // Validate that we got the expected number of entries
                 if (batch.size() < batchSize && lastLsn > nextLsn) {
-                    LOGGER.warn( 
-                            "Batch size mismatch: expected {}, got {} for range {}-{}", 
+                    LOGGER.warn(
+                            "Batch size mismatch: expected {}, got {} for range {}-{}",
                             batchSize, batch.size(), nextLsn, nextLsn + batchSize - 1);
-                    // Fall back to single-entry processing to avoid gaps
-                    for (WALEntry entry : batch) {
-                        ReplicationWire.writeFrame(out, ReplicationWire.TYPE_WAL_ENTRY, entry.toBytes());
-                        nextLsn = entry.getLsn() + 1;
-                    }
-                } else {
-                    // Batch write frames to reduce socket overhead
-                    for (WALEntry entry : batch) {
-                        ReplicationWire.writeFrame(out, ReplicationWire.TYPE_WAL_ENTRY, entry.toBytes());
-                        nextLsn = entry.getLsn() + 1;
-                    }
                 }
+                nextLsn = writeBatch(out, batch);
                 lastHeartbeat = System.nanoTime();
                 drainAcks(in);
             } else {
-                long now = System.nanoTime();
-                if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS * 1_000_000L) {
-                    ReplicationWire.writeFrame(out, ReplicationWire.TYPE_HEARTBEAT,
-                            ReplicationWire.longPayload(lastLsn));
-                    lastHeartbeat = now;
-                }
+                lastHeartbeat = sendHeartbeat(out, lastLsn, lastHeartbeat);
                 drainAcks(in);
                 sleepQuietly(POLL_INTERVAL_MS);
             }
         }
+    }
+
+    private static long writeBatch(DataOutputStream out, List<WALEntry> batch) throws IOException {
+        long nextLsn = 0;
+        for (WALEntry entry : batch) {
+            ReplicationWire.writeFrame(out, ReplicationWire.TYPE_WAL_ENTRY, entry.toBytes());
+            nextLsn = entry.getLsn() + 1;
+        }
+        return nextLsn;
+    }
+
+    private static long sendHeartbeat(DataOutputStream out, long lastLsn, long lastHeartbeat)
+            throws IOException {
+        long now = System.nanoTime();
+        if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS * 1_000_000L) {
+            ReplicationWire.writeFrame(out, ReplicationWire.TYPE_HEARTBEAT,
+                    ReplicationWire.longPayload(lastLsn));
+            return now;
+        }
+        return lastHeartbeat;
     }
 
     /**

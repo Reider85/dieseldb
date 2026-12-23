@@ -128,6 +128,46 @@ public final class DistributedQueryPlanner {
         return text.toString();
     }
 
+    private static final class AnalysisBuilder {
+        private final List<String> groupBy;
+        private final List<DistributedAggregate> aggregates = new ArrayList<>();
+        private final List<ResultMerger.OutputColumn> output = new ArrayList<>();
+        private final List<String> rewritten = new ArrayList<>();
+        private int aggregateIndex;
+
+        private AnalysisBuilder(List<String> groupBy) {
+            this.groupBy = groupBy;
+        }
+
+        private boolean addItem(String item) {
+            DistributedAggregate aggregate = DistributedAggregate.parseItem(item, aggregateIndex);
+            if (aggregate != null) {
+                aggregateIndex++;
+                aggregates.add(aggregate);
+                output.add(new ResultMerger.OutputColumn(aggregate.resultKey(), null, aggregate));
+                rewritten.addAll(aggregate.renderPartialItems());
+                return true;
+            }
+            return addGroupItem(item);
+        }
+
+        private boolean addGroupItem(String item) {
+            if (DistributedAggregate.containsAggregate(item)) {
+                return false;
+            }
+            if (groupBy == null || groupBy.isEmpty()) {
+                return false;
+            }
+            GroupItem group = parseGroupItem(item);
+            if (group == null || !groupBy.contains(group.column())) {
+                return false;
+            }
+            output.add(new ResultMerger.OutputColumn(group.resultKey(), group.columnText(), null));
+            rewritten.add(group.expression());
+            return true;
+        }
+    }
+
     private static Analysis analyze(String statement) {
         int itemsStart = afterSelect(statement);
         if (itemsStart < 0) {
@@ -146,36 +186,16 @@ public final class DistributedQueryPlanner {
             return null;
         }
         List<String> groupBy = groupByColumns(statement);
-        List<DistributedAggregate> aggregates = new ArrayList<>();
-        List<ResultMerger.OutputColumn> output = new ArrayList<>();
-        List<String> rewritten = new ArrayList<>();
-        int aggregateIndex = 0;
+        AnalysisBuilder builder = new AnalysisBuilder(groupBy);
         for (String item : items) {
-            DistributedAggregate aggregate = DistributedAggregate.parseItem(item, aggregateIndex);
-            if (aggregate != null) {
-                aggregateIndex++;
-                aggregates.add(aggregate);
-                output.add(new ResultMerger.OutputColumn(aggregate.resultKey(), null, aggregate));
-                rewritten.addAll(aggregate.renderPartialItems());
-                continue;
-            }
-            if (DistributedAggregate.containsAggregate(item)) {
+            if (!builder.addItem(item)) {
                 return null;
             }
-            if (groupBy == null || groupBy.isEmpty()) {
-                return null;
-            }
-            GroupItem group = parseGroupItem(item);
-            if (group == null || !groupBy.contains(group.column())) {
-                return null;
-            }
-            output.add(new ResultMerger.OutputColumn(group.resultKey(), group.columnText(), null));
-            rewritten.add(group.expression());
         }
-        if (aggregates.isEmpty()) {
+        if (builder.aggregates.isEmpty()) {
             return null;
         }
-        return new Analysis(aggregates, output, rewritten,
+        return new Analysis(builder.aggregates, builder.output, builder.rewritten,
                 groupBy == null ? List.of() : groupBy);
     }
 
@@ -246,32 +266,58 @@ public final class DistributedQueryPlanner {
         return matcher.find() ? matcher.end() : -1;
     }
 
-    private static int findTopLevel(String sql, String keyword, int from) {
-        int depth = 0;
-        boolean single = false;
-        boolean quoted = false;
-        for (int i = from; i <= sql.length() - keyword.length(); i++) {
+    private static final class TokenScanner {
+        private int depth;
+        private boolean single;
+        private boolean quoted;
+
+        /** 0 = ordinary character, 1 = quote delimiter, 2 = doubled quote (skip next character). */
+        private int consumeQuote(String sql, int i) {
             char c = sql.charAt(i);
             if (c == '\'' && !quoted) {
                 if (single && i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                    i++;
-                    continue;
+                    return 2;
                 }
                 single = !single;
-                continue;
+                return 1;
             }
             if (c == '"' && !single) {
                 quoted = !quoted;
-                continue;
+                return 1;
             }
-            if (single || quoted) {
-                continue;
-            }
+            return 0;
+        }
+
+        private boolean insideQuotes() {
+            return single || quoted;
+        }
+
+        private void updateDepth(char c) {
             if (c == '(') {
                 depth++;
             } else if (c == ')') {
                 depth--;
-            } else if (depth == 0 && matchesKeyword(sql, i, keyword)) {
+            }
+        }
+    }
+
+    private static int findTopLevel(String sql, String keyword, int from) {
+        TokenScanner scanner = new TokenScanner();
+        for (int i = from; i <= sql.length() - keyword.length(); i++) {
+            int quote = scanner.consumeQuote(sql, i);
+            if (quote != 0) {
+                if (quote == 2) {
+                    i++;
+                }
+                continue;
+            }
+            if (scanner.insideQuotes()) {
+                continue;
+            }
+            char c = sql.charAt(i);
+            if (c == '(' || c == ')') {
+                scanner.updateDepth(c);
+            } else if (scanner.depth == 0 && matchesKeyword(sql, i, keyword)) {
                 return i;
             }
         }
@@ -289,29 +335,25 @@ public final class DistributedQueryPlanner {
 
     private static List<String> splitTopLevel(String text) {
         List<String> parts = new ArrayList<>();
-        int depth = 0;
-        boolean single = false;
-        boolean quoted = false;
+        TokenScanner scanner = new TokenScanner();
         int start = 0;
         for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '\'' && !quoted) {
-                if (single && i + 1 < text.length() && text.charAt(i + 1) == '\'') {
+            int quote = scanner.consumeQuote(text, i);
+            if (quote != 0) {
+                if (quote == 2) {
                     i++;
-                    continue;
                 }
-                single = !single;
-            } else if (c == '"' && !single) {
-                quoted = !quoted;
-            } else if (!single && !quoted) {
-                if (c == '(') {
-                    depth++;
-                } else if (c == ')') {
-                    depth--;
-                } else if (c == ',' && depth == 0) {
-                    parts.add(text.substring(start, i).trim());
-                    start = i + 1;
-                }
+                continue;
+            }
+            if (scanner.insideQuotes()) {
+                continue;
+            }
+            char c = text.charAt(i);
+            if (c == '(' || c == ')') {
+                scanner.updateDepth(c);
+            } else if (c == ',' && scanner.depth == 0) {
+                parts.add(text.substring(start, i).trim());
+                start = i + 1;
             }
         }
         parts.add(text.substring(start).trim());

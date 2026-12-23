@@ -374,15 +374,23 @@ public final class AdaptiveCompressionManager {
             return StorageMessageConstants.CONTENT_MIXED;
         }
         int sample = Math.min(rows.size(), 100);
-        long textValues = 0;
-        long numericValues = 0;
-        long repeatedValues = 0;
-        long knownValues = 0;
-
         // o2 Avro-4: one frequency pass over the sample (O(sample x row_size))
         // replaces the distinct-set pass plus a countMatches re-scan of the
         // whole sample for every value occurrence (O(sample^2 x row_size)).
         // Key set is the same distinct-strings set the size-gate used before.
+        Map<String, Integer> frequency = buildStringFrequency(rows, sample);
+        PatternCounts counts = countValuePatterns(rows, sample, frequency);
+        return classifyPattern(counts);
+    }
+
+    private static final class PatternCounts {
+        long textValues;
+        long numericValues;
+        long repeatedValues;
+        long knownValues;
+    }
+
+    private static Map<String, Integer> buildStringFrequency(List<?> rows, int sample) {
         Map<String, Integer> frequency = new HashMap<>();
         for (int i = 0; i < sample; i++) {
             for (Object v : extractValues(rows.get(i))) {
@@ -391,35 +399,47 @@ public final class AdaptiveCompressionManager {
                 }
             }
         }
+        return frequency;
+    }
 
+    private static PatternCounts countValuePatterns(List<?> rows, int sample,
+                                                    Map<String, Integer> frequency) {
+        PatternCounts counts = new PatternCounts();
         for (int i = 0; i < sample; i++) {
             for (Object v : extractValues(rows.get(i))) {
-                if (v == null) {
-                    continue;
-                }
-                if (v instanceof String s && !s.isEmpty()) {
-                    textValues++;
-                    knownValues++;
-                    // A value is "repeated" when it is one of few distinct strings
-                    // seen many times in the sample.
-                    if (frequency.size() <= 8 && frequency.getOrDefault(s, 0) >= 2) {
-                        repeatedValues++;
-                    }
-                } else if (v instanceof Number || v instanceof Boolean) {
-                    numericValues++;
-                    knownValues++;
-                }
+                accumulateValue(v, frequency, counts);
             }
         }
+        return counts;
+    }
 
-        if (knownValues == 0) {
+    private static void accumulateValue(Object v, Map<String, Integer> frequency, PatternCounts counts) {
+        if (v == null) {
+            return;
+        }
+        if (v instanceof String s && !s.isEmpty()) {
+            counts.textValues++;
+            counts.knownValues++;
+            // A value is "repeated" when it is one of few distinct strings
+            // seen many times in the sample.
+            if (frequency.size() <= 8 && frequency.getOrDefault(s, 0) >= 2) {
+                counts.repeatedValues++;
+            }
+        } else if (v instanceof Number || v instanceof Boolean) {
+            counts.numericValues++;
+            counts.knownValues++;
+        }
+    }
+
+    private static String classifyPattern(PatternCounts counts) {
+        if (counts.knownValues == 0) {
             return StorageMessageConstants.CONTENT_MIXED;
         }
-        double textRatio = (double) textValues / knownValues;
-        double numericRatio = (double) numericValues / knownValues;
-        double repeatedRatio = (double) repeatedValues / Math.max(textValues, 1);
+        double textRatio = (double) counts.textValues / counts.knownValues;
+        double numericRatio = (double) counts.numericValues / counts.knownValues;
+        double repeatedRatio = (double) counts.repeatedValues / Math.max(counts.textValues, 1);
 
-        if (repeatedRatio > 0.6 && textValues > 0) {
+        if (repeatedRatio > 0.6 && counts.textValues > 0) {
             return "repetitive";
         }
         if (numericRatio > 0.7) {

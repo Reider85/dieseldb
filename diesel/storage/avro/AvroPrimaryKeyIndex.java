@@ -379,29 +379,14 @@ public void buildIndex(List<Object[]> rows) {
         if (pkColumnIndex < 0 || loaded == null || currentRows == null) {
             return false;
         }
-        int expectedCount = 0;
-        for (Object[] row : currentRows) {
-            if (extractKey(row) != null) {
-                expectedCount++;
-            }
-        }
+        int expectedCount = countNonMissingKeys(currentRows);
         if (loaded.size() != expectedCount) {
             return false;
         }
         TreeMap<Object, Integer> restored = new TreeMap<>(KEY_COMPARATOR);
         try {
             for (Map.Entry<Object, Integer> entry : loaded.entrySet()) {
-                Object key = entry.getKey();
-                Integer rowIndex = entry.getValue();
-                if (key == null || rowIndex == null || rowIndex < 0 || rowIndex >= currentRows.size()) {
-                    return false;
-                }
-                Object expectedKey = extractKey(currentRows.get(rowIndex));
-                Class<?> keyType = getKeyType();
-                if (expectedKey == null
-                        || (keyType != null && keyType != Object.class && !isInstanceOfBoxed(keyType, key))
-                        || !keysEqual(key, expectedKey)
-                        || restored.put(key, rowIndex) != null) {
+                if (!isValidRestoredEntry(entry.getKey(), entry.getValue(), currentRows, restored)) {
                     return false;
                 }
             }
@@ -411,12 +396,39 @@ public void buildIndex(List<Object[]> rows) {
         if (restored.size() != expectedCount) {
             return false;
         }
+        installRestoredIndex(restored);
+        return true;
+    }
+
+    private int countNonMissingKeys(List<Object[]> currentRows) {
+        int count = 0;
+        for (Object[] row : currentRows) {
+            if (extractKey(row) != null) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private boolean isValidRestoredEntry(Object key, Integer rowIndex, List<Object[]> currentRows,
+                                         TreeMap<Object, Integer> restored) {
+        if (key == null || rowIndex == null || rowIndex < 0 || rowIndex >= currentRows.size()) {
+            return false;
+        }
+        Object expectedKey = extractKey(currentRows.get(rowIndex));
+        Class<?> keyType = getKeyType();
+        return expectedKey != null
+                && (keyType == null || keyType == Object.class || isInstanceOfBoxed(keyType, key))
+                && keysEqual(key, expectedKey)
+                && restored.put(key, rowIndex) == null;
+    }
+
+    private void installRestoredIndex(TreeMap<Object, Integer> restored) {
         primaryKeyMap.clear();
         primaryKeyMap.putAll(restored);
         pageCache.clear();
         cacheHits = 0;
         cacheMisses = 0;
-        return true;
     }
 
     private static boolean isInstanceOfBoxed(Class<?> type, Object value) {
@@ -448,11 +460,7 @@ public void buildIndex(List<Object[]> rows) {
             return 1;
         }
         if (left instanceof Number leftNumber && right instanceof Number rightNumber) {
-            try {
-                return new BigDecimal(leftNumber.toString()).compareTo(new BigDecimal(rightNumber.toString()));
-            } catch (NumberFormatException ignored) {
-                return Double.compare(leftNumber.doubleValue(), rightNumber.doubleValue());
-            }
+            return compareNumbers(leftNumber, rightNumber);
         }
         if (left instanceof byte[] leftBytes && right instanceof byte[] rightBytes) {
             return Arrays.compareUnsigned(leftBytes, rightBytes);
@@ -460,6 +468,21 @@ public void buildIndex(List<Object[]> rows) {
         if (left instanceof ByteBuffer leftBuffer && right instanceof ByteBuffer rightBuffer) {
             return compareBuffers(leftBuffer, rightBuffer);
         }
+        Integer comparableResult = tryCompareComparable(left, right);
+        return comparableResult != null
+                ? comparableResult
+                : String.valueOf(left).compareTo(String.valueOf(right));
+    }
+
+    private static int compareNumbers(Number left, Number right) {
+        try {
+            return new BigDecimal(left.toString()).compareTo(new BigDecimal(right.toString()));
+        } catch (NumberFormatException ignored) {
+            return Double.compare(left.doubleValue(), right.doubleValue());
+        }
+    }
+
+    private static Integer tryCompareComparable(Object left, Object right) {
         if (left instanceof Comparable<?> && left.getClass().isInstance(right)) {
             try {
                 @SuppressWarnings("unchecked")
@@ -469,7 +492,7 @@ public void buildIndex(List<Object[]> rows) {
                 LOGGER.debug("Key comparison fallback to string comparison", ignored);
             }
         }
-        return String.valueOf(left).compareTo(String.valueOf(right));
+        return null;
     }
 
     private static int compareBuffers(ByteBuffer left, ByteBuffer right) {
@@ -651,56 +674,20 @@ public void buildIndex(List<Object[]> rows) {
                                                         Class<?> keyType) {
         if (!Files.exists(sidecarPath)) return null;
         try (BufferedReader r = Files.newBufferedReader(sidecarPath)) {
-            String line;
-            int expectedCount = -1;
-            long loadedFileSize = -2;
-            long loadedFileModified = -2;
-            String loadedKeyTypeName = null;
-            while ((line = r.readLine()) != null) {
-                if (line.equals("---")) break;
-                if (line.startsWith("PK_KEY_TYPE=")) {
-                    loadedKeyTypeName = line.substring(12);
-                } else if (line.startsWith("ENTRY_COUNT=")) {
-                    expectedCount = Integer.parseInt(line.substring(12));
-                } else if (line.startsWith("DATA_FILE_SIZE=")) {
-                    loadedFileSize = Long.parseLong(line.substring(15));
-                } else if (line.startsWith("DATA_FILE_MODIFIED=")) {
-                    loadedFileModified = Long.parseLong(line.substring(19));
-                }
-            }
-            if (loadedFileSize != dataFileSize || loadedFileModified != dataFileModified) {
+            SidecarHeader header = readSidecarHeader(r);
+            if (header.fileSize != dataFileSize || header.fileModified != dataFileModified) {
                 LOGGER.debug("AvroPrimaryKeyIndex sidecar stamp mismatch: file={}, mod={}",
-                        loadedFileSize != dataFileSize ? "size" : "modified");
+                        header.fileSize != dataFileSize ? "size" : "modified");
                 return null;
             }
-            Class<?> resolvedKeyType = keyType;
-            if (resolvedKeyType == null && loadedKeyTypeName != null && !loadedKeyTypeName.isBlank()) {
-                try {
-                    resolvedKeyType = Class.forName(loadedKeyTypeName);
-                } catch (ClassNotFoundException ignored) {
-                    resolvedKeyType = null;
-                }
+            Class<?> resolvedKeyType = resolveKeyType(keyType, header.keyTypeName);
+            Map<Object, Integer> map = readSidecarEntries(r, resolvedKeyType);
+            if (map == null) {
+                return null;
             }
-            Map<Object, Integer> map = new TreeMap<>(KEY_COMPARATOR);
-            while ((line = r.readLine()) != null) {
-                if (line.isBlank()) continue;
-                int tab = line.indexOf('\t');
-                if (tab < 0 || tab == line.length() - 1) {
-                    return null;
-                }
-                String keyStr = line.substring(0, tab);
-                int idx = Integer.parseInt(line.substring(tab + 1));
-                if (idx < 0) {
-                    return null;
-                }
-                Object key = deserializeKey(keyStr, resolvedKeyType);
-                if (key == null || map.put(key, idx) != null) {
-                    return null;
-                }
-            }
-            if (expectedCount >= 0 && map.size() != expectedCount) {
+            if (header.expectedCount >= 0 && map.size() != header.expectedCount) {
                 LOGGER.warn("AvroPrimaryKeyIndex sidecar entry count mismatch: expected {}, got {}",
-                        expectedCount, map.size());
+                        header.expectedCount, map.size());
                 return null;
             }
             return map;
@@ -708,6 +695,64 @@ public void buildIndex(List<Object[]> rows) {
             LOGGER.debug("AvroPrimaryKeyIndex sidecar load failed: {}", e.getMessage());
             return null;
         }
+    }
+
+    private static final class SidecarHeader {
+        int expectedCount = -1;
+        long fileSize = -2;
+        long fileModified = -2;
+        String keyTypeName;
+    }
+
+    private static SidecarHeader readSidecarHeader(BufferedReader r) throws IOException {
+        SidecarHeader header = new SidecarHeader();
+        String line;
+        while ((line = r.readLine()) != null) {
+            if (line.equals("---")) break;
+            if (line.startsWith("PK_KEY_TYPE=")) {
+                header.keyTypeName = line.substring(12);
+            } else if (line.startsWith("ENTRY_COUNT=")) {
+                header.expectedCount = Integer.parseInt(line.substring(12));
+            } else if (line.startsWith("DATA_FILE_SIZE=")) {
+                header.fileSize = Long.parseLong(line.substring(15));
+            } else if (line.startsWith("DATA_FILE_MODIFIED=")) {
+                header.fileModified = Long.parseLong(line.substring(19));
+            }
+        }
+        return header;
+    }
+
+    private static Class<?> resolveKeyType(Class<?> keyType, String loadedKeyTypeName) {
+        if (keyType != null || loadedKeyTypeName == null || loadedKeyTypeName.isBlank()) {
+            return keyType;
+        }
+        try {
+            return Class.forName(loadedKeyTypeName);
+        } catch (ClassNotFoundException ignored) {
+            return null;
+        }
+    }
+
+    private static Map<Object, Integer> readSidecarEntries(BufferedReader r, Class<?> resolvedKeyType)
+            throws IOException {
+        Map<Object, Integer> map = new TreeMap<>(KEY_COMPARATOR);
+        String line;
+        while ((line = r.readLine()) != null) {
+            if (line.isBlank()) continue;
+            int tab = line.indexOf('\t');
+            if (tab < 0 || tab == line.length() - 1) {
+                return null;
+            }
+            int idx = Integer.parseInt(line.substring(tab + 1));
+            if (idx < 0) {
+                return null;
+            }
+            Object key = deserializeKey(line.substring(0, tab), resolvedKeyType);
+            if (key == null || map.put(key, idx) != null) {
+                return null;
+            }
+        }
+        return map;
     }
 
     // ─── Internal helpers ──────────────────────────────────────────
@@ -733,83 +778,80 @@ public void buildIndex(List<Object[]> rows) {
 
     private static Object deserializeKey(String s, Class<?> targetType) {
         if ("\\N".equals(s)) return null;
-        if (targetType != null && targetType.isPrimitive()) {
-            targetType = switch (targetType.getName()) {
-                case "int" -> Integer.class;
-                case "long" -> Long.class;
-                case "short" -> Short.class;
-                case "byte" -> Byte.class;
-                case "float" -> Float.class;
-                case "double" -> Double.class;
-                case "boolean" -> Boolean.class;
-                case "char" -> Character.class;
-                default -> targetType;
-            };
-        }
+        Class<?> resolved = boxPrimitiveType(targetType);
         String raw = unescapeKey(s);
-        if (targetType == null || targetType == Object.class) {
+        if (resolved == null || resolved == Object.class) {
             return deserializeKey(raw);
         }
-        if (targetType == String.class || targetType == CharSequence.class) {
+        if (resolved == String.class || resolved == CharSequence.class) {
             return raw;
         }
-        if (targetType == Integer.class) {
-            return Integer.valueOf(raw);
+        Object basic = deserializeBasicKey(raw, resolved);
+        return basic != null ? basic : deserializeSpecialKey(raw, resolved);
+    }
+
+    private static Class<?> boxPrimitiveType(Class<?> type) {
+        if (type == null || !type.isPrimitive()) {
+            return type;
         }
-        if (targetType == Long.class) {
-            return Long.valueOf(raw);
+        return switch (type.getName()) {
+            case "int" -> Integer.class;
+            case "long" -> Long.class;
+            case "short" -> Short.class;
+            case "byte" -> Byte.class;
+            case "float" -> Float.class;
+            case "double" -> Double.class;
+            case "boolean" -> Boolean.class;
+            case "char" -> Character.class;
+            default -> type;
+        };
+    }
+
+    private static Object deserializeBasicKey(String raw, Class<?> targetType) {
+        if (targetType == Integer.class) return Integer.valueOf(raw);
+        if (targetType == Long.class) return Long.valueOf(raw);
+        if (targetType == Short.class) return Short.valueOf(raw);
+        if (targetType == Byte.class) return Byte.valueOf(raw);
+        if (targetType == Float.class) return Float.valueOf(raw);
+        if (targetType == Double.class) return Double.valueOf(raw);
+        if (targetType == Boolean.class) return parseBooleanKey(raw);
+        if (targetType == Character.class) return parseCharacterKey(raw);
+        return null;
+    }
+
+    private static Boolean parseBooleanKey(String raw) {
+        if (!"true".equalsIgnoreCase(raw) && !"false".equalsIgnoreCase(raw)) {
+            throw new IllegalArgumentException("Invalid boolean key: " + raw);
         }
-        if (targetType == Short.class) {
-            return Short.valueOf(raw);
+        return Boolean.valueOf(raw);
+    }
+
+    private static Character parseCharacterKey(String raw) {
+        if (raw.length() != 1) {
+            throw new IllegalArgumentException("Invalid character key: " + raw);
         }
-        if (targetType == Byte.class) {
-            return Byte.valueOf(raw);
-        }
-        if (targetType == Float.class) {
-            return Float.valueOf(raw);
-        }
-        if (targetType == Double.class) {
-            return Double.valueOf(raw);
-        }
-        if (targetType == Boolean.class) {
-            if (!"true".equalsIgnoreCase(raw) && !"false".equalsIgnoreCase(raw)) {
-                throw new IllegalArgumentException("Invalid boolean key: " + raw);
-            }
-            return Boolean.valueOf(raw);
-        }
-        if (targetType == Character.class) {
-            if (raw.length() != 1) {
-                throw new IllegalArgumentException("Invalid character key: " + raw);
-            }
-            return raw.charAt(0);
-        }
-        if (targetType == BigDecimal.class) {
+        return raw.charAt(0);
+    }
+
+    private static Object deserializeSpecialKey(String raw, Class<?> targetType) {
+        if (targetType == BigDecimal.class || targetType == Number.class) {
             return new BigDecimal(raw);
         }
-        if (targetType == BigInteger.class) {
-            return new BigInteger(raw);
-        }
-        if (targetType == Number.class) {
-            return new BigDecimal(raw);
-        }
-        if (targetType == LocalDate.class) {
-            return LocalDate.parse(raw);
-        }
-        if (targetType == LocalDateTime.class) {
-            return LocalDateTime.parse(raw);
-        }
-        if (targetType == Instant.class) {
-            return Instant.parse(raw);
-        }
-        if (targetType == UUID.class) {
-            return UUID.fromString(raw);
-        }
+        if (targetType == BigInteger.class) return new BigInteger(raw);
+        if (targetType == LocalDate.class) return LocalDate.parse(raw);
+        if (targetType == LocalDateTime.class) return LocalDateTime.parse(raw);
+        if (targetType == Instant.class) return Instant.parse(raw);
+        if (targetType == UUID.class) return UUID.fromString(raw);
         if (targetType == byte[].class || targetType == ByteBuffer.class) {
-            String encoded = raw.startsWith("B:") ? raw.substring(2) : raw;
-            byte[] bytes = Base64.getDecoder().decode(encoded);
-            return targetType == byte[].class ? bytes : ByteBuffer.wrap(bytes);
+            return deserializeBinaryKey(raw, targetType);
         }
         return raw;
+    }
+
+    private static Object deserializeBinaryKey(String raw, Class<?> targetType) {
+        String encoded = raw.startsWith("B:") ? raw.substring(2) : raw;
+        byte[] bytes = Base64.getDecoder().decode(encoded);
+        return targetType == byte[].class ? bytes : ByteBuffer.wrap(bytes);
     }
 
     private static String unescapeKey(String s) {

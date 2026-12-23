@@ -87,46 +87,71 @@ public final class SetOperationExecutor {
     public List<Map<String, Object>> execute() {
         List<Map<String, Object>> result = new ArrayList<>();
         for (int branchIndex = 0; branchIndex < branches.size(); branchIndex++) {
-            SetOperator operator = operators.get(branchIndex);
-            boolean distinctBranch = distinct.get(branchIndex);
-            if (operator == null || operator == SetOperator.UNION) {
-                if (distinctBranch) {
-                    deduplicate(result);
-                }
-                Iterator<Map<String, Object>> source = branches.get(branchIndex).get();
-                while (source.hasNext()) {
-                    Map<String, Object> row = schema.normalize(source.next(), branchIndex, operationLabel);
-                    if (anyDistinct) {
-                        boolean accepted = seen.add(schema.dedupKey(row));
-                        if (distinctBranch && !accepted) {
-                            continue;
-                        }
-                    }
-                    result.add(row);
-                    checkResultRowLimit(result.size());
-                }
-            } else {
-                Map<List<Object>, Integer> rightCounts = new LinkedHashMap<>();
-                Iterator<Map<String, Object>> source = branches.get(branchIndex).get();
-                while (source.hasNext()) {
-                    Map<String, Object> row = schema.normalize(source.next(), branchIndex, operationLabel);
-                    rightCounts.merge(schema.dedupKey(row), 1, Integer::sum);
-                }
-                result = apply(operator, distinctBranch, result, rightCounts);
-                seen.clear();
-                for (Map<String, Object> row : result) {
-                    seen.add(schema.dedupKey(row));
-                }
-            }
+            result = executeBranch(branchIndex, result);
         }
         if (!orderBy.isEmpty() && !result.isEmpty()) {
-            List<String> keys = new ArrayList<>();
-            for (SetOperationParser.SortKey key : orderBy) {
-                keys.add(resolveColumn(key.column()));
-            }
-            result.sort(buildComparator(keys));
+            result.sort(buildComparator(resolveOrderByKeys()));
         }
         return slice(result);
+    }
+
+    private List<Map<String, Object>> executeBranch(int branchIndex, List<Map<String, Object>> result) {
+        SetOperator operator = operators.get(branchIndex);
+        boolean distinctBranch = distinct.get(branchIndex);
+        if (operator == null || operator == SetOperator.UNION) {
+            return appendUnionBranch(branchIndex, distinctBranch, result);
+        }
+        return applySetOperation(branchIndex, operator, distinctBranch, result);
+    }
+
+    private List<Map<String, Object>> appendUnionBranch(int branchIndex, boolean distinctBranch,
+                                                        List<Map<String, Object>> result) {
+        if (distinctBranch) {
+            deduplicate(result);
+        }
+        Iterator<Map<String, Object>> source = branches.get(branchIndex).get();
+        while (source.hasNext()) {
+            Map<String, Object> row = schema.normalize(source.next(), branchIndex, operationLabel);
+            if (shouldSkipUnionRow(row, distinctBranch)) {
+                continue;
+            }
+            result.add(row);
+            checkResultRowLimit(result.size());
+        }
+        return result;
+    }
+
+    private boolean shouldSkipUnionRow(Map<String, Object> row, boolean distinctBranch) {
+        if (!anyDistinct) {
+            return false;
+        }
+        boolean accepted = seen.add(schema.dedupKey(row));
+        return distinctBranch && !accepted;
+    }
+
+    private List<Map<String, Object>> applySetOperation(int branchIndex, SetOperator operator,
+                                                        boolean distinctBranch,
+                                                        List<Map<String, Object>> result) {
+        Map<List<Object>, Integer> rightCounts = new LinkedHashMap<>();
+        Iterator<Map<String, Object>> source = branches.get(branchIndex).get();
+        while (source.hasNext()) {
+            Map<String, Object> row = schema.normalize(source.next(), branchIndex, operationLabel);
+            rightCounts.merge(schema.dedupKey(row), 1, Integer::sum);
+        }
+        List<Map<String, Object>> next = apply(operator, distinctBranch, result, rightCounts);
+        seen.clear();
+        for (Map<String, Object> row : next) {
+            seen.add(schema.dedupKey(row));
+        }
+        return next;
+    }
+
+    private List<String> resolveOrderByKeys() {
+        List<String> keys = new ArrayList<>();
+        for (SetOperationParser.SortKey key : orderBy) {
+            keys.add(resolveColumn(key.column()));
+        }
+        return keys;
     }
 
     private List<Map<String, Object>> apply(SetOperator operator, boolean distinctBranch,
@@ -138,33 +163,51 @@ public final class SetOperationExecutor {
         for (Map<String, Object> row : left) {
             List<Object> key = schema.dedupKey(row);
             if (operator == SetOperator.INTERSECT) {
-                int available = distinctBranch
-                        ? (rightCounts.containsKey(key) ? Integer.MAX_VALUE : 0)
-                        : remaining.getOrDefault(key, 0);
-                if (available <= 0 || (distinctBranch && !emitted.add(key))) {
-                    continue;
-                }
-                next.add(row);
-                if (!distinctBranch) {
-                    remaining.put(key, available - 1);
-                }
+                applyIntersectRow(next, remaining, emitted, row, key, distinctBranch, rightCounts);
             } else {
-                if (distinctBranch) {
-                    if (rightCounts.containsKey(key) || !emitted.add(key)) {
-                        continue;
-                    }
-                    next.add(row);
-                } else {
-                    int available = remaining.getOrDefault(key, 0);
-                    if (available == 0) {
-                        next.add(row);
-                    } else {
-                        remaining.put(key, available - 1);
-                    }
-                }
+                applyExceptRow(next, remaining, emitted, row, key, distinctBranch, rightCounts);
             }
         }
         return next;
+    }
+
+    private void applyIntersectRow(List<Map<String, Object>> next, Map<List<Object>, Integer> remaining,
+                                   Set<List<Object>> emitted, Map<String, Object> row, List<Object> key,
+                                   boolean distinctBranch, Map<List<Object>, Integer> rightCounts) {
+        int available = intersectAvailability(distinctBranch, rightCounts, remaining, key);
+        if (available <= 0 || (distinctBranch && !emitted.add(key))) {
+            return;
+        }
+        next.add(row);
+        if (!distinctBranch) {
+            remaining.put(key, available - 1);
+        }
+    }
+
+    private int intersectAvailability(boolean distinctBranch, Map<List<Object>, Integer> rightCounts,
+                                      Map<List<Object>, Integer> remaining, List<Object> key) {
+        if (distinctBranch) {
+            return rightCounts.containsKey(key) ? Integer.MAX_VALUE : 0;
+        }
+        return remaining.getOrDefault(key, 0);
+    }
+
+    private void applyExceptRow(List<Map<String, Object>> next, Map<List<Object>, Integer> remaining,
+                                Set<List<Object>> emitted, Map<String, Object> row, List<Object> key,
+                                boolean distinctBranch, Map<List<Object>, Integer> rightCounts) {
+        if (distinctBranch) {
+            if (rightCounts.containsKey(key) || !emitted.add(key)) {
+                return;
+            }
+            next.add(row);
+            return;
+        }
+        int available = remaining.getOrDefault(key, 0);
+        if (available == 0) {
+            next.add(row);
+        } else {
+            remaining.put(key, available - 1);
+        }
     }
 
     private void deduplicate(List<Map<String, Object>> result) {
@@ -191,27 +234,33 @@ public final class SetOperationExecutor {
     }
 
     private Comparator<Map<String, Object>> buildComparator(List<String> keys) {
-        return (left, right) -> {
-            for (int i = 0; i < keys.size(); i++) {
-                SetOperationParser.SortKey sortKey = orderBy.get(i);
-                Object first = left.get(keys.get(i));
-                Object second = right.get(keys.get(i));
-                if (first == null && second == null) {
-                    continue;
-                }
-                if (first == null) {
-                    return sortKey.ascending() ? -1 : 1;
-                }
-                if (second == null) {
-                    return sortKey.ascending() ? 1 : -1;
-                }
-                int comparison = compareValues(first, second);
-                if (comparison != 0) {
-                    return sortKey.ascending() ? comparison : -comparison;
-                }
+        return (left, right) -> compareRows(left, right, keys);
+    }
+
+    private int compareRows(Map<String, Object> left, Map<String, Object> right, List<String> keys) {
+        for (int i = 0; i < keys.size(); i++) {
+            SetOperationParser.SortKey sortKey = orderBy.get(i);
+            int comparison = compareSortKey(left.get(keys.get(i)), right.get(keys.get(i)),
+                    sortKey.ascending());
+            if (comparison != 0) {
+                return comparison;
             }
+        }
+        return 0;
+    }
+
+    private int compareSortKey(Object first, Object second, boolean ascending) {
+        if (first == null && second == null) {
             return 0;
-        };
+        }
+        if (first == null) {
+            return ascending ? -1 : 1;
+        }
+        if (second == null) {
+            return ascending ? 1 : -1;
+        }
+        int comparison = compareValues(first, second);
+        return ascending ? comparison : -comparison;
     }
 
     private String resolveColumn(String column) {
@@ -231,18 +280,43 @@ public final class SetOperationExecutor {
     }
 
     private static int compareValues(Object left, Object right) {
+        Integer result = compareNumericValues(left, right);
+        if (result != null) {
+            return result;
+        }
+        result = compareTemporalValues(left, right);
+        if (result != null) {
+            return result;
+        }
+        result = compareScalarValues(left, right);
+        if (result != null) {
+            return result;
+        }
+        throw new IllegalArgumentException("Incompatible types for comparison: "
+                + left.getClass() + " and " + right.getClass());
+    }
+
+    private static Integer compareNumericValues(Object left, Object right) {
         if (left instanceof BigDecimal first && right instanceof BigDecimal second) {
             return first.compareTo(second);
         }
         if (left instanceof Number first && right instanceof Number second) {
             return new BigDecimal(first.toString()).compareTo(new BigDecimal(second.toString()));
         }
+        return null;
+    }
+
+    private static Integer compareTemporalValues(Object left, Object right) {
         if (left instanceof LocalDate first && right instanceof LocalDate second) {
             return first.compareTo(second);
         }
         if (left instanceof LocalDateTime first && right instanceof LocalDateTime second) {
             return first.compareTo(second);
         }
+        return null;
+    }
+
+    private static Integer compareScalarValues(Object left, Object right) {
         if (left instanceof Boolean first && right instanceof Boolean second) {
             return first.compareTo(second);
         }
@@ -255,7 +329,6 @@ public final class SetOperationExecutor {
         if (left instanceof Character first && right instanceof Character second) {
             return first.compareTo(second);
         }
-        throw new IllegalArgumentException("Incompatible types for comparison: "
-                + left.getClass() + " and " + right.getClass());
+        return null;
     }
 }

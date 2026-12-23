@@ -31,25 +31,59 @@ public final class SetOperationParser {
             throw new IllegalArgumentException("Query does not contain a top-level set operation");
         }
         String text = unwrapWholeExpression(stripTrailingSemicolon(sql.trim()));
-        List<SetOperationToken> tokens = new ArrayList<>();
-        for (SetOperator operator : SetOperator.values()) {
-            for (int position : findAllTopLevelKeyword(text, operator.name())) {
-                int after = skipWhitespace(text, position + operator.name().length());
-                boolean tokenDistinct = true;
-                if (matchesKeyword(text, after, "ALL")) {
-                    tokenDistinct = false;
-                    after += "ALL".length();
-                } else if (matchesKeyword(text, after, "DISTINCT")) {
-                    after += "DISTINCT".length();
-                }
-                tokens.add(new SetOperationToken(position, operator, tokenDistinct, after));
-            }
-        }
-        tokens.sort(Comparator.comparingInt(SetOperationToken::position));
+        List<SetOperationToken> tokens = collectTokens(text);
         List<String> branches = new ArrayList<>();
         List<SetOperationPrecedence.Expression> expressions = new ArrayList<>();
         List<Boolean> distinct = new ArrayList<>();
         List<SetOperator> operators = new ArrayList<>();
+        int cursor = collectBranches(text, tokens, sql, branches, expressions, distinct, operators);
+        String tail = text.substring(cursor).trim();
+        if (tail.isEmpty()) {
+            throw new IllegalArgumentException("Empty SELECT after set operation in " + sql);
+        }
+        TailClauses clauses = parseTailClauses(tail);
+        String lastBranch = clauses.peelFrom() < tail.length()
+                ? tail.substring(0, clauses.peelFrom()).trim() : tail;
+        if (lastBranch.isEmpty()) {
+            throw new IllegalArgumentException("Empty SELECT after set operation in " + sql);
+        }
+        SetOperationToken lastToken = tokens.isEmpty() ? null : tokens.get(tokens.size() - 1);
+        addBranch(lastBranch, lastToken, branches, expressions, distinct, operators);
+        return new ParsedSetOperation(branches, distinct, operators,
+                SetOperationPrecedence.build(expressions, operators, distinct),
+                extractColumnNames(branches.get(0)), clauses.orderBy(), clauses.limit(), clauses.offset());
+    }
+
+    private record TailClauses(List<SortKey> orderBy, Integer limit, Integer offset, int peelFrom) {
+    }
+
+    private static List<SetOperationToken> collectTokens(String text) {
+        List<SetOperationToken> tokens = new ArrayList<>();
+        for (SetOperator operator : SetOperator.values()) {
+            for (int position : findAllTopLevelKeyword(text, operator.name())) {
+                tokens.add(createToken(text, position, operator));
+            }
+        }
+        tokens.sort(Comparator.comparingInt(SetOperationToken::position));
+        return tokens;
+    }
+
+    private static SetOperationToken createToken(String text, int position, SetOperator operator) {
+        int after = skipWhitespace(text, position + operator.name().length());
+        boolean tokenDistinct = true;
+        if (matchesKeyword(text, after, "ALL")) {
+            tokenDistinct = false;
+            after += "ALL".length();
+        } else if (matchesKeyword(text, after, "DISTINCT")) {
+            after += "DISTINCT".length();
+        }
+        return new SetOperationToken(position, operator, tokenDistinct, after);
+    }
+
+    private static int collectBranches(String text, List<SetOperationToken> tokens, String sql,
+                                       List<String> branches,
+                                       List<SetOperationPrecedence.Expression> expressions,
+                                       List<Boolean> distinct, List<SetOperator> operators) {
         int cursor = 0;
         for (int tokenIndex = 0; tokenIndex < tokens.size(); tokenIndex++) {
             SetOperationToken token = tokens.get(tokenIndex);
@@ -57,17 +91,23 @@ public final class SetOperationParser {
             if (branch.isEmpty()) {
                 throw new IllegalArgumentException("Empty SELECT before " + token.operator() + " in " + sql);
             }
-            branches.add(stripOuterParentheses(branch));
-            expressions.add(parseOperand(branch));
-            distinct.add(tokenIndex == 0 ? false : tokens.get(tokenIndex - 1).distinct());
-            operators.add(tokenIndex == 0 ? null : tokens.get(tokenIndex - 1).operator());
+            SetOperationToken preceding = tokenIndex == 0 ? null : tokens.get(tokenIndex - 1);
+            addBranch(branch, preceding, branches, expressions, distinct, operators);
             cursor = token.cursorAfterModifier();
         }
-        String tail = text.substring(cursor).trim();
-        if (tail.isEmpty()) {
-            throw new IllegalArgumentException("Empty SELECT after set operation in " + sql);
-        }
+        return cursor;
+    }
 
+    private static void addBranch(String branch, SetOperationToken preceding, List<String> branches,
+                                  List<SetOperationPrecedence.Expression> expressions,
+                                  List<Boolean> distinct, List<SetOperator> operators) {
+        branches.add(stripOuterParentheses(branch));
+        expressions.add(parseOperand(branch));
+        distinct.add(preceding == null ? false : preceding.distinct());
+        operators.add(preceding == null ? null : preceding.operator());
+    }
+
+    private static TailClauses parseTailClauses(String tail) {
         int orderIndex = findTwoWordKeyword(tail, "ORDER", "BY");
         int limitIndex = findTopLevelKeyword(tail, "LIMIT");
         int offsetIndex = findTopLevelKeyword(tail, "OFFSET");
@@ -90,17 +130,7 @@ public final class SetOperationParser {
             offset = parseIntegerArgument(tail.substring(offsetIndex + "OFFSET".length(), end), "OFFSET");
             peelFrom = Math.min(peelFrom, offsetIndex);
         }
-        String lastBranch = peelFrom < tail.length() ? tail.substring(0, peelFrom).trim() : tail;
-        if (lastBranch.isEmpty()) {
-            throw new IllegalArgumentException("Empty SELECT after set operation in " + sql);
-        }
-        branches.add(stripOuterParentheses(lastBranch));
-        expressions.add(parseOperand(lastBranch));
-        distinct.add(tokens.isEmpty() ? false : tokens.get(tokens.size() - 1).distinct());
-        operators.add(tokens.isEmpty() ? null : tokens.get(tokens.size() - 1).operator());
-        return new ParsedSetOperation(branches, distinct, operators,
-                SetOperationPrecedence.build(expressions, operators, distinct),
-                extractColumnNames(branches.get(0)), orderBy, limit, offset);
+        return new TailClauses(orderBy, limit, offset, peelFrom);
     }
 
     private static SetOperationPrecedence.Expression parseOperand(String sql) {
@@ -234,41 +264,80 @@ public final class SetOperationParser {
         return found.isEmpty() ? -1 : found.get(0);
     }
 
-    private static List<Integer> findAllTopLevelKeyword(String sql, String keyword) {
-        List<Integer> found = new ArrayList<>();
-        int depth = 0;
-        boolean singleQuote = false;
-        boolean doubleQuote = false;
-        for (int i = 0; i < sql.length(); i++) {
+    private static final class SqlScanner {
+        private int depth;
+        private boolean singleQuote;
+        private boolean doubleQuote;
+
+        /** Handles quotes and comments; returns the index to jump to, or -1 for an ordinary character. */
+        private int skipTrivia(String sql, int i) {
             char c = sql.charAt(i);
             if (c == '\'' && !doubleQuote) {
                 singleQuote = !singleQuote;
-                continue;
+                return i;
             }
             if (c == '"' && !singleQuote) {
                 doubleQuote = !doubleQuote;
-                continue;
+                return i;
             }
             if (singleQuote || doubleQuote) {
-                continue;
+                return i;
             }
-            if (c == '-' && i + 1 < sql.length() && sql.charAt(i + 1) == '-') {
-                int newline = sql.indexOf('\n', i + 2);
-                i = newline < 0 ? sql.length() : newline;
-                continue;
-            }
-            if (c == '/' && i + 1 < sql.length() && sql.charAt(i + 1) == '*') {
-                int end = sql.indexOf("*/", i + 2);
-                i = end < 0 ? sql.length() : end + 1;
-                continue;
-            }
+            return commentEnd(sql, i);
+        }
+
+        /** Updates parenthesis depth; returns true when the character is a parenthesis. */
+        private boolean updateDepth(char c) {
             if (c == '(') {
                 depth++;
-            } else if (c == ')') {
+                return true;
+            }
+            if (c == ')') {
                 depth--;
-            } else if (depth == 0 && matchesKeyword(sql, i, keyword)) {
-                found.add(i);
-                i += keyword.length() - 1;
+                return true;
+            }
+            return false;
+        }
+
+        private int keywordEnd(String sql, int i, String keyword) {
+            if (depth == 0 && matchesKeyword(sql, i, keyword)) {
+                return i + keyword.length() - 1;
+            }
+            return -1;
+        }
+    }
+
+    private static int commentEnd(String sql, int i) {
+        if (i + 1 >= sql.length()) {
+            return -1;
+        }
+        char next = sql.charAt(i + 1);
+        if (sql.charAt(i) == '-' && next == '-') {
+            int newline = sql.indexOf('\n', i + 2);
+            return newline < 0 ? sql.length() : newline;
+        }
+        if (sql.charAt(i) == '/' && next == '*') {
+            int end = sql.indexOf("*/", i + 2);
+            return end < 0 ? sql.length() : end + 1;
+        }
+        return -1;
+    }
+
+    private static List<Integer> findAllTopLevelKeyword(String sql, String keyword) {
+        List<Integer> found = new ArrayList<>();
+        SqlScanner scanner = new SqlScanner();
+        for (int i = 0; i < sql.length(); i++) {
+            int triviaEnd = scanner.skipTrivia(sql, i);
+            if (triviaEnd >= 0) {
+                i = triviaEnd;
+                continue;
+            }
+            if (!scanner.updateDepth(sql.charAt(i))) {
+                int keywordEnd = scanner.keywordEnd(sql, i, keyword);
+                if (keywordEnd >= 0) {
+                    found.add(i);
+                    i = keywordEnd;
+                }
             }
         }
         return found;
@@ -340,43 +409,7 @@ public final class SetOperationParser {
         if (!text.startsWith("(")) {
             return text;
         }
-        int depth = 0;
-        boolean singleQuote = false;
-        boolean doubleQuote = false;
-        int close = -1;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '\'' && !doubleQuote) {
-                singleQuote = !singleQuote;
-                continue;
-            }
-            if (c == '"' && !singleQuote) {
-                doubleQuote = !doubleQuote;
-                continue;
-            }
-            if (singleQuote || doubleQuote) {
-                continue;
-            }
-            if (c == '-' && i + 1 < text.length() && text.charAt(i + 1) == '-') {
-                int newline = text.indexOf('\n', i + 2);
-                i = newline < 0 ? text.length() : newline;
-                continue;
-            }
-            if (c == '/' && i + 1 < text.length() && text.charAt(i + 1) == '*') {
-                int end = text.indexOf("*/", i + 2);
-                i = end < 0 ? text.length() : end + 1;
-                continue;
-            }
-            if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                depth--;
-                if (depth == 0) {
-                    close = i;
-                    break;
-                }
-            }
-        }
+        int close = findMatchingClose(text);
         if (close < 0) {
             return text;
         }
@@ -387,6 +420,21 @@ public final class SetOperationParser {
         return text.substring(1, close).trim() + (suffix.isEmpty() ? "" : " " + suffix);
     }
 
+    private static int findMatchingClose(String text) {
+        SqlScanner scanner = new SqlScanner();
+        for (int i = 0; i < text.length(); i++) {
+            int triviaEnd = scanner.skipTrivia(text, i);
+            if (triviaEnd >= 0) {
+                i = triviaEnd;
+                continue;
+            }
+            if (scanner.updateDepth(text.charAt(i)) && scanner.depth == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     private static boolean startsWithClauseKeyword(String sql) {
         return startsWithKeyword(sql, "ORDER") || startsWithKeyword(sql, "LIMIT")
                 || startsWithKeyword(sql, "OFFSET");
@@ -395,26 +443,28 @@ public final class SetOperationParser {
     private static String stripOuterParentheses(String sql) {
         String result = sql.trim();
         while (result.startsWith("(") && result.endsWith(")")) {
-            int depth = 0;
-            boolean wraps = true;
-            for (int i = 0; i < result.length(); i++) {
-                char c = result.charAt(i);
-                if (c == '(') {
-                    depth++;
-                } else if (c == ')') {
-                    depth--;
-                    if (depth == 0 && i < result.length() - 1) {
-                        wraps = false;
-                        break;
-                    }
-                }
-            }
-            if (!wraps || depth != 0) {
+            if (!wrapsWholeExpression(result)) {
                 break;
             }
             result = result.substring(1, result.length() - 1).trim();
         }
         return result;
+    }
+
+    private static boolean wrapsWholeExpression(String text) {
+        int depth = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0 && i < text.length() - 1) {
+                    return false;
+                }
+            }
+        }
+        return depth == 0;
     }
 
     private static int skipWhitespace(String sql, int position) {

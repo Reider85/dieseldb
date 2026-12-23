@@ -463,38 +463,53 @@ public final class UserStore {
         Role role = findRole(roleName)
                 .orElseThrow(() -> new RoleNotFoundException("Role '" + roleName + "' does not exist"));
         List<Map<String, Object>> privileges = backend.readAll(UserStoreBackend.PRIVILEGES);
-        for (int i = 0; i < privileges.size(); i++) {
-            Map<String, Object> row = privileges.get(i);
-            if (!role.getId().toString().equals(row.get("ROLE_ID"))
-                    || !action.name().equals(row.get("ACTION"))
-                    || !tableName.equals(row.get("TABLE_NAME"))) {
+        for (Map<String, Object> row : privileges) {
+            if (!matchesGrant(row, role, action, tableName)) {
                 continue;
             }
-            if (!columns.isEmpty()) {
-                // Column-scoped revoke removes just those columns from an
-                // existing grant, deleting it when nothing is left (prompt4 #122).
-                java.util.Set<String> remaining = ColumnPrivilege.decodeColumns(row.get("COLUMNS"));
-                if (remaining.isEmpty() || !remaining.containsAll(columns)) {
-                    continue;
-                }
-                remaining.removeAll(columns);
-                if (remaining.isEmpty()) {
-                    backend.deleteRow(UserStoreBackend.PRIVILEGES, row.get("ID").toString());
-                } else {
-                    Map<String, Object> updated = new LinkedHashMap<>(row);
-                    updated.put("COLUMNS", String.join(",", remaining));
-                    backend.updateRow(UserStoreBackend.PRIVILEGES, updated);
-                }
-                bumpChangeCounter();
-                return;
-            }
-            if (encodedColumns.equals(ColumnPrivilege.decodeColumns(row.get("COLUMNS")).stream()
-                    .sorted().collect(java.util.stream.Collectors.joining(",")))) {
-                backend.deleteRow(UserStoreBackend.PRIVILEGES, row.get("ID").toString());
-                bumpChangeCounter();
+            boolean revoked = columns.isEmpty()
+                    ? revokeExactGrant(row, encodedColumns)
+                    : revokeColumnScopedGrant(row, columns);
+            if (revoked) {
                 return;
             }
         }
+    }
+
+    private static boolean matchesGrant(Map<String, Object> row, Role role,
+                                        Privilege.Action action, String tableName) {
+        return role.getId().toString().equals(row.get("ROLE_ID"))
+                && action.name().equals(row.get("ACTION"))
+                && tableName.equals(row.get("TABLE_NAME"));
+    }
+
+    private boolean revokeExactGrant(Map<String, Object> row, String encodedColumns) {
+        if (!encodedColumns.equals(ColumnPrivilege.decodeColumns(row.get("COLUMNS")).stream()
+                .sorted().collect(java.util.stream.Collectors.joining(",")))) {
+            return false;
+        }
+        backend.deleteRow(UserStoreBackend.PRIVILEGES, row.get("ID").toString());
+        bumpChangeCounter();
+        return true;
+    }
+
+    private boolean revokeColumnScopedGrant(Map<String, Object> row, Collection<String> columns) {
+        // Column-scoped revoke removes just those columns from an
+        // existing grant, deleting it when nothing is left (prompt4 #122).
+        java.util.Set<String> remaining = ColumnPrivilege.decodeColumns(row.get("COLUMNS"));
+        if (remaining.isEmpty() || !remaining.containsAll(columns)) {
+            return false;
+        }
+        remaining.removeAll(columns);
+        if (remaining.isEmpty()) {
+            backend.deleteRow(UserStoreBackend.PRIVILEGES, row.get("ID").toString());
+        } else {
+            Map<String, Object> updated = new LinkedHashMap<>(row);
+            updated.put("COLUMNS", String.join(",", remaining));
+            backend.updateRow(UserStoreBackend.PRIVILEGES, updated);
+        }
+        bumpChangeCounter();
+        return true;
     }
 
     /**

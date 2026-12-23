@@ -494,9 +494,41 @@ public final class AvroIntegrityChecker {
         }
 
         HeaderProbe probe = readHeader(avroFile);
-        List<BlockIntegrityResult> results = new ArrayList<>();
-        List<String> fileProblems = new ArrayList<>();
+        BlockScan scan = scanBlocks(avroFile, probe);
+        if (scan.clean && storeSidecar && !scan.results.isEmpty()) {
+            writeSidecar(avroFile, scan.results);
+        }
+
+        ResultSummary summary = summarizeResults(scan.results);
+        IntegrityReport report = new IntegrityReport(
+                avroFile, scan.results.size(), summary.valid, summary.corrupt,
+                summary.compressed, summary.decompressed,
+                System.nanoTime() - start, Instant.now(),
+                Collections.unmodifiableList(scan.results),
+                Collections.unmodifiableList(scan.problems));
+
+        stats.recordCheck(report.totalScanTimeNanos());
+        stats.recordFile();
+        stats.recordBlocks(summary.valid, summary.corrupt, summary.decompressed);
+        logReport(report, avroFile, summary.corrupt);
+        return report;
+    }
+
+    private static final class BlockScan {
+        final List<BlockIntegrityResult> results = new ArrayList<>();
+        final List<String> problems = new ArrayList<>();
         boolean clean = true;
+    }
+
+    private static final class ResultSummary {
+        long valid;
+        long corrupt;
+        long compressed;
+        long decompressed;
+    }
+
+    private BlockScan scanBlocks(File avroFile, HeaderProbe probe) throws IOException {
+        BlockScan scan = new BlockScan();
         try (RandomAccessFile raf = new RandomAccessFile(avroFile, "r");
              FileChannel ch = raf.getChannel()) {
             long fileLen = raf.length();
@@ -507,57 +539,43 @@ public final class AvroIntegrityChecker {
                     break;
                 }
                 BlockIntegrityResult r = validateOneBlock(ch, avroFile, pos, fileLen, probe, index);
-                results.add(r);
+                scan.results.add(r);
                 if (!r.valid()) {
-                    clean = false;
-                    fileProblems.addAll(r.problems());
+                    scan.clean = false;
+                    scan.problems.addAll(r.problems());
                     break;
                 }
                 pos = r.contentEndOffset();
                 index++;
             }
         }
-        if (clean && storeSidecar && !results.isEmpty()) {
-            writeSidecar(avroFile, results);
-        }
+        return scan;
+    }
 
-        long checked = results.size();
-        long valid = 0;
-        long corrupt = 0;
-        long compressed = 0;
-        long decompressed = 0;
-        List<Integer> corruptIndexes = new ArrayList<>();
+    private ResultSummary summarizeResults(List<BlockIntegrityResult> results) {
+        ResultSummary summary = new ResultSummary();
         for (BlockIntegrityResult r : results) {
-            compressed += r.compressedSize();
-            decompressed += r.decompressedSize();
+            summary.compressed += r.compressedSize();
+            summary.decompressed += r.decompressedSize();
             if (r.valid()) {
-                valid++;
+                summary.valid++;
             } else {
-                corrupt++;
-                corruptIndexes.add(r.blockIndex());
+                summary.corrupt++;
                 if (r.crcMismatch()) {
                     stats.recordCrcMismatch();
                 }
             }
         }
+        return summary;
+    }
 
-        IntegrityReport report = new IntegrityReport(
-                avroFile, checked, valid, corrupt, compressed, decompressed,
-                System.nanoTime() - start, Instant.now(),
-                Collections.unmodifiableList(results),
-                Collections.unmodifiableList(fileProblems));
-
-        stats.recordCheck(report.totalScanTimeNanos());
-        stats.recordFile();
-        stats.recordBlocks(valid, corrupt, decompressed);
-
+    private static void logReport(IntegrityReport report, File avroFile, long corrupt) {
         if (corrupt > 0) {
             LOGGER.warn("Avro integrity check: {} corrupt block(s) in {} - {}",
                     corrupt, avroFile, report.summary());
         } else {
             LOGGER.debug("Avro integrity check passed: {}", report.summary());
         }
-        return report;
     }
 
     /**

@@ -55,63 +55,73 @@ class ShowCreateIndexesQuery implements Query<List<Map<String, Object>>> {
     private List<String> generateCreateIndexDdl(Table table) {
         List<String> statements = new java.util.ArrayList<>();
         Map<String, String> indexDefinitions = table.getIndexDefinitions();
-        
+
         for (Map.Entry<String, String> entry : indexDefinitions.entrySet()) {
             String indexName = entry.getKey();
             String indexType = entry.getValue();
-            
             // Find the column name for this index
             String columnName = findColumnForIndex(indexName, table);
             if (columnName == null) {
                 continue; // Skip if we can't find the column
             }
-            String ddlName = indexName;
-
-            StringBuilder ddl = new StringBuilder();
-            ddl.append("CREATE ");
-            
-            if (indexType.contains("UNIQUE")) {
-                ddl.append("UNIQUE ");
-            }
-            
-            if (indexType.contains("HASH")) {
-                ddl.append("HASH ");
-            }
-            if (indexType.startsWith(ErrorMessages.INDEX_FULL_TEXT)) {
-                ddl.append("FTS ");
-            }
-            if (indexType.equals(ErrorMessages.INDEX_GIN)) {
-                ddl.append("GIN ");
-            }
-            if (indexType.startsWith(ErrorMessages.INDEX_BITMAP)) {
-                ddl.append("BITMAP ");
-                String storedName = indexType.substring(ErrorMessages.INDEX_BITMAP.length());
-                if (storedName.startsWith(":") && storedName.length() > 1) {
-                    ddlName = storedName.substring(1);
-                }
-            }
-            
-            ddl.append("INDEX ").append(ddlName).append(" ON ").append(table.getName());
-            ddl.append(" (").append(columnName).append(")");
-            
-            if (indexType.contains("COVERING")) {
-                List<String> covered = null;
-                for (Map.Entry<String, List<String>> coverEntry
-                        : table.getCoverColumnDefinitions().entrySet()) {
-                    if (coverEntry.getKey().equalsIgnoreCase(columnName)) {
-                        covered = coverEntry.getValue();
-                        break;
-                    }
-                }
-                ddl.append(" INCLUDE (")
-                        .append(covered == null ? "" : String.join(", ", covered))
-                        .append(")");
-            }
-            
-            statements.add(ddl.toString());
+            statements.add(buildCreateIndexStatement(table, indexName, indexType, columnName));
         }
-        
+
         return statements;
+    }
+
+    private String buildCreateIndexStatement(Table table, String indexName,
+                                             String indexType, String columnName) {
+        String ddlName = resolveIndexDdlName(indexName, indexType);
+        StringBuilder ddl = new StringBuilder("CREATE ");
+        appendIndexTypeKeywords(ddl, indexType);
+        ddl.append("INDEX ").append(ddlName).append(" ON ").append(table.getName());
+        ddl.append(" (").append(columnName).append(")");
+        if (indexType.contains("COVERING")) {
+            List<String> covered = findCoveringColumns(table, columnName);
+            ddl.append(" INCLUDE (")
+                    .append(covered == null ? "" : String.join(", ", covered))
+                    .append(")");
+        }
+        return ddl.toString();
+    }
+
+    private static String resolveIndexDdlName(String indexName, String indexType) {
+        if (indexType.startsWith(ErrorMessages.INDEX_BITMAP)) {
+            String storedName = indexType.substring(ErrorMessages.INDEX_BITMAP.length());
+            if (storedName.startsWith(":") && storedName.length() > 1) {
+                return storedName.substring(1);
+            }
+        }
+        return indexName;
+    }
+
+    private static void appendIndexTypeKeywords(StringBuilder ddl, String indexType) {
+        if (indexType.contains("UNIQUE")) {
+            ddl.append("UNIQUE ");
+        }
+        if (indexType.contains("HASH")) {
+            ddl.append("HASH ");
+        }
+        if (indexType.startsWith(ErrorMessages.INDEX_FULL_TEXT)) {
+            ddl.append("FTS ");
+        }
+        if (indexType.equals(ErrorMessages.INDEX_GIN)) {
+            ddl.append("GIN ");
+        }
+        if (indexType.startsWith(ErrorMessages.INDEX_BITMAP)) {
+            ddl.append("BITMAP ");
+        }
+    }
+
+    private static List<String> findCoveringColumns(Table table, String columnName) {
+        for (Map.Entry<String, List<String>> coverEntry
+                : table.getCoverColumnDefinitions().entrySet()) {
+            if (coverEntry.getKey().equalsIgnoreCase(columnName)) {
+                return coverEntry.getValue();
+            }
+        }
+        return null;
     }
 
     /**

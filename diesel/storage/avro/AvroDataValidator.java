@@ -252,35 +252,48 @@ public final class AvroDataValidator {
     public static ValidationResult validateRow(Map<String, Object> row, Schema schema) {
         List<FieldError> errors = new ArrayList<>();
         checkRecord(schema);
-        Map<String, Object> lookup = new LinkedHashMap<>();
-        if (row != null) {
-            for (Map.Entry<String, Object> entry : row.entrySet()) {
-                if (entry.getKey() != null) {
-                    lookup.put(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue());
-                }
-            }
-        }
+        Map<String, Object> lookup = row != null ? buildCaseInsensitiveLookup(row) : new LinkedHashMap<>();
         List<Schema.Field> fields = schema.getFields();
-        Set<String> knownFields = new HashSet<>(fields.size());
-        for (Schema.Field field : fields) {
-            knownFields.add(field.name().toLowerCase(Locale.ROOT));
-        }
+        Set<String> knownFields = collectKnownFields(fields);
         for (Schema.Field field : fields) {
             Object value = lookup.get(field.name().toLowerCase(Locale.ROOT));
             errors.addAll(checkField(field.name(), value, field.schema()));
         }
         if (row != null) {
-            for (String key : row.keySet()) {
-                if (key == null) {
-                    continue;
-                }
-                if (!knownFields.contains(key.toLowerCase(Locale.ROOT))) {
-                    errors.add(new FieldError(key, ErrorType.EXTRA_FIELD,
-                            "value for '" + key + "' is not defined by the schema", row.get(key)));
-                }
-            }
+            collectExtraFieldErrors(row, knownFields, errors);
         }
         return new ValidationResult(errors.isEmpty(), List.copyOf(errors));
+    }
+
+    private static Map<String, Object> buildCaseInsensitiveLookup(Map<String, Object> row) {
+        Map<String, Object> lookup = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey() != null) {
+                lookup.put(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue());
+            }
+        }
+        return lookup;
+    }
+
+    private static Set<String> collectKnownFields(List<Schema.Field> fields) {
+        Set<String> knownFields = new HashSet<>(fields.size());
+        for (Schema.Field field : fields) {
+            knownFields.add(field.name().toLowerCase(Locale.ROOT));
+        }
+        return knownFields;
+    }
+
+    private static void collectExtraFieldErrors(Map<String, Object> row,
+                                                Set<String> knownFields, List<FieldError> errors) {
+        for (String key : row.keySet()) {
+            if (key == null) {
+                continue;
+            }
+            if (!knownFields.contains(key.toLowerCase(Locale.ROOT))) {
+                errors.add(new FieldError(key, ErrorType.EXTRA_FIELD,
+                        "value for '" + key + "' is not defined by the schema", row.get(key)));
+            }
+        }
     }
 
     /**
@@ -483,18 +496,29 @@ public final class AvroDataValidator {
             case LONG -> value instanceof Number ? null : mismatch(fieldName, value, SqlKeywords.TYPE_LONG);
             case FLOAT, DOUBLE -> value instanceof Number ? null : mismatch(fieldName, value, type.name());
             case BOOLEAN -> value instanceof Boolean ? null : mismatch(fieldName, value, SqlKeywords.TYPE_BOOLEAN);
-            case BYTES, FIXED ->
-                    (value instanceof byte[] || value instanceof ByteBuffer)
-                            ? null : mismatch(fieldName, value, type.name());
+            case BYTES, FIXED -> checkBinaryBranch(fieldName, value, type);
             case ENUM -> checkEnum(fieldName, value, branch);
-            case RECORD -> (value instanceof GenericRecord || value instanceof Map)
-                    ? null : mismatch(fieldName, value, "RECORD");
-            case ARRAY -> (value instanceof Collection || value instanceof Object[])
-                    ? null : mismatch(fieldName, value, "ARRAY");
+            case RECORD -> checkRecordBranch(fieldName, value);
+            case ARRAY -> checkArrayBranch(fieldName, value);
             case MAP -> value instanceof Map ? null : mismatch(fieldName, value, "MAP");
             case NULL -> mismatch(fieldName, value, "NULL");
             default -> mismatch(fieldName, value, type.name());
         };
+    }
+
+    private static FieldError checkBinaryBranch(String fieldName, Object value, Schema.Type type) {
+        return (value instanceof byte[] || value instanceof ByteBuffer)
+                ? null : mismatch(fieldName, value, type.name());
+    }
+
+    private static FieldError checkRecordBranch(String fieldName, Object value) {
+        return (value instanceof GenericRecord || value instanceof Map)
+                ? null : mismatch(fieldName, value, "RECORD");
+    }
+
+    private static FieldError checkArrayBranch(String fieldName, Object value) {
+        return (value instanceof Collection || value instanceof Object[])
+                ? null : mismatch(fieldName, value, "ARRAY");
     }
 
     private static FieldError checkLogicalType(String fieldName, Object value, Schema branch) {

@@ -82,6 +82,10 @@ public final class ShardRouter {
         }
     }
 
+    private enum StatementKind {
+        SELECT, INSERT, UPDATE, DELETE
+    }
+
     public static Route plan(String rawSql, ShardMap shardMap) {
         if (shardMap == null || shardMap.all().isEmpty() || rawSql == null) {
             return null;
@@ -92,14 +96,8 @@ public final class ShardRouter {
         }
         boolean explain = startsWithKeyword(text, "EXPLAIN");
         String statement = explain ? stripExplain(text) : text;
-        boolean select = startsWithKeyword(statement, "SELECT");
-        boolean insert = startsWithKeyword(statement, "INSERT");
-        boolean update = startsWithKeyword(statement, "UPDATE");
-        boolean delete = startsWithKeyword(statement, "DELETE");
-        if (!select && !insert && !update && !delete) {
-            return null;
-        }
-        if (explain && !select) {
+        StatementKind kind = statementKind(statement);
+        if (kind == null || (explain && kind != StatementKind.SELECT)) {
             return null;
         }
 
@@ -112,41 +110,62 @@ public final class ShardRouter {
                     "JOIN over sharded table " + definition.getTableName() + " is not supported yet");
         }
 
+        Object key = resolveKey(statement, definition, kind);
+        List<Target> targets = buildTargets(statement, definition, key, explain);
+        return new Route(definition, key, targets, key == null, explain);
+    }
+
+    private static StatementKind statementKind(String statement) {
+        if (startsWithKeyword(statement, "SELECT")) {
+            return StatementKind.SELECT;
+        }
+        if (startsWithKeyword(statement, "INSERT")) {
+            return StatementKind.INSERT;
+        }
+        if (startsWithKeyword(statement, "UPDATE")) {
+            return StatementKind.UPDATE;
+        }
+        if (startsWithKeyword(statement, "DELETE")) {
+            return StatementKind.DELETE;
+        }
+        return null;
+    }
+
+    private static Object resolveKey(String statement, ShardedTableDefinition definition,
+                                     StatementKind kind) {
         Object key = extractKey(statement, definition.getShardKey());
-        if (key == null && insert) {
+        if (key == null && kind == StatementKind.INSERT) {
             key = extractInsertKey(statement, definition);
         }
-        if (key == null && insert) {
+        if (key == null && kind == StatementKind.INSERT) {
             throw new IllegalArgumentException("INSERT into sharded table " + definition.getTableName()
                     + " requires sharding key " + definition.getShardKey());
         }
-        if (definition.isBroadcast() && (insert || update || delete)) {
+        if (definition.isBroadcast()
+                && (kind == StatementKind.INSERT || kind == StatementKind.UPDATE
+                        || kind == StatementKind.DELETE)) {
             key = null;
         }
-        if (explain) {
-            List<Target> targets = new ArrayList<>();
-            if (key == null) {
-                for (ShardPlacement placement : definition.getPlacements()) {
-                    targets.add(new Target(placement, statement));
-                }
-            } else {
-                targets.add(new Target(definition.placementFor(key), statement));
-            }
-            return new Route(definition, key, targets, key == null, true);
-        }
+        return key;
+    }
 
-        List<Target> targets = new ArrayList<>();
+    private static List<Target> buildTargets(String statement, ShardedTableDefinition definition,
+                                             Object key, boolean explain) {
         if (key == null) {
+            List<Target> targets = new ArrayList<>();
             for (ShardPlacement placement : definition.getPlacements()) {
-                targets.add(new Target(placement, rewrite(statement, definition.getTableName(),
-                        placement.getPhysicalTable())));
+                targets.add(new Target(placement, targetSql(statement, definition, placement, explain)));
             }
-        } else {
-            ShardPlacement placement = definition.placementFor(key);
-            targets.add(new Target(placement, rewrite(statement, definition.getTableName(),
-                    placement.getPhysicalTable())));
+            return targets;
         }
-        return new Route(definition, key, targets, key == null, false);
+        ShardPlacement placement = definition.placementFor(key);
+        return List.of(new Target(placement, targetSql(statement, definition, placement, explain)));
+    }
+
+    private static String targetSql(String statement, ShardedTableDefinition definition,
+                                    ShardPlacement placement, boolean explain) {
+        return explain ? statement
+                : rewrite(statement, definition.getTableName(), placement.getPhysicalTable());
     }
 
     private static boolean startsWithKeyword(String sql, String keyword) {

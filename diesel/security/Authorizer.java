@@ -117,6 +117,9 @@ public final class Authorizer {
      * the version the cache was built with (prompt4 #32: GRANT/REVOKE must be
      * immediately visible on active sessions).
      */
+    private record PrivilegeSet(boolean hasAdmin, Set<String> entries) {
+    }
+
     private PrivilegeCache getCachedPrivileges(Session session) {
         long version = userStore.getChangeCounter();
         String activeRole = session.getActiveRole();
@@ -129,34 +132,40 @@ public final class Authorizer {
 
         // Build fresh cache. With an active role, only that role's privileges
         // apply (PostgreSQL SET ROLE semantics, prompt4 #121).
-        boolean hasAdmin = false;
-        Set<String> privileges = new HashSet<>();
         List<Role> roles = activeRole == null
                 ? userStore.rolesOfUser(session.getUserName())
                 : userStore.findRole(activeRole).map(List::of).orElseGet(List::of);
-        
+        PrivilegeSet privileges = collectPrivileges(roles);
+        PrivilegeCache fresh = new PrivilegeCache(version, privileges.hasAdmin(), privileges.entries());
+        sessionCaches.put(cacheKey, fresh);
+        return fresh;
+    }
+
+    private PrivilegeSet collectPrivileges(List<Role> roles) {
+        boolean hasAdmin = false;
+        Set<String> privileges = new HashSet<>();
         for (Role role : roles) {
-            List<Privilege> rolePrivileges = userStore.privilegesOfRole(role.getName());
-            for (Privilege priv : rolePrivileges) {
+            for (Privilege priv : userStore.privilegesOfRole(role.getName())) {
                 if (Privilege.Action.ADMIN.equals(priv.getAction())) {
                     hasAdmin = true;
                 }
-                // Normalize like PrivilegeCache does for lookups: unquoted SQL
-                // identifiers are stored uppercase, so grants must match that.
-                String table = priv.getTableName() == null ? "" : priv.getTableName().toUpperCase(Locale.ROOT);
-                if (priv.getColumns().isEmpty()) {
-                    privileges.add(priv.getAction().name() + "|" + table);
-                }
-                for (String column : priv.getColumns()) {
-                    privileges.add(priv.getAction().name() + "|" + table + "|"
-                            + column.toUpperCase(Locale.ROOT));
-                }
+                addPrivilege(privileges, priv);
             }
         }
-        
-        PrivilegeCache fresh = new PrivilegeCache(version, hasAdmin, privileges);
-        sessionCaches.put(cacheKey, fresh);
-        return fresh;
+        return new PrivilegeSet(hasAdmin, privileges);
+    }
+
+    private static void addPrivilege(Set<String> privileges, Privilege priv) {
+        // Normalize like PrivilegeCache does for lookups: unquoted SQL
+        // identifiers are stored uppercase, so grants must match that.
+        String table = priv.getTableName() == null ? "" : priv.getTableName().toUpperCase(Locale.ROOT);
+        if (priv.getColumns().isEmpty()) {
+            privileges.add(priv.getAction().name() + "|" + table);
+        }
+        for (String column : priv.getColumns()) {
+            privileges.add(priv.getAction().name() + "|" + table + "|"
+                    + column.toUpperCase(Locale.ROOT));
+        }
     }
 
     private String identity(Session session) {

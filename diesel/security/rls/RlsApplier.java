@@ -258,28 +258,32 @@ public final class RlsApplier {
             return null;
         }
         if (sql.charAt(pos) == '"') {
-            StringBuilder quoted = new StringBuilder();
-            int i = pos + 1;
-            while (i < sql.length()) {
-                char c = sql.charAt(i);
-                if (c == '"') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') {
-                        quoted.append('"');
-                        i += 2;
-                    } else {
-                        return quoted.toString();
-                    }
-                } else {
-                    quoted.append(c);
-                    i++;
-                }
-            }
-            return quoted.toString();
+            return readQuotedIdentifier(sql, pos + 1);
         }
         int end = pos;
         while (end < sql.length() && isIdentifierPart(sql.charAt(end))) {
             end++;
         }
         return end > pos ? sql.substring(pos, end) : null;
+    }
+
+    private static String readQuotedIdentifier(String sql, int start) {
+        StringBuilder quoted = new StringBuilder();
+        int i = start;
+        while (i < sql.length()) {
+            char c = sql.charAt(i);
+            if (c == '"') {
+                if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') {
+                    quoted.append('"');
+                    i += 2;
+                } else {
+                    return quoted.toString();
+                }
+            } else {
+                quoted.append(c);
+                i++;
+            }
+        }
+        return quoted.toString();
     }
 }

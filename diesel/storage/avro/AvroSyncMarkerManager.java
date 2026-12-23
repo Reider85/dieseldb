@@ -442,55 +442,93 @@ public final class AvroSyncMarkerManager {
     private BlockScanResult scanNextBlock(FileChannel ch, long pos, long fileLen,
                                           byte[] sync, File avroFile, int index,
                                           boolean strict) throws IOException {
-        // ── trailing flush marker (exactly SYNC_SIZE bytes left) ──
-        if (fileLen - pos == SYNC_SIZE) {
-            byte[] tail = new byte[SYNC_SIZE];
-            try {
-                readFully(ch, pos, tail, fileLen, avroFile);
-            } catch (IOException e) {
-                return BlockScanResult.problem(
-                        "Truncated trailing sync marker at " + pos + ": " + e.getMessage(), pos);
-            }
-            if (Arrays.equals(tail, sync)) {
-                return BlockScanResult.flush(
-                        new SyncMarkerInfo(sync.clone(), pos, -1), pos + SYNC_SIZE);
-            }
-            return BlockScanResult.problem(
-                    "Trailing flush sync marker mismatch at offset " + pos, pos);
+        BlockScanResult trailing = scanTrailingFlushMarker(ch, pos, fileLen, sync, avroFile);
+        if (trailing != null) {
+            return trailing;
         }
 
-        // ── block count varint ──
         long headerPos = pos;
-        long count;
-        try {
-            long[] cv = readZigzagVlq(ch, pos);
-            count = cv[0];
-            pos = cv[1];
-        } catch (IOException e) {
-            if (strict) {
-                throw new IOException("Malformed Avro block count at " + pos + " in "
-                        + avroFile + ": " + e.getMessage(), e);
-            }
+        VlqRead cv = readVlq(ch, pos, avroFile, strict, "count");
+        if (cv.values == null) {
             return BlockScanResult.problem(
-                    "Truncated Avro block count at " + pos + ": " + e.getMessage(), pos);
+                    "Truncated Avro block count at " + pos + ": " + cv.errorMessage, pos);
+        }
+        long count = cv.values[0];
+        pos = cv.values[1];
+
+        VlqRead sv = readVlq(ch, pos, avroFile, strict, "size");
+        if (sv.values == null) {
+            return BlockScanResult.problem(
+                    "Truncated Avro block size at " + pos + ": " + sv.errorMessage, pos);
+        }
+        long size = sv.values[0];
+        pos = sv.values[1];
+
+        BlockScanResult headerProblem = validateBlockHeader(count, size, headerPos, pos, avroFile, strict);
+        if (headerProblem != null) {
+            return headerProblem;
         }
 
-        // ── block size varint ──
-        long size;
-        try {
-            long[] sv = readZigzagVlq(ch, pos);
-            size = sv[0];
-            pos = sv[1];
-        } catch (IOException e) {
-            if (strict) {
-                throw new IOException("Malformed Avro block size at " + pos + " in "
-                        + avroFile + ": " + e.getMessage(), e);
-            }
-            return BlockScanResult.problem(
-                    "Truncated Avro block size at " + pos + ": " + e.getMessage(), pos);
+        // ── payload + trailing sync marker ──
+        long payloadStart = pos;
+        long syncPos = payloadStart + size;
+        BlockScanResult syncProblem = verifyBlockSyncMarker(ch, headerPos, syncPos, fileLen,
+                sync, avroFile, pos, strict);
+        if (syncProblem != null) {
+            return syncProblem;
         }
 
-        // ── validate header values ──
+        return BlockScanResult.block(
+                new ScannedBlock(index, headerPos, payloadStart, size, count, syncPos),
+                syncPos + SYNC_SIZE);
+    }
+
+    private static final class VlqRead {
+        final long[] values;
+        final String errorMessage;
+
+        VlqRead(long[] values, String errorMessage) {
+            this.values = values;
+            this.errorMessage = errorMessage;
+        }
+    }
+
+    private BlockScanResult scanTrailingFlushMarker(FileChannel ch, long pos, long fileLen,
+                                                    byte[] sync, File avroFile) {
+        // ── trailing flush marker (exactly SYNC_SIZE bytes left) ──
+        if (fileLen - pos != SYNC_SIZE) {
+            return null;
+        }
+        byte[] tail = new byte[SYNC_SIZE];
+        try {
+            readFully(ch, pos, tail, fileLen, avroFile);
+        } catch (IOException e) {
+            return BlockScanResult.problem(
+                    "Truncated trailing sync marker at " + pos + ": " + e.getMessage(), pos);
+        }
+        if (Arrays.equals(tail, sync)) {
+            return BlockScanResult.flush(
+                    new SyncMarkerInfo(sync.clone(), pos, -1), pos + SYNC_SIZE);
+        }
+        return BlockScanResult.problem(
+                "Trailing flush sync marker mismatch at offset " + pos, pos);
+    }
+
+    private VlqRead readVlq(FileChannel ch, long pos, File avroFile, boolean strict, String label)
+            throws IOException {
+        try {
+            return new VlqRead(readZigzagVlq(ch, pos), null);
+        } catch (IOException e) {
+            if (strict) {
+                throw new IOException("Malformed Avro block " + label + " at " + pos + " in "
+                        + avroFile + ": " + e.getMessage(), e);
+            }
+            return new VlqRead(null, e.getMessage());
+        }
+    }
+
+    private BlockScanResult validateBlockHeader(long count, long size, long headerPos, long pos,
+                                                File avroFile, boolean strict) throws IOException {
         if (count < 0 || size < 0 || size > Integer.MAX_VALUE) {
             IOException problem = new IOException(AvroFileConstants.MSG_INVALID_BLOCK_HEADER + count
                     + AvroFileConstants.MSG_SIZE_FIELD + size + ") at offset " + headerPos + " in " + avroFile);
@@ -501,10 +539,12 @@ public final class AvroSyncMarkerManager {
                     AvroFileConstants.MSG_INVALID_BLOCK_HEADER + count + AvroFileConstants.MSG_SIZE_FIELD + size
                             + ") at offset " + headerPos, pos);
         }
+        return null;
+    }
 
-        // ── payload + trailing sync marker ──
-        long payloadStart = pos;
-        long syncPos = payloadStart + size;
+    private BlockScanResult verifyBlockSyncMarker(FileChannel ch, long headerPos, long syncPos,
+                                                  long fileLen, byte[] sync, File avroFile,
+                                                  long pos, boolean strict) throws IOException {
         if (syncPos + SYNC_SIZE > fileLen) {
             IOException truncated = new IOException(AvroFileConstants.MSG_TRUNCATED_BLOCK + headerPos
                     + " in " + avroFile + AvroFileConstants.MSG_EXPECTED_SYNC_MARKER + syncPos
@@ -533,10 +573,7 @@ public final class AvroSyncMarkerManager {
                     AvroFileConstants.MSG_SYNC_MARKER_MISMATCH + syncPos
                             + " in " + avroFile + " (corrupt file or interrupted write)", pos);
         }
-
-        return BlockScanResult.block(
-                new ScannedBlock(index, headerPos, payloadStart, size, count, syncPos),
-                syncPos + SYNC_SIZE);
+        return null;
     }
 
     /**

@@ -84,27 +84,40 @@ public final class DistributedAggregate {
             throw new IllegalStateException("AVG requires sum and count partials");
         }
         if (function == Function.COUNT) {
-            long total = 0;
-            for (Object value : partials) {
-                if (value instanceof Number number) {
-                    total += number.longValue();
-                }
-            }
-            return total;
+            return sumCounts(partials);
         }
+        if (function == Function.MIN || function == Function.MAX) {
+            return mergeExtremum(partials);
+        }
+        return mergeSum(partials);
+    }
+
+    private static long sumCounts(List<Object> partials) {
+        long total = 0;
+        for (Object value : partials) {
+            if (value instanceof Number number) {
+                total += number.longValue();
+            }
+        }
+        return total;
+    }
+
+    private Object mergeExtremum(List<Object> partials) {
         Object best = null;
         for (Object value : partials) {
             if (value == null) {
                 continue;
             }
-            if (best == null || (function == Function.MIN
-                    ? compare(value, best) < 0 : compare(value, best) > 0)) {
+            boolean better = best == null || (function == Function.MIN
+                    ? compare(value, best) < 0 : compare(value, best) > 0);
+            if (better) {
                 best = value;
             }
         }
-        if (function == Function.MIN || function == Function.MAX) {
-            return best;
-        }
+        return best;
+    }
+
+    private static Object mergeSum(List<Object> partials) {
         BigDecimal total = null;
         Object sample = null;
         for (Object value : partials) {

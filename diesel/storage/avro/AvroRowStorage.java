@@ -774,56 +774,48 @@ static Object[] fromRecord(GenericRecord avroRecord, List<String> columns,
             return value;
         }
         if (fieldSchema.getLogicalType() != null) {
-            return switch (fieldSchema.getLogicalType().getName()) {
-                case "decimal" -> {
-                    BigDecimal bd = (value instanceof BigDecimal bdVal) ? bdVal : new BigDecimal(value.toString());
-                    int avroScale = 18; // default from AvroTypeMapper
-                    if (fieldSchema.getLogicalType() instanceof org.apache.avro.LogicalTypes.Decimal d) {
-                        avroScale = d.getScale();
-                    }
-                    BigDecimal scaled = bd.setScale(avroScale, java.math.RoundingMode.HALF_UP);
-                    yield ByteBuffer.wrap(scaled.unscaledValue().toByteArray());
-                }
-                case "date" -> {
-                    LocalDate ld = (value instanceof LocalDate ldVal) ? ldVal : LocalDate.parse(value.toString());
-                    yield (int) ld.toEpochDay();
-                }
-                case "timestamp-millis", "timestamp-micros" -> {
-                    LocalDateTime ldt = (value instanceof LocalDateTime ldtVal) ? ldtVal
-                            : LocalDateTime.parse(value.toString());
-                    yield ldt.toInstant(ZoneOffset.UTC).toEpochMilli();
-                }
-                case "uuid" -> value.toString();
-                default -> value;
-            };
+            return toLogicalAvroValue(value, fieldSchema);
         }
+        return toSchemaTypedAvroValue(value, fieldSchema);
+    }
+
+    private static Object toLogicalAvroValue(Object value, Schema fieldSchema) {
+        return switch (fieldSchema.getLogicalType().getName()) {
+            case "decimal" -> toDecimalAvroValue(value, fieldSchema);
+            case "date" -> toDateAvroValue(value);
+            case "timestamp-millis", "timestamp-micros" -> toTimestampAvroValue(value);
+            case "uuid" -> value.toString();
+            default -> value;
+        };
+    }
+
+    private static Object toDecimalAvroValue(Object value, Schema fieldSchema) {
+        BigDecimal bd = (value instanceof BigDecimal bdVal) ? bdVal : new BigDecimal(value.toString());
+        int avroScale = 18; // default from AvroTypeMapper
+        if (fieldSchema.getLogicalType() instanceof org.apache.avro.LogicalTypes.Decimal d) {
+            avroScale = d.getScale();
+        }
+        BigDecimal scaled = bd.setScale(avroScale, java.math.RoundingMode.HALF_UP);
+        return ByteBuffer.wrap(scaled.unscaledValue().toByteArray());
+    }
+
+    private static Object toDateAvroValue(Object value) {
+        LocalDate ld = (value instanceof LocalDate ldVal) ? ldVal : LocalDate.parse(value.toString());
+        return (int) ld.toEpochDay();
+    }
+
+    private static Object toTimestampAvroValue(Object value) {
+        LocalDateTime ldt = (value instanceof LocalDateTime ldtVal) ? ldtVal
+                : LocalDateTime.parse(value.toString());
+        return ldt.toInstant(ZoneOffset.UTC).toEpochMilli();
+    }
+
+    private static Object toSchemaTypedAvroValue(Object value, Schema fieldSchema) {
         return switch (fieldSchema.getType()) {
             case STRING -> value.toString();
-            case INT -> {
-                if (value instanceof Number n) yield n.intValue();
-                yield Integer.parseInt(value.toString());
-            }
-            case LONG -> {
-                if (value instanceof Number n) yield n.longValue();
-                yield Long.parseLong(value.toString());
-            }
-            case FLOAT -> {
-                if (value instanceof Number n) yield n.floatValue();
-                yield Float.parseFloat(value.toString());
-            }
-            case DOUBLE -> {
-                if (value instanceof Number n) yield n.doubleValue();
-                yield Double.parseDouble(value.toString());
-            }
-            case BOOLEAN -> {
-                if (value instanceof Boolean b) yield b;
-                yield Boolean.parseBoolean(value.toString());
-            }
-            case BYTES -> {
-                if (value instanceof byte[] ba) yield ByteBuffer.wrap(ba);
-                if (value instanceof ByteBuffer bb) yield bb;
-                yield ByteBuffer.wrap(value.toString().getBytes());
-            }
+            case INT, LONG, FLOAT, DOUBLE -> toNumericAvroValue(value, fieldSchema.getType());
+            case BOOLEAN -> toBooleanAvroValue(value);
+            case BYTES -> toBytesAvroValue(value);
             // Prompt 75 complex types: arrays/maps/records/enums. Fields delegate
             // back to toAvroValue so nested elements can themselves be nullable
             // or complex.
@@ -833,6 +825,26 @@ static Object[] fromRecord(GenericRecord avroRecord, List<String> columns,
             case ENUM -> AvroEnumHandler.toAvroEnum(value, fieldSchema);
             default -> value;
         };
+    }
+
+    private static Object toNumericAvroValue(Object value, Schema.Type type) {
+        return switch (type) {
+            case INT -> value instanceof Number n ? n.intValue() : Integer.parseInt(value.toString());
+            case LONG -> value instanceof Number n ? n.longValue() : Long.parseLong(value.toString());
+            case FLOAT -> value instanceof Number n ? n.floatValue() : Float.parseFloat(value.toString());
+            case DOUBLE -> value instanceof Number n ? n.doubleValue() : Double.parseDouble(value.toString());
+            default -> value;
+        };
+    }
+
+    private static Object toBooleanAvroValue(Object value) {
+        return value instanceof Boolean b ? b : Boolean.parseBoolean(value.toString());
+    }
+
+    private static Object toBytesAvroValue(Object value) {
+        if (value instanceof byte[] ba) return ByteBuffer.wrap(ba);
+        if (value instanceof ByteBuffer bb) return bb;
+        return ByteBuffer.wrap(value.toString().getBytes());
     }
 
     private static Object fromAvroValue(Object avroValue, Class<?> targetType, Schema fieldSchema) {
@@ -846,89 +858,106 @@ static Object[] fromRecord(GenericRecord avroRecord, List<String> columns,
         if (base != null && isComplexType(base.getType())) {
             return fromComplexAvroValue(avroValue, base);
         }
-        if (avroValue instanceof ByteBuffer bb) {
-            if (targetType == BigDecimal.class) {
-                int scale = 18; // default
-                if (base != null
-                        && base.getLogicalType() instanceof org.apache.avro.LogicalTypes.Decimal d) {
-                    scale = d.getScale();
-                }
-                return new BigDecimal(new BigInteger(bb.array()), scale).stripTrailingZeros();
-            }
-            if (targetType == byte[].class) {
-                byte[] arr = new byte[bb.remaining()];
-                bb.get(arr);
-                bb.rewind();
-                return arr;
-            }
+        if (avroValue instanceof ByteBuffer bb && targetType == BigDecimal.class) {
+            return fromBufferToBigDecimal(bb, base);
         }
-        return switch (targetType.getSimpleName()) {
-            case "String" -> avroValue.toString();
-            case "Integer" -> {
-                if (avroValue instanceof Integer i) yield i;
-                if (avroValue instanceof Number n) yield n.intValue();
-                yield Integer.parseInt(avroValue.toString());
-            }
-            case "Long" -> {
-                if (avroValue instanceof Long l) yield l;
-                if (avroValue instanceof Number n) yield n.longValue();
-                yield Long.parseLong(avroValue.toString());
-            }
-            case "Short" -> {
-                if (avroValue instanceof Number n) yield n.shortValue();
-                yield Short.parseShort(avroValue.toString());
-            }
-            case "Byte" -> {
-                if (avroValue instanceof Number n) yield n.byteValue();
-                yield Byte.parseByte(avroValue.toString());
-            }
-            case "Float" -> {
-                if (avroValue instanceof Float f) yield f;
-                if (avroValue instanceof Number n) yield n.floatValue();
-                yield Float.parseFloat(avroValue.toString());
-            }
-            case "Double" -> {
-                if (avroValue instanceof Double d) yield d;
-                if (avroValue instanceof Number n) yield n.doubleValue();
-                yield Double.parseDouble(avroValue.toString());
-            }
-            case "Boolean" -> {
-                if (avroValue instanceof Boolean b) yield b;
-                yield Boolean.parseBoolean(avroValue.toString());
-            }
-            case "BigDecimal" -> {
-                if (avroValue instanceof BigDecimal bd) yield bd;
-                yield new BigDecimal(avroValue.toString());
-            }
-            case "LocalDate" -> {
-                if (avroValue instanceof LocalDate ld) yield ld;
-                if (avroValue instanceof Integer i) yield LocalDate.ofEpochDay(i);
-                yield LocalDate.parse(avroValue.toString());
-            }
-            case "LocalDateTime" -> {
-                if (avroValue instanceof LocalDateTime ldt) yield ldt;
-                if (avroValue instanceof Long l) yield Instant.ofEpochMilli(l).atZone(ZoneOffset.UTC).toLocalDateTime();
-                yield LocalDateTime.parse(avroValue.toString());
-            }
-            case "UUID" -> {
-                if (avroValue instanceof UUID u) yield u;
-                yield UUID.fromString(avroValue.toString());
-            }
-            case "Character" -> {
-                String s = avroValue.toString();
-                yield s.isEmpty() ? '\0' : s.charAt(0);
-            }
-            case "byte[]" -> {
-                if (avroValue instanceof byte[] ba) yield ba;
-                if (avroValue instanceof ByteBuffer bbuf) {
-                    byte[] arr = new byte[bbuf.remaining()];
-                    bbuf.get(arr);
-                    yield arr;
-                }
-                yield avroValue.toString().getBytes();
-            }
+        if (avroValue instanceof ByteBuffer buffer && targetType == byte[].class) {
+            return fromBufferToBytes(buffer);
+        }
+        String typeName = targetType.getSimpleName();
+        return switch (typeName) {
+            case "Integer", "Long", "Short", "Byte", "Float", "Double" ->
+                    fromNumericAvroValue(avroValue, typeName);
+            default -> fromOtherAvroValue(avroValue, typeName);
+        };
+    }
+
+    private static Object fromBufferToBigDecimal(ByteBuffer bb, Schema base) {
+        int scale = 18; // default
+        if (base != null
+                && base.getLogicalType() instanceof org.apache.avro.LogicalTypes.Decimal d) {
+            scale = d.getScale();
+        }
+        return new BigDecimal(new BigInteger(bb.array()), scale).stripTrailingZeros();
+    }
+
+    private static byte[] fromBufferToBytes(ByteBuffer bb) {
+        byte[] arr = new byte[bb.remaining()];
+        bb.get(arr);
+        bb.rewind();
+        return arr;
+    }
+
+    private static Object fromNumericAvroValue(Object avroValue, String typeName) {
+        return switch (typeName) {
+            case "Integer", "Long", "Short", "Byte" -> fromIntegralAvroValue(avroValue, typeName);
+            case "Float", "Double" -> fromFloatingAvroValue(avroValue, typeName);
             default -> avroValue;
         };
+    }
+
+    private static Object fromIntegralAvroValue(Object avroValue, String typeName) {
+        return switch (typeName) {
+            case "Integer" -> avroValue instanceof Integer i ? i
+                    : avroValue instanceof Number n ? n.intValue()
+                    : Integer.parseInt(avroValue.toString());
+            case "Long" -> avroValue instanceof Long l ? l
+                    : avroValue instanceof Number n ? n.longValue()
+                    : Long.parseLong(avroValue.toString());
+            case "Short" -> avroValue instanceof Number n ? n.shortValue()
+                    : Short.parseShort(avroValue.toString());
+            case "Byte" -> avroValue instanceof Number n ? n.byteValue()
+                    : Byte.parseByte(avroValue.toString());
+            default -> avroValue;
+        };
+    }
+
+    private static Object fromFloatingAvroValue(Object avroValue, String typeName) {
+        return switch (typeName) {
+            case "Float" -> avroValue instanceof Float f ? f
+                    : avroValue instanceof Number n ? n.floatValue()
+                    : Float.parseFloat(avroValue.toString());
+            case "Double" -> avroValue instanceof Double d ? d
+                    : avroValue instanceof Number n ? n.doubleValue()
+                    : Double.parseDouble(avroValue.toString());
+            default -> avroValue;
+        };
+    }
+
+    private static Object fromOtherAvroValue(Object avroValue, String typeName) {
+        return switch (typeName) {
+            case "String" -> avroValue.toString();
+            case "Boolean" -> avroValue instanceof Boolean b ? b
+                    : Boolean.parseBoolean(avroValue.toString());
+            case "BigDecimal" -> avroValue instanceof BigDecimal bd ? bd
+                    : new BigDecimal(avroValue.toString());
+            case "LocalDate" -> avroValue instanceof LocalDate ld ? ld
+                    : avroValue instanceof Integer i ? LocalDate.ofEpochDay(i)
+                    : LocalDate.parse(avroValue.toString());
+            case "LocalDateTime" -> avroValue instanceof LocalDateTime ldt ? ldt
+                    : avroValue instanceof Long l ? Instant.ofEpochMilli(l).atZone(ZoneOffset.UTC).toLocalDateTime()
+                    : LocalDateTime.parse(avroValue.toString());
+            case "UUID" -> avroValue instanceof UUID u ? u
+                    : UUID.fromString(avroValue.toString());
+            case "Character" -> firstCharOrNull(avroValue);
+            case "byte[]" -> toByteArrayAvroValue(avroValue);
+            default -> avroValue;
+        };
+    }
+
+    private static Character firstCharOrNull(Object avroValue) {
+        String s = avroValue.toString();
+        return s.isEmpty() ? '\0' : s.charAt(0);
+    }
+
+    private static Object toByteArrayAvroValue(Object avroValue) {
+        if (avroValue instanceof byte[] ba) return ba;
+        if (avroValue instanceof ByteBuffer bbuf) {
+            byte[] arr = new byte[bbuf.remaining()];
+            bbuf.get(arr);
+            return arr;
+        }
+        return avroValue.toString().getBytes();
     }
 
     private static boolean isComplexType(Schema.Type t) {

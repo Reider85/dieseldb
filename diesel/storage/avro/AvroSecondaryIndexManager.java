@@ -45,17 +45,26 @@ public class AvroSecondaryIndexManager implements Serializable {
     public AvroSecondaryIndexManager(String tableName, List<String> columns, Map<?, ?> columnTypes) {
         this.columns = new ArrayList<>(columns);
         rebuildColumnIndex();
-        this.columnTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        this.columnTypes = normalizeColumnTypes(columnTypes);
+        this.indexes = new ConcurrentHashMap<>();
+    }
+
+    private static Map<String, Class<?>> normalizeColumnTypes(Map<?, ?> columnTypes) {
+        Map<String, Class<?>> normalized = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         if (columnTypes != null) {
             for (Map.Entry<?, ?> entry : columnTypes.entrySet()) {
-                if (entry.getKey() instanceof String column && entry.getValue() instanceof Class<?> type) {
-                    this.columnTypes.put(column, type);
-                } else if (entry.getKey() instanceof Class<?> type && entry.getValue() instanceof String column) {
-                    this.columnTypes.put(column, type);
-                }
+                putColumnTypeEntry(normalized, entry);
             }
         }
-        this.indexes = new ConcurrentHashMap<>();
+        return normalized;
+    }
+
+    private static void putColumnTypeEntry(Map<String, Class<?>> normalized, Map.Entry<?, ?> entry) {
+        if (entry.getKey() instanceof String column && entry.getValue() instanceof Class<?> type) {
+            normalized.put(column, type);
+        } else if (entry.getKey() instanceof Class<?> type && entry.getValue() instanceof String column) {
+            normalized.put(column, type);
+        }
     }
     
     /**
@@ -154,6 +163,18 @@ public class AvroSecondaryIndexManager implements Serializable {
         if (expectedColumns == null || expectedTypes == null || columns.size() != expectedColumns.size()) {
             return false;
         }
+        if (!matchesExpectedColumns(expectedColumns)) {
+            return false;
+        }
+        for (AvroSecondaryIndex index : indexes.values()) {
+            if (!isIndexCompatible(index, expectedTypes)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean matchesExpectedColumns(List<String> expectedColumns) {
         // o2 Avro-15: positional case-insensitive check via the pre-built index
         // instead of columns.get(i).equalsIgnoreCase — O(log columns) per entry.
         // CI-duplicate column names collapse to the last position in columnIndex
@@ -164,18 +185,20 @@ public class AvroSecondaryIndexManager implements Serializable {
                 return false;
             }
         }
-        for (AvroSecondaryIndex index : indexes.values()) {
-            List<String> coveredColumns = index.getCoversColumns();
-            for (String column : coveredColumns) {
-                if (findColumnIndex(column) < 0) {
-                    return false;
-                }
+        return true;
+    }
+
+    private boolean isIndexCompatible(AvroSecondaryIndex index, Map<String, Class<?>> expectedTypes) {
+        List<String> coveredColumns = index.getCoversColumns();
+        for (String column : coveredColumns) {
+            if (findColumnIndex(column) < 0) {
+                return false;
             }
-            if (coveredColumns.size() == 1) {
-                Class<?> expectedType = getExpectedType(expectedTypes, coveredColumns.get(0));
-                if (expectedType != null && !expectedType.equals(index.getKeyType())) {
-                    return false;
-                }
+        }
+        if (coveredColumns.size() == 1) {
+            Class<?> expectedType = getExpectedType(expectedTypes, coveredColumns.get(0));
+            if (expectedType != null && !expectedType.equals(index.getKeyType())) {
+                return false;
             }
         }
         return true;
@@ -530,17 +553,10 @@ public class AvroSecondaryIndexManager implements Serializable {
         Map<String, AvroSecondaryIndex> readIndexes = (Map<String, AvroSecondaryIndex>) in.readObject();
         
         // Normalize columnTypes
-        Map<String, Class<?>> normalized = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        if (readColumnTypes != null) {
-            for (Map.Entry<?, ?> entry : readColumnTypes.entrySet()) {
-                if (entry.getKey() instanceof String key && entry.getValue() instanceof Class<?> type) {
-                    normalized.put(key, type);
-                } else if (entry.getKey() instanceof Class<?> type && entry.getValue() instanceof String column) {
-                    normalized.put(column, type);
-                }
-            }
-        }
-        
+        Map<String, Class<?>> normalized = readColumnTypes != null
+                ? normalizeColumnTypes(readColumnTypes)
+                : new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
         this.columns = readColumns;
         this.columnTypes = normalized;
         this.indexes = readIndexes;

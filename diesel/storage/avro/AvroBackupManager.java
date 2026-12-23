@@ -438,46 +438,63 @@ public final class AvroBackupManager {
     static BackupManifest readManifest(File manifestFile) throws IOException {
         String content = Files.readString(manifestFile.toPath());
         String[] lines = content.split("\n");
-        String type = "", source = "", backup = "", started = "", completed = "";
-        long totalBytes = 0, durationNanos = 0;
-        int filesFailed = 0;
-        List<BackedUpFile> files = new ArrayList<>();
-
+        ManifestFields fields = new ManifestFields();
         for (String line : lines) {
-            line = line.trim();
-            if (line.isEmpty()) continue;
-            if (line.startsWith(AvroFileConstants.MANIFEST_KEY_BACKUP_TYPE)) {
-                type = line.substring(AvroFileConstants.MANIFEST_KEY_BACKUP_TYPE.length());
-            } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_SOURCE_DIR)) {
-                source = line.substring(AvroFileConstants.MANIFEST_KEY_SOURCE_DIR.length());
-            } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_BACKUP_DIR)) {
-                backup = line.substring(AvroFileConstants.MANIFEST_KEY_BACKUP_DIR.length());
-            } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_STARTED_AT)) {
-                started = line.substring(AvroFileConstants.MANIFEST_KEY_STARTED_AT.length());
-            } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_COMPLETED_AT)) {
-                completed = line.substring(AvroFileConstants.MANIFEST_KEY_COMPLETED_AT.length());
-            } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_TOTAL_BYTES)) {
-                totalBytes = Long.parseLong(line.substring(AvroFileConstants.MANIFEST_KEY_TOTAL_BYTES.length()));
-            } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_DURATION_NANOS)) {
-                durationNanos = Long.parseLong(line.substring(AvroFileConstants.MANIFEST_KEY_DURATION_NANOS.length()));
-            } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_FILES_FAILED)) {
-                filesFailed = Integer.parseInt(line.substring(AvroFileConstants.MANIFEST_KEY_FILES_FAILED.length()));
-            } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_FILE)) {
-                String[] parts = line.substring(AvroFileConstants.MANIFEST_KEY_FILE.length()).split("\\|", -1);
-                if (parts.length >= 5) {
-                    files.add(new BackedUpFile(
-                            parts[0],
-                            Long.parseLong(parts[1]),
-                            Long.parseLong(parts[2]),
-                            Long.parseLong(parts[3]),
-                            Boolean.parseBoolean(parts[4])));
-                }
-            }
+            String trimmed = line.trim();
+            if (trimmed.isEmpty()) continue;
+            parseManifestLine(trimmed, fields);
         }
-        return new BackupManifest(type,
-                Instant.parse(started),
-                Instant.parse(completed),
-                source, backup, files, totalBytes, durationNanos, filesFailed);
+        return new BackupManifest(fields.type,
+                Instant.parse(fields.started),
+                Instant.parse(fields.completed),
+                fields.source, fields.backup, fields.files,
+                fields.totalBytes, fields.durationNanos, fields.filesFailed);
+    }
+
+    private static final class ManifestFields {
+        String type = "";
+        String source = "";
+        String backup = "";
+        String started = "";
+        String completed = "";
+        long totalBytes;
+        long durationNanos;
+        int filesFailed;
+        final List<BackedUpFile> files = new ArrayList<>();
+    }
+
+    private static void parseManifestLine(String line, ManifestFields fields) {
+        if (line.startsWith(AvroFileConstants.MANIFEST_KEY_BACKUP_TYPE)) {
+            fields.type = line.substring(AvroFileConstants.MANIFEST_KEY_BACKUP_TYPE.length());
+        } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_SOURCE_DIR)) {
+            fields.source = line.substring(AvroFileConstants.MANIFEST_KEY_SOURCE_DIR.length());
+        } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_BACKUP_DIR)) {
+            fields.backup = line.substring(AvroFileConstants.MANIFEST_KEY_BACKUP_DIR.length());
+        } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_STARTED_AT)) {
+            fields.started = line.substring(AvroFileConstants.MANIFEST_KEY_STARTED_AT.length());
+        } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_COMPLETED_AT)) {
+            fields.completed = line.substring(AvroFileConstants.MANIFEST_KEY_COMPLETED_AT.length());
+        } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_TOTAL_BYTES)) {
+            fields.totalBytes = Long.parseLong(line.substring(AvroFileConstants.MANIFEST_KEY_TOTAL_BYTES.length()));
+        } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_DURATION_NANOS)) {
+            fields.durationNanos = Long.parseLong(line.substring(AvroFileConstants.MANIFEST_KEY_DURATION_NANOS.length()));
+        } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_FILES_FAILED)) {
+            fields.filesFailed = Integer.parseInt(line.substring(AvroFileConstants.MANIFEST_KEY_FILES_FAILED.length()));
+        } else if (line.startsWith(AvroFileConstants.MANIFEST_KEY_FILE)) {
+            addManifestFile(line, fields.files);
+        }
+    }
+
+    private static void addManifestFile(String line, List<BackedUpFile> files) {
+        String[] parts = line.substring(AvroFileConstants.MANIFEST_KEY_FILE.length()).split("\\|", -1);
+        if (parts.length >= 5) {
+            files.add(new BackedUpFile(
+                    parts[0],
+                    Long.parseLong(parts[1]),
+                    Long.parseLong(parts[2]),
+                    Long.parseLong(parts[3]),
+                    Boolean.parseBoolean(parts[4])));
+        }
     }
 
     private static Map<String, BackedUpFile> indexFiles(BackupManifest manifest) {
