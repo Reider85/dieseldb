@@ -264,6 +264,25 @@ public final class DelimitedByteParser {
      * Returns null for any other value.
      */
     static Boolean parseBooleanAscii(byte[] b, int off, int len) {
+        if (len == 4 || len == 5) {
+            Boolean exact = parseExactLowercaseBoolean(b, off, len);
+            if (exact != null) {
+                return exact;
+            }
+        }
+        if (len > 5) {
+            return null;
+        }
+        // Also accept "1"/"0", "yes"/"no", "t"/"f" and case-insensitive "TRUE"/"FALSE"
+        String s = new String(b, off, len, StandardCharsets.US_ASCII);
+        return switch (s.toLowerCase(java.util.Locale.ROOT)) {
+            case "true", "1", "yes", "t" -> Boolean.TRUE;
+            case "false", "0", "no", "f" -> Boolean.FALSE;
+            default -> null;
+        };
+    }
+
+    private static Boolean parseExactLowercaseBoolean(byte[] b, int off, int len) {
         if (len == 4 && b[off] == (byte) 't' && b[off + 1] == (byte) 'r'
                 && b[off + 2] == (byte) 'u' && b[off + 3] == (byte) 'e') {
             return Boolean.TRUE;
@@ -272,19 +291,6 @@ public final class DelimitedByteParser {
                 && b[off + 2] == (byte) 'l' && b[off + 3] == (byte) 's'
                 && b[off + 4] == (byte) 'e') {
             return Boolean.FALSE;
-        }
-        // Also accept "1"/"0" and case-insensitive "TRUE"/"FALSE"
-        if (len == 1) {
-            if (b[off] == (byte) '1') return Boolean.TRUE;
-            if (b[off] == (byte) '0') return Boolean.FALSE;
-        }
-        if (len <= 5) {
-            String s = new String(b, off, len, StandardCharsets.US_ASCII);
-            return switch (s.toLowerCase(java.util.Locale.ROOT)) {
-                case "true", "1", "yes", "t" -> Boolean.TRUE;
-                case "false", "0", "no", "f" -> Boolean.FALSE;
-                default -> null;
-            };
         }
         return null;
     }
@@ -359,7 +365,12 @@ public final class DelimitedByteParser {
                                                      Charset charset, byte delimiter,
                                                      List<String> schemaColumns,
                                                      String fileName) {
-        // Parse header line into column names
+        List<String> headerCols = splitHeaderColumns(bytes, start, end, charset, delimiter);
+        return buildColumnMapping(headerCols, schemaColumns, fileName);
+    }
+
+    private static List<String> splitHeaderColumns(byte[] bytes, int start, int end,
+                                                   Charset charset, byte delimiter) {
         List<String> headerCols = new ArrayList<>();
         int fieldStart = start;
         for (int i = start; i <= end; i++) {
@@ -373,7 +384,11 @@ public final class DelimitedByteParser {
                 fieldStart = i + 1;
             }
         }
+        return headerCols;
+    }
 
+    private static int[] buildColumnMapping(List<String> headerCols, List<String> schemaColumns,
+                                             String fileName) {
         // Build column mapping (schema → file)
         int[] mapping = new int[schemaColumns.size()];
         TreeMap<String, Integer> fileIndexByName = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -393,16 +408,23 @@ public final class DelimitedByteParser {
             }
         }
         if (!missing.isEmpty()) {
-            String msg = "Header columns missing from file (required by schema): " + missing;
-            String mode = System.getProperty("storage.header.mismatch.mode", "fail");
-            if ("fail".equalsIgnoreCase(mode)) {
-                throw new DieselIOException((fileName != null ? fileName + ":" : "") + msg,
-                        new IOException(msg));
-            } else {
-                LOGGER.warn("{}{}", fileName != null ? fileName + ":" : "", msg);
-            }
+            handleMissingHeaderColumns(missing, fileName);
         }
         return mapping;
+    }
+
+    private static void handleMissingHeaderColumns(List<String> missing, String fileName) {
+        String msg = "Header columns missing from file (required by schema): " + missing;
+        String prefix = errorPrefix(fileName);
+        String mode = System.getProperty("storage.header.mismatch.mode", "fail");
+        if ("fail".equalsIgnoreCase(mode)) {
+            throw new DieselIOException(prefix + msg, new IOException(msg));
+        }
+        LOGGER.warn("{}{}", prefix, msg);
+    }
+
+    private static String errorPrefix(String fileName) {
+        return fileName != null ? fileName + ":" : "";
     }
 
     // ─── Data line parsing ──────────────────────────────────────────
@@ -414,39 +436,60 @@ public final class DelimitedByteParser {
     private static List<Object[]> parseViaLegacy(byte[] bytes, Charset charset,
                                                   List<String> columns, Map<String, Class<?>> columnTypes,
                                                   String fileName) {
-        // Use DelimitedContent.decode which uses REPORT charset decoder
-        // to throw on malformed input (matching production CsvRowReader behavior)
+        // Use REPORT charset decoder to throw on malformed input
+        // (matching production CsvRowReader behavior)
+        String text = decodeStrict(bytes, charset, fileName);
+        List<String> lines = splitTextLines(text);
+        return readViaLegacyReader(lines, columns, columnTypes, fileName);
+    }
+
+    private static String decodeStrict(byte[] bytes, Charset charset, String fileName) {
         java.nio.charset.CharsetDecoder decoder = charset.newDecoder()
                 .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                 .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
-        String text;
         try {
-            text = decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            return decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString();
         } catch (java.nio.charset.CharacterCodingException e) {
             throw new DieselIOException(
                     StorageMessageConstants.MALFORMED + charset.name() + StorageMessageConstants.INPUT_IN_DELIMITED_FILE + fileName, e);
         }
+    }
+
+    private static List<String> splitTextLines(String text) {
         List<String> lines = new ArrayList<>();
         int start = 0;
         int len = text.length();
         while (start <= len) {
             int nl = text.indexOf('\n', start);
             int cr = text.indexOf('\r', start);
-            int next;
             if (nl < 0 && cr < 0) {
-                if (start < len) lines.add(text.substring(start));
+                if (start < len) {
+                    lines.add(text.substring(start));
+                }
                 break;
             }
-            if (nl < 0) next = cr;
-            else if (cr < 0) next = nl;
-            else next = Math.min(nl, cr);
+            int next = firstTerminator(nl, cr);
             lines.add(text.substring(start, next));
-            if (cr >= 0 && next + 1 < len && text.charAt(next + 1) == '\n') {
-                start = next + 2;
-            } else {
-                start = next + 1;
-            }
+            start = skipTerminator(text, next, cr, len);
         }
+        return lines;
+    }
+
+    private static int firstTerminator(int nl, int cr) {
+        if (nl < 0) return cr;
+        if (cr < 0) return nl;
+        return Math.min(nl, cr);
+    }
+
+    private static int skipTerminator(String text, int next, int cr, int len) {
+        if (cr >= 0 && next + 1 < len && text.charAt(next + 1) == '\n') {
+            return next + 2;
+        }
+        return next + 1;
+    }
+
+    private static List<Object[]> readViaLegacyReader(List<String> lines, List<String> columns,
+                                                      Map<String, Class<?>> columnTypes, String fileName) {
         try (LineSource source = LineSource.over(lines);
              CsvRowReader csvReader = new CsvRowReader(source, columns, columnTypes, fileName)) {
             csvReader.readHeader();
@@ -465,11 +508,69 @@ public final class DelimitedByteParser {
 
     // ─── Data line parsing ──────────────────────────────────────────
 
+    private static final class LineScan {
+        final int lineEnd;
+        final int lineLen;
+        final boolean hasTerminator;
+        final boolean hasQuote;
+
+        LineScan(int lineEnd, int lineLen, boolean hasTerminator, boolean hasQuote) {
+            this.lineEnd = lineEnd;
+            this.lineLen = lineLen;
+            this.hasTerminator = hasTerminator;
+            this.hasQuote = hasQuote;
+        }
+    }
+
+    private static final class QuotedRow {
+        final String text;
+        final int lineEnd;
+
+        QuotedRow(String text, int lineEnd) {
+            this.text = text;
+            this.lineEnd = lineEnd;
+        }
+    }
+
     private static List<Object[]> parseDataLines(byte[] bytes, int dataStart, Charset charset,
                                                   List<String> columns, Map<String, Class<?>> columnTypes,
                                                   byte delimiter, byte quoteChar, String fileName,
                                                   int[] columnMapping) {
-        // Build reverse mapping once: fileColIdx → schemaIdx
+        int[] reverseMapping = buildReverseMapping(columnMapping);
+        List<Object[]> rows = new ArrayList<>(Math.max(16, (bytes.length - dataStart) / 80));
+        int lineStart = dataStart;
+        long lineNumber = 2; // header is line 1, first data line is line 2
+
+        while (lineStart < bytes.length) {
+            LineScan scan = scanPhysicalLine(bytes, lineStart, quoteChar);
+            Object[] row;
+            int lastLineEnd;
+            if (scan.hasQuote) {
+                QuotedRow quoted = collectQuotedRow(bytes, lineStart, scan, charset);
+                row = parseLineViaLegacy(quoted.text, columns, columnTypes, columnMapping);
+                lastLineEnd = quoted.lineEnd;
+            } else {
+                row = parseUnquotedLine(bytes, lineStart, scan.lineLen, reverseMapping,
+                        columns, columnTypes, delimiter, charset, fileName, lineNumber);
+                lastLineEnd = scan.lineEnd;
+            }
+            if (row != null) {
+                rows.add(row);
+            }
+            if (lastLineEnd < 0) {
+                break;
+            }
+            lineStart = nextLineStart(bytes, lastLineEnd);
+            if (lineStart < 0 || lineStart >= bytes.length) {
+                break;
+            }
+            lineNumber++;
+        }
+        return rows;
+    }
+
+    /** Builds the fileColIdx → schemaIdx lookup table once per file. */
+    private static int[] buildReverseMapping(int[] columnMapping) {
         int maxFileIdx = -1;
         for (int m : columnMapping) {
             if (m > maxFileIdx) maxFileIdx = m;
@@ -481,76 +582,45 @@ public final class DelimitedByteParser {
                 reverseMapping[columnMapping[s]] = s;
             }
         }
+        return reverseMapping;
+    }
 
-        List<Object[]> rows = new ArrayList<>(Math.max(16, (bytes.length - dataStart) / 80));
-        int lineStart = dataStart;
-        long lineNumber = 2; // header is line 1, first data line is line 2
-
-        while (lineStart < bytes.length) {
-            // Single-pass scan: find line end and check for quotes simultaneously
-            boolean hasQuote = false;
-            int lineEnd = -1;
-            for (int i = lineStart; i < bytes.length; i++) {
-                byte c = bytes[i];
-                if (c == (byte) '\n' || c == (byte) '\r') {
-                    lineEnd = i;
-                    break;
-                }
-                if (quoteChar != 0 && c == quoteChar) {
-                    hasQuote = true;
-                }
-            }
-            int lineLen;
-            boolean hasTerminator;
-            if (lineEnd < 0) {
-                lineLen = bytes.length - lineStart;
-                hasTerminator = false;
-            } else {
-                lineLen = lineEnd - lineStart;
-                hasTerminator = true;
-            }
-
-            if (hasQuote) {
-                String lineStr = new String(bytes, lineStart, lineLen, charset);
-                StringBuilder sb = new StringBuilder(lineStr);
-                boolean inQuotes = CsvRowReader.endsInsideQuotes(sb.toString());
-                while (inQuotes && hasTerminator) {
-                    int nextStart = nextLineStart(bytes, lineEnd);
-                    if (nextStart < 0 || nextStart >= bytes.length) break;
-                    lineEnd = findLineEnd(bytes, nextStart);
-                    if (lineEnd < 0) {
-                        lineLen = bytes.length - nextStart;
-                        hasTerminator = false;
-                    } else {
-                        lineLen = lineEnd - nextStart;
-                        hasTerminator = true;
-                    }
-                    String more = new String(bytes, nextStart, lineLen, charset);
-                    sb.append('\n').append(more);
-                    inQuotes = CsvRowReader.endsInsideQuotes(sb.toString());
-                }
-                Object[] row = parseLineViaLegacy(sb.toString(), columns, columnTypes, columnMapping);
-                if (row != null) {
-                    rows.add(row);
-                }
-            } else {
-                Object[] row = parseUnquotedLine(bytes, lineStart, lineLen, reverseMapping,
-                        columns, columnTypes, delimiter, charset, fileName, lineNumber);
-                if (row != null) {
-                    rows.add(row);
-                }
-            }
-
-            if (lineEnd < 0) {
+    /** Single-pass scan: find the line terminator and check for quotes simultaneously. */
+    private static LineScan scanPhysicalLine(byte[] bytes, int lineStart, byte quoteChar) {
+        boolean hasQuote = false;
+        int lineEnd = -1;
+        for (int i = lineStart; i < bytes.length; i++) {
+            byte c = bytes[i];
+            if (c == (byte) '\n' || c == (byte) '\r') {
+                lineEnd = i;
                 break;
             }
-            lineStart = nextLineStart(bytes, lineEnd);
-            if (lineStart < 0 || lineStart >= bytes.length) {
-                break;
+            if (quoteChar != 0 && c == quoteChar) {
+                hasQuote = true;
             }
-            lineNumber++;
         }
-        return rows;
+        int lineLen = lineEnd < 0 ? bytes.length - lineStart : lineEnd - lineStart;
+        return new LineScan(lineEnd, lineLen, lineEnd >= 0, hasQuote);
+    }
+
+    /** Collects the physical lines belonging to a quoted (possibly multi-line) logical row. */
+    private static QuotedRow collectQuotedRow(byte[] bytes, int lineStart, LineScan scan, Charset charset) {
+        String lineStr = new String(bytes, lineStart, scan.lineLen, charset);
+        StringBuilder sb = new StringBuilder(lineStr);
+        boolean inQuotes = CsvRowReader.endsInsideQuotes(sb.toString());
+        int lineEnd = scan.lineEnd;
+        boolean hasTerminator = scan.hasTerminator;
+        while (inQuotes && hasTerminator) {
+            int nextStart = nextLineStart(bytes, lineEnd);
+            if (nextStart < 0 || nextStart >= bytes.length) break;
+            lineEnd = findLineEnd(bytes, nextStart);
+            int lineLen = lineEnd < 0 ? bytes.length - nextStart : lineEnd - nextStart;
+            hasTerminator = lineEnd >= 0;
+            String more = new String(bytes, nextStart, lineLen, charset);
+            sb.append('\n').append(more);
+            inQuotes = CsvRowReader.endsInsideQuotes(sb.toString());
+        }
+        return new QuotedRow(sb.toString(), lineEnd);
     }
 
     /**
@@ -571,15 +641,14 @@ public final class DelimitedByteParser {
         while (fieldStart <= lineEnd) {
             int commaPos = findByte(bytes, fieldStart, lineEnd, delimiter);
             int fieldEnd = (commaPos < 0) ? lineEnd : commaPos;
-            int fieldLen = fieldEnd - fieldStart;
 
             // O(1) lookup via reverse mapping
             if (fileColIdx < reverseMapping.length) {
                 int schemaIdx = reverseMapping[fileColIdx];
                 if (schemaIdx >= 0) {
-                    Class<?> type = columnTypes.get(columns.get(schemaIdx));
-                    values[schemaIdx] = parseField(bytes, fieldStart, fieldLen, type, charset,
-                            fileName, lineNumber, columns.get(schemaIdx));
+                    String colName = columns.get(schemaIdx);
+                    values[schemaIdx] = parseField(bytes, fieldStart, fieldEnd - fieldStart,
+                            columnTypes.get(colName), charset, fileName, lineNumber, colName);
                 }
             }
 
@@ -588,14 +657,16 @@ public final class DelimitedByteParser {
             fieldStart = commaPos + 1;
         }
 
-        // Warn if the data row has more fields than the schema
-        if (fileColIdx > columns.size()) {
+        warnOnExtraFields(fileName, lineNumber, fileColIdx, columns.size());
+        return values;
+    }
+
+    private static void warnOnExtraFields(String fileName, long lineNumber, int fieldCount, int schemaColumns) {
+        if (fieldCount > schemaColumns) {
             org.slf4j.LoggerFactory.getLogger("diesel.storage.CsvRowReader").warn(
                     "{}line {}: row has {} fields but schema expects {} - ignoring extra fields",
-                    fileName != null ? fileName + ":" : "", lineNumber, fileColIdx, columns.size());
+                    errorPrefix(fileName), lineNumber, fieldCount, schemaColumns);
         }
-
-        return values;
     }
 
     /**
@@ -700,7 +771,7 @@ public final class DelimitedByteParser {
     private static Object handleConversionErrorThrowing(RuntimeException e, String raw, String typeName,
                                                          String fileName, long lineNumber, String colName) {
         String colInfo = colName != null ? " column '" + colName + "'" : "";
-        String msg = (fileName != null ? fileName + ":" : "") + "line " + lineNumber + ":"
+        String msg = errorPrefix(fileName) + "line " + lineNumber + ":"
                 + colInfo + " cannot parse \"" + raw + "\" as " + typeName;
         String mode = System.getProperty("storage.load.error.mode", "fail");
         if ("skip_value".equalsIgnoreCase(mode) || "skip_row".equalsIgnoreCase(mode)) {

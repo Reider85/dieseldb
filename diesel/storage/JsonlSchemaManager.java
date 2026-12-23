@@ -295,26 +295,30 @@ public class JsonlSchemaManager {
             return;
         }
         if (isNumericType(type)) {
-            if (token == JsonEvent.VALUE_STRING
-                    || token == JsonEvent.VALUE_NUMBER_INT
-                    || token == JsonEvent.VALUE_NUMBER_FLOAT) {
-                return;
+            if (!isNumericToken(token)) {
+                throw incompatible(context, field, raw, token, type);
             }
-            throw incompatible(context, field, raw, token, type);
+            return;
         }
-        if (type == Boolean.class || type == LocalDate.class
-                || type == LocalDateTime.class || type == UUID.class) {
-            if (token == JsonEvent.VALUE_STRING
-                    || (type == Boolean.class
-                        && (token == JsonEvent.VALUE_TRUE || token == JsonEvent.VALUE_FALSE))) {
-                return;
-            }
-            throw incompatible(context, field, raw, token, type);
-        }
-        if (token == JsonEvent.VALUE_STRING) {
+        if (isTypedScalarCompatible(type, token) || token == JsonEvent.VALUE_STRING) {
             return;
         }
         throw incompatible(context, field, raw, token, type);
+    }
+
+    private static boolean isNumericToken(JsonEvent token) {
+        return token == JsonEvent.VALUE_STRING
+                || token == JsonEvent.VALUE_NUMBER_INT
+                || token == JsonEvent.VALUE_NUMBER_FLOAT;
+    }
+
+    private static boolean isTypedScalarCompatible(Class<?> type, JsonEvent token) {
+        if (type == Boolean.class) {
+            return token == JsonEvent.VALUE_STRING
+                    || token == JsonEvent.VALUE_TRUE || token == JsonEvent.VALUE_FALSE;
+        }
+        return (type == LocalDate.class || type == LocalDateTime.class || type == UUID.class)
+                && token == JsonEvent.VALUE_STRING;
     }
 
     private DieselIOException incompatible(String context, String field, String raw, JsonEvent token, Class<?> type) {
@@ -354,34 +358,61 @@ public class JsonlSchemaManager {
         if (isStringType(type) || value == null) {
             return;
         }
-        if (value instanceof Map<?, ?> || value instanceof List<?> || value.getClass().isArray()) {
+        if (isStructuredValue(value)) {
             throw new DieselIOException(recordContext + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': JSON object/array cannot be stored "
                     + "in column type " + typeName(type)
                     + " (nested structures are captured as JSON text only in STRING columns)", null);
         }
+        validateScalarWrite(value, field, type, recordContext);
+    }
+
+    private static boolean isStructuredValue(Object value) {
+        return value instanceof Map<?, ?> || value instanceof List<?> || value.getClass().isArray();
+    }
+
+    private void validateScalarWrite(Object value, String field, Class<?> type, String recordContext) {
         if (value instanceof Boolean) {
             requireType(field, value, type, Boolean.class, recordContext);
-        } else if (value instanceof Integer || value instanceof Long
-                || value instanceof Short || value instanceof Byte) {
+        } else if (isIntegralValue(value)) {
             JsonTypeMapper.validateDoublePrecision(type, value, field, recordContext);
             requireNumeric(field, value, type, recordContext);
         } else if (value instanceof Float || value instanceof Double) {
-            if (type == Integer.class || type == Long.class || type == Short.class || type == Byte.class) {
-                throw new DieselIOException(recordContext + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': floating-point value " + value
-                        + StorageMessageConstants.CANNOT_BE_STORED_IN_COLUMN_TYPE + typeName(type), null);
-            }
+            rejectFloatingPointForIntegerType(value, field, type, recordContext);
         } else if (value instanceof BigDecimal) {
-            JsonTypeMapper.validateDoublePrecision(type, value, field, recordContext);
-            if (type == Integer.class || type == Long.class || type == Short.class || type == Byte.class) {
-                throw new DieselIOException(recordContext + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': BigDecimal value " + value
-                        + StorageMessageConstants.CANNOT_BE_STORED_IN_COLUMN_TYPE + typeName(type), null);
-            }
+            validateBigDecimalWrite(value, field, type, recordContext);
         } else if (value instanceof LocalDate) {
             requireType(field, value, type, LocalDate.class, recordContext);
         } else if (value instanceof LocalDateTime) {
             requireType(field, value, type, LocalDateTime.class, recordContext);
         } else if (value instanceof UUID) {
             requireType(field, value, type, UUID.class, recordContext);
+        }
+    }
+
+    private static boolean isIntegralValue(Object value) {
+        return value instanceof Integer || value instanceof Long
+                || value instanceof Short || value instanceof Byte;
+    }
+
+    private static boolean isIntegerType(Class<?> type) {
+        return type == Integer.class || type == Long.class
+                || type == Short.class || type == Byte.class;
+    }
+
+    private static void rejectFloatingPointForIntegerType(Object value, String field, Class<?> type,
+                                                          String recordContext) {
+        if (isIntegerType(type)) {
+            throw new DieselIOException(recordContext + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': floating-point value " + value
+                    + StorageMessageConstants.CANNOT_BE_STORED_IN_COLUMN_TYPE + typeName(type), null);
+        }
+    }
+
+    private static void validateBigDecimalWrite(Object value, String field, Class<?> type,
+                                                String recordContext) {
+        JsonTypeMapper.validateDoublePrecision(type, value, field, recordContext);
+        if (isIntegerType(type)) {
+            throw new DieselIOException(recordContext + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': BigDecimal value " + value
+                    + StorageMessageConstants.CANNOT_BE_STORED_IN_COLUMN_TYPE + typeName(type), null);
         }
     }
 
@@ -574,69 +605,104 @@ public class JsonlSchemaManager {
         }
         try (BufferedReader br = Files.newBufferedReader(file, StandardCharsets.UTF_8);
              JsonStreamParser p = JsonStreams.createParser(br, jsonConfig)) {
-            int formatVersion = -1;
-            List<SchemaColumn> columns = new ArrayList<>();
-            SchemaStamp data = null;
+            SchemaFileState state = new SchemaFileState();
             while (p.nextToken() != JsonEvent.END_INPUT) {
-                if (p.currentEvent() == JsonEvent.FIELD_NAME && "formatVersion".equals(p.currentName())) {
-                    p.nextToken();
-                    formatVersion = (int) p.getLongValue();
-                } else if (p.currentEvent() == JsonEvent.FIELD_NAME && "columns".equals(p.currentName())) {
-                    p.nextToken();
-                    if (p.currentEvent() != JsonEvent.START_ARRAY) {
-                        return null;
-                    }
-                    while (p.nextToken() != JsonEvent.END_ARRAY) {
-                        if (p.currentEvent() != JsonEvent.START_OBJECT) {
-                            return null;
-                        }
-                        String name = null;
-                        String type = null;
-                        while (p.nextToken() != JsonEvent.END_OBJECT) {
-                            if (p.currentEvent() != JsonEvent.FIELD_NAME) {
-                                return null;
-                            }
-                            String field = p.currentName();
-                            p.nextToken();
-                            if ("name".equals(field)) {
-                                name = p.getText();
-                            } else if ("type".equals(field)) {
-                                type = p.getText();
-                            } else {
-                                skipValue(p, p.currentEvent());
-                            }
-                        }
-                        columns.add(new SchemaColumn(name, type));
-                    }
-                } else if (p.currentEvent() == JsonEvent.FIELD_NAME && "data".equals(p.currentName())) {
-                    p.nextToken();
-                    if (p.currentEvent() != JsonEvent.START_OBJECT) {
-                        return null;
-                    }
-                    long mtime = -1;
-                    long size = -1;
-                    while (p.nextToken() != JsonEvent.END_OBJECT) {
-                        if (p.currentEvent() != JsonEvent.FIELD_NAME) {
-                            return null;
-                        }
-                        String field = p.currentName();
-                        p.nextToken();
-                        if ("mtime".equals(field)) {
-                            mtime = p.getLongValue();
-                        } else if ("size".equals(field)) {
-                            size = p.getLongValue();
-                        } else {
-                            skipValue(p, p.currentEvent());
-                        }
-                    }
-                    data = new SchemaStamp(mtime, size);
+                if (p.currentEvent() != JsonEvent.FIELD_NAME) {
+                    continue;
+                }
+                if (!readSchemaField(p, p.currentName(), state)) {
+                    return null;
                 }
             }
-            return new SchemaDescriptor(formatVersion, columns, data);
+            return new SchemaDescriptor(state.formatVersion, state.columns, state.data);
         } catch (IOException e) {
             LOGGER.warn("Failed to read JSONL schema sidecar {}: {}", file, e.getMessage());
             return null;
         }
+    }
+
+    /** Returns {@code false} when a sidecar field has a malformed shape. */
+    private static boolean readSchemaField(JsonStreamParser p, String field, SchemaFileState state)
+            throws IOException {
+        if ("formatVersion".equals(field)) {
+            p.nextToken();
+            state.formatVersion = (int) p.getLongValue();
+        } else if ("columns".equals(field)) {
+            p.nextToken();
+            return readSchemaColumns(p, state);
+        } else if ("data".equals(field)) {
+            p.nextToken();
+            return readSchemaStamp(p, state);
+        }
+        return true;
+    }
+
+    private static boolean readSchemaColumns(JsonStreamParser p, SchemaFileState state) throws IOException {
+        if (p.currentEvent() != JsonEvent.START_ARRAY) {
+            return false;
+        }
+        while (p.nextToken() != JsonEvent.END_ARRAY) {
+            if (p.currentEvent() != JsonEvent.START_OBJECT) {
+                return false;
+            }
+            SchemaColumn column = readColumnObject(p);
+            if (column == null) {
+                return false;
+            }
+            state.columns.add(column);
+        }
+        return true;
+    }
+
+    private static SchemaColumn readColumnObject(JsonStreamParser p) throws IOException {
+        String name = null;
+        String type = null;
+        while (p.nextToken() != JsonEvent.END_OBJECT) {
+            if (p.currentEvent() != JsonEvent.FIELD_NAME) {
+                return null;
+            }
+            String field = p.currentName();
+            p.nextToken();
+            if ("name".equals(field)) {
+                name = p.getText();
+            } else if ("type".equals(field)) {
+                type = p.getText();
+            } else {
+                skipValue(p, p.currentEvent());
+            }
+        }
+        return new SchemaColumn(name, type);
+    }
+
+    private static boolean readSchemaStamp(JsonStreamParser p, SchemaFileState state) throws IOException {
+        if (p.currentEvent() != JsonEvent.START_OBJECT) {
+            return false;
+        }
+        long mtime = -1;
+        long size = -1;
+        while (p.nextToken() != JsonEvent.END_OBJECT) {
+            if (p.currentEvent() != JsonEvent.FIELD_NAME) {
+                return false;
+            }
+            String field = p.currentName();
+            p.nextToken();
+            if ("mtime".equals(field)) {
+                mtime = p.getLongValue();
+            } else if ("size".equals(field)) {
+                size = p.getLongValue();
+            } else {
+                skipValue(p, p.currentEvent());
+            }
+        }
+        state.data = new SchemaStamp(mtime, size);
+        return true;
+    }
+
+    /** Mutable accumulation state while parsing a schema sidecar file. */
+    private static final class SchemaFileState {
+        int formatVersion = -1;
+        final List<SchemaColumn> columns = new ArrayList<>();
+        SchemaStamp data;
     }
 
     /**

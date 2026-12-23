@@ -104,36 +104,18 @@ public class SubqueryResolver {
      * @param input the input string to split
      * @return list of split items
      */
+    private static final class CommaSplitState {
+        int parenDepth;
+        boolean inQuotes;
+        boolean inQuotedIdentifier;
+    }
+
     public List<String> splitCommaSeparatedItems(String input) {
         List<String> items = new ArrayList<>();
         StringBuilder currentItem = new StringBuilder();
-        int parenDepth = 0;
-        boolean inQuotes = false;
-        boolean inQuotedIdentifier = false;
-
+        CommaSplitState state = new CommaSplitState();
         for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
-            if (c == '\'') {
-                inQuotes = !inQuotes;
-                currentItem.append(c);
-            } else if (c == '"' && !inQuotes) {
-                inQuotedIdentifier = !inQuotedIdentifier;
-                currentItem.append(c);
-            } else if (!inQuotes && !inQuotedIdentifier) {
-                if (c == '(') {
-                    parenDepth++;
-                    currentItem.append(c);
-                } else if (c == ')') {
-                    parenDepth--;
-                    currentItem.append(c);
-                } else if (c == ',' && parenDepth == 0) {
-                    addCommaSeparatedItem(currentItem, items);
-                } else {
-                    currentItem.append(c);
-                }
-            } else {
-                currentItem.append(c);
-            }
+            appendCommaSeparatedChar(input.charAt(i), currentItem, items, state);
         }
 
         String lastItem = currentItem.toString().trim();
@@ -141,6 +123,29 @@ public class SubqueryResolver {
             items.add(lastItem);
         }
         return items;
+    }
+
+    private static void appendCommaSeparatedChar(char c, StringBuilder currentItem, List<String> items,
+                                                  CommaSplitState state) {
+        if (c == '\'') {
+            state.inQuotes = !state.inQuotes;
+            currentItem.append(c);
+        } else if (c == '"' && !state.inQuotes) {
+            state.inQuotedIdentifier = !state.inQuotedIdentifier;
+            currentItem.append(c);
+        } else if (state.inQuotes || state.inQuotedIdentifier) {
+            currentItem.append(c);
+        } else if (c == '(') {
+            state.parenDepth++;
+            currentItem.append(c);
+        } else if (c == ')') {
+            state.parenDepth--;
+            currentItem.append(c);
+        } else if (c == ',' && state.parenDepth == 0) {
+            addCommaSeparatedItem(currentItem, items);
+        } else {
+            currentItem.append(c);
+        }
     }
 
     // Private helper methods

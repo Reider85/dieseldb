@@ -72,35 +72,30 @@ final class DelimitedContent {
         while (start <= len) {
             int nl = text.indexOf('\n', start);
             int cr = text.indexOf('\r', start);
-            int next;
-            char termChar;
             if (nl < 0 && cr < 0) {
                 if (start < len) {
                     lines.add(text.substring(start));
                 }
                 return lines;
             }
-            if (nl < 0) {
-                next = cr;
-                termChar = '\r';
-            } else if (cr < 0) {
-                next = nl;
-                termChar = '\n';
-            } else if (nl < cr) {
-                next = nl;
-                termChar = '\n';
-            } else {
-                next = cr;
-                termChar = '\r';
-            }
+            int next = firstTerminator(nl, cr);
             lines.add(text.substring(start, next));
-            if (termChar == '\r' && next + 1 < len && text.charAt(next + 1) == '\n') {
-                start = next + 2;
-            } else {
-                start = next + 1;
-            }
+            start = nextLineStart(text, next, cr, len);
         }
         return lines;
+    }
+
+    private static int firstTerminator(int nl, int cr) {
+        if (nl < 0) return cr;
+        if (cr < 0) return nl;
+        return Math.min(nl, cr);
+    }
+
+    private static int nextLineStart(String text, int next, int cr, int len) {
+        if (next == cr && next + 1 < len && text.charAt(next + 1) == '\n') {
+            return next + 2;
+        }
+        return next + 1;
     }
 
     /**

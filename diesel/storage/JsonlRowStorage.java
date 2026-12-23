@@ -118,6 +118,9 @@ public class JsonlRowStorage extends AbstractRowStorage {
     /** JSONL index sidecar suffix (prompt 53): {@code <table>.idx}. */
     public static final String INDEX_FILE_SUFFIX = ".idx";
 
+    private static final String SERIALISED_REJECTED_WARN =
+            "JsonlRowStorage {} serialised fast path rejected ({}), falling back to JSONL {}";
+
     protected final List<Object[]> rows = new ArrayList<>();
     /**
      * The stable-rowId index manager for this JSONL storage (prompt 53), created
@@ -547,41 +550,9 @@ public class JsonlRowStorage extends AbstractRowStorage {
         String tableFile = resolveFilePath(ErrorMessages.TABLE_EXTENSION);
         String loadMode = resolveLoadMode("jsonl.load.mode");
 
-        if (resolveLoadSource(jsonlFile, tableFile, loadMode) == LoadSource.SERIALIZED) {
-            SerializedTableData data = readSerializedTable(tableFile);
-            if (data != null) {
-                List<String> problems = checkSerializedConsistency(data);
-                if (problems.isEmpty()) {
-                    List<Object[]> previous = new ArrayList<>(rows);
-                    List<boolean[]> previousPresence = new ArrayList<>(rowPresence);
-                    try {
-                        setSchema(data.columns, data.columnTypes);
-                        this.rowColumns = new RowArrays(data.columns);
-                        rows.clear();
-                        rowPresence.clear();
-                        for (Object row : data.rows) {
-                            rows.add((Object[]) row);
-                            rowPresence.add(allPresent(rowColumns.size()));
-                        }
-                        fileInitialized = true;
-                        LOGGER.info("JsonlRowStorage {} loaded serialised from {} with {} rows",
-                                tableName, tableFile, rows.size());
-                        syncIndexAfterLoad();
-                        return;
-                    } catch (Exception e) {
-                        rows.clear();
-                        rows.addAll(previous);
-                        rowPresence.clear();
-                        rowPresence.addAll(previousPresence);
-                        sharedSchemaManager = new JsonlSchemaManager(new ArrayList<>(columns), copyTypes(columnTypes), config);
-                        LOGGER.warn("JsonlRowStorage {} serialised fast path rejected ({}), falling back to JSONL {}",
-                                tableName, e.getMessage(), jsonlFile);
-                    }
-                } else {
-                    LOGGER.warn("JsonlRowStorage {} serialised fast path rejected ({}), falling back to JSONL {}",
-                            tableName, String.join("; ", problems), jsonlFile);
-                }
-            }
+        if (resolveLoadSource(jsonlFile, tableFile, loadMode) == LoadSource.SERIALIZED
+                && tryLoadSerialized(tableFile, jsonlFile, tableName)) {
+            return;
         }
 
         File file = ref.file();
@@ -594,6 +565,54 @@ public class JsonlRowStorage extends AbstractRowStorage {
             }
             return;
         }
+        loadFromFileContents(tableName, file, ref.codec());
+    }
+
+    /** Attempts the serialised fast path; returns {@code false} to fall back to the JSONL file. */
+    private boolean tryLoadSerialized(String tableFile, String jsonlFile, String tableName) {
+        SerializedTableData data = readSerializedTable(tableFile);
+        if (data == null) {
+            return false;
+        }
+        List<String> problems = checkSerializedConsistency(data);
+        if (!problems.isEmpty()) {
+            LOGGER.warn(SERIALISED_REJECTED_WARN,
+                    tableName, String.join("; ", problems), jsonlFile);
+            return false;
+        }
+        List<Object[]> previous = new ArrayList<>(rows);
+        List<boolean[]> previousPresence = new ArrayList<>(rowPresence);
+        try {
+            setSchema(data.columns, data.columnTypes);
+            this.rowColumns = new RowArrays(data.columns);
+            rows.clear();
+            rowPresence.clear();
+            for (Object row : data.rows) {
+                rows.add((Object[]) row);
+                rowPresence.add(allPresent(rowColumns.size()));
+            }
+            fileInitialized = true;
+            LOGGER.info("JsonlRowStorage {} loaded serialised from {} with {} rows",
+                    tableName, tableFile, rows.size());
+            syncIndexAfterLoad();
+            return true;
+        } catch (Exception e) {
+            restoreRows(previous, previousPresence);
+            sharedSchemaManager = new JsonlSchemaManager(new ArrayList<>(columns), copyTypes(columnTypes), config);
+            LOGGER.warn(SERIALISED_REJECTED_WARN,
+                    tableName, e.getMessage(), jsonlFile);
+            return false;
+        }
+    }
+
+    private void restoreRows(List<Object[]> previous, List<boolean[]> previousPresence) {
+        rows.clear();
+        rows.addAll(previous);
+        rowPresence.clear();
+        rowPresence.addAll(previousPresence);
+    }
+
+    private void loadFromFileContents(String tableName, File file, CompressionCodec codec) {
         List<Object[]> previous = new ArrayList<>(rows);
         List<boolean[]> previousPresence = new ArrayList<>(rowPresence);
         try {
@@ -601,10 +620,10 @@ public class JsonlRowStorage extends AbstractRowStorage {
             // always complete full rewrites (append+compression falls back to
             // rewrite), and RandomAccessFile cannot address compressed bytes,
             // so the repair only applies to plain files.
-            if (writeMode == JsonParserConfig.WriteMode.APPEND && ref.codec().isNone()) {
+            if (writeMode == JsonParserConfig.WriteMode.APPEND && codec.isNone()) {
                 repairTruncatedAppend(file);
             }
-            SchemaPlan plan = planSchemaForLoad(file, ref.codec());
+            SchemaPlan plan = planSchemaForLoad(file, codec);
             sharedSchemaManager = new JsonlSchemaManager(plan.columns(), plan.columnTypes(), config);
             // Prompt 55: quicken projected SELECTs by deferring the full parse.
             // When the base file is plain, has a known schema and lazy blocks are
@@ -612,22 +631,16 @@ public class JsonlRowStorage extends AbstractRowStorage {
             // request block-by-block from disk. Any classic row access (scan,
             // insert, save, ...) materialises the full load as if nothing had
             // been deferred, so results stay identical.
-            if (!tryLazyDefer(file, ref.codec(), plan)) {
-                gatherAndCommit(file, ref.codec(), plan);
+            if (!tryLazyDefer(file, codec, plan)) {
+                gatherAndCommit(file, codec, plan);
             }
         } catch (DieselIOException e) {
-            rows.clear();
-            rows.addAll(previous);
-            rowPresence.clear();
-            rowPresence.addAll(previousPresence);
+            restoreRows(previous, previousPresence);
             dropDeferredState();
             sharedSchemaManager = new JsonlSchemaManager(new ArrayList<>(columns), copyTypes(columnTypes), config);
             throw e;
         } catch (IOException e) {
-            rows.clear();
-            rows.addAll(previous);
-            rowPresence.clear();
-            rowPresence.addAll(previousPresence);
+            restoreRows(previous, previousPresence);
             dropDeferredState();
             sharedSchemaManager = new JsonlSchemaManager(new ArrayList<>(columns), copyTypes(columnTypes), config);
             throw new DieselIOException("Failed to load table from JSONL file: " + file.getPath(), e);
@@ -641,64 +654,26 @@ public class JsonlRowStorage extends AbstractRowStorage {
      * (prompt 54/55). Also applies the append delta and re-syncs the index.
      */
     private void gatherAndCommit(File file, CompressionCodec codec, SchemaPlan plan) throws IOException {
-        List<Object[]> loaded = new ArrayList<>();
-        List<boolean[]> loadedPresence = new ArrayList<>();
-        int lineCount = 0;
-        boolean parallelApplied = false;
-        if (codec.isNone()) {
-            // Prompt 54: byte-offset parallel read for plain files. The
-            // loader pre-scans once (cached by mtime/size), parallelizes only
-            // above jsonl.parallel.read.threshold, and returns null to fall
-            // back to the sequential path below. Compressed JSONL is
-            // frame-based and never byte-addressable, so it stays sequential.
-            JsonlParallelLoader.JsonlLoadResult parallel = jsonlIndex()
-                    .loadFromFileParallelArrays(file, plan.columns(), plan.columnTypes(), config);
-            if (parallel != null && parallel.rows() != null) {
-                parallelApplied = true;
-                List<boolean[]> presence = parallel.presence();
-                for (int i = 0; i < parallel.rows().size(); i++) {
-                    loaded.add(parallel.rows().get(i));
-                    boolean[] present = presence != null && i < presence.size() ? presence.get(i) : null;
-                    loadedPresence.add(present != null ? present : allPresent(plan.columns().size()));
-                }
-                lineCount = loaded.size();
-                // Partition readers mark nested-JSON holder columns on their
-                // own schema managers (thread-confined); replay the union
-                // onto the shared manager so a save re-embeds nested
-                // structures instead of writing them as plain strings.
-                if (parallel.nestedColumnIndexes() != null) {
-                    for (int columnIndex : parallel.nestedColumnIndexes()) {
-                        sharedSchemaManager.markNestedJson(columnIndex);
-                    }
-                }
-            }
-        }
-        if (!parallelApplied) {
-            try (BufferedReader br = CompressionFactory.openDelimitedReader(file, codec, StorageConfig.getCharset());
-                 JsonlRowReader jsonlReader = new JsonlRowReader(br, sharedSchemaManager,
-                         file.getPath(), config)) {
-                while (jsonlReader.hasNext()) {
-                    Object[] row = jsonlReader.nextArray();
-                    if (row != null) {
-                        loaded.add(row);
-                        boolean[] present = jsonlReader.getLastRowPresent();
-                        loadedPresence.add(present != null ? present : allPresent(plan.columns().size()));
-                        lineCount++;
-                    }
-                }
-            }
+        // Prompt 54: byte-offset parallel read for plain files. The
+        // loader pre-scans once (cached by mtime/size), parallelizes only
+        // above jsonl.parallel.read.threshold, and returns null to fall
+        // back to the sequential path below. Compressed JSONL is
+        // frame-based and never byte-addressable, so it stays sequential.
+        GatheredRows gathered = codec.isNone() ? readParallelRows(file, plan) : null;
+        if (gathered == null) {
+            gathered = readSequentialRows(file, codec, plan);
         }
         adoptSchema(plan);
         rows.clear();
-        rows.addAll(loaded);
+        rows.addAll(gathered.rows());
         rowPresence.clear();
-        rowPresence.addAll(loadedPresence);
+        rowPresence.addAll(gathered.presence());
         fileInitialized = true;
 
         // In append mode, apply delta on top of the base
         if (writeMode == JsonParserConfig.WriteMode.APPEND && deltaManager != null) {
             String deltaPath = resolveFilePath(JsonlDeltaManager.DELTA_FILE_SUFFIX);
-            deltaManager.onLoad(loaded, loadedPresence, lineCount);
+            deltaManager.onLoad(gathered.rows(), gathered.presence(), gathered.rows().size());
             applyDelta(deltaPath);
         }
 
@@ -708,6 +683,57 @@ public class JsonlRowStorage extends AbstractRowStorage {
         if (plan.writeSidecar()) {
             writeSchemaSidecar();
         }
+    }
+
+    private record GatheredRows(List<Object[]> rows, List<boolean[]> presence) {
+    }
+
+    private GatheredRows readParallelRows(File file, SchemaPlan plan) throws IOException {
+        JsonlParallelLoader.JsonlLoadResult parallel = jsonlIndex()
+                .loadFromFileParallelArrays(file, plan.columns(), plan.columnTypes(), config);
+        if (parallel == null || parallel.rows() == null) {
+            return null;
+        }
+        List<Object[]> loaded = new ArrayList<>(parallel.rows().size());
+        List<boolean[]> loadedPresence = new ArrayList<>(parallel.rows().size());
+        List<boolean[]> presence = parallel.presence();
+        for (int i = 0; i < parallel.rows().size(); i++) {
+            loaded.add(parallel.rows().get(i));
+            boolean[] present = presence != null && i < presence.size() ? presence.get(i) : null;
+            loadedPresence.add(present != null ? present : allPresent(plan.columns().size()));
+        }
+        replayNestedColumns(parallel.nestedColumnIndexes());
+        return new GatheredRows(loaded, loadedPresence);
+    }
+
+    private void replayNestedColumns(Set<Integer> nestedColumnIndexes) {
+        if (nestedColumnIndexes != null) {
+            // Partition readers mark nested-JSON holder columns on their
+            // own schema managers (thread-confined); replay the union
+            // onto the shared manager so a save re-embeds nested
+            // structures instead of writing them as plain strings.
+            for (int columnIndex : nestedColumnIndexes) {
+                sharedSchemaManager.markNestedJson(columnIndex);
+            }
+        }
+    }
+
+    private GatheredRows readSequentialRows(File file, CompressionCodec codec, SchemaPlan plan) throws IOException {
+        List<Object[]> loaded = new ArrayList<>();
+        List<boolean[]> loadedPresence = new ArrayList<>();
+        try (BufferedReader br = CompressionFactory.openDelimitedReader(file, codec, StorageConfig.getCharset());
+             JsonlRowReader jsonlReader = new JsonlRowReader(br, sharedSchemaManager,
+                     file.getPath(), config)) {
+            while (jsonlReader.hasNext()) {
+                Object[] row = jsonlReader.nextArray();
+                if (row != null) {
+                    loaded.add(row);
+                    boolean[] present = jsonlReader.getLastRowPresent();
+                    loadedPresence.add(present != null ? present : allPresent(plan.columns().size()));
+                }
+            }
+        }
+        return new GatheredRows(loaded, loadedPresence);
     }
 
     /**

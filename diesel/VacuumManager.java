@@ -269,23 +269,8 @@ public class VacuumManager implements DynamicMBean {
             final int batchEnd = Math.min(cursor + batchSize, rawBefore);
             boolean stable;
             try {
-                stable = table.withWriteLock(() -> {
-                    if (table.getRawRowCount() != rawBefore) {
-                        return false;
-                    }
-                    for (int i = batchStart; i < batchEnd; i++) {
-                        if (isDead(table, i, horizon, tracker)) {
-                            if (!table.isDeleted(i)) {
-                                table.markDeleted(i);
-                            }
-                            if (table.getRowVersionMeta(i) != null) {
-                                table.removeRowVersionMeta(i);
-                            }
-                            pending.add(i);
-                        }
-                    }
-                    return table.getRawRowCount() == rawBefore;
-                });
+                stable = table.withWriteLock(() -> markDeadBatch(table, batchStart, batchEnd,
+                        rawBefore, horizon, tracker, pending));
             } catch (Exception e) {
                 throw new IllegalStateException("Vacuum batch failed for table " + table.getName(), e);
             }
@@ -296,25 +281,52 @@ public class VacuumManager implements DynamicMBean {
         }
 
         try {
-            return table.withWriteLock(() -> {
-                if (table.getRawRowCount() != rawBefore) {
-                    return new PassResult(0, false);
-                }
-                for (int pos : pending) {
-                    if (pos >= table.getRawRowCount() || !table.isDeleted(pos)) {
-                        return new PassResult(0, false);
-                    }
-                }
-                int rawRowsBefore = table.getRawRowCount();
-                if (table.getStorage() != null) {
-                    table.getStorage().removeDeadEntries(pending);
-                }
-                table.compact();
-                return new PassResult(rawRowsBefore - table.getRawRowCount(), true);
-            });
+            return table.withWriteLock(() -> finalizePass(table, rawBefore, pending));
         } catch (Exception e) {
             throw new IllegalStateException("Vacuum finalization failed for table " + table.getName(), e);
         }
+    }
+
+    private boolean markDeadBatch(Table table, int batchStart, int batchEnd, int rawBefore,
+                                  long horizon, TxStatusTracker tracker, Set<Integer> pending) {
+        if (table.getRawRowCount() != rawBefore) {
+            return false;
+        }
+        for (int i = batchStart; i < batchEnd; i++) {
+            markDeadIfNeeded(table, i, horizon, tracker, pending);
+        }
+        return table.getRawRowCount() == rawBefore;
+    }
+
+    private void markDeadIfNeeded(Table table, int row, long horizon,
+                                  TxStatusTracker tracker, Set<Integer> pending) {
+        if (!isDead(table, row, horizon, tracker)) {
+            return;
+        }
+        if (!table.isDeleted(row)) {
+            table.markDeleted(row);
+        }
+        if (table.getRowVersionMeta(row) != null) {
+            table.removeRowVersionMeta(row);
+        }
+        pending.add(row);
+    }
+
+    private PassResult finalizePass(Table table, int rawBefore, Set<Integer> pending) {
+        if (table.getRawRowCount() != rawBefore) {
+            return new PassResult(0, false);
+        }
+        for (int pos : pending) {
+            if (pos >= table.getRawRowCount() || !table.isDeleted(pos)) {
+                return new PassResult(0, false);
+            }
+        }
+        int rawRowsBefore = table.getRawRowCount();
+        if (table.getStorage() != null) {
+            table.getStorage().removeDeadEntries(pending);
+        }
+        table.compact();
+        return new PassResult(rawRowsBefore - table.getRawRowCount(), true);
     }
 
     /**

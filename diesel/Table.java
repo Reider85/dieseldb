@@ -168,6 +168,35 @@ public class Table implements Serializable {
     /** Prompt 4 #109: declared BIT(n)/BIT VARYING(n) lengths, registered at DDL parse time. */
     private static final Map<String, BitWidth> BIT_WIDTHS = new ConcurrentHashMap<>();
 
+    private static final Map<Class<?>, Class<?>> COLUMN_VALUE_TYPES = buildColumnValueTypes();
+
+    private static Map<Class<?>, Class<?>> buildColumnValueTypes() {
+        Map<Class<?>, Class<?>> types = new HashMap<>();
+        types.put(Integer.class, Integer.class);
+        types.put(Long.class, Long.class);
+        types.put(Short.class, Short.class);
+        types.put(Byte.class, Byte.class);
+        types.put(BigDecimal.class, BigDecimal.class);
+        types.put(Float.class, Float.class);
+        types.put(Double.class, Double.class);
+        types.put(Character.class, Character.class);
+        types.put(UUID.class, UUID.class);
+        types.put(String.class, String.class);
+        types.put(diesel.types.JsonbType.class, String.class);
+        types.put(diesel.types.ArrayType.class, java.util.List.class);
+        types.put(diesel.types.EnumType.class, String.class);
+        types.put(diesel.types.IntervalType.class, String.class);
+        types.put(diesel.types.InetType.class, String.class);
+        types.put(diesel.types.CidrType.class, String.class);
+        types.put(diesel.types.BitType.class, String.class);
+        types.put(diesel.types.BitVaryingType.class, String.class);
+        types.put(Boolean.class, Boolean.class);
+        types.put(LocalDate.class, LocalDate.class);
+        types.put(LocalDateTime.class, LocalDateTime.class);
+        return Collections.unmodifiableMap(types);
+    }
+
+
     public record BitWidth(int width, boolean varying) {
     }
 
@@ -1563,53 +1592,64 @@ public class Table implements Serializable {
         rejectCaseInsensitiveIndex(columnName);
         Index index = indexFactory.apply(columnTypes.get(columnName));
         if (index instanceof BTreeIndex btree) {
-            // Bulk-load: collect all key/rowIndex pairs, sort, then build in O(N).
-            int n = rows.size();
-            List<Object> keys = new ArrayList<>(n);
-            List<Integer> indices = new ArrayList<>(n);
-            Set<Object> seenKeys = unique ? new HashSet<>() : null;
-            for (int i = 0; i < n; i++) {
-                Object key = rows.get(i).get(columnName);
-                if (key != null) {
-                    if (unique && !seenKeys.add(key)) {
-                        throw new IllegalStateException(ErrorMessages.DUPLICATE_KEY_QUOTED + key + ErrorMessages.FOUND_IN_COLUMN + columnName + " while creating unique index");
-                    }
-                    keys.add(key);
-                    indices.add(i);
-                }
-            }
-            // Sort by key using the same comparator BTreeIndex uses.
-            List<int[]> pairs = new ArrayList<>(keys.size());
-            for (int i = 0; i < keys.size(); i++) {
-                pairs.add(new int[]{i});
-            }
-            pairs.sort((a, b) -> {
-                @SuppressWarnings("unchecked")
-                Comparable<Object> c1 = (Comparable<Object>) keys.get(a[0]);
-                return c1.compareTo(keys.get(b[0]));
-            });
-            List<Object> sortedKeys = new ArrayList<>(keys.size());
-            List<Integer> sortedIdx = new ArrayList<>(keys.size());
-            for (int[] pair : pairs) {
-                sortedKeys.add(keys.get(pair[0]));
-                sortedIdx.add(indices.get(pair[0]));
-            }
-            btree.bulkLoad(sortedKeys, sortedIdx);
+            bulkLoadBTreeIndex(btree, columnName, unique);
         } else {
-            // One-by-one insert for Hash/Unique indexes.
-            Set<Object> seenKeys = unique ? new HashSet<>() : null;
-            for (int i = 0; i < rows.size(); i++) {
-                Object key = rows.get(i).get(columnName);
-                if (key != null) {
-                    if (unique && !seenKeys.add(key)) {
-                        throw new IllegalStateException(ErrorMessages.DUPLICATE_KEY_QUOTED + key + ErrorMessages.FOUND_IN_COLUMN + columnName + " while creating unique index");
-                    }
-                    index.insert(key, i);
-                }
-            }
+            populateIndexOneByOne(index, columnName, unique);
         }
         indexes.put(columnName, index);
         indexDefinitions.put(columnName, definition);
+    }
+
+    private void bulkLoadBTreeIndex(BTreeIndex btree, String columnName, boolean unique) {
+        // Bulk-load: collect all key/rowIndex pairs, sort, then build in O(N).
+        int n = rows.size();
+        List<Object> keys = new ArrayList<>(n);
+        List<Integer> indices = new ArrayList<>(n);
+        Set<Object> seenKeys = unique ? new HashSet<>() : null;
+        for (int i = 0; i < n; i++) {
+            Object key = rows.get(i).get(columnName);
+            if (key != null) {
+                checkUniqueIndexKey(key, columnName, unique, seenKeys);
+                keys.add(key);
+                indices.add(i);
+            }
+        }
+        // Sort by key using the same comparator BTreeIndex uses.
+        List<int[]> pairs = new ArrayList<>(keys.size());
+        for (int i = 0; i < keys.size(); i++) {
+            pairs.add(new int[]{i});
+        }
+        pairs.sort((a, b) -> {
+            @SuppressWarnings("unchecked")
+            Comparable<Object> c1 = (Comparable<Object>) keys.get(a[0]);
+            return c1.compareTo(keys.get(b[0]));
+        });
+        List<Object> sortedKeys = new ArrayList<>(keys.size());
+        List<Integer> sortedIdx = new ArrayList<>(keys.size());
+        for (int[] pair : pairs) {
+            sortedKeys.add(keys.get(pair[0]));
+            sortedIdx.add(indices.get(pair[0]));
+        }
+        btree.bulkLoad(sortedKeys, sortedIdx);
+    }
+
+    private void populateIndexOneByOne(Index index, String columnName, boolean unique) {
+        // One-by-one insert for Hash/Unique indexes.
+        Set<Object> seenKeys = unique ? new HashSet<>() : null;
+        for (int i = 0; i < rows.size(); i++) {
+            Object key = rows.get(i).get(columnName);
+            if (key != null) {
+                checkUniqueIndexKey(key, columnName, unique, seenKeys);
+                index.insert(key, i);
+            }
+        }
+    }
+
+    private void checkUniqueIndexKey(Object key, String columnName, boolean unique, Set<Object> seenKeys) {
+        if (unique && !seenKeys.add(key)) {
+            throw new IllegalStateException(ErrorMessages.DUPLICATE_KEY_QUOTED + key + ErrorMessages.FOUND_IN_COLUMN
+                    + columnName + " while creating unique index");
+        }
     }
 
     /**
@@ -2124,36 +2164,50 @@ public class Table implements Serializable {
         }
         Index index = findIndex(column);
         if (index != null) {
-            try {
-                for (int rowIndex : index.search(converted)) {
-                    if (rowIndex >= 0 && rowIndex < rows.size() && isRowVisibleToReader(rowIndex)) {
-                        result.add(rowIndex);
-                    }
-                }
-                if (!result.isEmpty()) {
-                    return result;
-                }
-                result.clear();
-            } catch (RuntimeException e) {
-                result.clear();
+            List<Integer> indexedRows = collectIndexVisibleRows(index, converted);
+            if (!indexedRows.isEmpty()) {
+                return indexedRows;
             }
         }
+        return collectScanVisibleRows(column, converted);
+    }
+
+    private List<Integer> collectIndexVisibleRows(Index index, Object converted) {
+        List<Integer> result = new ArrayList<>();
+        try {
+            for (int rowIndex : index.search(converted)) {
+                if (rowIndex >= 0 && rowIndex < rows.size() && isRowVisibleToReader(rowIndex)) {
+                    result.add(rowIndex);
+                }
+            }
+        } catch (RuntimeException e) {
+            result.clear();
+        }
+        return result;
+    }
+
+    private List<Integer> collectScanVisibleRows(String column, Object converted) {
+        List<Integer> result = new ArrayList<>();
         for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
             Map<String, Object> row = rows.get(rowIndex);
             Object rowValue = row.get(column);
             if (rowValue == null && !row.containsKey(column)) {
-                for (Map.Entry<String, Object> entry : row.entrySet()) {
-                    if (entry.getKey().equalsIgnoreCase(column)) {
-                        rowValue = entry.getValue();
-                        break;
-                    }
-                }
+                rowValue = findCaseInsensitiveRowValue(row, column);
             }
             if (sameLookupValue(rowValue, converted) && isRowVisibleToReader(rowIndex)) {
                 result.add(rowIndex);
             }
         }
         return result;
+    }
+
+    private static Object findCaseInsensitiveRowValue(Map<String, Object> row, String column) {
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(column)) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     private static boolean sameLookupValue(Object left, Object right) {
@@ -2604,13 +2658,7 @@ public class Table implements Serializable {
      */
     void applyAlterEvent(DualWriteCoordinator.Event event) {
         if (event instanceof DualWriteCoordinator.InsertEvent e) {
-            alterInsertRaw(e.index(), alterStripRow(e.row()));
-            if (e.meta() != null) {
-                setRowVersionMeta(e.index(), e.meta());
-                if (e.meta().hasUncommittedChanges()) {
-                    uncommittedMvccRows.add(e.index());
-                }
-            }
+            applyAlterInsertEvent(e);
         } else if (event instanceof DualWriteCoordinator.UpdateEvent e) {
             rows.set(e.index(), alterStripRow(e.row()));
         } else if (event instanceof DualWriteCoordinator.DeleteEvent e) {
@@ -2627,13 +2675,27 @@ public class Table implements Serializable {
         } else if (event instanceof DualWriteCoordinator.MetaRemoveEvent e) {
             removeRowVersionMeta(e.index());
         } else if (event instanceof DualWriteCoordinator.UncommittedStateEvent e) {
-            if (e.present()) {
-                uncommittedMvccRows.add(e.index());
-            } else {
-                uncommittedMvccRows.remove(e.index());
-            }
+            applyAlterUncommittedStateEvent(e);
         } else if (event instanceof DualWriteCoordinator.RemoveEvent e) {
             removeRow(e.index());
+        }
+    }
+
+    private void applyAlterInsertEvent(DualWriteCoordinator.InsertEvent event) {
+        alterInsertRaw(event.index(), alterStripRow(event.row()));
+        if (event.meta() != null) {
+            setRowVersionMeta(event.index(), event.meta());
+            if (event.meta().hasUncommittedChanges()) {
+                uncommittedMvccRows.add(event.index());
+            }
+        }
+    }
+
+    private void applyAlterUncommittedStateEvent(DualWriteCoordinator.UncommittedStateEvent event) {
+        if (event.present()) {
+            uncommittedMvccRows.add(event.index());
+        } else {
+            uncommittedMvccRows.remove(event.index());
         }
     }
 
@@ -2862,50 +2924,8 @@ public class Table implements Serializable {
             beginBulkUpdate();
         }
         try {
-            for (Integer rowIndex : deleteIndexes) {
-                if (rowIndex == null || rowIndex < 0 || rowIndex >= rows.size()) {
-                    continue;
-                }
-                Map<String, Object> old = rows.get(rowIndex);
-                removeMvIndexEntries(rowIndex, old);
-                markDeleted(rowIndex);
-            }
-            for (Map.Entry<Integer, Map<String, Object>> entry : updates.entrySet()) {
-                int rowIndex = entry.getKey();
-                if (rowIndex < 0 || rowIndex >= rows.size()) {
-                    continue;
-                }
-                Map<String, Object> old = rows.get(rowIndex);
-                Map<String, Object> updated = withExpressionIndexes(entry.getValue());
-                if (indexes != null && old != null) {
-                    Set<String> columns = new HashSet<>(old.keySet());
-                    columns.addAll(updated.keySet());
-                    for (String column : columns) {
-                        Object oldValue = old.get(column);
-                        Object newValue = updated.get(column);
-                        if (Objects.equals(oldValue, newValue)) {
-                            continue;
-                        }
-                        Index index = indexes.get(column);
-                        if (index == null) {
-                            continue;
-                        }
-                        if (index instanceof BitmapIndexAdapter bitmap) {
-                            bitmap.remove(oldValue, rowIndex);
-                            bitmap.insert(newValue, rowIndex);
-                            continue;
-                        }
-                        if (oldValue != null) {
-                            index.remove(oldValue, rowIndex);
-                        }
-                        if (newValue != null) {
-                            evictDeadUniqueEntries(column, newValue);
-                            index.insert(newValue, rowIndex);
-                        }
-                    }
-                }
-                updateRowInPlace(rowIndex, updated);
-            }
+            applyMvDeletes(deleteIndexes);
+            applyMvUpdates(updates);
             for (Map<String, Object> row : inserts) {
                 addRowWithIndex(row);
             }
@@ -2916,6 +2936,66 @@ public class Table implements Serializable {
                 endBulkUpdate();
             }
             tableLock.writeLock().unlock();
+        }
+    }
+
+    private void applyMvDeletes(List<Integer> deleteIndexes) {
+        for (Integer rowIndex : deleteIndexes) {
+            if (rowIndex == null || rowIndex < 0 || rowIndex >= rows.size()) {
+                continue;
+            }
+            Map<String, Object> old = rows.get(rowIndex);
+            removeMvIndexEntries(rowIndex, old);
+            markDeleted(rowIndex);
+        }
+    }
+
+    private void applyMvUpdates(Map<Integer, Map<String, Object>> updates) {
+        for (Map.Entry<Integer, Map<String, Object>> entry : updates.entrySet()) {
+            int rowIndex = entry.getKey();
+            if (rowIndex < 0 || rowIndex >= rows.size()) {
+                continue;
+            }
+            Map<String, Object> old = rows.get(rowIndex);
+            Map<String, Object> updated = withExpressionIndexes(entry.getValue());
+            if (indexes != null && old != null) {
+                updateMvIndexForChangedColumns(rowIndex, old, updated);
+            }
+            updateRowInPlace(rowIndex, updated);
+        }
+    }
+
+    private void updateMvIndexForChangedColumns(int rowIndex, Map<String, Object> old,
+                                                Map<String, Object> updated) {
+        Set<String> columns = new HashSet<>(old.keySet());
+        columns.addAll(updated.keySet());
+        for (String column : columns) {
+            Object oldValue = old.get(column);
+            Object newValue = updated.get(column);
+            if (Objects.equals(oldValue, newValue)) {
+                continue;
+            }
+            Index index = indexes.get(column);
+            if (index == null) {
+                continue;
+            }
+            if (index instanceof BitmapIndexAdapter bitmap) {
+                bitmap.remove(oldValue, rowIndex);
+                bitmap.insert(newValue, rowIndex);
+                continue;
+            }
+            updateMvNonBitmapIndex(rowIndex, column, index, oldValue, newValue);
+        }
+    }
+
+    private void updateMvNonBitmapIndex(int rowIndex, String column, Index index,
+                                        Object oldValue, Object newValue) {
+        if (oldValue != null) {
+            index.remove(oldValue, rowIndex);
+        }
+        if (newValue != null) {
+            evictDeadUniqueEntries(column, newValue);
+            index.insert(newValue, rowIndex);
         }
     }
 
@@ -3229,24 +3309,9 @@ public class Table implements Serializable {
     public boolean isRowVisibleToReader(int rowIndex) {
         // Track read for SERIALIZABLE transactions
         MvccReadContext.Context context = MvccReadContext.get();
-        if (context != null && context.getTransaction() != null 
-                && context.getTransaction().getIsolationLevel() == IsolationLevel.SERIALIZABLE) {
-            long txid = context.getTransaction().getTxid();
-            if (txid > 0) {
-                database.getConflictDetector().noteRead(txid, name, rowIndex);
-            }
-        }
-        
+        noteSerializableRead(context, rowIndex);
         if (isDeleted(rowIndex)) {
-            // COMMIT-time tombstones for MVCC deletes keep their xmax: a reader
-            // whose snapshot predates the delete still has to see the row
-            // (only vacuum removes it unconditionally, horizon-aware). Legacy
-            // tombstones (no MVCC xmax) stay hidden from everyone.
-            RowVersionMeta tombstoneMeta = rowVersions == null ? null : rowVersions.get(rowIndex);
-            if (tombstoneMeta == null || tombstoneMeta.getXmax() == 0) {
-                return false;
-            }
-            return MvccReadContext.isRowVisible(database, tombstoneMeta, MvccReadContext.get());
+            return isDeletedRowVisibleToReader(rowIndex);
         }
         if (rowVersions == null || rowVersions.isEmpty()) {
             return true;
@@ -3255,16 +3320,43 @@ public class Table implements Serializable {
         if (meta == null) {
             return true;
         }
+        if (isRowVisibleViaVisibilityMap(context, meta, rowIndex)) {
+            return true;
+        }
+        return MvccReadContext.isRowVisible(database, meta, MvccReadContext.get());
+    }
+
+    private void noteSerializableRead(MvccReadContext.Context context, int rowIndex) {
+        if (context != null && context.getTransaction() != null
+                && context.getTransaction().getIsolationLevel() == IsolationLevel.SERIALIZABLE) {
+            long txid = context.getTransaction().getTxid();
+            if (txid > 0) {
+                database.getConflictDetector().noteRead(txid, name, rowIndex);
+            }
+        }
+    }
+
+    private boolean isDeletedRowVisibleToReader(int rowIndex) {
+        // COMMIT-time tombstones for MVCC deletes keep their xmax: a reader
+        // whose snapshot predates the delete still has to see the row
+        // (only vacuum removes it unconditionally, horizon-aware). Legacy
+        // tombstones (no MVCC xmax) stay hidden from everyone.
+        RowVersionMeta tombstoneMeta = rowVersions == null ? null : rowVersions.get(rowIndex);
+        if (tombstoneMeta == null || tombstoneMeta.getXmax() == 0) {
+            return false;
+        }
+        return MvccReadContext.isRowVisible(database, tombstoneMeta, MvccReadContext.get());
+    }
+
+    private boolean isRowVisibleViaVisibilityMap(MvccReadContext.Context context,
+                                                 RowVersionMeta meta, int rowIndex) {
         // Prompt4 #138: the visibility map is conservative — it only answers
         // true for a page without pending changes whose newest commit is not
         // newer than this reader's snapshot. The row itself must also carry a
         // real commit CSN: recovery re-stamps ABORTED creators with CSN 0, and
         // those rows must still go through the full TxStatusTracker check.
-        if (context != null && visibilityMap != null && meta.getLastCommittedCsn() > 0
-                && visibilityMap.isVisibleToReader(rowIndex, context.snapshotCsn)) {
-            return true;
-        }
-        return MvccReadContext.isRowVisible(database, meta, MvccReadContext.get());
+        return context != null && visibilityMap != null && meta.getLastCommittedCsn() > 0
+                && visibilityMap.isVisibleToReader(rowIndex, context.snapshotCsn);
     }
 
     /**
@@ -3546,28 +3638,7 @@ public class Table implements Serializable {
     public void compact() {
         tableLock.writeLock().lock();
         try {
-            if (dualWrite != null) {
-                // Index-shifting rewrite: defer it while an online ALTER COPY
-                // journals position-based events (prompt4 #38). Vacuum retries.
-                LOGGER.debug(
-                        "Skipping compaction of table {}: ALTER COPY in progress", name);
-                return;
-            }
-            if (hasUncommittedMvccChanges()) {
-                // Undo records hold raw row indexes; compacting now would
-                // invalidate every pending record. Defer until the open
-                // transactions commit or roll back.
-                LOGGER.debug(
-                        "Skipping compaction of table {}: rows carry pending MVCC changes", name);
-                return;
-            }
-            if (hasSnapshotDependentTombstones()) {
-                // A tombstone committed after the oldest active snapshot must
-                // survive physical removal: REPEATABLE READ readers still need
-                // the row (and its pre-image) until their transaction ends.
-                // Vacuum clears it later once the horizon passes the delete.
-                LOGGER.debug(
-                        "Skipping compaction of table {}: tombstones still visible to an open snapshot", name);
+            if (!canCompactNow()) {
                 return;
             }
             int deleted = getDeletedCount();
@@ -3581,40 +3652,11 @@ public class Table implements Serializable {
             }
 
             List<Map<String, Object>> source = (storage != null) ? storage.scan() : rows;
-            List<Map<String, Object>> newRows = new ArrayList<>(source.size() - deleted);
-            for (int i = 0; i < source.size(); i++) {
-                if (isDeleted(i)) {
-                    continue;
-                }
-                Map<String, Object> row = source.get(i);
-                if (stripDropped) {
-                    // Replace the map reference instead of mutating in place:
-                    // concurrent readers hold snapshots of the OLD references
-                    // (getLiveRows), and mutating a map they iterate would CME.
-                    // Old-reference readers keep their consistent old view
-                    // (their dropped-filter hides it anyway post-swap).
-                    Map<String, Object> stripped = new HashMap<>(row);
-                    for (String c : dropped) {
-                        stripped.remove(c);
-                    }
-                    newRows.add(stripped);
-                } else {
-                    newRows.add(row);
-                }
-            }
+            List<Map<String, Object>> newRows = collectCompactRows(source, deleted, dropped, stripDropped);
 
             rows.clear();
             rows.addAll(newRows);
-            if (storage != null) {
-                // The storage mirror is rebuilt inside a deferred bulk window:
-                // one index rebuild total, run by endBulkUpdate().
-                storage.beginBulkUpdate();
-                try {
-                    storage.setRows(newRows);
-                } finally {
-                    storage.endBulkUpdate();
-                }
-            }
+            syncCompactStorage(newRows);
 
             // Remap MVCC metadata while the old tombstone marks are still in
             // place: findNewIndexAfterCompact() counts non-deleted rows before
@@ -3652,6 +3694,74 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                 name, deleted, rows.size());
         } finally {
             tableLock.writeLock().unlock();
+        }
+    }
+
+    private boolean canCompactNow() {
+        if (dualWrite != null) {
+            // Index-shifting rewrite: defer it while an online ALTER COPY
+            // journals position-based events (prompt4 #38). Vacuum retries.
+            LOGGER.debug(
+                    "Skipping compaction of table {}: ALTER COPY in progress", name);
+            return false;
+        }
+        if (hasUncommittedMvccChanges()) {
+            // Undo records hold raw row indexes; compacting now would
+            // invalidate every pending record. Defer until the open
+            // transactions commit or roll back.
+            LOGGER.debug(
+                    "Skipping compaction of table {}: rows carry pending MVCC changes", name);
+            return false;
+        }
+        if (hasSnapshotDependentTombstones()) {
+            // A tombstone committed after the oldest active snapshot must
+            // survive physical removal: REPEATABLE READ readers still need
+            // the row (and its pre-image) until their transaction ends.
+            // Vacuum clears it later once the horizon passes the delete.
+            LOGGER.debug(
+                    "Skipping compaction of table {}: tombstones still visible to an open snapshot", name);
+            return false;
+        }
+        return true;
+    }
+
+    private List<Map<String, Object>> collectCompactRows(List<Map<String, Object>> source,
+                                                          int deleted, java.util.Set<String> dropped,
+                                                          boolean stripDropped) {
+        List<Map<String, Object>> newRows = new ArrayList<>(source.size() - deleted);
+        for (int i = 0; i < source.size(); i++) {
+            if (isDeleted(i)) {
+                continue;
+            }
+            Map<String, Object> row = source.get(i);
+            if (stripDropped) {
+                // Replace the map reference instead of mutating in place:
+                // concurrent readers hold snapshots of the OLD references
+                // (getLiveRows), and mutating a map they iterate would CME.
+                // Old-reference readers keep their consistent old view
+                // (their dropped-filter hides it anyway post-swap).
+                Map<String, Object> stripped = new HashMap<>(row);
+                for (String c : dropped) {
+                    stripped.remove(c);
+                }
+                newRows.add(stripped);
+            } else {
+                newRows.add(row);
+            }
+        }
+        return newRows;
+    }
+
+    private void syncCompactStorage(List<Map<String, Object>> newRows) {
+        if (storage != null) {
+            // The storage mirror is rebuilt inside a deferred bulk window:
+            // one index rebuild total, run by endBulkUpdate().
+            storage.beginBulkUpdate();
+            try {
+                storage.setRows(newRows);
+            } finally {
+                storage.endBulkUpdate();
+            }
         }
     }
 
@@ -4035,26 +4145,29 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                 String column = entry.getKey();
                 Object oldValue = entry.getValue();
                 Object newValue = current.get(column);
-                if (Objects.equals(oldValue, newValue)) {
-                    continue;
-                }
-                Index index = indexes == null ? null : indexes.get(column);
-                if (index instanceof BitmapIndexAdapter bitmap) {
-                    bitmap.remove(newValue, rowIndex);
-                    bitmap.insert(oldValue, rowIndex);
-                } else if (index != null) {
-                    if (newValue != null) {
-                        index.remove(newValue, rowIndex);
-                    }
-                    if (oldValue != null) {
-                        evictDeadUniqueEntries(column, oldValue);
-                        index.insert(oldValue, rowIndex);
-                    }
+                if (!Objects.equals(oldValue, newValue)) {
+                    restoreUndoIndexEntry(rowIndex, column, oldValue, newValue);
                 }
             }
             updateRowInPlace(rowIndex, new HashMap<>(restored));
         }
         restoreMetaAfterUndo(rowIndex, oldMeta);
+    }
+
+    private void restoreUndoIndexEntry(int rowIndex, String column, Object oldValue, Object newValue) {
+        Index index = indexes == null ? null : indexes.get(column);
+        if (index instanceof BitmapIndexAdapter bitmap) {
+            bitmap.remove(newValue, rowIndex);
+            bitmap.insert(oldValue, rowIndex);
+        } else if (index != null) {
+            if (newValue != null) {
+                index.remove(newValue, rowIndex);
+            }
+            if (oldValue != null) {
+                evictDeadUniqueEntries(column, oldValue);
+                index.insert(oldValue, rowIndex);
+            }
+        }
     }
 
     /** Returns true when any row carries a pending (uncommitted) MVCC change. */
@@ -4225,27 +4338,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         oos.writeObject(coverColumnDefinitions);
         oos.writeObject(sequences);
         oos.writeObject(deletedRows != null ? deletedRows : new BitSet());
-        // Format v9: NOT NULL columns and column DEFAULT expressions (prompt4 #92).
-        Set<String> notNull = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        if (notNullColumns != null) {
-            notNull.addAll(notNullColumns);
-        }
-        oos.writeObject(notNull);
-        Map<String, String> defaults = columnDefaults == null ? Map.of() : columnDefaults;
-        Map<String, String> defaultsCopy = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        defaultsCopy.putAll(defaults);
-        oos.writeObject(defaultsCopy);
-        // Format v10: constraint names for NOT NULL / DEFAULT (prompt4 #93).
-        Map<String, String> nnNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        if (notNullConstraintNames != null) {
-            nnNames.putAll(notNullConstraintNames);
-        }
-        oos.writeObject(nnNames);
-        Map<String, String> dfNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        if (defaultConstraintNames != null) {
-            dfNames.putAll(defaultConstraintNames);
-        }
-        oos.writeObject(dfNames);
+        writeV9AndV10Metadata(oos);
         oos.writeObject(new HashMap<>(expressionIndexes));
         // Serialize secondary indexes with checksums for integrity validation.
         oos.writeInt(indexes.size());
@@ -4273,6 +4366,34 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         oos.writeObject(dropped == null || dropped.isEmpty()
                 ? java.util.Collections.emptySet()
                 : new java.util.HashSet<>(dropped));
+        writeCollations(oos);
+    }
+
+    private void writeV9AndV10Metadata(ObjectOutputStream oos) throws IOException {
+        // Format v9: NOT NULL columns and column DEFAULT expressions (prompt4 #92).
+        Set<String> notNull = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        if (notNullColumns != null) {
+            notNull.addAll(notNullColumns);
+        }
+        oos.writeObject(notNull);
+        Map<String, String> defaults = columnDefaults == null ? Map.of() : columnDefaults;
+        Map<String, String> defaultsCopy = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        defaultsCopy.putAll(defaults);
+        oos.writeObject(defaultsCopy);
+        // Format v10: constraint names for NOT NULL / DEFAULT (prompt4 #93).
+        Map<String, String> nnNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (notNullConstraintNames != null) {
+            nnNames.putAll(notNullConstraintNames);
+        }
+        oos.writeObject(nnNames);
+        Map<String, String> dfNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        if (defaultConstraintNames != null) {
+            dfNames.putAll(defaultConstraintNames);
+        }
+        oos.writeObject(dfNames);
+    }
+
+    private void writeCollations(ObjectOutputStream oos) throws IOException {
         // Format v5: per-column collations (prompt4 #49). Always written after
         // the v4 block; readers of older files (formatVersion < 5) skip it.
         Map<String, String> collations = columnCollations;
@@ -4287,6 +4408,18 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
 
     private void readObject(ObjectInputStream ois) throws IOException, ClassNotFoundException {
         ois.defaultReadObject();
+        readTransientCoreFields(ois);
+        readNotNullAndDefaults(ois);
+        readExpressionIndexes(ois);
+        readSerializedIndexBlock(ois);
+        rebuildClusteredIndexAfterLoad();
+        rebuildSecondaryIndexesAfterLoad();
+        readConstraintsAndForeignKeys(ois);
+        readDroppedColumnsAndCollations(ois);
+        finishDeserialization();
+    }
+
+    private void readTransientCoreFields(ObjectInputStream ois) throws IOException, ClassNotFoundException {
         // Read the transient fields that were made transient for S1948 compliance
         @SuppressWarnings("unchecked")
         List<String> readColumns = (List<String>) ois.readObject();
@@ -4298,14 +4431,14 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         Map<String, String> readIndexDefinitions = (Map<String, String>) ois.readObject();
         @SuppressWarnings("unchecked")
         Map<String, List<String>> readCoverColumnDefinitions = (Map<String, List<String>>) ois.readObject();
-        
+
         // Update the transient fields
         this.columns = readColumns;
         this.columnTypes = readColumnTypes;
         this.rows = readRows;
         this.indexDefinitions = readIndexDefinitions;
         this.coverColumnDefinitions = readCoverColumnDefinitions;
-        
+
         // Rebuild the case-insensitive type map so lookups stay case-insensitive after load.
         // Replace the reference instead of clear()+putAll(): after a schema change
         // (prompt4 #37) columnTypes is an unmodifiableMap, whose clear() throws.
@@ -4338,6 +4471,9 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             this.hasClusteredIndex = (boolean) ois.readObject();
             this.clusteredIndexColumn = (String) ois.readObject();
         }
+    }
+
+    private void readNotNullAndDefaults(ObjectInputStream ois) throws IOException, ClassNotFoundException {
         this.sequences = (Map<String, Sequence>) ois.readObject();
         try {
             this.deletedRows = (BitSet) ois.readObject();
@@ -4361,25 +4497,35 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         this.notNullConstraintNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         this.defaultConstraintNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         if (formatVersion >= 10) {
-            @SuppressWarnings("unchecked")
-            Map<String, String> readNnNames = (Map<String, String>) ois.readObject();
-            if (readNnNames != null) {
-                this.notNullConstraintNames.putAll(readNnNames);
-            }
-            @SuppressWarnings("unchecked")
-            Map<String, String> readDfNames = (Map<String, String>) ois.readObject();
-            if (readDfNames != null) {
-                this.defaultConstraintNames.putAll(readDfNames);
-            }
+            readConstraintNamesV10(ois);
         } else {
-            for (String column : this.notNullColumns) {
-                this.notNullConstraintNames.put(column, ConstraintNames.implicitNotNull(name, column));
-            }
-            for (String column : this.columnDefaults.keySet()) {
-                this.defaultConstraintNames.put(column, ConstraintNames.implicitDefault(name, column));
-            }
+            populateImplicitConstraintNames();
         }
+    }
 
+    private void readConstraintNamesV10(ObjectInputStream ois) throws IOException, ClassNotFoundException {
+        @SuppressWarnings("unchecked")
+        Map<String, String> readNnNames = (Map<String, String>) ois.readObject();
+        if (readNnNames != null) {
+            this.notNullConstraintNames.putAll(readNnNames);
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, String> readDfNames = (Map<String, String>) ois.readObject();
+        if (readDfNames != null) {
+            this.defaultConstraintNames.putAll(readDfNames);
+        }
+    }
+
+    private void populateImplicitConstraintNames() {
+        for (String column : this.notNullColumns) {
+            this.notNullConstraintNames.put(column, ConstraintNames.implicitNotNull(name, column));
+        }
+        for (String column : this.columnDefaults.keySet()) {
+            this.defaultConstraintNames.put(column, ConstraintNames.implicitDefault(name, column));
+        }
+    }
+
+    private void readExpressionIndexes(ObjectInputStream ois) throws IOException, ClassNotFoundException {
         this.expressionIndexes = new ConcurrentHashMap<>();
         this.expressionIndexExpressions = new ConcurrentHashMap<>();
         if (formatVersion >= 11) {
@@ -4390,11 +4536,14 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                 this.expressionIndexes.putAll(readExpressions);
             }
         }
+    }
+
+    private void readSerializedIndexBlock(ObjectInputStream ois) throws IOException, ClassNotFoundException {
         // Reset load counters
         this.indexesRestoredOnLoad = 0;
         this.indexesRebuiltOnLoad = 0;
         this.clusteredRestoredOnLoad = false;
-        
+
         // Format v3+ stores serialized indexes with checksums.
         if (formatVersion >= 3) {
             try {
@@ -4416,16 +4565,22 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                         name, e.getMessage());
             }
         } else if (indexDefinitions != null && !indexDefinitions.isEmpty()) {
-            // Legacy format: warn about rebuilding indexes from rows
-            int indexCount = indexDefinitions.size();
-            if (hasClusteredIndex) {
-                indexCount++;
-            }
-            LOGGER.warn(
-                    "Table {} loaded from legacy format v{} (no serialized index block): rebuilding {} index(es) from rows",
-                    name, formatVersion, indexCount);
+            warnLegacyIndexRebuild();
         }
-        
+    }
+
+    private void warnLegacyIndexRebuild() {
+        // Legacy format: warn about rebuilding indexes from rows
+        int indexCount = indexDefinitions.size();
+        if (hasClusteredIndex) {
+            indexCount++;
+        }
+        LOGGER.warn(
+                "Table {} loaded from legacy format v{} (no serialized index block): rebuilding {} index(es) from rows",
+                name, formatVersion, indexCount);
+    }
+
+    private void rebuildClusteredIndexAfterLoad() {
         // Fallback: rebuild clustered index from rows if not restored from serialized data.
         if (!clusteredRestoredOnLoad && hasClusteredIndex) {
             this.clusteredIndex = new BTreeClusteredIndex(columnTypes.get(clusteredIndexColumn));
@@ -4443,6 +4598,9 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             LOGGER.debug(
                     "Rebuilt clustered index from rows for table {}", name);
         }
+    }
+
+    private void rebuildSecondaryIndexesAfterLoad() {
         // Rebuild only secondary indexes that weren't restored from serialized data.
         if (indexDefinitions != null && !indexDefinitions.isEmpty()) {
             rebuildMissingSecondaryIndexes();
@@ -4450,17 +4608,10 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             LOGGER.debug(
                     "No secondary index definitions found for table {} during deserialization", name);
         }
-        if (formatVersion >= 6) {
-            @SuppressWarnings("unchecked")
-            Map<String, String> readConstraints = (Map<String, String>) ois.readObject();
-            if (readConstraints != null) {
-                this.namedUniqueConstraints = new ConcurrentHashMap<>();
-                for (Map.Entry<String, String> entry : readConstraints.entrySet()) {
-                    this.namedUniqueConstraints.put(
-                            entry.getKey().toUpperCase(Locale.ROOT), entry.getValue());
-                }
-            }
-        }
+    }
+
+    private void readConstraintsAndForeignKeys(ObjectInputStream ois) throws IOException, ClassNotFoundException {
+        readNamedUniqueConstraints(ois);
         this.foreignKeys = new ArrayList<>();
         if (formatVersion >= 7) {
             @SuppressWarnings("unchecked")
@@ -4477,6 +4628,23 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                 this.checkConstraints.addAll(readChecks);
             }
         }
+    }
+
+    private void readNamedUniqueConstraints(ObjectInputStream ois) throws IOException, ClassNotFoundException {
+        if (formatVersion >= 6) {
+            @SuppressWarnings("unchecked")
+            Map<String, String> readConstraints = (Map<String, String>) ois.readObject();
+            if (readConstraints != null) {
+                this.namedUniqueConstraints = new ConcurrentHashMap<>();
+                for (Map.Entry<String, String> entry : readConstraints.entrySet()) {
+                    this.namedUniqueConstraints.put(
+                            entry.getKey().toUpperCase(Locale.ROOT), entry.getValue());
+                }
+            }
+        }
+    }
+
+    private void readDroppedColumnsAndCollations(ObjectInputStream ois) throws IOException, ClassNotFoundException {
         // Format v4+: hidden dropped-column keys still materialized in row maps
         // (prompt4 #39). Older files carry no such keys (set stays null).
         if (formatVersion >= 4) {
@@ -4500,13 +4668,16 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                 this.columnCollations.putAll(readCollations);
             }
         }
+    }
+
+    private void finishDeserialization() {
         this.database = null;
         this.statsLock = new Object();
         this.version = new AtomicLong(0);
         this.alterWriterGates = new java.util.concurrent.atomic.AtomicInteger();
         this.alterReaderGates = new java.util.concurrent.atomic.AtomicInteger();
         // Restore statistics: old serialized files carry zeroed stats fields.
-        
+
         // Initialize schema versions with loaded schema as version 1
         long timeoutMinutes = Long.parseLong(
             System.getProperty("schema.old.version.timeout.min", "10"));
@@ -4554,58 +4725,8 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         DualWriteCoordinator.Event event = null;
         int resultIndex;
         try {
-            Map<String, Object> validatedRow = new HashMap<>();
-            columns.forEach(col -> {
-                Object value;
-                Sequence sequence = sequences.get(col);
-                if (sequence != null) {
-                    if (col.equals(primaryKeyColumn) && row.containsKey(col)) {
-                        throw new IllegalArgumentException("Cannot manually specify value for sequence-based primary key column: " + col);
-                    }
-                    value = row.containsKey(col) ? row.get(col) : sequence.nextValue();
-                } else if (!row.containsKey(col)) {
-                    if (!isAlterAddedColumn(col)) {
-                        throw new IllegalArgumentException("Missing value for column: " + col);
-                    }
-                    value = null;
-                } else {
-                    value = row.get(col);
-                }
-
-                if (deferredIndexOps == null) {
-                    checkUniqueConstraint(col, value);
-                }
-
-                Class<?> expectedType = columnTypes.get(col);
-                if (expectedType == null) {
-                    throw new IllegalArgumentException("Invalid value or type for column: " + col);
-                }
-                if (value == null) {
-                    validatedRow.put(col, null);
-                } else {
-                    validateColumnValueType(col, expectedType, value);
-                    validatedRow.put(col, value);
-                }
-            });
-            applyExpressionIndexes(validatedRow);
-
-            int rowIndex;
-            if (hasClusteredIndex) {
-                Object key = validatedRow.get(clusteredIndexColumn);
-                if (key == null) {
-                    throw new IllegalArgumentException("Null key in clustered index column: " + clusteredIndexColumn);
-                }
-if (clusteredKeyBlocked(key)) {
-                    LOGGER.warn("Duplicate clustered key detected: key '{}' in column {}", key, clusteredIndexColumn);
-                    throw new IllegalStateException(ErrorMessages.DUPLICATE_KEY_PREFIX + key + "' in column " + clusteredIndexColumn);
-                }
-                if (getDeletedCount() > 0) {
-                    compact();
-                }
-                rowIndex = insertIntoClusteredPosition(validatedRow, key);
-            } else {
-                rowIndex = insertAtEnd(validatedRow);
-            }
+            Map<String, Object> validatedRow = validateAndBuildRow(row, false);
+            int rowIndex = insertValidatedRow(validatedRow);
             rowCount++;
             version.incrementAndGet();
             markStatsDirty();
@@ -4620,6 +4741,66 @@ if (clusteredKeyBlocked(key)) {
             }
         }
         return resultIndex;
+    }
+
+    private Map<String, Object> validateAndBuildRow(Map<String, Object> row, boolean allowExplicitSequencePk) {
+        Map<String, Object> validatedRow = new HashMap<>();
+        columns.forEach(col -> validateColumnForInsert(col, row, validatedRow, allowExplicitSequencePk));
+        applyExpressionIndexes(validatedRow);
+        return validatedRow;
+    }
+
+    private void validateColumnForInsert(String col, Map<String, Object> row,
+                                         Map<String, Object> validatedRow, boolean allowExplicitSequencePk) {
+        Object value = resolveColumnValue(col, row, allowExplicitSequencePk);
+        if (deferredIndexOps == null) {
+            checkUniqueConstraint(col, value);
+        }
+        Class<?> expectedType = columnTypes.get(col);
+        if (expectedType == null) {
+            throw new IllegalArgumentException("Invalid value or type for column: " + col);
+        }
+        if (value == null) {
+            validatedRow.put(col, null);
+        } else {
+            validateColumnValueType(col, expectedType, value);
+            validatedRow.put(col, value);
+        }
+    }
+
+    private Object resolveColumnValue(String col, Map<String, Object> row, boolean allowExplicitSequencePk) {
+        Sequence sequence = sequences.get(col);
+        if (sequence != null) {
+            if (!allowExplicitSequencePk && col.equals(primaryKeyColumn) && row.containsKey(col)) {
+                throw new IllegalArgumentException("Cannot manually specify value for sequence-based primary key column: " + col);
+            }
+            return row.containsKey(col) ? row.get(col) : sequence.nextValue();
+        }
+        if (!row.containsKey(col)) {
+            if (!isAlterAddedColumn(col)) {
+                throw new IllegalArgumentException("Missing value for column: " + col);
+            }
+            return null;
+        }
+        return row.get(col);
+    }
+
+    private int insertValidatedRow(Map<String, Object> validatedRow) {
+        if (hasClusteredIndex) {
+            Object key = validatedRow.get(clusteredIndexColumn);
+            if (key == null) {
+                throw new IllegalArgumentException("Null key in clustered index column: " + clusteredIndexColumn);
+            }
+            if (clusteredKeyBlocked(key)) {
+                LOGGER.warn("Duplicate clustered key detected: key '{}' in column {}", key, clusteredIndexColumn);
+                throw new IllegalStateException(ErrorMessages.DUPLICATE_KEY_PREFIX + key + "' in column " + clusteredIndexColumn);
+            }
+            if (getDeletedCount() > 0) {
+                compact();
+            }
+            return insertIntoClusteredPosition(validatedRow, key);
+        }
+        return insertAtEnd(validatedRow);
     }
 
     /**
@@ -4637,58 +4818,8 @@ if (clusteredKeyBlocked(key)) {
         DualWriteCoordinator.Event event = null;
         int resultIndex;
         try {
-            Map<String, Object> validatedRow = new HashMap<>();
-            columns.forEach(col -> {
-                Object value;
-                Sequence sequence = sequences.get(col);
-                if (sequence != null) {
-                    if (col.equals(primaryKeyColumn) && row.containsKey(col)) {
-                        throw new IllegalArgumentException("Cannot manually specify value for sequence-based primary key column: " + col);
-                    }
-                    value = row.containsKey(col) ? row.get(col) : sequence.nextValue();
-                } else if (!row.containsKey(col)) {
-                    if (!isAlterAddedColumn(col)) {
-                        throw new IllegalArgumentException("Missing value for column: " + col);
-                    }
-                    value = null;
-                } else {
-                    value = row.get(col);
-                }
-
-                if (deferredIndexOps == null) {
-                    checkUniqueConstraint(col, value);
-                }
-
-                Class<?> expectedType = columnTypes.get(col);
-                if (expectedType == null) {
-                    throw new IllegalArgumentException("Invalid value or type for column: " + col);
-                }
-                if (value == null) {
-                    validatedRow.put(col, null);
-                } else {
-                    validateColumnValueType(col, expectedType, value);
-                    validatedRow.put(col, value);
-                }
-            });
-            applyExpressionIndexes(validatedRow);
-
-            int rowIndex;
-            if (hasClusteredIndex) {
-                Object key = validatedRow.get(clusteredIndexColumn);
-                if (key == null) {
-                    throw new IllegalArgumentException("Null key in clustered index column: " + clusteredIndexColumn);
-                }
-                if (clusteredKeyBlocked(key)) {
-                    LOGGER.warn("Duplicate clustered key detected: key '{}' in column {}", key, clusteredIndexColumn);
-                    throw new IllegalStateException(ErrorMessages.DUPLICATE_KEY_PREFIX + key + "' in column " + clusteredIndexColumn);
-                }
-                if (getDeletedCount() > 0) {
-                    compact();
-                }
-                rowIndex = insertIntoClusteredPosition(validatedRow, key);
-            } else {
-                rowIndex = insertAtEnd(validatedRow);
-            }
+            Map<String, Object> validatedRow = validateAndBuildRow(row, false);
+            int rowIndex = insertValidatedRow(validatedRow);
             rowCount++;
             version.incrementAndGet();
             markStatsDirty();
@@ -4872,28 +5003,8 @@ if (clusteredKeyBlocked(key)) {
     }
 
     private void validateColumnValueType(String column, Class<?> expectedType, Object value) {
-        boolean validType = (expectedType == Integer.class && value instanceof Integer)
-                || (expectedType == Long.class && value instanceof Long)
-                || (expectedType == Short.class && value instanceof Short)
-                || (expectedType == Byte.class && value instanceof Byte)
-                || (expectedType == BigDecimal.class && value instanceof BigDecimal)
-                || (expectedType == Float.class && value instanceof Float)
-                || (expectedType == Double.class && value instanceof Double)
-                || (expectedType == Character.class && value instanceof Character)
-                || (expectedType == UUID.class && value instanceof UUID)
-                || (expectedType == String.class && value instanceof String)
-                || (expectedType == diesel.types.JsonbType.class && value instanceof String)
-                || (expectedType == diesel.types.ArrayType.class && value instanceof java.util.List)
-                || (expectedType == diesel.types.EnumType.class && value instanceof String)
-                || (expectedType == diesel.types.IntervalType.class && value instanceof String)
-                || (expectedType == diesel.types.InetType.class && value instanceof String)
-                || (expectedType == diesel.types.CidrType.class && value instanceof String)
-                || (expectedType == diesel.types.BitType.class && value instanceof String)
-                || (expectedType == diesel.types.BitVaryingType.class && value instanceof String)
-                || (expectedType == Boolean.class && value instanceof Boolean)
-                || (expectedType == LocalDate.class && value instanceof LocalDate)
-                || (expectedType == LocalDateTime.class && value instanceof LocalDateTime);
-        if (!validType) {
+        Class<?> acceptedType = COLUMN_VALUE_TYPES.get(expectedType);
+        if (acceptedType == null || !acceptedType.isInstance(value)) {
             throw new IllegalArgumentException(
                     String.format("Invalid type for column %s: expected %s, got %s",
                             column, expectedType.getSimpleName(), value.getClass().getSimpleName()));
@@ -4944,33 +5055,43 @@ if (clusteredKeyBlocked(key)) {
             return;
         }
         for (Map.Entry<String, Index> entry : indexes.entrySet()) {
-            if (entry.getKey().contains("+")) {
-                // Composite index: extract multi-column key
-                String[] cols = entry.getKey().split("\\+");
-                List<Object> compositeKey = new ArrayList<>(cols.length);
-                boolean skip = false;
-                for (String col : cols) {
-                    Object val = row.get(col);
-                    if (val == null) { skip = true; break; }
-                    compositeKey.add(val);
-                }
-                if (!skip) {
-                    entry.getValue().insert(compositeKey, rowIndex);
-                }
-            } else if (entry.getValue() instanceof CoveringBTreeIndex coverIndex) {
-                Object key = row.get(entry.getKey());
-                if (key != null) {
-                    coverIndex.insertWithRow(key, rowIndex, row);
-                }
-            } else if (entry.getValue() instanceof BitmapIndexAdapter bitmap) {
-                bitmap.insert(row.get(entry.getKey()), rowIndex);
-            } else {
-                Object key = row.get(entry.getKey());
-                if (key != null) {
-                    entry.getValue().insert(key, rowIndex);
-                }
+            insertRowIntoIndex(entry, row, rowIndex);
+        }
+    }
+
+    private void insertRowIntoIndex(Map.Entry<String, Index> entry, Map<String, Object> row, int rowIndex) {
+        if (entry.getKey().contains("+")) {
+            // Composite index: extract multi-column key
+            String[] cols = entry.getKey().split("\\+");
+            List<Object> compositeKey = extractCompositeKey(row, cols);
+            if (compositeKey != null) {
+                entry.getValue().insert(compositeKey, rowIndex);
+            }
+        } else if (entry.getValue() instanceof CoveringBTreeIndex coverIndex) {
+            Object key = row.get(entry.getKey());
+            if (key != null) {
+                coverIndex.insertWithRow(key, rowIndex, row);
+            }
+        } else if (entry.getValue() instanceof BitmapIndexAdapter bitmap) {
+            bitmap.insert(row.get(entry.getKey()), rowIndex);
+        } else {
+            Object key = row.get(entry.getKey());
+            if (key != null) {
+                entry.getValue().insert(key, rowIndex);
             }
         }
+    }
+
+    private static List<Object> extractCompositeKey(Map<String, Object> row, String[] cols) {
+        List<Object> compositeKey = new ArrayList<>(cols.length);
+        for (String col : cols) {
+            Object val = row.get(col);
+            if (val == null) {
+                return null;
+            }
+            compositeKey.add(val);
+        }
+        return compositeKey;
     }
 
     private int findInsertPosition(Object key) {
@@ -5005,45 +5126,46 @@ if (clusteredKeyBlocked(key)) {
         }
         for (int i = insertIndex + 1; i < rows.size(); i++) {
             Map<String, Object> row = rows.get(i);
-
-            Object clusteredKey = row.get(clusteredIndexColumn);
-            if (clusteredKey != null) {
-                List<Integer> clusteredIndices = clusteredIndex.search(clusteredKey);
-                if (clusteredIndices.contains(i - 1)) {
-                    clusteredIndex.remove(clusteredKey, i - 1);
-                    clusteredIndex.insert(clusteredKey, i);
-                }
-            }
-
+            shiftClusteredIndexAfterInsert(row, i);
             for (Map.Entry<String, Index> entry : indexes.entrySet()) {
-                if (entry.getKey().contains("+")) {
-                    // Composite index: extract multi-column key
-                    String[] cols = entry.getKey().split("\\+");
-                    List<Object> compositeKey = new ArrayList<>(cols.length);
-                    boolean skip = false;
-                    for (String col : cols) {
-                        Object val = row.get(col);
-                        if (val == null) { skip = true; break; }
-                        compositeKey.add(val);
-                    }
-                    if (!skip) {
-                        List<Integer> currentIndices = entry.getValue().search(compositeKey);
-                        if (currentIndices.contains(i - 1)) {
-                            entry.getValue().remove(compositeKey, i - 1);
-                            entry.getValue().insert(compositeKey, i);
-                        }
-                    }
-                } else {
-                    Object key = row.get(entry.getKey());
-                    if (key != null) {
-                        List<Integer> currentIndices = entry.getValue().search(key);
-                        if (currentIndices.contains(i - 1)) {
-                            entry.getValue().remove(key, i - 1);
-                            entry.getValue().insert(key, i);
-                        }
-                    }
-                }
+                shiftSecondaryIndexAfterInsert(entry, row, i);
             }
+        }
+    }
+
+    private void shiftClusteredIndexAfterInsert(Map<String, Object> row, int rowIndex) {
+        Object clusteredKey = row.get(clusteredIndexColumn);
+        if (clusteredKey != null) {
+            List<Integer> clusteredIndices = clusteredIndex.search(clusteredKey);
+            if (clusteredIndices.contains(rowIndex - 1)) {
+                clusteredIndex.remove(clusteredKey, rowIndex - 1);
+                clusteredIndex.insert(clusteredKey, rowIndex);
+            }
+        }
+    }
+
+    private void shiftSecondaryIndexAfterInsert(Map.Entry<String, Index> entry,
+                                                Map<String, Object> row, int rowIndex) {
+        if (entry.getKey().contains("+")) {
+            // Composite index: extract multi-column key
+            String[] cols = entry.getKey().split("\\+");
+            List<Object> compositeKey = extractCompositeKey(row, cols);
+            if (compositeKey != null) {
+                shiftIndexEntryAfterInsert(entry.getValue(), compositeKey, rowIndex);
+            }
+        } else {
+            Object key = row.get(entry.getKey());
+            if (key != null) {
+                shiftIndexEntryAfterInsert(entry.getValue(), key, rowIndex);
+            }
+        }
+    }
+
+    private void shiftIndexEntryAfterInsert(Index index, Object key, int rowIndex) {
+        List<Integer> currentIndices = index.search(key);
+        if (currentIndices.contains(rowIndex - 1)) {
+            index.remove(key, rowIndex - 1);
+            index.insert(key, rowIndex);
         }
     }
 
@@ -5122,33 +5244,42 @@ if (clusteredKeyBlocked(key)) {
                                                    Set<Object> batchClusteredKeys,
                                                    Map<String, Set<Object>> batchUniqueKeys) {
         Map<String, Object> validatedRow = new HashMap<>();
-        columns.forEach(col -> {
-            Object value;
-            Sequence sequence = sequences.get(col);
-            if (sequence != null) {
-                if (col.equals(primaryKeyColumn) && row.containsKey(col)) {
-                    throw new IllegalArgumentException(
-                            "Cannot manually specify value for sequence-based primary key column: " + col);
-                }
-                value = row.containsKey(col) ? row.get(col) : sequence.nextValue();
-            } else if (!row.containsKey(col)) {
-                throw new IllegalArgumentException("Missing value for column: " + col);
-            } else {
-                value = row.get(col);
-            }
+        columns.forEach(col -> validateBulkColumnValue(col, row, validatedRow));
+        checkBulkClusteredUniqueness(validatedRow, batchClusteredKeys);
+        checkBulkSecondaryUniqueness(validatedRow, batchUniqueKeys);
+        return validatedRow;
+    }
 
-            Class<?> expectedType = columnTypes.get(col);
-            if (expectedType == null) {
-                throw new IllegalArgumentException("Invalid value or type for column: " + col);
+    private void validateBulkColumnValue(String col, Map<String, Object> row,
+                                         Map<String, Object> validatedRow) {
+        Object value;
+        Sequence sequence = sequences.get(col);
+        if (sequence != null) {
+            if (col.equals(primaryKeyColumn) && row.containsKey(col)) {
+                throw new IllegalArgumentException(
+                        "Cannot manually specify value for sequence-based primary key column: " + col);
             }
-            if (value == null) {
-                validatedRow.put(col, null);
-            } else {
-                validateColumnValueType(col, expectedType, value);
-                validatedRow.put(col, value);
-            }
-        });
+            value = row.containsKey(col) ? row.get(col) : sequence.nextValue();
+        } else if (!row.containsKey(col)) {
+            throw new IllegalArgumentException("Missing value for column: " + col);
+        } else {
+            value = row.get(col);
+        }
 
+        Class<?> expectedType = columnTypes.get(col);
+        if (expectedType == null) {
+            throw new IllegalArgumentException("Invalid value or type for column: " + col);
+        }
+        if (value == null) {
+            validatedRow.put(col, null);
+        } else {
+            validateColumnValueType(col, expectedType, value);
+            validatedRow.put(col, value);
+        }
+    }
+
+    private void checkBulkClusteredUniqueness(Map<String, Object> validatedRow,
+                                              Set<Object> batchClusteredKeys) {
         // Clustered uniqueness
         if (hasClusteredIndex) {
             Object key = validatedRow.get(clusteredIndexColumn);
@@ -5161,7 +5292,10 @@ if (clusteredKeyBlocked(key)) {
                         + "' in column " + clusteredIndexColumn);
             }
         }
+    }
 
+    private void checkBulkSecondaryUniqueness(Map<String, Object> validatedRow,
+                                              Map<String, Set<Object>> batchUniqueKeys) {
         // Secondary-unique uniqueness
         for (Map.Entry<String, Set<Object>> e : batchUniqueKeys.entrySet()) {
             String col = e.getKey();
@@ -5181,8 +5315,6 @@ if (clusteredKeyBlocked(key)) {
                 }
             }
         }
-
-        return validatedRow;
     }
 
     /**
@@ -6080,56 +6212,9 @@ if (clusteredKeyBlocked(key)) {
         DualWriteCoordinator.Token token = coordinator != null ? coordinator.beginMutation(true) : null;
         DualWriteCoordinator.Event event = null;
         try {
-            Map<String, Object> validatedRow = new HashMap<>();
-            columns.forEach(col -> {
-                Object value;
-                Sequence sequence = sequences.get(col);
-                if (sequence != null) {
-                    // Allow explicit sequence PK values for restore
-                    value = row.containsKey(col) ? row.get(col) : sequence.nextValue();
-                } else if (!row.containsKey(col)) {
-                    if (!isAlterAddedColumn(col)) {
-                        throw new IllegalArgumentException("Missing value for column: " + col);
-                    }
-                    value = null;
-                } else {
-                    value = row.get(col);
-                }
-
-                if (deferredIndexOps == null) {
-                    checkUniqueConstraint(col, value);
-                }
-
-                Class<?> expectedType = columnTypes.get(col);
-                if (expectedType == null) {
-                    throw new IllegalArgumentException("Invalid value or type for column: " + col);
-                }
-                if (value == null) {
-                    validatedRow.put(col, null);
-                } else {
-                    validateColumnValueType(col, expectedType, value);
-                    validatedRow.put(col, value);
-                }
-            });
-            applyExpressionIndexes(validatedRow);
-
-            int rowIndex;
-            if (hasClusteredIndex) {
-                Object key = validatedRow.get(clusteredIndexColumn);
-                if (key == null) {
-                    throw new IllegalArgumentException("Null key in clustered index column: " + clusteredIndexColumn);
-                }
-                if (clusteredKeyBlocked(key)) {
-                    LOGGER.warn("Duplicate clustered key detected: key '{}' in column {}", key, clusteredIndexColumn);
-                    throw new IllegalStateException(ErrorMessages.DUPLICATE_KEY_PREFIX + key + "' in column " + clusteredIndexColumn);
-                }
-                if (getDeletedCount() > 0) {
-                    compact();
-                }
-                rowIndex = insertIntoClusteredPosition(validatedRow, key);
-            } else {
-                rowIndex = insertAtEnd(validatedRow);
-            }
+            // Allow explicit sequence PK values for restore
+            Map<String, Object> validatedRow = validateAndBuildRow(row, true);
+            int rowIndex = insertValidatedRow(validatedRow);
             rowCount++;
             version.incrementAndGet();
             markStatsDirty();

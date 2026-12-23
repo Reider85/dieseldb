@@ -273,32 +273,42 @@ public class JsonlDeltaManager {
                 LOGGER.warn("Malformed delta header (no baseLineCount): {}", deltaPath);
                 return -1;
             }
-            int colonIdx = headerLine.indexOf(':', bcIdx);
-            int commaIdx = headerLine.indexOf(',', colonIdx);
-            if (commaIdx < 0) {
-                commaIdx = headerLine.indexOf('}');
-            }
-            baseFileLineCount = Integer.parseInt(headerLine.substring(colonIdx + 1, commaIdx).trim());
-
-            int delIdx = headerLine.indexOf("\"deletions\"");
-            if (delIdx >= 0) {
-                int arrStart = headerLine.indexOf('[', delIdx);
-                int arrEnd = headerLine.indexOf(']', arrStart);
-                if (arrStart >= 0 && arrEnd >= 0) {
-                    String arr = headerLine.substring(arrStart + 1, arrEnd).trim();
-                    if (!arr.isEmpty()) {
-                        for (String s : arr.split(",")) {
-                            deletedBaseLines.add(Integer.parseInt(s.trim()));
-                        }
-                    }
-                }
-            }
+            baseFileLineCount = parseBaseLineCount(headerLine, bcIdx);
+            parseDeletions(headerLine);
             LOGGER.info("Read delta file: baseLineCount={}, deletions={}",
                     baseFileLineCount, deletedBaseLines.size());
             return deletedBaseLines.size();
         } catch (Exception e) {
             LOGGER.warn("Failed to read delta file {}: {}", deltaPath, e.getMessage());
             return -1;
+        }
+    }
+
+    private int parseBaseLineCount(String headerLine, int bcIdx) {
+        int colonIdx = headerLine.indexOf(':', bcIdx);
+        int commaIdx = headerLine.indexOf(',', colonIdx);
+        if (commaIdx < 0) {
+            commaIdx = headerLine.indexOf('}');
+        }
+        return Integer.parseInt(headerLine.substring(colonIdx + 1, commaIdx).trim());
+    }
+
+    private void parseDeletions(String headerLine) {
+        int delIdx = headerLine.indexOf("\"deletions\"");
+        if (delIdx < 0) {
+            return;
+        }
+        int arrStart = headerLine.indexOf('[', delIdx);
+        int arrEnd = headerLine.indexOf(']', arrStart);
+        if (arrStart < 0 || arrEnd < 0) {
+            return;
+        }
+        String arr = headerLine.substring(arrStart + 1, arrEnd).trim();
+        if (arr.isEmpty()) {
+            return;
+        }
+        for (String s : arr.split(",")) {
+            deletedBaseLines.add(Integer.parseInt(s.trim()));
         }
     }
 

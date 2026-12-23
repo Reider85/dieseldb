@@ -479,11 +479,8 @@ public final class WALSegment implements AutoCloseable {
         if (channel == null) {
             throw new IllegalStateException("Segment " + segmentNumber + " is closed");
         }
-        if (writePosition < headerSize) {
-            return null; // Empty segment
-        }
-        if (firstLsn > 0 && lsn < firstLsn) {
-            return null; // LSN before first entry in segment
+        if (writePosition < headerSize || (firstLsn > 0 && lsn < firstLsn)) {
+            return null; // Empty segment or LSN before first entry
         }
 
         final int CHUNK_SIZE = 64 * 1024;
@@ -496,63 +493,10 @@ public final class WALSegment implements AutoCloseable {
         buffer.flip();
 
         while (true) {
-            // Decode as many complete entries as possible from current buffer
-            while (buffer.remaining() >= WALFormat.MIN_ENTRY_SIZE) {
-                int mark = buffer.position();
-                
-                // Peek fixed header to get entry size
-                long entryLsn;
-                int beforeLen;
-                int afterLen;
-                try {
-                    entryLsn = buffer.getLong(mark);
-                    // Skip txid, op, flags, reserved
-                    buffer.position(mark + 20);
-                    beforeLen = buffer.getInt();
-                    afterLen = buffer.getInt();
-                    buffer.position(mark); // Restore position
-                } catch (Exception e) {
-                    // Should not happen due to MIN_ENTRY_SIZE check, but defensive
-                    break;
-                }
-
-                // Validate image lengths
-                if (beforeLen < 0 || afterLen < 0) {
-                    return null; // Corrupt header - mirror readAll stop semantics
-                }
-
-                int fullSize;
-                try {
-                    fullSize = WALFormat.entrySize(beforeLen, afterLen);
-                } catch (IllegalArgumentException e) {
-                    return null; // Absurd lengths - mirror readAll stop semantics
-                }
-
-                if (entryLsn > lsn) {
-                    // LSN not found - passed the target
-                    return null;
-                }
-
-                if (buffer.remaining() < fullSize) {
-                    // Incomplete entry - need more data
-                    break;
-                }
-
-                if (entryLsn == lsn) {
-                    // Found the target entry - decode it
-                    try {
-                        return WALEntry.readFrom(buffer);
-                    } catch (WALFormatException e) {
-                        // Corrupt entry - mirror readAll stop semantics
-                        return null;
-                    }
-                }
-
-                // Skip this entry
-                buffer.position(mark + fullSize);
+            LsnScanResult scan = scanChunkForLsn(buffer, lsn);
+            if (scan.stop()) {
+                return scan.entry();
             }
-
-            // Check for EOF or need for more data
             if (n <= 0) {
                 return null; // EOF - entry not found or torn tail
             }
@@ -564,6 +508,68 @@ public final class WALSegment implements AutoCloseable {
                 filePos += n;
             }
             buffer.flip();
+        }
+    }
+
+    /** Outcome of a chunk scan: stop means found, passed the target, or corrupt data. */
+    private record LsnScanResult(WALEntry entry, boolean stop) {
+        static final LsnScanResult NEED_MORE = new LsnScanResult(null, false);
+        static final LsnScanResult NOT_FOUND = new LsnScanResult(null, true);
+    }
+
+    /** Fixed-header fields peeked at an entry boundary without moving buffer position. */
+    private record EntryHeader(long lsn, int beforeLen, int afterLen) {
+    }
+
+    private LsnScanResult scanChunkForLsn(ByteBuffer buffer, long lsn) {
+        while (buffer.remaining() >= WALFormat.MIN_ENTRY_SIZE) {
+            int mark = buffer.position();
+            EntryHeader header = peekEntryHeader(buffer, mark);
+            if (header == null) {
+                return LsnScanResult.NEED_MORE; // Defensive: MIN_ENTRY_SIZE guarantees header bounds
+            }
+            int fullSize = validatedEntrySize(header);
+            if (fullSize < 0 || header.lsn() > lsn) {
+                return LsnScanResult.NOT_FOUND; // Corrupt header or passed the target
+            }
+            if (buffer.remaining() < fullSize) {
+                return LsnScanResult.NEED_MORE; // Incomplete entry - need more data
+            }
+            if (header.lsn() == lsn) {
+                return decodeMatchingEntry(buffer);
+            }
+            buffer.position(mark + fullSize); // Skip this entry
+        }
+        return LsnScanResult.NEED_MORE;
+    }
+
+    private static EntryHeader peekEntryHeader(ByteBuffer buffer, int mark) {
+        try {
+            long entryLsn = buffer.getLong(mark);
+            // Skip txid, op, flags, reserved
+            return new EntryHeader(entryLsn, buffer.getInt(mark + 20), buffer.getInt(mark + 24));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Returns the aligned entry size, or -1 for corrupt/absurd image lengths. */
+    private static int validatedEntrySize(EntryHeader header) {
+        if (header.beforeLen() < 0 || header.afterLen() < 0) {
+            return -1;
+        }
+        try {
+            return WALFormat.entrySize(header.beforeLen(), header.afterLen());
+        } catch (IllegalArgumentException e) {
+            return -1;
+        }
+    }
+
+    private static LsnScanResult decodeMatchingEntry(ByteBuffer buffer) {
+        try {
+            return new LsnScanResult(WALEntry.readFrom(buffer), true);
+        } catch (WALFormatException e) {
+            return LsnScanResult.NOT_FOUND; // Corrupt entry - mirror readAll stop semantics
         }
     }
 
@@ -828,43 +834,82 @@ public final class WALSegment implements AutoCloseable {
      * @throws IOException if reading fails
      */
     public java.util.List<WALEntry> readRange(long fromLsnInclusive, long toLsnInclusive) throws IOException {
-        java.util.List<WALEntry> entries = new java.util.ArrayList<>();
         if (channel == null) {
             throw new IllegalStateException("Segment " + segmentNumber + " is closed");
         }
+        java.util.List<WALEntry> entries = new java.util.ArrayList<>();
         if (writePosition < headerSize) {
             return entries; // Empty segment
         }
 
         // Only use optimization if we have valid firstLsn/lastLsn values and the range covers the entire segment
-        if (firstLsn > 0 && lastLsn > 0 && 
-            fromLsnInclusive <= firstLsn && toLsnInclusive >= lastLsn) {
+        if (coversWholeSegment(fromLsnInclusive, toLsnInclusive)) {
             return readAll();
         }
 
         int capacity = (int) Math.min(64 * 1024, writePosition - headerSize);
         ByteBuffer buffer = ByteBuffer.allocate(Math.max(capacity, WALFormat.MIN_ENTRY_SIZE));
         buffer.limit(0);
-        long filePos = headerSize;
-        long currentLsn = firstLsn > 0 ? firstLsn : headerSize + 1;
-        boolean eof = false;
-        boolean needMore = false;
+        new RangeReader(buffer, fromLsnInclusive, toLsnInclusive, entries).read();
+        return entries;
+    }
 
-        while (currentLsn <= toLsnInclusive && (!eof || buffer.remaining() >= WALFormat.MIN_ENTRY_SIZE)) {
-            if (filePos < writePosition && (needMore || buffer.remaining() < WALFormat.MIN_ENTRY_SIZE)) {
-                buffer.compact();
-                int read = readAt(buffer, filePos);
-                if (read > 0) {
-                    filePos += read;
-                } else {
-                    eof = true;
+    private boolean coversWholeSegment(long fromLsnInclusive, long toLsnInclusive) {
+        return firstLsn > 0 && lastLsn > 0
+                && fromLsnInclusive <= firstLsn && toLsnInclusive >= lastLsn;
+    }
+
+    /** Streaming state for {@link #readRange(long, long)} over one segment. */
+    private final class RangeReader {
+        private final ByteBuffer buffer;
+        private final long fromLsn;
+        private final long toLsn;
+        private final List<WALEntry> entries;
+        private long filePos = headerSize;
+        private long currentLsn;
+        private boolean eof;
+        private boolean needMore;
+
+        RangeReader(ByteBuffer buffer, long fromLsn, long toLsn, List<WALEntry> entries) {
+            this.buffer = buffer;
+            this.fromLsn = fromLsn;
+            this.toLsn = toLsn;
+            this.entries = entries;
+            this.currentLsn = firstLsn > 0 ? firstLsn : headerSize + 1;
+        }
+
+        void read() throws IOException {
+            while (currentLsn <= toLsn && (!eof || buffer.remaining() >= WALFormat.MIN_ENTRY_SIZE)) {
+                if (shouldRefill()) {
+                    refill();
                 }
-                buffer.flip();
-                needMore = false;
+                if (buffer.remaining() < WALFormat.MIN_ENTRY_SIZE) {
+                    break;
+                }
+                if (!decodeNext()) {
+                    break;
+                }
             }
-            if (buffer.remaining() < WALFormat.MIN_ENTRY_SIZE) {
-                break;
+        }
+
+        private boolean shouldRefill() {
+            return filePos < writePosition && (needMore || buffer.remaining() < WALFormat.MIN_ENTRY_SIZE);
+        }
+
+        private void refill() throws IOException {
+            buffer.compact();
+            int read = readAt(buffer, filePos);
+            if (read > 0) {
+                filePos += read;
+            } else {
+                eof = true;
             }
+            buffer.flip();
+            needMore = false;
+        }
+
+        /** @return false when reading must stop; true otherwise (including retry with more data) */
+        private boolean decodeNext() {
             int position = buffer.position();
             WALEntry entry;
             try {
@@ -874,19 +919,18 @@ public final class WALSegment implements AutoCloseable {
                 if (eof || filePos >= writePosition) {
                     LOGGER.debug("Stopped reading segment {} at position {}: {}",
                             segmentNumber, filePos, e.getMessage());
-                    break;
+                    return false;
                 }
                 needMore = true;
-                continue;
+                return true;
             }
             long entryLsn = entry.getLsn();
-            if (entryLsn >= fromLsnInclusive && entryLsn <= toLsnInclusive) {
+            if (entryLsn >= fromLsn && entryLsn <= toLsn) {
                 entries.add(entry);
             }
             currentLsn = entryLsn + 1;
+            return true;
         }
-
-        return entries;
     }
 
     /**

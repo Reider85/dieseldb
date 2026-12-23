@@ -19,25 +19,12 @@ public final class EnumType {
 
     /** Parses the label list of {@code CREATE TYPE name AS ENUM ('a', 'b')}. */
     public static List<String> parseLabels(String definitions) {
-        String text = definitions == null ? "" : definitions.trim();
-        if (text.regionMatches(true, 0, TYPE_NAME + " ", 0, TYPE_NAME.length() + 1)) {
-            text = text.substring(TYPE_NAME.length()).trim();
-        }
-        if (!text.startsWith("(") || !text.endsWith(")")) {
-            throw new IllegalArgumentException("ENUM definitions must be enclosed in parentheses: " + definitions);
-        }
-        String body = text.substring(1, text.length() - 1).trim();
+        String body = extractBody(definitions);
         List<String> labels = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         if (!body.isEmpty()) {
             for (String raw : splitLabels(body)) {
-                String label = raw.trim();
-                if (label.length() >= 2 && label.charAt(0) == '\'' && label.charAt(label.length() - 1) == '\'') {
-                    label = label.substring(1, label.length() - 1).replace("''", "'");
-                }
-                if (label.isEmpty()) {
-                    throw new IllegalArgumentException("ENUM labels must not be empty");
-                }
+                String label = unquoteLabel(raw);
                 if (!seen.add(label)) {
                     throw new IllegalArgumentException("Duplicate ENUM label: " + label);
                 }
@@ -50,33 +37,70 @@ public final class EnumType {
         return List.copyOf(labels);
     }
 
+    private static String extractBody(String definitions) {
+        String text = definitions == null ? "" : definitions.trim();
+        if (text.regionMatches(true, 0, TYPE_NAME + " ", 0, TYPE_NAME.length() + 1)) {
+            text = text.substring(TYPE_NAME.length()).trim();
+        }
+        if (!text.startsWith("(") || !text.endsWith(")")) {
+            throw new IllegalArgumentException("ENUM definitions must be enclosed in parentheses: " + definitions);
+        }
+        return text.substring(1, text.length() - 1).trim();
+    }
+
+    private static String unquoteLabel(String raw) {
+        String label = raw.trim();
+        if (label.length() >= 2 && label.charAt(0) == '\'' && label.charAt(label.length() - 1) == '\'') {
+            label = label.substring(1, label.length() - 1).replace("''", "'");
+        }
+        if (label.isEmpty()) {
+            throw new IllegalArgumentException("ENUM labels must not be empty");
+        }
+        return label;
+    }
+
     private static List<String> splitLabels(String body) {
         List<String> parts = new ArrayList<>();
-        int depth = 0;
-        boolean quoted = false;
-        int start = 0;
+        SplitState state = new SplitState();
         for (int i = 0; i < body.length(); i++) {
             char c = body.charAt(i);
             if (c == '\'') {
-                if (quoted && i + 1 < body.length() && body.charAt(i + 1) == '\'') {
-                    i++;
-                } else {
-                    quoted = !quoted;
-                }
-            } else if (!quoted && c == '(') {
-                depth++;
-            } else if (!quoted && c == ')') {
-                depth--;
-            } else if (!quoted && depth == 0 && c == ',') {
-                parts.add(body.substring(start, i));
-                start = i + 1;
+                i += state.consumeQuote(body, i);
+            } else if (!state.quoted) {
+                state.consume(body, i, c, parts);
             }
         }
-        if (quoted || depth != 0) {
+        if (state.quoted || state.depth != 0) {
             throw new IllegalArgumentException("Unbalanced ENUM definition: " + body);
         }
-        parts.add(body.substring(start));
+        parts.add(body.substring(state.start));
         return parts;
+    }
+
+    private static final class SplitState {
+        int depth;
+        boolean quoted;
+        int start;
+
+        /** Returns the number of extra characters consumed by an escaped quote pair. */
+        int consumeQuote(String body, int index) {
+            if (quoted && index + 1 < body.length() && body.charAt(index + 1) == '\'') {
+                return 1;
+            }
+            quoted = !quoted;
+            return 0;
+        }
+
+        void consume(String body, int index, char c, List<String> parts) {
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+            } else if (depth == 0 && c == ',') {
+                parts.add(body.substring(start, index));
+                start = index + 1;
+            }
+        }
     }
 
     public static boolean isMember(List<String> labels, Object value) {

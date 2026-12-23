@@ -40,73 +40,64 @@ final class JsonCopy {
                                           String pendingFieldName) throws IOException {
         switch (event) {
             case START_OBJECT -> {
-                if (pendingFieldName != null) {
-                    target.writeFieldName(pendingFieldName);
-                    pendingFieldName = null;
-                }
+                pendingFieldName = flushFieldName(target, pendingFieldName);
                 target.writeStartObject();
             }
             case START_ARRAY -> {
-                if (pendingFieldName != null) {
-                    target.writeFieldName(pendingFieldName);
-                    pendingFieldName = null;
-                }
+                pendingFieldName = flushFieldName(target, pendingFieldName);
                 target.writeStartArray();
             }
             case END_OBJECT -> target.writeEndObject();
             case END_ARRAY -> target.writeEndArray();
             case FIELD_NAME -> pendingFieldName = source.currentName();
             case VALUE_STRING -> {
-                if (pendingFieldName != null) {
-                    target.writeFieldName(pendingFieldName);
-                    pendingFieldName = null;
-                }
+                pendingFieldName = flushFieldName(target, pendingFieldName);
                 target.writeString(source.getText());
             }
             case VALUE_NUMBER_INT -> {
-                if (pendingFieldName != null) {
-                    target.writeFieldName(pendingFieldName);
-                    pendingFieldName = null;
-                }
+                pendingFieldName = flushFieldName(target, pendingFieldName);
                 target.writeNumber(source.getLongValue());
             }
             case VALUE_NUMBER_FLOAT -> {
-                if (pendingFieldName != null) {
-                    target.writeFieldName(pendingFieldName);
-                    pendingFieldName = null;
-                }
-                BigDecimal number = source.getDecimalValue();
-                double asDouble = number.doubleValue();
-                if (Double.isFinite(asDouble)) {
-                    target.writeNumber(asDouble);
-                } else {
-                    target.writeNumber(number);
-                }
+                pendingFieldName = flushFieldName(target, pendingFieldName);
+                writeDecimalValue(source, target);
             }
             case VALUE_TRUE -> {
-                if (pendingFieldName != null) {
-                    target.writeFieldName(pendingFieldName);
-                    pendingFieldName = null;
-                }
+                pendingFieldName = flushFieldName(target, pendingFieldName);
                 target.writeBoolean(true);
             }
             case VALUE_FALSE -> {
-                if (pendingFieldName != null) {
-                    target.writeFieldName(pendingFieldName);
-                    pendingFieldName = null;
-                }
+                pendingFieldName = flushFieldName(target, pendingFieldName);
                 target.writeBoolean(false);
             }
             case VALUE_NULL -> {
-                if (pendingFieldName != null) {
-                    target.writeFieldName(pendingFieldName);
-                    pendingFieldName = null;
-                }
+                pendingFieldName = flushFieldName(target, pendingFieldName);
                 target.writeNull();
             }
             case END_INPUT -> { /* handled by caller via depth check */ }
         }
         return pendingFieldName;
+    }
+
+    /** Writes a buffered field name (if any) and returns the cleared pending name. */
+    private static String flushFieldName(JsonStreamGenerator target, String pendingFieldName)
+            throws IOException {
+        if (pendingFieldName == null) {
+            return null;
+        }
+        target.writeFieldName(pendingFieldName);
+        return null;
+    }
+
+    private static void writeDecimalValue(JsonStreamParser source, JsonStreamGenerator target)
+            throws IOException {
+        BigDecimal number = source.getDecimalValue();
+        double asDouble = number.doubleValue();
+        if (Double.isFinite(asDouble)) {
+            target.writeNumber(asDouble);
+        } else {
+            target.writeNumber(number);
+        }
     }
 
     /**

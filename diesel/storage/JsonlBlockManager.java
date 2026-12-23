@@ -355,6 +355,20 @@ private static final Comparator<Object> VALUE_ORDER = (a, b) -> {
 
     private Block readBlockFromDisk(JsonlParallelLoader.LineIndex index, int b, Collection<String> projection)
             throws IOException {
+        ByteRange range = blockByteRange(index, b);
+        byte[] chunk = readBlockChunk(range.byteStart(), range.byteEnd());
+        ParsedBlock parsed = parseBlock(chunk, range.firstDataLine(), range.atFileStart(), projection);
+        return new Block(b, (int) range.firstDataLine(), range.byteStart(), range.byteEnd(),
+                parsed.rows(), parsed.presence(), parsed.stats());
+    }
+
+    private record ByteRange(long byteStart, long byteEnd, long firstDataLine, boolean atFileStart) {
+    }
+
+    private record ParsedBlock(List<Object[]> rows, List<boolean[]> presence, BlockStats stats) {
+    }
+
+    private ByteRange blockByteRange(JsonlParallelLoader.LineIndex index, int b) throws IOException {
         long[] offsets = index.dataOffsets;
         long[] lineNumbers = index.dataLineNumbers;
         int total = index.dataLineCount();
@@ -362,30 +376,35 @@ private static final Comparator<Object> VALUE_ORDER = (a, b) -> {
         int endLine = Math.min(startLine + blockRows, total);
         long byteStart = offsets[startLine];
         long byteEnd = endLine < total ? offsets[endLine] : file.length();
-        long firstDataLine = lineNumbers[startLine];
-        boolean atFileStart = b == 0;
         long span = byteEnd - byteStart;
         if (span > Integer.MAX_VALUE) {
             throw new IOException("Block " + b + " too large: " + span + " bytes");
         }
-        byte[] chunk;
+        return new ByteRange(byteStart, byteEnd, lineNumbers[startLine], b == 0);
+    }
+
+    private byte[] readBlockChunk(long byteStart, long byteEnd) throws IOException {
         byte[] source = fileBytes;
         if (source != null && byteEnd <= source.length) {
-            chunk = java.util.Arrays.copyOfRange(source, (int) byteStart, (int) byteEnd);
-        } else {
-            chunk = new byte[(int) span];
-            try (FileChannel channel = FileChannel.open(file.toPath())) {
-                ByteBuffer buffer = ByteBuffer.wrap(chunk);
-                int position = 0;
-                while (buffer.hasRemaining()) {
-                    int n = channel.read(buffer, byteStart + position);
-                    if (n < 0) {
-                        break;
-                    }
-                    position += n;
+            return java.util.Arrays.copyOfRange(source, (int) byteStart, (int) byteEnd);
+        }
+        byte[] chunk = new byte[(int) (byteEnd - byteStart)];
+        try (FileChannel channel = FileChannel.open(file.toPath())) {
+            ByteBuffer buffer = ByteBuffer.wrap(chunk);
+            int position = 0;
+            while (buffer.hasRemaining()) {
+                int n = channel.read(buffer, byteStart + position);
+                if (n < 0) {
+                    break;
                 }
+                position += n;
             }
         }
+        return chunk;
+    }
+
+    private ParsedBlock parseBlock(byte[] chunk, long firstDataLine, boolean atFileStart,
+                                   Collection<String> projection) throws IOException {
         List<Object[]> rows = new ArrayList<>();
         List<boolean[]> presence = null;
         boolean fullRead = projection == null || projection.isEmpty();
@@ -399,28 +418,36 @@ private static final Comparator<Object> VALUE_ORDER = (a, b) -> {
             reader.initPartition(firstDataLine, atFileStart);
             reader.setSuppressSkipSummary(true);
             if (fullRead) {
-                while (reader.hasNext()) {
-                    Object[] row = reader.nextArray();
-                    if (row != null) {
-                        rows.add(row);
-                        presence.add(reader.getLastRowPresent());
-                        if (stats != null) {
-                            stats.observe(row);
-                        }
-                    }
-                }
+                readFullBlock(reader, rows, presence, stats);
             } else {
                 reader.setProjection(projection);
-                while (reader.hasNext()) {
-                    Object[] row = reader.nextProjected();
-                    if (row != null) {
-                        rows.add(row);
-                    }
+                readProjectedBlock(reader, rows);
+            }
+        }
+        return new ParsedBlock(rows, presence, stats == null ? null : stats.build());
+    }
+
+    private void readFullBlock(JsonlRowReader reader, List<Object[]> rows,
+                               List<boolean[]> presence, BlockStats.Builder stats) throws IOException {
+        while (reader.hasNext()) {
+            Object[] row = reader.nextArray();
+            if (row != null) {
+                rows.add(row);
+                presence.add(reader.getLastRowPresent());
+                if (stats != null) {
+                    stats.observe(row);
                 }
             }
         }
-        return new Block(b, (int) firstDataLine, byteStart, byteEnd,
-                rows, presence, stats == null ? null : stats.build());
+    }
+
+    private void readProjectedBlock(JsonlRowReader reader, List<Object[]> rows) throws IOException {
+        while (reader.hasNext()) {
+            Object[] row = reader.nextProjected();
+            if (row != null) {
+                rows.add(row);
+            }
+        }
     }
 
     /**

@@ -28,18 +28,9 @@ public final class TriggerManager {
             candidates.addAll(byTable.keySet());
         }
         for (String candidate : candidates) {
-            CopyOnWriteArrayList<Trigger> list = byTable.get(key(candidate));
-            if (list == null) {
-                continue;
-            }
-            for (Trigger trigger : list) {
-                if (trigger.getName().equalsIgnoreCase(triggerName)) {
-                    list.remove(trigger);
-                    if (list.isEmpty()) {
-                        byTable.remove(key(candidate), list);
-                    }
-                    return trigger;
-                }
+            Trigger dropped = dropFromTable(candidate, triggerName);
+            if (dropped != null) {
+                return dropped;
             }
         }
         if (ifExists) {
@@ -47,6 +38,23 @@ public final class TriggerManager {
         }
         throw new IllegalArgumentException("Trigger " + triggerName + " does not exist"
                 + (tableName == null ? "" : " on table " + tableName));
+    }
+
+    private Trigger dropFromTable(String candidate, String triggerName) {
+        CopyOnWriteArrayList<Trigger> list = byTable.get(key(candidate));
+        if (list == null) {
+            return null;
+        }
+        for (Trigger trigger : list) {
+            if (trigger.getName().equalsIgnoreCase(triggerName)) {
+                list.remove(trigger);
+                if (list.isEmpty()) {
+                    byTable.remove(key(candidate), list);
+                }
+                return trigger;
+            }
+        }
+        return null;
     }
 
     public List<Trigger> forTable(String tableName) {

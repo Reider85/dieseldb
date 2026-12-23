@@ -263,100 +263,99 @@ public final class WALArchiver implements AutoCloseable {
 
         // Check replication slots before deleting any archives
         if (database != null) {
-            // Get the minimum LSN that all slots have confirmed
             long minConfirmedLsn = database.getMinimumConfirmedReplicationLsn();
             if (minConfirmedLsn >= 0) {
-                // Check if any archived segments are still needed by replication slots
-                int currentSegment = manager.getCurrentSegmentNumber();
-                int segmentSize = (int) config.getMaxSegmentSizeBytes(); // Use configured segment size
-                int minSafeSegment = (int) (minConfirmedLsn / segmentSize);
-                
-                // Don't delete archives that contain segments needed by replication slots
-                List<Path> safeToDelete = new ArrayList<>();
-                try {
-                    try (var dirStream = Files.list(config.getArchiveDir())) {
-                        dirStream
-                            .filter(p -> p.getFileName().toString().endsWith(GZIP_EXTENSION))
-.forEach(archiveFile -> {
-                        try {
-                            // Extract segment number from filename (e.g., "wal.0001.log.gz")
-                            String fileName = archiveFile.getFileName().toString();
-                            String segmentStr = fileName.substring(4, 8); // Extract "0001" from "wal.0001.log.gz"
-                            int segmentNumber = Integer.parseInt(segmentStr);
-                                
-                                // Only delete if this segment is beyond what any slot needs
-                                if (segmentNumber <= minSafeSegment) {
-                                    long fileTime = Files.getLastModifiedTime(archiveFile).toMillis();
-                                    long retentionMs = config.getArchiveRetentionDays() * 24L * 60L * 60L * 1000L;
-                                    long cutoffTime = clock.instant().toEpochMilli() - retentionMs;
-                                    
-                                    if (fileTime < cutoffTime) {
-                                        safeToDelete.add(archiveFile);
-                                    }
-                                } else {
-                                    LOGGER.debug("Skipping archive {} - segment {} needed by replication slots", 
-                                            fileName, segmentNumber);
-                                }
-                            } catch (Exception e) {
-                                LOGGER.warn("Failed to process archive {}: {}", archiveFile, e.getMessage());
-                            }
-                        });
-                    }
-                } catch (IOException e) {
-                    LOGGER.warn("Failed to list archive directory: {}", e.getMessage());
-                    return; // Exit if we can't list the directory
-                }
-                
-                // Delete only the safe archives
-                for (Path archiveFile : safeToDelete) {
-                    try {
-                        Files.deleteIfExists(archiveFile);
-                        LOGGER.debug("Deleted expired archive: {}", archiveFile.getFileName());
-                    } catch (IOException e) {
-                        LOGGER.warn("Failed to delete expired archive {}: {}", archiveFile, e.getMessage());
-                    }
-                }
-                
-                LOGGER.debug("Retention completed: deleted {} expired archives ({} segments safe for deletion)", 
-                        safeToDelete.size(), minSafeSegment);
+                runRetentionWithSlots(minConfirmedLsn);
                 return;
             }
         }
 
-        // Fallback to original retention logic if no database or no slots
-        long retentionMs = config.getArchiveRetentionDays() * 24L * 60L * 60L * 1000L;
-        long cutoffTime = clock.instant().toEpochMilli() - retentionMs;
+        runRetentionWithoutSlots();
+    }
 
+    private long retentionMs() {
+        return config.getArchiveRetentionDays() * 24L * 60L * 60L * 1000L;
+    }
+
+    private void runRetentionWithSlots(long minConfirmedLsn) {
+        int segmentSize = (int) config.getMaxSegmentSizeBytes(); // Use configured segment size
+        int minSafeSegment = (int) (minConfirmedLsn / segmentSize);
+        long retentionMs = retentionMs();
+
+        // Don't delete archives that contain segments needed by replication slots
+        List<Path> safeToDelete = new ArrayList<>();
+        try (var dirStream = Files.list(config.getArchiveDir())) {
+            dirStream
+                .filter(p -> p.getFileName().toString().endsWith(GZIP_EXTENSION))
+                .forEach(archiveFile -> collectSlotSafeArchive(archiveFile, minSafeSegment, retentionMs, safeToDelete));
+        } catch (IOException e) {
+            LOGGER.warn("Failed to list archive directory: {}", e.getMessage());
+            return; // Exit if we can't list the directory
+        }
+
+        deleteExpiredArchives(safeToDelete);
+        LOGGER.debug("Retention completed: deleted {} expired archives ({} segments safe for deletion)",
+                safeToDelete.size(), minSafeSegment);
+    }
+
+    private void collectSlotSafeArchive(Path archiveFile, int minSafeSegment,
+                                        long retentionMs, List<Path> safeToDelete) {
+        try {
+            // Extract segment number from filename (e.g., "wal.0001.log.gz")
+            String fileName = archiveFile.getFileName().toString();
+            String segmentStr = fileName.substring(4, 8); // Extract "0001" from "wal.0001.log.gz"
+            int segmentNumber = Integer.parseInt(segmentStr);
+            if (segmentNumber <= minSafeSegment) {
+                long fileTime = Files.getLastModifiedTime(archiveFile).toMillis();
+                long cutoffTime = clock.instant().toEpochMilli() - retentionMs;
+                if (fileTime < cutoffTime) {
+                    safeToDelete.add(archiveFile);
+                }
+            } else {
+                LOGGER.debug("Skipping archive {} - segment {} needed by replication slots",
+                        fileName, segmentNumber);
+            }
+        } catch (Exception e) {
+            LOGGER.warn("Failed to process archive {}: {}", archiveFile, e.getMessage());
+        }
+    }
+
+    private void runRetentionWithoutSlots() {
+        long cutoffTime = clock.instant().toEpochMilli() - retentionMs();
         try {
             List<Path> archivesToDelete = new ArrayList<>();
             try (var dirStream = Files.list(config.getArchiveDir())) {
                 dirStream
                     .filter(p -> p.getFileName().toString().endsWith(GZIP_EXTENSION))
-                    .forEach(archiveFile -> {
-                        try {
-                            long fileTime = Files.getLastModifiedTime(archiveFile).toMillis();
-                            if (fileTime < cutoffTime) {
-                                archivesToDelete.add(archiveFile);
-                            }
-                        } catch (IOException e) {
-                            LOGGER.warn("Failed to get modification time for {}: {}", archiveFile, e.getMessage());
-                        }
-                    });
+                    .forEach(archiveFile -> collectExpiredArchive(archiveFile, cutoffTime, archivesToDelete));
             }
 
-            // Delete expired archives
-            for (Path archiveFile : archivesToDelete) {
-                try {
-                    Files.deleteIfExists(archiveFile);
-                    LOGGER.debug("Deleted expired archive: {}", archiveFile.getFileName());
-                } catch (IOException e) {
-                    LOGGER.warn("Failed to delete expired archive {}: {}", archiveFile, e.getMessage());
-                }
-            }
-
+            deleteExpiredArchives(archivesToDelete);
             LOGGER.debug("Retention completed: deleted {} expired archives", archivesToDelete.size());
         } catch (IOException e) {
             LOGGER.warn("Retention failed: {}", e.getMessage());
+        }
+    }
+
+    private static void collectExpiredArchive(Path archiveFile, long cutoffTime, List<Path> archivesToDelete) {
+        try {
+            long fileTime = Files.getLastModifiedTime(archiveFile).toMillis();
+            if (fileTime < cutoffTime) {
+                archivesToDelete.add(archiveFile);
+            }
+        } catch (IOException e) {
+            LOGGER.warn("Failed to get modification time for {}: {}", archiveFile, e.getMessage());
+        }
+    }
+
+    private static void deleteExpiredArchives(List<Path> archivesToDelete) {
+        for (Path archiveFile : archivesToDelete) {
+            try {
+                Files.deleteIfExists(archiveFile);
+                LOGGER.debug("Deleted expired archive: {}", archiveFile.getFileName());
+            } catch (IOException e) {
+                LOGGER.warn("Failed to delete expired archive {}: {}", archiveFile, e.getMessage());
+            }
         }
     }
 

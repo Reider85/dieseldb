@@ -81,9 +81,7 @@ public final class ArrayType {
         List<Object> result = new ArrayList<>();
         int position = 0;
         while (position <= source.length()) {
-            while (position < source.length() && Character.isWhitespace(source.charAt(position))) {
-                position++;
-            }
+            position = skipWhitespace(source, position);
             if (position >= source.length()) {
                 break;
             }
@@ -93,24 +91,7 @@ public final class ArrayType {
                 result.add(parse(source.substring(position, end + 1)));
                 position = end + 1;
             } else if (current == '"') {
-                StringBuilder quoted = new StringBuilder();
-                position++;
-                while (position < source.length()) {
-                    char ch = source.charAt(position++);
-                    if (ch == '\\' && position < source.length()) {
-                        quoted.append(source.charAt(position++));
-                    } else if (ch == '"') {
-                        if (position < source.length() && source.charAt(position) == '"') {
-                            quoted.append('"');
-                            position++;
-                        } else {
-                            break;
-                        }
-                    } else {
-                        quoted.append(ch);
-                    }
-                }
-                result.add(quoted.toString());
+                position = readQuoted(source, position, result);
             } else {
                 int end = position;
                 while (end < source.length() && source.charAt(end) != ',') {
@@ -119,16 +100,45 @@ public final class ArrayType {
                 result.add(source.substring(position, end).trim());
                 position = end;
             }
-            while (position < source.length() && Character.isWhitespace(source.charAt(position))) {
-                position++;
-            }
-            if (position < source.length() && source.charAt(position) == ',') {
-                position++;
-            } else {
+            position = skipWhitespace(source, position);
+            if (position >= source.length() || source.charAt(position) != ',') {
                 break;
             }
+            position++;
         }
         return result;
+    }
+
+    private static int skipWhitespace(String source, int position) {
+        while (position < source.length() && Character.isWhitespace(source.charAt(position))) {
+            position++;
+        }
+        return position;
+    }
+
+    private static int readQuoted(String source, int position, List<Object> result) {
+        StringBuilder quoted = new StringBuilder();
+        position++;
+        while (position < source.length()) {
+            char ch = source.charAt(position++);
+            if (ch == '\\' && position < source.length()) {
+                quoted.append(source.charAt(position++));
+            } else if (ch == '"') {
+                if (!isEscapedQuote(source, position)) {
+                    break;
+                }
+                quoted.append('"');
+                position++;
+            } else {
+                quoted.append(ch);
+            }
+        }
+        result.add(quoted.toString());
+        return position;
+    }
+
+    private static boolean isEscapedQuote(String source, int position) {
+        return position < source.length() && source.charAt(position) == '"';
     }
 
     private static int matchingBrace(String text, int open, char left, char right) {

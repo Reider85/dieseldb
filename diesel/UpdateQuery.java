@@ -120,17 +120,9 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
                     .checkParentUpdate(table, rowsToUpdate, updates);
 
             // Phase 2: Acquire write locks
-            for (int rowIndex : rowsToUpdate) {
-                ReentrantReadWriteLock lock = table.getRowLock(rowIndex);
-                lock.writeLock().lock();
-                acquiredLocks.add(lock);
-            }
+            acquireWriteLocks(table, rowsToUpdate, acquiredLocks);
             if (returningColumns != null) {
-                returningBefore = new LinkedHashMap<>();
-                for (int rowIndex : rowsToUpdate) {
-                    returningBefore.put(rowIndex,
-                            new LinkedHashMap<>(table.getVisibleRowForReader(rowIndex, rows.get(rowIndex))));
-                }
+                returningBefore = captureReturningBefore(table, rows, rowsToUpdate);
             }
 
             // Phase 3: MVCC pending-change registration. Conflict-check every
@@ -138,19 +130,13 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             // then capture pre-images for undo before any value is mutated.
             MvccReadContext.Context context = MvccReadContext.get();
             Transaction transaction = context == null ? null : context.getTransaction();
-            boolean mvcc = transaction != null && transaction.isActive()
-                    && !context.isBatch() && transaction.getTxid() > 0;
-            if (mvcc) {
+            if (isMvccReader()) {
                 markRowsUpdated(table, rows, rowsToUpdate, transaction, columnTypes);
             }
 
             int affectedCount = rowsToUpdate.size();
 
-            if (affectedCount >= BULK_UPDATE_THRESHOLD) {
-                applyBulkUpdate(rows, rowsToUpdate, columnTypes, table);
-            } else {
-                applyPerRowUpdate(rows, rowsToUpdate, columnTypes, table);
-            }
+            applyUpdateRows(rows, rowsToUpdate, columnTypes, table);
 
             CascadeExecutor.executeUpdate(table, rowsToUpdate, cascadeTasks);
 
@@ -162,27 +148,64 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             LOGGER.info("Updated {} rows in table {}", affectedCount, table.getName());
             lastAffectedRows = affectedCount;
             if (returningBefore != null) {
-                List<Map<String, Object>> returningRows = new ArrayList<>(returningBefore.size());
-                for (Map.Entry<Integer, Map<String, Object>> entry : returningBefore.entrySet()) {
-                    Map<String, Object> after = entry.getValue();
-                    Map<String, Object> storedRow = rows.get(entry.getKey());
-                    for (String column : updates.keySet()) {
-                        after.put(column, storedRow.get(column));
-                    }
-                    returningRows.add(ReturningProjection.project(after, returningColumns, table));
-                }
-                result = returningRows;
+                result = buildReturningRows(table, rows, returningBefore);
             }
         } finally {
-            for (ReentrantReadWriteLock lock : acquiredLocks) {
-                lock.writeLock().unlock();
-            }
+            releaseWriteLocks(acquiredLocks);
         }
         for (AfterUpdateRow pair : afterUpdateRows) {
             TriggerDmlBridge.fireAfterUpdate(table, pair.oldRow(), pair.newRow());
         }
         TriggerDmlBridge.fireAfterStatement(table, Trigger.Event.UPDATE, (int) getLastAffectedRows());
         return result;
+    }
+
+    private void acquireWriteLocks(Table table, List<Integer> rowsToUpdate,
+                                   List<ReentrantReadWriteLock> acquiredLocks) {
+        for (int rowIndex : rowsToUpdate) {
+            ReentrantReadWriteLock lock = table.getRowLock(rowIndex);
+            lock.writeLock().lock();
+            acquiredLocks.add(lock);
+        }
+    }
+
+    private static void releaseWriteLocks(List<ReentrantReadWriteLock> acquiredLocks) {
+        for (ReentrantReadWriteLock lock : acquiredLocks) {
+            lock.writeLock().unlock();
+        }
+    }
+
+    private Map<Integer, Map<String, Object>> captureReturningBefore(Table table, List<Map<String, Object>> rows,
+                                                                     List<Integer> rowsToUpdate) {
+        Map<Integer, Map<String, Object>> returningBefore = new LinkedHashMap<>();
+        for (int rowIndex : rowsToUpdate) {
+            returningBefore.put(rowIndex,
+                    new LinkedHashMap<>(table.getVisibleRowForReader(rowIndex, rows.get(rowIndex))));
+        }
+        return returningBefore;
+    }
+
+    private List<Map<String, Object>> buildReturningRows(Table table, List<Map<String, Object>> rows,
+                                                         Map<Integer, Map<String, Object>> returningBefore) {
+        List<Map<String, Object>> returningRows = new ArrayList<>(returningBefore.size());
+        for (Map.Entry<Integer, Map<String, Object>> entry : returningBefore.entrySet()) {
+            Map<String, Object> after = entry.getValue();
+            Map<String, Object> storedRow = rows.get(entry.getKey());
+            for (String column : updates.keySet()) {
+                after.put(column, storedRow.get(column));
+            }
+            returningRows.add(ReturningProjection.project(after, returningColumns, table));
+        }
+        return returningRows;
+    }
+
+    private void applyUpdateRows(List<Map<String, Object>> rows, List<Integer> rowsToUpdate,
+                                 Map<String, Class<?>> columnTypes, Table table) {
+        if (rowsToUpdate.size() >= BULK_UPDATE_THRESHOLD) {
+            applyBulkUpdate(rows, rowsToUpdate, columnTypes, table);
+        } else {
+            applyPerRowUpdate(rows, rowsToUpdate, columnTypes, table);
+        }
     }
 
     /**
@@ -338,56 +361,76 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             }
             Map<String, Object> beforeRow = new HashMap<>(row);
             Map<String, Object> prospective = new HashMap<>(row);
-            Map<String, Object> resolvedUpdates = new LinkedHashMap<>();
-            for (Map.Entry<String, Object> update : updates.entrySet()) {
-                Object value = update.getValue();
-                if (value instanceof diesel.jsonb.JsonbSetExpression expression) {
-                    Object current = row.get(update.getKey());
-                    value = expression.apply(current == null ? "{}" : current.toString());
-                }
-                resolvedUpdates.put(update.getKey(), value);
-                Object convertedValue = EVAL.convertConditionValue(
-                        value, update.getKey(), columnTypes.get(update.getKey()));
-                prospective.put(update.getKey(), convertedValue);
-            }
+            Map<String, Object> resolvedUpdates = resolveSetUpdates(table, row, columnTypes, prospective);
             Map<String, Object> triggerUpdates = TriggerDmlBridge.fireBeforeUpdate(table, row, prospective);
             Map<String, Object> effectiveUpdates = new LinkedHashMap<>(resolvedUpdates);
             effectiveUpdates.putAll(triggerUpdates);
-            diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, prospective, row);
-            CheckConstraintEvaluator.validateRow(table, prospective);
-            InsertQuery.validateEnumColumns(table, prospective);
-            NotNullEvaluator.validateRow(table, prospective);
-            CheckOptionValidator.validate(table, prospective);
-            for (Map.Entry<String, Object> update : effectiveUpdates.entrySet()) {
-                String column = update.getKey();
-                Object newValue = update.getValue();
-                Class<?> columnType = columnTypes.get(column);
-                Object convertedValue = EVAL.convertConditionValue(newValue, column, columnType);
-                Object oldValue = row.get(column);
-
-                if (!Objects.equals(oldValue, convertedValue)) {
-                    if (manageIndexes) {
-                        Index index = table.getIndex(column);
-                        if (index instanceof BitmapIndexAdapter bitmap) {
-                            bitmap.remove(oldValue, rowIndex);
-                            bitmap.insert(convertedValue, rowIndex);
-                        } else if (index != null) {
-                            if (oldValue != null) {
-                                index.remove(oldValue, rowIndex);
-                            }
-                            if (convertedValue != null) {
-                                table.evictDeadUniqueEntries(column, convertedValue);
-                                index.insert(convertedValue, rowIndex);
-                            }
-                        }
-                    }
-                    row.put(column, convertedValue);
-                }
-            }
+            validateProspectiveRow(table, prospective, row);
+            applyEffectiveUpdates(table, row, rowIndex, columnTypes, effectiveUpdates, manageIndexes);
             afterUpdateRows.add(new AfterUpdateRow(beforeRow, new HashMap<>(row)));
             return row;
         } finally {
             table.getTableLock().readLock().unlock();
+        }
+    }
+
+    private Map<String, Object> resolveSetUpdates(Table table, Map<String, Object> row,
+                                                  Map<String, Class<?>> columnTypes,
+                                                  Map<String, Object> prospective) {
+        Map<String, Object> resolvedUpdates = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> update : updates.entrySet()) {
+            Object value = update.getValue();
+            if (value instanceof diesel.jsonb.JsonbSetExpression expression) {
+                Object current = row.get(update.getKey());
+                value = expression.apply(current == null ? "{}" : current.toString());
+            }
+            resolvedUpdates.put(update.getKey(), value);
+            Object convertedValue = EVAL.convertConditionValue(
+                    value, update.getKey(), columnTypes.get(update.getKey()));
+            prospective.put(update.getKey(), convertedValue);
+        }
+        return resolvedUpdates;
+    }
+
+    private void validateProspectiveRow(Table table, Map<String, Object> prospective, Map<String, Object> row) {
+        diesel.constraint.ConstraintValidator.forTable(table).checkChildRow(table, prospective, row);
+        CheckConstraintEvaluator.validateRow(table, prospective);
+        InsertQuery.validateEnumColumns(table, prospective);
+        NotNullEvaluator.validateRow(table, prospective);
+        CheckOptionValidator.validate(table, prospective);
+    }
+
+    private void applyEffectiveUpdates(Table table, Map<String, Object> row, int rowIndex,
+                                       Map<String, Class<?>> columnTypes,
+                                       Map<String, Object> effectiveUpdates, boolean manageIndexes) {
+        for (Map.Entry<String, Object> update : effectiveUpdates.entrySet()) {
+            String column = update.getKey();
+            Object convertedValue = EVAL.convertConditionValue(
+                    update.getValue(), column, columnTypes.get(column));
+            Object oldValue = row.get(column);
+            if (!Objects.equals(oldValue, convertedValue)) {
+                if (manageIndexes) {
+                    maintainIndexForUpdate(table, column, oldValue, convertedValue, rowIndex);
+                }
+                row.put(column, convertedValue);
+            }
+        }
+    }
+
+    private void maintainIndexForUpdate(Table table, String column, Object oldValue,
+                                        Object newValue, int rowIndex) {
+        Index index = table.getIndex(column);
+        if (index instanceof BitmapIndexAdapter bitmap) {
+            bitmap.remove(oldValue, rowIndex);
+            bitmap.insert(newValue, rowIndex);
+        } else if (index != null) {
+            if (oldValue != null) {
+                index.remove(oldValue, rowIndex);
+            }
+            if (newValue != null) {
+                table.evictDeadUniqueEntries(column, newValue);
+                index.insert(newValue, rowIndex);
+            }
         }
     }
 
@@ -408,20 +451,7 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             }
             return;
         }
-        if (conditions.size() == 1 && !conditions.get(0).isGrouped()
-                && conditions.get(0).operator == QueryParser.Operator.EQUALS
-                && !conditions.get(0).not) {
-            identifyEqualsRows(table, columnTypes, rowsToUpdate);
-        } else if (conditions.size() == 1 && !conditions.get(0).isGrouped()
-                && conditions.get(0).isInOperator() && !conditions.get(0).not
-                && conditions.get(0).subQuery == null) {
-            identifyInRows(table, columnTypes, rowsToUpdate);
-        } else if (conditions.size() == 1 && !conditions.get(0).isGrouped()
-                && !conditions.get(0).not && !conditions.get(0).isInOperator()
-                && conditions.get(0).rightColumn == null
-                && conditions.get(0).subQuery == null) {
-            identifyRangeRows(table, columnTypes, rowsToUpdate);
-        }
+        identifyWithIndex(table, columnTypes, rowsToUpdate);
 
         // Fallback: full table scan when no index was used
         if (rowsToUpdate.isEmpty() && !conditions.isEmpty()) {
@@ -429,6 +459,29 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
         } else if (conditions.isEmpty()) {
             fullTableScanAll(rows, table, rowsToUpdate);
         }
+    }
+
+    private void identifyWithIndex(Table table, Map<String, Class<?>> columnTypes,
+                                   List<Integer> rowsToUpdate) {
+        if (conditions.size() != 1 || conditions.get(0).isGrouped() || conditions.get(0).not) {
+            return;
+        }
+        QueryParser.Condition condition = conditions.get(0);
+        if (condition.operator == QueryParser.Operator.EQUALS) {
+            identifyEqualsRows(table, columnTypes, rowsToUpdate);
+        } else if (isPlainInCondition(condition)) {
+            identifyInRows(table, columnTypes, rowsToUpdate);
+        } else if (isPlainRangeCondition(condition)) {
+            identifyRangeRows(table, columnTypes, rowsToUpdate);
+        }
+    }
+
+    private static boolean isPlainInCondition(QueryParser.Condition condition) {
+        return condition.isInOperator() && condition.subQuery == null;
+    }
+
+    private static boolean isPlainRangeCondition(QueryParser.Condition condition) {
+        return !condition.isInOperator() && condition.rightColumn == null && condition.subQuery == null;
     }
 
     /** True when an explicit (non-batch) MVCC transaction drives this statement. */

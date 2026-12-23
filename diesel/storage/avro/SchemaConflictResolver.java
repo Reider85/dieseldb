@@ -299,15 +299,7 @@ public final class SchemaConflictResolver {
      */
     public static ResolutionResult resolveConflicts(
             Schema writer, Schema reader, ResolutionConfig config) {
-        if (writer == null || reader == null) {
-            throw new IllegalArgumentException("writer and reader schemas must not be null");
-        }
-        if (writer.getType() != Schema.Type.RECORD) {
-            throw new IllegalArgumentException("writer schema must be a RECORD (got: " + writer.getType() + ")");
-        }
-        if (reader.getType() != Schema.Type.RECORD) {
-            throw new IllegalArgumentException("reader schema must be a RECORD (got: " + reader.getType() + ")");
-        }
+        validateRecordSchemas(writer, reader);
         ResolutionConfig cfg = config == null ? resolveConfig() : config;
 
         List<FieldConflict> conflicts = new ArrayList<>();
@@ -317,34 +309,67 @@ public final class SchemaConflictResolver {
         Map<String, Schema.Field> readerByName = indexFields(reader);
 
         for (Schema.Field readerField : reader.getFields()) {
-            Schema.Field writerField = lookupWriter(writerByName, readerField, cfg);
-            if (writerField == null) {
-                handleAddedField(readerField, cfg, conflicts, warnings, defaults);
-                continue;
-            }
-            boolean directlyNamed = writerField.name().equalsIgnoreCase(readerField.name());
-            if (!directlyNamed && cfg.allowAliases()) {
-                conflicts.add(new FieldConflict(readerField.name(), ConflictType.FIELD_RENAMED,
-                        writerField, readerField, null, ResolutionStrategy.RENAME));
-                LOGGER.debug("Renamed field '{}' resolved via alias from '{}'",
-                        readerField.name(), writerField.name());
-                continue;
-            }
-            if (SchemaCompatibilityChecker.isTypePromotable(readerField.schema(), writerField.schema())) {
-                ConflictType type = readerField.schema().equals(writerField.schema())
-                        ? ConflictType.COMPATIBLE
-                        : ConflictType.TYPE_PROMOTED;
-                conflicts.add(new FieldConflict(readerField.name(), type,
-                        writerField, readerField, null, ResolutionStrategy.PROMOTE));
-            } else {
-                conflicts.add(new FieldConflict(readerField.name(), ConflictType.TYPE_MISMATCH,
-                        writerField, readerField, null, ResolutionStrategy.FAIL));
-                warnings.add("Field '" + readerField.name()
-                        + "' type mismatch — writer=" + writerField.schema()
-                        + ", reader=" + readerField.schema());
-            }
+            classifyReaderField(readerField, writerByName, cfg, conflicts, warnings, defaults);
         }
+        collectRemovedFields(writer, readerByName, cfg, conflicts, warnings);
 
+        boolean resolved = conflicts.stream().noneMatch(c -> c.strategy() == ResolutionStrategy.FAIL);
+        return new ResolutionResult(resolved, List.copyOf(conflicts),
+                Collections.unmodifiableMap(new LinkedHashMap<>(defaults)), List.copyOf(warnings));
+    }
+
+    private static void validateRecordSchemas(Schema writer, Schema reader) {
+        if (writer == null || reader == null) {
+            throw new IllegalArgumentException("writer and reader schemas must not be null");
+        }
+        if (writer.getType() != Schema.Type.RECORD) {
+            throw new IllegalArgumentException("writer schema must be a RECORD (got: " + writer.getType() + ")");
+        }
+        if (reader.getType() != Schema.Type.RECORD) {
+            throw new IllegalArgumentException("reader schema must be a RECORD (got: " + reader.getType() + ")");
+        }
+    }
+
+    private static void classifyReaderField(
+            Schema.Field readerField, Map<String, Schema.Field> writerByName, ResolutionConfig cfg,
+            List<FieldConflict> conflicts, List<String> warnings, Map<String, Object> defaults) {
+        Schema.Field writerField = lookupWriter(writerByName, readerField, cfg);
+        if (writerField == null) {
+            handleAddedField(readerField, cfg, conflicts, warnings, defaults);
+            return;
+        }
+        boolean directlyNamed = writerField.name().equalsIgnoreCase(readerField.name());
+        if (!directlyNamed && cfg.allowAliases()) {
+            conflicts.add(new FieldConflict(readerField.name(), ConflictType.FIELD_RENAMED,
+                    writerField, readerField, null, ResolutionStrategy.RENAME));
+            LOGGER.debug("Renamed field '{}' resolved via alias from '{}'",
+                    readerField.name(), writerField.name());
+            return;
+        }
+        addTypeConflict(readerField, writerField, conflicts, warnings);
+    }
+
+    private static void addTypeConflict(
+            Schema.Field readerField, Schema.Field writerField,
+            List<FieldConflict> conflicts, List<String> warnings) {
+        if (SchemaCompatibilityChecker.isTypePromotable(readerField.schema(), writerField.schema())) {
+            ConflictType type = readerField.schema().equals(writerField.schema())
+                    ? ConflictType.COMPATIBLE
+                    : ConflictType.TYPE_PROMOTED;
+            conflicts.add(new FieldConflict(readerField.name(), type,
+                    writerField, readerField, null, ResolutionStrategy.PROMOTE));
+        } else {
+            conflicts.add(new FieldConflict(readerField.name(), ConflictType.TYPE_MISMATCH,
+                    writerField, readerField, null, ResolutionStrategy.FAIL));
+            warnings.add("Field '" + readerField.name()
+                    + "' type mismatch — writer=" + writerField.schema()
+                    + ", reader=" + readerField.schema());
+        }
+    }
+
+    private static void collectRemovedFields(
+            Schema writer, Map<String, Schema.Field> readerByName, ResolutionConfig cfg,
+            List<FieldConflict> conflicts, List<String> warnings) {
         for (Schema.Field writerField : writer.getFields()) {
             if (readerByName.get(writerField.name().toLowerCase(Locale.ROOT)) == null) {
                 if (!cfg.ignoreRemovedFields()) {
@@ -355,10 +380,6 @@ public final class SchemaConflictResolver {
                         + "' removed from the reader (data ignored)");
             }
         }
-
-        boolean resolved = conflicts.stream().noneMatch(c -> c.strategy() == ResolutionStrategy.FAIL);
-        return new ResolutionResult(resolved, List.copyOf(conflicts),
-                Collections.unmodifiableMap(new LinkedHashMap<>(defaults)), List.copyOf(warnings));
     }
 
     // ─── Default values ─────────────────────────────────────────────
@@ -387,26 +408,31 @@ public final class SchemaConflictResolver {
         Map<String, Schema.Field> writerByName = indexFields(writer);
         Map<String, Schema.Field> readerByName = indexFields(reader);
         for (Schema.Field readerField : reader.getFields()) {
-            if (writerByName.get(readerField.name().toLowerCase(Locale.ROOT)) != null) {
-                continue;
-            }
-            if (readerField.aliases().iterator().hasNext()
-                    && matchesAnyAlias(writerByName, readerByName, readerField)) {
-                continue; // existing data will be found through the alias — no default needed
-            }
-            Object value = NO_DEFAULT;
-            if (explicitDefaults != null && explicitDefaults.containsKey(readerField.name())) {
-                value = explicitDefaults.get(readerField.name());
-            } else if (readerField.hasDefaultValue()) {
-                value = readerField.defaultVal();
-            } else if (isNullableUnion(readerField.schema())) {
-                value = null;
-            }
+            Object value = defaultForAddedField(readerField, writerByName, readerByName, explicitDefaults);
             if (value != NO_DEFAULT) {
                 result.put(readerField.name(), value);
             }
         }
         return Collections.unmodifiableMap(new LinkedHashMap<>(result));
+    }
+
+    private static Object defaultForAddedField(
+            Schema.Field readerField, Map<String, Schema.Field> writerByName,
+            Map<String, Schema.Field> readerByName, Map<String, Object> explicitDefaults) {
+        if (writerByName.get(readerField.name().toLowerCase(Locale.ROOT)) != null) {
+            return NO_DEFAULT;
+        }
+        if (readerField.aliases().iterator().hasNext()
+                && matchesAnyAlias(writerByName, readerByName, readerField)) {
+            return NO_DEFAULT; // existing data will be found through the alias — no default needed
+        }
+        if (explicitDefaults != null && explicitDefaults.containsKey(readerField.name())) {
+            return explicitDefaults.get(readerField.name());
+        }
+        if (readerField.hasDefaultValue()) {
+            return readerField.defaultVal();
+        }
+        return isNullableUnion(readerField.schema()) ? null : NO_DEFAULT;
     }
 
     /** Overload of {@link #resolveDefaults(Schema, Schema, Map)} with no overrides. */
@@ -585,19 +611,33 @@ public final class SchemaConflictResolver {
         if (direct != null) {
             return direct;
         }
-        if (cfg.allowAliases()) {
-            for (String alias : readerField.aliases()) {
-                Schema.Field byAlias = writerByName.get(alias.toLowerCase(Locale.ROOT));
-                if (byAlias != null) {
-                    return byAlias;
-                }
+        return cfg.allowAliases() ? lookupViaAliases(writerByName, readerField, cfg) : null;
+    }
+
+    private static Schema.Field lookupViaAliases(
+            Map<String, Schema.Field> writerByName, Schema.Field readerField, ResolutionConfig cfg) {
+        Schema.Field byAlias = findByReaderAliases(writerByName, readerField);
+        return byAlias != null ? byAlias : findByAliasMapping(writerByName, readerField, cfg);
+    }
+
+    private static Schema.Field findByReaderAliases(
+            Map<String, Schema.Field> writerByName, Schema.Field readerField) {
+        for (String alias : readerField.aliases()) {
+            Schema.Field match = writerByName.get(alias.toLowerCase(Locale.ROOT));
+            if (match != null) {
+                return match;
             }
-            for (Map.Entry<String, String> entry : cfg.aliasMapping().entrySet()) {
-                if (entry.getValue().equalsIgnoreCase(readerField.name())) {
-                    Schema.Field byOldName = writerByName.get(entry.getKey().toLowerCase(Locale.ROOT));
-                    if (byOldName != null) {
-                        return byOldName;
-                    }
+        }
+        return null;
+    }
+
+    private static Schema.Field findByAliasMapping(
+            Map<String, Schema.Field> writerByName, Schema.Field readerField, ResolutionConfig cfg) {
+        for (Map.Entry<String, String> entry : cfg.aliasMapping().entrySet()) {
+            if (entry.getValue().equalsIgnoreCase(readerField.name())) {
+                Schema.Field match = writerByName.get(entry.getKey().toLowerCase(Locale.ROOT));
+                if (match != null) {
+                    return match;
                 }
             }
         }

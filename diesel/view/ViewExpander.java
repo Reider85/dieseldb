@@ -78,27 +78,36 @@ public final class ViewExpander {
 
     private static int findTopLevel(String sql, String keyword) {
         int depth = 0;
-        char quote = 0;
         for (int i = 0; i < sql.length(); i++) {
             char c = sql.charAt(i);
-            if (quote != 0) {
-                if (c == quote) {
-                    if (quote == '\'' && i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                        i++;
-                    } else {
-                        quote = 0;
-                    }
+            if (isQuoteChar(c)) {
+                int end = endOfQuoted(sql, i + 1, c);
+                if (end < 0) {
+                    break;
                 }
-                continue;
-            }
-            if (c == '\'' || c == '"') {
-                quote = c;
-            } else if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                depth--;
+                i = end;
+            } else if (c == '(' || c == ')') {
+                depth += c == '(' ? 1 : -1;
             } else if (depth == 0 && isKeywordAt(sql, i, keyword)) {
                 return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isQuoteChar(char c) {
+        return c == '\'' || c == '"';
+    }
+
+    /** Returns the index of the closing quote, or {@code -1} when unterminated. */
+    private static int endOfQuoted(String sql, int start, char quote) {
+        for (int i = start; i < sql.length(); i++) {
+            if (sql.charAt(i) == quote) {
+                if (quote == '\'' && i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
+                    i++;
+                } else {
+                    return i;
+                }
             }
         }
         return -1;
@@ -161,18 +170,7 @@ public final class ViewExpander {
             return start;
         }
         if (sql.charAt(start) == '"') {
-            int i = start + 1;
-            while (i < sql.length()) {
-                if (sql.charAt(i) == '"') {
-                    if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') {
-                        i += 2;
-                        continue;
-                    }
-                    return i + 1;
-                }
-                i++;
-            }
-            return start;
+            return endOfQuotedIdentifier(sql, start);
         }
         int i = start;
         while (i < sql.length() && (Character.isLetterOrDigit(sql.charAt(i))
@@ -180,6 +178,22 @@ public final class ViewExpander {
             i++;
         }
         return i;
+    }
+
+    private static int endOfQuotedIdentifier(String sql, int start) {
+        int i = start + 1;
+        while (i < sql.length()) {
+            if (sql.charAt(i) == '"') {
+                if (i + 1 < sql.length() && sql.charAt(i + 1) == '"') {
+                    i += 2;
+                } else {
+                    return i + 1;
+                }
+            } else {
+                i++;
+            }
+        }
+        return start;
     }
 
     private static int skipWhitespace(String sql, int pos) {

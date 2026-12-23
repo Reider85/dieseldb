@@ -183,39 +183,50 @@ public final class TupleVisibility {
         Objects.requireNonNull(committedBeforeSnapshot);
         Objects.requireNonNull(statusOf);
 
-        // ── Creator rules ────────────────────────────────────────────────
-        if (xmin != 0 && xmin != currentTxid) {
-            TxStatusTracker.TxStatus creator = statusOf.apply(xmin);
-            if (creator == TxStatusTracker.TxStatus.ABORTED) {
-                return false;
-            }
-            if (creator == TxStatusTracker.TxStatus.ACTIVE && !dirtyReadsAllowed) {
-                return false;
-            }
-            if (creator == TxStatusTracker.TxStatus.COMMITTED && !committedBeforeSnapshot.test(xmin)) {
-                return false;
-            }
-            // UNKNOWN creator (pre-MVCC row): assume committed — fall through.
-        }
+        return creatorVisible(xmin, currentTxid, dirtyReadsAllowed, committedBeforeSnapshot, statusOf)
+                && deleterAllowsVisibility(xmax, currentTxid, dirtyReadsAllowed,
+                        committedBeforeSnapshot, statusOf);
+    }
 
-        // ── Deleter rules ────────────────────────────────────────────────
-        if (xmax != 0) {
-            if (xmax == currentTxid) {
-                return false; // own delete — the row is gone for its deleter
-            }
-            TxStatusTracker.TxStatus deleter = statusOf.apply(xmax);
-            if (deleter == TxStatusTracker.TxStatus.ABORTED) {
-                return true; // delete rolled back — row alive again
-            }
-            if (deleter == TxStatusTracker.TxStatus.COMMITTED) {
-                return !committedBeforeSnapshot.test(xmax);
-            }
-            if (deleter == TxStatusTracker.TxStatus.ACTIVE) {
-                return !dirtyReadsAllowed; // dirty readers observe the pending delete
-            }
-            // UNKNOWN deleter: assume the delete is not in effect yet.
+    private static boolean creatorVisible(long xmin, long currentTxid, boolean dirtyReadsAllowed,
+                                          LongPredicate committedBeforeSnapshot,
+                                          java.util.function.LongFunction<TxStatusTracker.TxStatus> statusOf) {
+        if (xmin == 0 || xmin == currentTxid) {
+            return true;
         }
-        return true;
+        TxStatusTracker.TxStatus creator = statusOf.apply(xmin);
+        if (creator == TxStatusTracker.TxStatus.ABORTED) {
+            return false;
+        }
+        if (creator == TxStatusTracker.TxStatus.ACTIVE && !dirtyReadsAllowed) {
+            return false;
+        }
+        if (creator == TxStatusTracker.TxStatus.COMMITTED && !committedBeforeSnapshot.test(xmin)) {
+            return false;
+        }
+        return true; // UNKNOWN creator (pre-MVCC row): assume committed
+    }
+
+    private static boolean deleterAllowsVisibility(long xmax, long currentTxid, boolean dirtyReadsAllowed,
+                                                   LongPredicate committedBeforeSnapshot,
+                                                   java.util.function.LongFunction<TxStatusTracker.TxStatus> statusOf) {
+        if (xmax == 0) {
+            return true;
+        }
+        if (xmax == currentTxid) {
+            return false; // own delete — the row is gone for its deleter
+        }
+        TxStatusTracker.TxStatus deleter = statusOf.apply(xmax);
+        if (deleter == TxStatusTracker.TxStatus.ABORTED) {
+            return true; // delete rolled back — row alive again
+        }
+        if (deleter == TxStatusTracker.TxStatus.COMMITTED) {
+            return !committedBeforeSnapshot.test(xmax);
+        }
+        if (deleter == TxStatusTracker.TxStatus.ACTIVE) {
+            return !dirtyReadsAllowed; // dirty readers observe the pending delete
+        }
+        return true; // UNKNOWN deleter: assume the delete is not in effect yet
     }
 
     /**

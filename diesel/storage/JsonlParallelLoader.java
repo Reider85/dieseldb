@@ -195,37 +195,16 @@ public final class JsonlParallelLoader {
         try (InputStream in = new java.io.BufferedInputStream(new FileInputStream(file))) {
             bytes = in.readAllBytes();
         }
-        boolean bom = bytes.length >= 3
-                && (bytes[0] & 0xFF) == BOM_B0
-                && (bytes[1] & 0xFF) == BOM_B1
-                && (bytes[2] & 0xFF) == BOM_B2;
-        long[] offsets = new long[1024];
-        long[] lineNumbers = new long[1024];
-        int count = 0;
-        int blankCount = 0;
+        boolean bom = hasUtf8Bom(bytes);
+        LineCollector collector = new LineCollector();
         long physicalLine = 1;
         int lineStart = 0;
         int i = 0;
         while (i < bytes.length) {
             byte b = bytes[i];
             if (b == (byte) '\r' || b == (byte) '\n') {
-                boolean blank = isBlank(bytes, lineStart, i);
-                if (blank) {
-                    blankCount++;
-                } else {
-                    if (count == offsets.length) {
-                        offsets = grow(offsets);
-                        lineNumbers = grow(lineNumbers);
-                    }
-                    offsets[count] = lineStart;
-                    lineNumbers[count] = physicalLine;
-                    count++;
-                }
-                if (b == (byte) '\r' && i + 1 < bytes.length && bytes[i + 1] == (byte) '\n') {
-                    i += 2;
-                } else {
-                    i += 1;
-                }
+                collector.addLine(bytes, lineStart, i, physicalLine);
+                i = advancePastLineBreak(bytes, i);
                 physicalLine++;
                 lineStart = i;
             } else {
@@ -233,22 +212,51 @@ public final class JsonlParallelLoader {
             }
         }
         if (lineStart < bytes.length) {
-            boolean blank = isBlank(bytes, lineStart, bytes.length);
-            if (blank) {
-                blankCount++;
-            } else {
-                if (count == offsets.length) {
-                    offsets = grow(offsets);
-                    lineNumbers = grow(lineNumbers);
-                }
-                offsets[count] = lineStart;
-                lineNumbers[count] = physicalLine;
-                count++;
-            }
+            collector.addLine(bytes, lineStart, bytes.length, physicalLine);
         }
-        long[] trimmedOffsets = count == offsets.length ? offsets : java.util.Arrays.copyOf(offsets, count);
-        long[] trimmedLines = count == lineNumbers.length ? lineNumbers : java.util.Arrays.copyOf(lineNumbers, count);
-        return new LineIndex(trimmedOffsets, trimmedLines, blankCount, bom, keepBytes ? bytes : null);
+        return collector.toIndex(bom, keepBytes ? bytes : null);
+    }
+
+    private static boolean hasUtf8Bom(byte[] bytes) {
+        return bytes.length >= 3
+                && (bytes[0] & 0xFF) == BOM_B0
+                && (bytes[1] & 0xFF) == BOM_B1
+                && (bytes[2] & 0xFF) == BOM_B2;
+    }
+
+    private static int advancePastLineBreak(byte[] bytes, int i) {
+        if (bytes[i] == (byte) '\r' && i + 1 < bytes.length && bytes[i + 1] == (byte) '\n') {
+            return i + 2;
+        }
+        return i + 1;
+    }
+
+    /** Accumulates the data-line offsets, physical line numbers and blank-line count of a scan. */
+    private static final class LineCollector {
+        long[] offsets = new long[1024];
+        long[] lineNumbers = new long[1024];
+        int count;
+        int blankCount;
+
+        void addLine(byte[] bytes, int lineStart, int end, long physicalLine) {
+            if (isBlank(bytes, lineStart, end)) {
+                blankCount++;
+                return;
+            }
+            if (count == offsets.length) {
+                offsets = grow(offsets);
+                lineNumbers = grow(lineNumbers);
+            }
+            offsets[count] = lineStart;
+            lineNumbers[count] = physicalLine;
+            count++;
+        }
+
+        LineIndex toIndex(boolean bom, byte[] fileBytes) {
+            long[] trimmedOffsets = count == offsets.length ? offsets : java.util.Arrays.copyOf(offsets, count);
+            long[] trimmedLines = count == lineNumbers.length ? lineNumbers : java.util.Arrays.copyOf(lineNumbers, count);
+            return new LineIndex(trimmedOffsets, trimmedLines, blankCount, bom, fileBytes);
+        }
     }
 
     /**
@@ -266,20 +274,8 @@ public final class JsonlParallelLoader {
         long totalRows = index.dataOffsets.length;
         int partitions = Math.min(READ_POOL.getParallelism(),
                 (int) Math.min((totalRows + PARTITION_BLOCK_ROWS - 1) / PARTITION_BLOCK_ROWS, Integer.MAX_VALUE));
-        List<Callable<PartitionRows>> tasks = new ArrayList<>(partitions);
-        for (int p = 0; p < partitions; p++) {
-            long startDataLine = (totalRows * p) / partitions;
-            long endDataLine = (totalRows * (p + 1)) / partitions;
-            if (endDataLine <= startDataLine) {
-                continue;
-            }
-            long byteStart = p == 0 ? 0 : index.dataOffsets[(int) startDataLine];
-            long byteEnd = endDataLine < totalRows ? index.dataOffsets[(int) endDataLine] : file.length();
-            long firstLine = p == 0 ? 1 : index.dataLineNumbers[(int) startDataLine];
-            boolean atFileStart = p == 0;
-            tasks.add(new ByteRangeTask(file, byteStart, byteEnd, firstLine, atFileStart,
-                    columns, columnTypes, config, charset));
-        }
+        List<Callable<PartitionRows>> tasks = buildTasks(file, index, totalRows, partitions,
+                columns, columnTypes, config, charset);
         List<Object[]> rows = new ArrayList<>((int) Math.min(totalRows, Integer.MAX_VALUE));
         List<boolean[]> presence = new ArrayList<>();
         Set<Integer> nestedColumns = new TreeSet<>();
@@ -309,6 +305,27 @@ public final class JsonlParallelLoader {
                     file.getPath(), skipped);
         }
         return new JsonlLoadResult(rows, presence, nestedColumns);
+    }
+
+    private static List<Callable<PartitionRows>> buildTasks(File file, LineIndex index, long totalRows,
+                                                            int partitions, List<String> columns,
+                                                            Map<String, Class<?>> columnTypes,
+                                                            JsonParserConfig config, Charset charset) {
+        List<Callable<PartitionRows>> tasks = new ArrayList<>(partitions);
+        for (int p = 0; p < partitions; p++) {
+            long startDataLine = (totalRows * p) / partitions;
+            long endDataLine = (totalRows * (p + 1)) / partitions;
+            if (endDataLine <= startDataLine) {
+                continue;
+            }
+            long byteStart = p == 0 ? 0 : index.dataOffsets[(int) startDataLine];
+            long byteEnd = endDataLine < totalRows ? index.dataOffsets[(int) endDataLine] : file.length();
+            long firstLine = p == 0 ? 1 : index.dataLineNumbers[(int) startDataLine];
+            boolean atFileStart = p == 0;
+            tasks.add(new ByteRangeTask(file, byteStart, byteEnd, firstLine, atFileStart,
+                    columns, columnTypes, config, charset));
+        }
+        return tasks;
     }
 
     private static boolean isBlank(byte[] bytes, int start, int end) {

@@ -25,6 +25,9 @@ import diesel.ErrorMessages;
 public final class WALConfig {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(WALConfig.class);
+    private static final String INVALID_VALUE_MSG = "Invalid {} '{}': must be >= {}, using default {}";
+    private static final String INVALID_FORMAT_MSG = "Invalid {} format '{}': {}, using default {}";
+    private static final String INVALID_OPTION_MSG = "Invalid {} '{}': {}, using default {}";
 
     /** Config key for WAL directory. */
     public static final String DIR_KEY = "wal.dir";
@@ -310,202 +313,19 @@ public final class WALConfig {
      * @return the resolved configuration
      */
     public static WALConfig fromConfig() {
-        // Resolve wal.dir
-        String dirPath = System.getProperty(DIR_KEY);
-        if (dirPath == null) {
-            dirPath = loadRootProps().getProperty(DIR_KEY, DEFAULT_DIR);
-        }
-        Path walDir = Paths.get(dirPath).toAbsolutePath().normalize();
-
-        // Resolve maxSegmentSizeBytes
-        String rawSize = System.getProperty(SEGMENT_MAX_SIZE_MB_KEY);
-        if (rawSize == null) {
-            rawSize = loadRootProps().getProperty(SEGMENT_MAX_SIZE_MB_KEY, String.valueOf(DEFAULT_SEGMENT_MAX_SIZE_MB));
-        }
-        long sizeBytes;
-        try {
-            long sizeMB = Long.parseLong(rawSize.trim());
-            if (sizeMB < 1) {
-                LOGGER.warn("Invalid wal.segment.max.size.mb '{}': must be >= 1, using default {}", 
-                        rawSize, DEFAULT_SEGMENT_MAX_SIZE_MB);
-                sizeBytes = DEFAULT_SEGMENT_MAX_SIZE_MB * 1024L * 1024L;
-            } else {
-                sizeBytes = sizeMB * 1024L * 1024L;
-            }
-        } catch (NumberFormatException e) {
-            LOGGER.warn("Invalid wal.segment.max.size.mb format '{}': {}, using default {}", 
-                    rawSize, e.getMessage(), DEFAULT_SEGMENT_MAX_SIZE_MB);
-            sizeBytes = DEFAULT_SEGMENT_MAX_SIZE_MB * 1024L * 1024L;
-        }
-
-        // Resolve queueMaxSize
-        String rawQueueSize = System.getProperty(QUEUE_MAX_SIZE_KEY);
-        if (rawQueueSize == null) {
-            rawQueueSize = loadRootProps().getProperty(QUEUE_MAX_SIZE_KEY, String.valueOf(DEFAULT_QUEUE_MAX_SIZE));
-        }
-        long queueSize;
-        try {
-            queueSize = Long.parseLong(rawQueueSize.trim());
-            if (queueSize < MIN_QUEUE_MAX_SIZE) {
-                LOGGER.warn("Invalid wal.queue.max.size '{}': must be >= {}, using default {}", 
-                        rawQueueSize, MIN_QUEUE_MAX_SIZE, DEFAULT_QUEUE_MAX_SIZE);
-                queueSize = DEFAULT_QUEUE_MAX_SIZE;
-            }
-        } catch (NumberFormatException e) {
-            LOGGER.warn("Invalid wal.queue.max.size format '{}': {}, using default {}", 
-                    rawQueueSize, e.getMessage(), DEFAULT_QUEUE_MAX_SIZE);
-            queueSize = DEFAULT_QUEUE_MAX_SIZE;
-        }
-
-        // Resolve maxSegmentAgeMs
-        String rawAge = System.getProperty(SEGMENT_MAX_AGE_MS_KEY);
-        if (rawAge == null) {
-            rawAge = loadRootProps().getProperty(SEGMENT_MAX_AGE_MS_KEY, String.valueOf(DEFAULT_SEGMENT_MAX_AGE_MS));
-        }
-        long ageMs;
-        try {
-            ageMs = Long.parseLong(rawAge.trim());
-            if (ageMs < DISABLED) {
-                LOGGER.warn("Invalid wal.segment.max.age.ms '{}': must be >= {}, using default {}", 
-                        rawAge, DISABLED, DEFAULT_SEGMENT_MAX_AGE_MS);
-                ageMs = DEFAULT_SEGMENT_MAX_AGE_MS;
-            }
-        } catch (NumberFormatException e) {
-            LOGGER.warn("Invalid wal.segment.max.age.ms format '{}': {}, using default {}", 
-                    rawAge, e.getMessage(), DEFAULT_SEGMENT_MAX_AGE_MS);
-            ageMs = DEFAULT_SEGMENT_MAX_AGE_MS;
-        }
-
-        // Resolve archiveDir
-        String archiveDirPath = System.getProperty(ARCHIVE_DIR_KEY);
-        if (archiveDirPath == null) {
-            archiveDirPath = loadRootProps().getProperty(ARCHIVE_DIR_KEY, DEFAULT_ARCHIVE_DIR);
-        }
-        Path resolvedArchiveDir = walDir.resolve(archiveDirPath).toAbsolutePath().normalize();
-
-        // Resolve archiveRetentionDays
-        String rawRetention = System.getProperty(ARCHIVE_RETENTION_DAYS_KEY);
-        if (rawRetention == null) {
-            rawRetention = loadRootProps().getProperty(ARCHIVE_RETENTION_DAYS_KEY, String.valueOf(DEFAULT_ARCHIVE_RETENTION_DAYS));
-        }
-        int retentionDays;
-        try {
-            retentionDays = Integer.parseInt(rawRetention.trim());
-            if (retentionDays < DISABLED) {
-                LOGGER.warn("Invalid wal.archive.retention.days '{}': must be >= {}, using default {}", 
-                        rawRetention, DISABLED, DEFAULT_ARCHIVE_RETENTION_DAYS);
-                retentionDays = DEFAULT_ARCHIVE_RETENTION_DAYS;
-            }
-        } catch (NumberFormatException e) {
-            LOGGER.warn("Invalid wal.archive.retention.days format '{}': {}, using default {}", 
-                    rawRetention, e.getMessage(), DEFAULT_ARCHIVE_RETENTION_DAYS);
-            retentionDays = DEFAULT_ARCHIVE_RETENTION_DAYS;
-        }
-
-        // Resolve archiveIntervalMs
-        String rawInterval = System.getProperty(ARCHIVE_INTERVAL_MS_KEY);
-        if (rawInterval == null) {
-            rawInterval = loadRootProps().getProperty(ARCHIVE_INTERVAL_MS_KEY, String.valueOf(DEFAULT_ARCHIVE_INTERVAL_MS));
-        }
-        long intervalMs;
-        try {
-            intervalMs = Long.parseLong(rawInterval.trim());
-            if (intervalMs < DISABLED) {
-                LOGGER.warn("Invalid wal.archive.interval.ms '{}': must be >= {}, using default {}", 
-                        rawInterval, DISABLED, DEFAULT_ARCHIVE_INTERVAL_MS);
-                intervalMs = DEFAULT_ARCHIVE_INTERVAL_MS;
-            }
-        } catch (NumberFormatException e) {
-            LOGGER.warn("Invalid wal.archive.interval.ms format '{}': {}, using default {}", 
-                    rawInterval, e.getMessage(), DEFAULT_ARCHIVE_INTERVAL_MS);
-            intervalMs = DEFAULT_ARCHIVE_INTERVAL_MS;
-        }
-
-        // Resolve fsync policy
-        String rawPolicy = System.getProperty(FSYNC_POLICY_KEY);
-        if (rawPolicy == null) {
-            rawPolicy = loadRootProps().getProperty(FSYNC_POLICY_KEY, DEFAULT_FSYNC_POLICY.name());
-        }
-        FsyncPolicy policy;
-        try {
-            policy = FsyncPolicy.valueOf(rawPolicy.toUpperCase());
-        } catch (IllegalArgumentException e) {
-            LOGGER.warn("Invalid wal.fsync.policy '{}': {}, using default {}", 
-                    rawPolicy, e.getMessage(), DEFAULT_FSYNC_POLICY);
-            policy = DEFAULT_FSYNC_POLICY;
-        }
-
-        // Resolve group window
-        String rawWindow = System.getProperty(GROUP_WINDOW_MS_KEY);
-        if (rawWindow == null) {
-            rawWindow = loadRootProps().getProperty(GROUP_WINDOW_MS_KEY, String.valueOf(DEFAULT_GROUP_WINDOW_MS));
-        }
-        long windowMs;
-        try {
-            windowMs = Long.parseLong(rawWindow.trim());
-            if (windowMs < 1) {
-                LOGGER.warn("Invalid wal.groupcommit.window.ms '{}': must be >= 1, using default {}", 
-                        rawWindow, DEFAULT_GROUP_WINDOW_MS);
-                windowMs = DEFAULT_GROUP_WINDOW_MS;
-            }
-        } catch (NumberFormatException e) {
-            LOGGER.warn("Invalid wal.groupcommit.window.ms format '{}': {}, using default {}", 
-                    rawWindow, e.getMessage(), DEFAULT_GROUP_WINDOW_MS);
-            windowMs = DEFAULT_GROUP_WINDOW_MS;
-        }
-
-        // Resolve group max size
-        String rawGroupSize = System.getProperty(GROUP_MAX_SIZE_KEY);
-        if (rawGroupSize == null) {
-            rawGroupSize = loadRootProps().getProperty(GROUP_MAX_SIZE_KEY, String.valueOf(DEFAULT_GROUP_MAX_SIZE));
-        }
-        int groupSize;
-        try {
-            groupSize = Integer.parseInt(rawGroupSize.trim());
-            if (groupSize < 1) {
-                LOGGER.warn("Invalid wal.groupcommit.max.size '{}': must be >= 1, using default {}", 
-                        rawGroupSize, DEFAULT_GROUP_MAX_SIZE);
-                groupSize = DEFAULT_GROUP_MAX_SIZE;
-            }
-        } catch (NumberFormatException e) {
-            LOGGER.warn("Invalid wal.groupcommit.max.size format '{}': {}, using default {}", 
-                    rawGroupSize, e.getMessage(), DEFAULT_GROUP_MAX_SIZE);
-            groupSize = DEFAULT_GROUP_MAX_SIZE;
-        }
-
-        // Resolve enablement
-        String rawEnabled = System.getProperty(ENABLED_KEY);
-        if (rawEnabled == null) {
-            rawEnabled = loadRootProps().getProperty(ENABLED_KEY, String.valueOf(DEFAULT_ENABLED));
-        }
-        boolean enabled;
-        try {
-            enabled = Boolean.parseBoolean(rawEnabled.trim());
-        } catch (Exception e) {
-            LOGGER.warn("Invalid wal.enabled '{}': {}, using default {}", 
-                    rawEnabled, e.getMessage(), DEFAULT_ENABLED);
-            enabled = DEFAULT_ENABLED;
-        }
-
-        // Resolve recovery cache size
-        String rawCacheSize = System.getProperty(RECOVERY_CACHE_SIZE_BYTES_KEY);
-        if (rawCacheSize == null) {
-            rawCacheSize = loadRootProps().getProperty(RECOVERY_CACHE_SIZE_BYTES_KEY, 
-                    String.valueOf(DEFAULT_RECOVERY_CACHE_SIZE_BYTES));
-        }
-        long cacheSizeBytes;
-        try {
-            cacheSizeBytes = Long.parseLong(rawCacheSize.trim());
-            if (cacheSizeBytes < 0) {
-                LOGGER.warn("Invalid wal.recovery.cache.size.bytes '{}': must be >= 0, using default {}", 
-                        rawCacheSize, DEFAULT_RECOVERY_CACHE_SIZE_BYTES);
-                cacheSizeBytes = DEFAULT_RECOVERY_CACHE_SIZE_BYTES;
-            }
-        } catch (NumberFormatException e) {
-            LOGGER.warn("Invalid wal.recovery.cache.size.bytes format '{}': {}, using default {}", 
-                    rawCacheSize, e.getMessage(), DEFAULT_RECOVERY_CACHE_SIZE_BYTES);
-            cacheSizeBytes = DEFAULT_RECOVERY_CACHE_SIZE_BYTES;
-        }
+        Path walDir = Paths.get(resolveProperty(DIR_KEY, DEFAULT_DIR)).toAbsolutePath().normalize();
+        long sizeBytes = resolveLong(SEGMENT_MAX_SIZE_MB_KEY, DEFAULT_SEGMENT_MAX_SIZE_MB, 1) * 1024L * 1024L;
+        long queueSize = resolveLong(QUEUE_MAX_SIZE_KEY, DEFAULT_QUEUE_MAX_SIZE, MIN_QUEUE_MAX_SIZE);
+        long ageMs = resolveLong(SEGMENT_MAX_AGE_MS_KEY, DEFAULT_SEGMENT_MAX_AGE_MS, DISABLED);
+        Path resolvedArchiveDir = walDir.resolve(resolveProperty(ARCHIVE_DIR_KEY, DEFAULT_ARCHIVE_DIR))
+                .toAbsolutePath().normalize();
+        int retentionDays = resolveInt(ARCHIVE_RETENTION_DAYS_KEY, DEFAULT_ARCHIVE_RETENTION_DAYS, (int) DISABLED);
+        long intervalMs = resolveLong(ARCHIVE_INTERVAL_MS_KEY, DEFAULT_ARCHIVE_INTERVAL_MS, DISABLED);
+        FsyncPolicy policy = resolveFsyncPolicy();
+        long windowMs = resolveLong(GROUP_WINDOW_MS_KEY, DEFAULT_GROUP_WINDOW_MS, 1);
+        int groupSize = resolveInt(GROUP_MAX_SIZE_KEY, DEFAULT_GROUP_MAX_SIZE, 1);
+        boolean enabled = resolveEnabled();
+        long cacheSizeBytes = resolveLong(RECOVERY_CACHE_SIZE_BYTES_KEY, DEFAULT_RECOVERY_CACHE_SIZE_BYTES, 0);
 
         return new Builder()
                 .walDir(walDir)
@@ -521,6 +341,59 @@ public final class WALConfig {
                 .groupMaxSize(groupSize)
                 .recoveryCacheSizeBytes(cacheSizeBytes)
                 .build();
+    }
+
+    private static String resolveProperty(String key, String defaultValue) {
+        String value = System.getProperty(key);
+        return value != null ? value : loadRootProps().getProperty(key, defaultValue);
+    }
+
+    private static long resolveLong(String key, long defaultValue, long minValue) {
+        String raw = resolveProperty(key, String.valueOf(defaultValue));
+        try {
+            long value = Long.parseLong(raw.trim());
+            if (value >= minValue) {
+                return value;
+            }
+            LOGGER.warn(INVALID_VALUE_MSG, key, raw, minValue, defaultValue);
+        } catch (NumberFormatException e) {
+            LOGGER.warn(INVALID_FORMAT_MSG, key, raw, e.getMessage(), defaultValue);
+        }
+        return defaultValue;
+    }
+
+    private static int resolveInt(String key, int defaultValue, int minValue) {
+        String raw = resolveProperty(key, String.valueOf(defaultValue));
+        try {
+            int value = Integer.parseInt(raw.trim());
+            if (value >= minValue) {
+                return value;
+            }
+            LOGGER.warn(INVALID_VALUE_MSG, key, raw, minValue, defaultValue);
+        } catch (NumberFormatException e) {
+            LOGGER.warn(INVALID_FORMAT_MSG, key, raw, e.getMessage(), defaultValue);
+        }
+        return defaultValue;
+    }
+
+    private static FsyncPolicy resolveFsyncPolicy() {
+        String raw = resolveProperty(FSYNC_POLICY_KEY, DEFAULT_FSYNC_POLICY.name());
+        try {
+            return FsyncPolicy.valueOf(raw.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            LOGGER.warn(INVALID_OPTION_MSG, FSYNC_POLICY_KEY, raw, e.getMessage(), DEFAULT_FSYNC_POLICY);
+            return DEFAULT_FSYNC_POLICY;
+        }
+    }
+
+    private static boolean resolveEnabled() {
+        String raw = resolveProperty(ENABLED_KEY, String.valueOf(DEFAULT_ENABLED));
+        try {
+            return Boolean.parseBoolean(raw.trim());
+        } catch (Exception e) {
+            LOGGER.warn(INVALID_OPTION_MSG, ENABLED_KEY, raw, e.getMessage(), DEFAULT_ENABLED);
+            return DEFAULT_ENABLED;
+        }
     }
 
     /**

@@ -142,34 +142,42 @@ public final class CoordinatorLog {
         }
         try {
             for (String line : Files.readAllLines(path, StandardCharsets.UTF_8)) {
-                if (line.isBlank()) {
-                    continue;
-                }
-                String[] parts = line.split("\\|", -1);
-                if (parts.length < 4) {
-                    continue;
-                }
-                List<String> participants = parts[2].isBlank() ? List.of() : List.of(parts[2].split(","));
-                CoordinatorState state;
-                HeuristicDecision decision;
-                try {
-                    state = CoordinatorState.valueOf(parts[1]);
-                    decision = HeuristicDecision.valueOf(parts[3]);
-                } catch (IllegalArgumentException e) {
-                    continue;
-                }
-                long timestamp = 0L;
-                if (parts.length >= 5) {
-                    try {
-                        timestamp = Long.parseLong(parts[4].trim());
-                    } catch (NumberFormatException ignored) {
-                        timestamp = 0L;
-                    }
-                }
-                entries.put(parts[0], new Entry(parts[0], state, participants, decision, timestamp));
+                parseLine(line);
             }
         } catch (IOException e) {
             throw new IllegalStateException("Cannot read 2PC coordinator log: " + e.getMessage(), e);
+        }
+    }
+
+    private void parseLine(String line) {
+        if (line.isBlank()) {
+            return;
+        }
+        String[] parts = line.split("\\|", -1);
+        if (parts.length < 4) {
+            return;
+        }
+        CoordinatorState state;
+        HeuristicDecision decision;
+        try {
+            state = CoordinatorState.valueOf(parts[1]);
+            decision = HeuristicDecision.valueOf(parts[3]);
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        List<String> participants = parts[2].isBlank() ? List.of() : List.of(parts[2].split(","));
+        long timestamp = parseTimestamp(parts);
+        entries.put(parts[0], new Entry(parts[0], state, participants, decision, timestamp));
+    }
+
+    private static long parseTimestamp(String[] parts) {
+        if (parts.length < 5) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(parts[4].trim());
+        } catch (NumberFormatException ignored) {
+            return 0L;
         }
     }
 }

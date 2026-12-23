@@ -279,7 +279,12 @@ public final class AvroUnionHandler {
         if (value == null) {
             return Schema.Type.NULL;
         }
-        if (value instanceof String || value instanceof Character) {
+        Schema.Type scalar = scalarTypeOf(value);
+        return scalar != null ? scalar : complexTypeOf(value);
+    }
+
+    private static Schema.Type scalarTypeOf(Object value) {
+        if (value instanceof CharSequence || value instanceof Character || value instanceof UUID) {
             return Schema.Type.STRING;
         }
         if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
@@ -300,15 +305,20 @@ public final class AvroUnionHandler {
         if (value instanceof BigDecimal || value instanceof ByteBuffer || value instanceof byte[]) {
             return Schema.Type.BYTES;
         }
+        return logicalScalarTypeOf(value);
+    }
+
+    private static Schema.Type logicalScalarTypeOf(Object value) {
         if (value instanceof LocalDate) {
             return Schema.Type.INT; // date logical type lives on an INT primitive
         }
         if (value instanceof LocalDateTime || value instanceof Instant) {
             return Schema.Type.LONG; // timestamp logic type lives on a LONG primitive
         }
-        if (value instanceof UUID) {
-            return Schema.Type.STRING; // uuid logical type lives on a STRING primitive
-        }
+        return null;
+    }
+
+    private static Schema.Type complexTypeOf(Object value) {
         if (value instanceof GenericRecord) {
             return Schema.Type.RECORD;
         }

@@ -26,10 +26,7 @@ public final class InetType {
         if (text == null) {
             throw new IllegalArgumentException("Empty INET literal");
         }
-        String source = text.trim();
-        if (source.length() >= 2 && source.charAt(0) == '\'' && source.charAt(source.length() - 1) == '\'') {
-            source = source.substring(1, source.length() - 1).replace("''", "'").trim();
-        }
+        String source = unquote(text.trim());
         if (source.isEmpty()) {
             throw new IllegalArgumentException("Empty INET literal");
         }
@@ -40,8 +37,31 @@ public final class InetType {
                 || (prefixText != null && prefixText.isEmpty())) {
             throw new IllegalArgumentException("Invalid INET literal: " + text);
         }
-        boolean ipv6 = addressText.indexOf(':') >= 0;
-        boolean ipv4 = !ipv6;
+        boolean ipv4 = addressText.indexOf(':') < 0;
+        validateAddressSyntax(addressText, ipv4, text);
+        byte[] bytes;
+        try {
+            bytes = InetAddress.getByName(addressText).getAddress();
+        } catch (UnknownHostException e) {
+            throw new IllegalArgumentException("Invalid INET literal: " + text, e);
+        }
+        boolean isIpv4 = ipv4 || bytes.length == 4;
+        BigInteger value = toBits(bytes, isIpv4);
+        if (prefixText == null) {
+            return new Address(value, 128, isIpv4, false);
+        }
+        int prefix = parsePrefix(prefixText, isIpv4, text);
+        return new Address(mask(value, prefix), prefix, isIpv4, true);
+    }
+
+    private static String unquote(String source) {
+        if (source.length() >= 2 && source.charAt(0) == '\'' && source.charAt(source.length() - 1) == '\'') {
+            return source.substring(1, source.length() - 1).replace("''", "'").trim();
+        }
+        return source;
+    }
+
+    private static void validateAddressSyntax(String addressText, boolean ipv4, String text) {
         if (ipv4) {
             java.util.regex.Matcher matcher = IPV4.matcher(addressText);
             if (!matcher.matches()) {
@@ -55,30 +75,20 @@ public final class InetType {
         } else if (!IPV6_CHARS.matcher(addressText).matches()) {
             throw new IllegalArgumentException("Invalid INET literal: " + text);
         }
-        byte[] bytes;
+    }
+
+    private static int parsePrefix(String prefixText, boolean isIpv4, String text) {
+        int declared;
         try {
-            bytes = InetAddress.getByName(addressText).getAddress();
-        } catch (UnknownHostException e) {
-            throw new IllegalArgumentException("Invalid INET literal: " + text, e);
+            declared = Integer.parseInt(prefixText);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid INET prefix: " + text, e);
         }
-        boolean isIpv4 = ipv4 || bytes.length == 4;
-        BigInteger value = toBits(bytes, isIpv4);
-        int prefix = 128;
-        if (prefixText != null) {
-            int declared;
-            try {
-                declared = Integer.parseInt(prefixText);
-            } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("Invalid INET prefix: " + text, e);
-            }
-            int max = isIpv4 ? 32 : 128;
-            if (declared < 0 || declared > max) {
-                throw new IllegalArgumentException("Invalid INET prefix: " + text);
-            }
-            prefix = isIpv4 ? 96 + declared : declared;
-            value = mask(value, prefix);
+        int max = isIpv4 ? 32 : 128;
+        if (declared < 0 || declared > max) {
+            throw new IllegalArgumentException("Invalid INET prefix: " + text);
         }
-        return new Address(value, prefix, isIpv4, prefixText != null);
+        return isIpv4 ? 96 + declared : declared;
     }
 
     private static BigInteger toBits(byte[] bytes, boolean ipv4) {
@@ -114,6 +124,9 @@ public final class InetType {
                 ? text + "/" + (address.ipv4() ? address.prefix() - 96 : address.prefix()) : text;
     }
 
+    private record ZeroRun(int start, int length) {
+    }
+
     private static String renderIpv6(BigInteger value) {
         String hex = value.toString(16);
         hex = "0".repeat(Math.max(0, 32 - hex.length())) + hex;
@@ -121,6 +134,24 @@ public final class InetType {
         for (int i = 0; i < 8; i++) {
             groups[i] = Integer.parseInt(hex.substring(i * 4, i * 4 + 4), 16);
         }
+        ZeroRun zeroRun = longestZeroRun(groups);
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < 8; ) {
+            if (i == zeroRun.start()) {
+                result.append("::");
+                i += zeroRun.length();
+                continue;
+            }
+            if (result.length() > 0 && result.charAt(result.length() - 1) != ':') {
+                result.append(':');
+            }
+            result.append(Integer.toHexString(groups[i]));
+            i++;
+        }
+        return result.toString();
+    }
+
+    private static ZeroRun longestZeroRun(int[] groups) {
         int bestStart = -1;
         int bestLength = 0;
         int runStart = -1;
@@ -142,24 +173,7 @@ public final class InetType {
                 runLength = 0;
             }
         }
-        if (bestLength < 2) {
-            bestStart = -1;
-            bestLength = 0;
-        }
-        StringBuilder result = new StringBuilder();
-        for (int i = 0; i < 8; ) {
-            if (i == bestStart) {
-                result.append("::");
-                i += bestLength;
-                continue;
-            }
-            if (result.length() > 0 && result.charAt(result.length() - 1) != ':') {
-                result.append(':');
-            }
-            result.append(Integer.toHexString(groups[i]));
-            i++;
-        }
-        return result.toString();
+        return bestLength < 2 ? new ZeroRun(-1, 0) : new ZeroRun(bestStart, bestLength);
     }
 
     /** True when {@code candidate} falls inside {@code network}. */

@@ -153,66 +153,69 @@ public final class PageScrubber implements AutoCloseable {
                 }
                 
                 long pageCount = fileSize / pageSize;
-                List<PageId> corruptedPages = new ArrayList<>();
-                
-                // Scan all pages
-                for (long pageNum = 0; pageNum < pageCount; pageNum++) {
-                    long offset = pageNum * pageSize;
-                    ByteBuffer buffer = ByteBuffer.allocate(pageSize);
-                    
-                    try {
-                        // Read page at offset
-                        int totalRead = 0;
-                        while (buffer.hasRemaining()) {
-                            int n = channel.read(buffer, offset + totalRead);
-                            if (n < 0) {
-                                throw new IOException("short read at page " + pageNum + 
-                                        ": expected " + pageSize + " bytes, got " + totalRead);
-                            }
-                            totalRead += n;
-                        }
-                        
-                        buffer.flip();
-                        Page page = Page.readFrom(buffer);
-                        
-                        // Verify checksum (double-read filter for torn writes)
-                        if (!verifyPageWithRetry(page)) {
-                            corruptedPages.add(page.getPageId());
-                        }
-                        
-                    } catch (PageFormatException e) {
-                        // Page format error = corruption
-                        corruptedPages.add(new PageId(0, 1, pageNum)); // Default tablespace/file
-                    }
-                }
-                
+                List<PageId> corruptedPages = scanPages(channel, pageCount);
                 long durationMs = System.currentTimeMillis() - startTime;
-                
-                // Log and metrics
-                if (!corruptedPages.isEmpty()) {
-                    for (PageId corrupted : corruptedPages) {
-                        System.err.println("PageScrubber: corrupted page detected: " + corrupted);
-                    }
-                    System.err.println("PageScrubber: found " + corruptedPages.size() + 
-                            " corrupted pages out of " + pageCount + " scanned");
-                } else {
-                    System.out.println("PageScrubber: successfully scrubbed " + pageCount + 
-                            " pages, no corruption detected");
-                }
-                
-                // Record metrics
-                MetricsRegistry.getInstance().counter("diesel_scrubber_pages_scanned_total")
-                    .add(pageCount);
-                MetricsRegistry.getInstance().histogram("diesel_scrubber_duration_seconds")
-                    .record(durationMs / 1000.0);
-                MetricsRegistry.getInstance().counter("diesel_page_checksum_failures_total")
-                    .add(corruptedPages.size());
-                
+                reportScrubResults(corruptedPages, pageCount, durationMs);
                 return new ScrubResult(pageCount, corruptedPages, durationMs);
             }
         } finally {
             scrubLock.unlock();
         }
+    }
+
+    private List<PageId> scanPages(FileChannel channel, long pageCount) throws IOException {
+        List<PageId> corruptedPages = new ArrayList<>();
+        // Scan all pages
+        for (long pageNum = 0; pageNum < pageCount; pageNum++) {
+            try {
+                Page page = readPage(channel, pageNum, pageNum * pageSize);
+                // Verify checksum (double-read filter for torn writes)
+                if (!verifyPageWithRetry(page)) {
+                    corruptedPages.add(page.getPageId());
+                }
+            } catch (PageFormatException e) {
+                // Page format error = corruption
+                corruptedPages.add(new PageId(0, 1, pageNum)); // Default tablespace/file
+            }
+        }
+        return corruptedPages;
+    }
+
+    private Page readPage(FileChannel channel, long pageNum, long offset) throws IOException {
+        ByteBuffer buffer = ByteBuffer.allocate(pageSize);
+        int totalRead = 0;
+        while (buffer.hasRemaining()) {
+            int n = channel.read(buffer, offset + totalRead);
+            if (n < 0) {
+                throw new IOException("short read at page " + pageNum +
+                        ": expected " + pageSize + " bytes, got " + totalRead);
+            }
+            totalRead += n;
+        }
+        buffer.flip();
+        return Page.readFrom(buffer);
+    }
+
+    private static void reportScrubResults(List<PageId> corruptedPages, long pageCount, long durationMs) {
+        // Log and metrics
+        if (!corruptedPages.isEmpty()) {
+            for (PageId corrupted : corruptedPages) {
+                System.err.println("PageScrubber: corrupted page detected: " + corrupted);
+            }
+            System.err.println("PageScrubber: found " + corruptedPages.size() +
+                    " corrupted pages out of " + pageCount + " scanned");
+        } else {
+            System.out.println("PageScrubber: successfully scrubbed " + pageCount +
+                    " pages, no corruption detected");
+        }
+
+        // Record metrics
+        MetricsRegistry.getInstance().counter("diesel_scrubber_pages_scanned_total")
+                .add(pageCount);
+        MetricsRegistry.getInstance().histogram("diesel_scrubber_duration_seconds")
+                .record(durationMs / 1000.0);
+        MetricsRegistry.getInstance().counter("diesel_page_checksum_failures_total")
+                .add(corruptedPages.size());
     }
     
     /**

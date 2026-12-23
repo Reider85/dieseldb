@@ -669,48 +669,63 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
             return nextArray();
         }
         while (true) {
-            if (finished) {
-                throw new NoSuchElementException(StorageMessageConstants.JSONL_NO_MORE_ROWS);
-            }
-            if (parser == null) {
-                prefetch();
-            }
-            if (parser == null) {
-                throw new NoSuchElementException(StorageMessageConstants.JSONL_NO_MORE_ROWS);
-            }
-            JsonStreamParser p = parser;
+            JsonStreamParser p = requireParser();
             lastRowLine = lineNumber;
-            int slots = projectionSlots.size();
-            Object[] values = new Object[slots];
+            Object[] values = new Object[projectionSlots.size()];
             boolean[] seenColumn = new boolean[columns.size()];
-            try {
-                if (config.nestedMode() == JsonParserConfig.NestedMode.FLATTEN) {
-                    nextProjectedFlatten(p, values, slots);
-                } else {
-                    nextProjectedJsonColumn(p, values, slots, seenColumn);
-                }
-            } catch (IOException e) {
+            if (tryParseProjected(p, values, seenColumn)) {
                 closeQuietly(p);
                 parser = null;
-                String msg = contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
-                        + (atPhysicalEof() ? StorageMessageConstants.JSONL_TRUNCATED_RECORD : "")
-                        + ": " + e.getMessage();
-                if (skipRow(msg, e)) {
-                    continue;
-                }
-                throw new DieselIOException(msg, e);
-            } catch (DieselIOException e) {
-                closeQuietly(p);
-                parser = null;
-                if (skipRow(null, e)) {
-                    continue;
-                }
-                throw e;
+                return values;
             }
+        }
+    }
+
+    /** Returns {@code true} when the row was parsed, {@code false} when it was skipped. */
+    private boolean tryParseProjected(JsonStreamParser p, Object[] values, boolean[] seenColumn) {
+        int slots = projectionSlots.size();
+        try {
+            if (config.nestedMode() == JsonParserConfig.NestedMode.FLATTEN) {
+                nextProjectedFlatten(p, values, slots);
+            } else {
+                nextProjectedJsonColumn(p, values, slots, seenColumn);
+            }
+            return true;
+        } catch (IOException e) {
             closeQuietly(p);
             parser = null;
-            return values;
+            String msg = projectedIoErrorMessage(e);
+            if (skipRow(msg, e)) {
+                return false;
+            }
+            throw new DieselIOException(msg, e);
+        } catch (DieselIOException e) {
+            closeQuietly(p);
+            parser = null;
+            if (skipRow(null, e)) {
+                return false;
+            }
+            throw e;
         }
+    }
+
+    private JsonStreamParser requireParser() {
+        if (finished) {
+            throw new NoSuchElementException(StorageMessageConstants.JSONL_NO_MORE_ROWS);
+        }
+        if (parser == null) {
+            prefetch();
+        }
+        if (parser == null) {
+            throw new NoSuchElementException(StorageMessageConstants.JSONL_NO_MORE_ROWS);
+        }
+        return parser;
+    }
+
+    private String projectedIoErrorMessage(IOException e) {
+        return contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+                + (atPhysicalEof() ? StorageMessageConstants.JSONL_TRUNCATED_RECORD : "")
+                + ": " + e.getMessage();
     }
 
     /**
@@ -743,65 +758,80 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
     private void nextProjectedJsonColumn(JsonStreamParser p, Object[] values, int slots,
                                         boolean[] seenColumn) throws IOException {
         while (p.nextToken() != JsonEvent.END_OBJECT) {
-            if (p.currentEvent() != JsonEvent.FIELD_NAME) {
-                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
-                        + StorageMessageConstants.JSONL_EXPECTED_FIELD_NAME + p.currentEvent(), null);
-            }
+            requireProjectedFieldName(p);
             String field = p.currentName();
             Integer idx = indexByName.get(field);
-            JsonEvent valueToken = p.nextToken();
-            if (valueToken == null) {
-                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
-                        + StorageMessageConstants.JSONL_MISSING_VALUE_FOR_FIELD + field + "'", null);
-            }
-            if (idx == null) {
-                handleUnknownField(field);
-                skipValue(p, valueToken);
-                skippedFieldCount++;
+            JsonEvent valueToken = requireProjectedValueToken(p, field);
+            if (skipProjectedField(p, field, idx, valueToken)) {
                 continue;
             }
-            if (neededByColumn == null || !neededByColumn[idx]) {
-                skipValue(p, valueToken);
-                skippedFieldCount++;
-                continue;
-            }
-            if (seenColumn[idx]) {
+            int columnIndex = idx;
+            if (seenColumn[columnIndex]) {
                 handleDuplicateField(field);
             }
             parsedFieldCount++;
-            Object value = parseFieldValue(p, idx, field, valueToken);
-            seenColumn[idx] = true;
+            Object value = parseFieldValue(p, columnIndex, field, valueToken);
+            seenColumn[columnIndex] = true;
             lastRowPresent = seenColumn;
-            
+            assignProjectedValue(values, slots, columnIndex, value, valueToken);
+        }
+    }
+
+    private void requireProjectedFieldName(JsonStreamParser p) {
+        if (p.currentEvent() != JsonEvent.FIELD_NAME) {
+            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+                    + StorageMessageConstants.JSONL_EXPECTED_FIELD_NAME + p.currentEvent(), null);
+        }
+    }
+
+    private JsonEvent requireProjectedValueToken(JsonStreamParser p, String field) throws IOException {
+        JsonEvent valueToken = p.nextToken();
+        if (valueToken == null) {
+            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+                    + StorageMessageConstants.JSONL_MISSING_VALUE_FOR_FIELD + field + "'", null);
+        }
+        return valueToken;
+    }
+
+    private boolean skipProjectedField(JsonStreamParser p, String field, Integer idx, JsonEvent valueToken)
+            throws IOException {
+        if (idx == null) {
+            handleUnknownField(field);
+        } else if (neededByColumn != null && neededByColumn[idx]) {
+            return false;
+        }
+        skipValue(p, valueToken);
+        skippedFieldCount++;
+        return true;
+    }
+
+    private void assignProjectedValue(Object[] values, int slots, int idx, Object value, JsonEvent valueToken) {
+        if (columnIndexToSlots != null) {
             // Direct slot lookup via columnIndexToSlots: O(slots-for-this-column) instead of O(S)
-            if (columnIndexToSlots != null) {
-                List<Integer> slotPositions = columnIndexToSlots.get(idx);
-                if (slotPositions != null) {
-                    for (int pos : slotPositions) {
-                        JsonlSchemaManager.ProjectionSlot slot = projectionSlots.get(pos);
-                        if (slot.isPlainColumn()) {
-                            values[pos] = value;
-                        } else if (value instanceof String txt
-                                && (valueToken == JsonEvent.START_OBJECT || valueToken == JsonEvent.START_ARRAY)) {
-                            values[pos] = schema.extractPathValue(txt, slot.segments());
-                        }
-                    }
-                }
-            } else {
-                // Fallback: old O(S) scan (should not happen with projectionSlots != null)
-                for (int s = 0; s < slots; s++) {
-                    JsonlSchemaManager.ProjectionSlot slot = projectionSlots.get(s);
-                    if (slot.columnIndex() != idx) {
-                        continue;
-                    }
-                    if (slot.isPlainColumn()) {
-                        values[s] = value;
-                    } else if (value instanceof String txt
-                            && (valueToken == JsonEvent.START_OBJECT || valueToken == JsonEvent.START_ARRAY)) {
-                        values[s] = schema.extractPathValue(txt, slot.segments());
-                    }
+            List<Integer> slotPositions = columnIndexToSlots.get(idx);
+            if (slotPositions != null) {
+                for (int pos : slotPositions) {
+                    assignSlotValue(values, pos, value, valueToken);
                 }
             }
+        } else {
+            // Fallback: old O(S) scan (should not happen with projectionSlots != null)
+            for (int s = 0; s < slots; s++) {
+                JsonlSchemaManager.ProjectionSlot slot = projectionSlots.get(s);
+                if (slot.columnIndex() == idx) {
+                    assignSlotValue(values, s, value, valueToken);
+                }
+            }
+        }
+    }
+
+    private void assignSlotValue(Object[] values, int pos, Object value, JsonEvent valueToken) {
+        JsonlSchemaManager.ProjectionSlot slot = projectionSlots.get(pos);
+        if (slot.isPlainColumn()) {
+            values[pos] = value;
+        } else if (value instanceof String txt
+                && (valueToken == JsonEvent.START_OBJECT || valueToken == JsonEvent.START_ARRAY)) {
+            values[pos] = schema.extractPathValue(txt, slot.segments());
         }
     }
 

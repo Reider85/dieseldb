@@ -109,45 +109,58 @@ public final class SnappyOptimizedCodec {
      * @param data the data to analyze
      * @return detected data type pattern
      */
-    private static DataTypePattern analyzeDataTypePattern(List<?> data) {
-        int stringCount = 0;
-        int numberCount = 0;
-        int booleanCount = 0;
-        int otherCount = 0;
+    private static final class TypeCounts {
+        int strings;
+        int numbers;
+        int booleans;
+        int others;
 
-        for (Object row : data) {
-            if (row instanceof Object[] rowArray) {
-                for (Object cell : rowArray) {
-                    if (cell instanceof String) {
-                        stringCount++;
-                    } else if (cell instanceof Number) {
-                        numberCount++;
-                    } else if (cell instanceof Boolean) {
-                        booleanCount++;
-                    } else {
-                        otherCount++;
-                    }
-                }
+        void add(Object cell) {
+            if (cell instanceof String) {
+                strings++;
+            } else if (cell instanceof Number) {
+                numbers++;
+            } else if (cell instanceof Boolean) {
+                booleans++;
+            } else {
+                others++;
             }
         }
 
-        int total = stringCount + numberCount + booleanCount + otherCount;
+        int total() {
+            return strings + numbers + booleans + others;
+        }
+    }
+
+    private static DataTypePattern analyzeDataTypePattern(List<?> data) {
+        TypeCounts counts = countCellTypes(data);
+        int total = counts.total();
         if (total == 0) {
             return DataTypePattern.MIXED;
         }
 
-        double stringRatio = (double) stringCount / total;
-        double numberRatio = (double) numberCount / total;
+        double stringRatio = (double) counts.strings / total;
+        double numberRatio = (double) counts.numbers / total;
 
         if (stringRatio > 0.7) {
             return DataTypePattern.TEXT;
-        } else if (numberRatio > 0.7) {
-            return DataTypePattern.NUMERIC;
-        } else if (stringRatio > 0.3 || numberRatio > 0.3) {
-            return DataTypePattern.MIXED;
-        } else {
-            return DataTypePattern.BINARY;
         }
+        if (numberRatio > 0.7) {
+            return DataTypePattern.NUMERIC;
+        }
+        return stringRatio > 0.3 || numberRatio > 0.3 ? DataTypePattern.MIXED : DataTypePattern.BINARY;
+    }
+
+    private static TypeCounts countCellTypes(List<?> data) {
+        TypeCounts counts = new TypeCounts();
+        for (Object row : data) {
+            if (row instanceof Object[] rowArray) {
+                for (Object cell : rowArray) {
+                    counts.add(cell);
+                }
+            }
+        }
+        return counts;
     }
 
     /**

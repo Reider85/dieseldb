@@ -86,30 +86,12 @@ public final class JsonbValue implements Serializable {
 
     private static Node readAfter(JsonStreamParser parser, JsonEvent event) throws IOException {
         if (event == JsonEvent.START_OBJECT) {
-            Node node = new Node(NodeKind.OBJECT);
-            while (true) {
-                JsonEvent next = parser.nextToken();
-                if (next == JsonEvent.END_OBJECT) {
-                    break;
-                }
-                if (next == JsonEvent.FIELD_NAME) {
-                    node.object.put(parser.currentName(), read(parser));
-                }
-            }
-            return node;
+            return readObject(parser);
         }
         if (event == JsonEvent.START_ARRAY) {
-            Node node = new Node(NodeKind.ARRAY);
-            while (true) {
-                JsonEvent next = parser.nextToken();
-                if (next == JsonEvent.END_ARRAY) {
-                    break;
-                }
-                node.array.add(readAfter(parser, next));
-            }
-            return node;
+            return readArray(parser);
         }
-        Node node = switch (event) {
+        return switch (event) {
             case VALUE_STRING -> scalar(NodeKind.STRING, parser.getText());
             case VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT -> scalar(NodeKind.NUMBER, parser.getText());
             case VALUE_TRUE -> scalar(NodeKind.BOOLEAN, "true");
@@ -117,6 +99,31 @@ public final class JsonbValue implements Serializable {
             case VALUE_NULL -> new Node(NodeKind.NULL);
             default -> throw new IOException("Unexpected JSON event: " + event);
         };
+    }
+
+    private static Node readObject(JsonStreamParser parser) throws IOException {
+        Node node = new Node(NodeKind.OBJECT);
+        while (true) {
+            JsonEvent next = parser.nextToken();
+            if (next == JsonEvent.END_OBJECT) {
+                break;
+            }
+            if (next == JsonEvent.FIELD_NAME) {
+                node.object.put(parser.currentName(), read(parser));
+            }
+        }
+        return node;
+    }
+
+    private static Node readArray(JsonStreamParser parser) throws IOException {
+        Node node = new Node(NodeKind.ARRAY);
+        while (true) {
+            JsonEvent next = parser.nextToken();
+            if (next == JsonEvent.END_ARRAY) {
+                break;
+            }
+            node.array.add(readAfter(parser, next));
+        }
         return node;
     }
 
@@ -269,46 +276,64 @@ public final class JsonbValue implements Serializable {
             String segment = path.get(i);
             boolean last = i == path.size() - 1;
             if (cursor.kind == NodeKind.OBJECT) {
-                if (last) {
-                    cursor.object.put(segment, newValue.root.copy());
-                } else {
-                    Node next = cursor.object.get(segment);
-                    if (next == null || isScalar(next)) {
-                        next = new Node(i + 1 < path.size() && path.get(i + 1).chars().allMatch(Character::isDigit)
-                                ? NodeKind.ARRAY : NodeKind.OBJECT);
-                        cursor.object.put(segment, next);
-                    }
-                    cursor = next;
-                }
+                cursor = setInObject(cursor, path, i, segment, last, newValue);
             } else if (cursor.kind == NodeKind.ARRAY) {
-                int index;
-                try {
-                    index = Integer.parseInt(segment);
-                } catch (NumberFormatException e) {
-                    throw new IllegalArgumentException("JSONB array index expected: " + segment, e);
-                }
-                if (index < 0) {
-                    throw new IllegalArgumentException("JSONB array index out of bounds: " + segment);
-                }
-                while (cursor.array.size() <= index) {
-                    cursor.array.add(new Node(NodeKind.NULL));
-                }
-                if (last) {
-                    cursor.array.set(index, newValue.root.copy());
-                } else {
-                    Node next = cursor.array.get(index);
-                    if (isScalar(next)) {
-                        next = new Node(i + 1 < path.size() && path.get(i + 1).chars().allMatch(Character::isDigit)
-                                ? NodeKind.ARRAY : NodeKind.OBJECT);
-                        cursor.array.set(index, next);
-                    }
-                    cursor = next;
-                }
+                cursor = setInArray(cursor, path, i, segment, last, newValue);
             } else {
                 throw new IllegalArgumentException("JSONB path does not resolve to a container: " + segment);
             }
         }
         return new JsonbValue(current);
+    }
+
+    private static Node containerForNext(List<String> path, int index) {
+        boolean numeric = index + 1 < path.size() && path.get(index + 1).chars().allMatch(Character::isDigit);
+        return new Node(numeric ? NodeKind.ARRAY : NodeKind.OBJECT);
+    }
+
+    private static Node setInObject(Node cursor, List<String> path, int index,
+                                    String segment, boolean last, JsonbValue newValue) {
+        if (last) {
+            cursor.object.put(segment, newValue.root.copy());
+            return cursor;
+        }
+        Node next = cursor.object.get(segment);
+        if (next == null || isScalar(next)) {
+            next = containerForNext(path, index);
+            cursor.object.put(segment, next);
+        }
+        return next;
+    }
+
+    private static Node setInArray(Node cursor, List<String> path, int index,
+                                   String segment, boolean last, JsonbValue newValue) {
+        int position = parseArrayIndex(segment);
+        while (cursor.array.size() <= position) {
+            cursor.array.add(new Node(NodeKind.NULL));
+        }
+        if (last) {
+            cursor.array.set(position, newValue.root.copy());
+            return cursor;
+        }
+        Node next = cursor.array.get(position);
+        if (isScalar(next)) {
+            next = containerForNext(path, index);
+            cursor.array.set(position, next);
+        }
+        return next;
+    }
+
+    private static int parseArrayIndex(String segment) {
+        int index;
+        try {
+            index = Integer.parseInt(segment);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("JSONB array index expected: " + segment, e);
+        }
+        if (index < 0) {
+            throw new IllegalArgumentException("JSONB array index out of bounds: " + segment);
+        }
+        return index;
     }
 
     @Override

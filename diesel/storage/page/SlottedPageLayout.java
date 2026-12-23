@@ -351,34 +351,7 @@ public final class SlottedPageLayout {
 
         // Empty-page short-circuit: no live slots means no per-slot checks to run
         if (!(header.liveCountValid() && header.getLiveCount() == 0)) {
-            int liveSeen = 0;
-            // Check each slot
-            for (int slotId = 0; slotId < header.getSlotCount(); slotId++) {
-                int offset = readSlotOffset(data, slotId);
-                int length = readSlotLength(data, slotId);
-
-                if (offset == EMPTY_SLOT_OFFSET) {
-                    if (length != 0) {
-                        throw new PageFormatException("Slot " + slotId + " has empty offset but non-zero length: " + length);
-                    }
-                    continue; // deleted slot is valid
-                }
-                liveSeen++;
-
-                if (length <= 0) {
-                    throw new PageFormatException("Slot " + slotId + " has non-empty offset but invalid length: " + length);
-                }
-
-                // Check tuple bounds
-                if (offset < 0 || offset + length > data.length) {
-                    throw new PageFormatException("Slot " + slotId + " tuple out of bounds: offset=" + offset + ", length=" + length);
-                }
-
-                // Check if tuple is within free space (should not overlap with free space)
-                if (offset >= header.getFreeSpaceStart() && offset < header.getFreeSpaceEnd()) {
-                    throw new PageFormatException("Slot " + slotId + " tuple overlaps with free space");
-                }
-            }
+            int liveSeen = validateSlots(data, header);
             // Cache the count only after every check passed - a corrupt page must
             // not poison the cache (o2 Buffer-8)
             header.setLiveCount(liveSeen);
@@ -393,5 +366,41 @@ public final class SlottedPageLayout {
         }
 
         return true;
+    }
+
+    private static int validateSlots(byte[] data, PageHeader header) {
+        int liveSeen = 0;
+        for (int slotId = 0; slotId < header.getSlotCount(); slotId++) {
+            liveSeen += validateSlot(data, header, slotId);
+        }
+        return liveSeen;
+    }
+
+    /** Validates one slot and returns 1 for a live slot, 0 for a deleted slot. */
+    private static int validateSlot(byte[] data, PageHeader header, int slotId) {
+        int offset = readSlotOffset(data, slotId);
+        int length = readSlotLength(data, slotId);
+
+        if (offset == EMPTY_SLOT_OFFSET) {
+            if (length != 0) {
+                throw new PageFormatException("Slot " + slotId + " has empty offset but non-zero length: " + length);
+            }
+            return 0; // deleted slot is valid
+        }
+
+        if (length <= 0) {
+            throw new PageFormatException("Slot " + slotId + " has non-empty offset but invalid length: " + length);
+        }
+
+        // Check tuple bounds
+        if (offset < 0 || offset + length > data.length) {
+            throw new PageFormatException("Slot " + slotId + " tuple out of bounds: offset=" + offset + ", length=" + length);
+        }
+
+        // Check if tuple is within free space (should not overlap with free space)
+        if (offset >= header.getFreeSpaceStart() && offset < header.getFreeSpaceEnd()) {
+            throw new PageFormatException("Slot " + slotId + " tuple overlaps with free space");
+        }
+        return 1;
     }
 }

@@ -168,19 +168,27 @@ public class JsonlRowWriter implements AutoCloseable {
     public void writeRow(Object[] row, boolean[] present) throws IOException {
         recordNumber++;
         if (flatten) {
-            Map<String, Object> nested = new LinkedHashMap<>();
-            for (int i = 0; i < columns.size(); i++) {
-                if (!isPresent(present, i)) {
-                    continue;
-                }
-                Object value = row == null || i >= row.length ? null : row[i];
-                schema.validateWriteValue(i, value, columns.get(i), recordContext());
-                insertNested(nested, columns.get(i), unwrapNested(i, value));
-            }
-            writeObjectMap(nested);
-            generator.writeRaw('\n');
-            return;
+            writeFlattenRow(row, present);
+        } else {
+            writePlainRow(row, present);
         }
+    }
+
+    private void writeFlattenRow(Object[] row, boolean[] present) throws IOException {
+        Map<String, Object> nested = new LinkedHashMap<>();
+        for (int i = 0; i < columns.size(); i++) {
+            if (!isPresent(present, i)) {
+                continue;
+            }
+            Object value = row == null || i >= row.length ? null : row[i];
+            schema.validateWriteValue(i, value, columns.get(i), recordContext());
+            insertNested(nested, columns.get(i), unwrapNested(i, value));
+        }
+        writeObjectMap(nested);
+        generator.writeRaw('\n');
+    }
+
+    private void writePlainRow(Object[] row, boolean[] present) throws IOException {
         generator.writeStartObject();
         for (int i = 0; i < columns.size(); i++) {
             if (!isPresent(present, i)) {
@@ -269,39 +277,50 @@ public class JsonlRowWriter implements AutoCloseable {
     private static void insert(Object container, List<PathToken> tokens, int depth, Object value) {
         PathToken token = tokens.get(depth);
         if (depth == tokens.size() - 1) {
-            if (token.index >= 0) {
-                @SuppressWarnings("unchecked")
-                List<Object> list = (List<Object>) container;
-                ensureSize(list, token.index + 1);
-                list.set(token.index, value);
-            } else {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> map = (Map<String, Object>) container;
-                map.put(token.name, value);
-            }
+            insertLeaf(container, token, value);
             return;
         }
-        PathToken next = tokens.get(depth + 1);
-        Object child;
+        Object child = childContainer(container, token, tokens.get(depth + 1));
+        insert(child, tokens, depth + 1, value);
+    }
+
+    private static void insertLeaf(Object container, PathToken token, Object value) {
         if (token.index >= 0) {
             @SuppressWarnings("unchecked")
             List<Object> list = (List<Object>) container;
             ensureSize(list, token.index + 1);
-            child = list.get(token.index);
-            if (child == null) {
-                child = next.index >= 0 ? new ArrayList<>() : new LinkedHashMap<>();
-                list.set(token.index, child);
-            }
+            list.set(token.index, value);
         } else {
             @SuppressWarnings("unchecked")
             Map<String, Object> map = (Map<String, Object>) container;
-            child = map.get(token.name);
-            if (child == null) {
-                child = next.index >= 0 ? new ArrayList<>() : new LinkedHashMap<>();
-                map.put(token.name, child);
-            }
+            map.put(token.name, value);
         }
-        insert(child, tokens, depth + 1, value);
+    }
+
+    private static Object childContainer(Object container, PathToken token, PathToken next) {
+        if (token.index >= 0) {
+            @SuppressWarnings("unchecked")
+            List<Object> list = (List<Object>) container;
+            ensureSize(list, token.index + 1);
+            Object child = list.get(token.index);
+            if (child == null) {
+                child = newChild(next);
+                list.set(token.index, child);
+            }
+            return child;
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> map = (Map<String, Object>) container;
+        Object child = map.get(token.name);
+        if (child == null) {
+            child = newChild(next);
+            map.put(token.name, child);
+        }
+        return child;
+    }
+
+    private static Object newChild(PathToken next) {
+        return next.index >= 0 ? new ArrayList<>() : new LinkedHashMap<>();
     }
 
     private static void ensureSize(List<Object> list, int size) {
@@ -347,11 +366,38 @@ public class JsonlRowWriter implements AutoCloseable {
     private void writeValue(Object value) throws IOException {
         if (value == null) {
             generator.writeNull();
-        } else if (value instanceof String str) {
-            generator.writeString(str);
-        } else if (value instanceof Boolean b) {
+            return;
+        }
+        if (writeTextualValue(value) || writeNumericValue(value)) {
+            return;
+        }
+        if (value instanceof Boolean b) {
             generator.writeBoolean(b);
-        } else if (value instanceof Integer i) {
+        } else if (value instanceof Map<?, ?> map) {
+            writeObjectMapSorted(map);
+        } else if (value instanceof List<?> list) {
+            writeArray(list.toArray());
+        } else if (value.getClass().isArray()) {
+            writeArray(toObjectArray(value));
+        } else {
+            generator.writeString(value.toString());
+        }
+    }
+
+    private boolean writeTextualValue(Object value) throws IOException {
+        if (value instanceof String str) {
+            generator.writeString(str);
+        } else if (value instanceof Character || value instanceof LocalDate
+                || value instanceof LocalDateTime || value instanceof UUID) {
+            generator.writeString(value.toString());
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean writeNumericValue(Object value) throws IOException {
+        if (value instanceof Integer i) {
             generator.writeNumber(i);
         } else if (value instanceof Long l) {
             generator.writeNumber(l);
@@ -367,23 +413,10 @@ public class JsonlRowWriter implements AutoCloseable {
         } else if (value instanceof Double d) {
             requireFinite(d);
             generator.writeNumber(d);
-        } else if (value instanceof Character c) {
-            generator.writeString(c.toString());
-        } else if (value instanceof LocalDate ld) {
-            generator.writeString(ld.toString());
-        } else if (value instanceof LocalDateTime ldt) {
-            generator.writeString(ldt.toString());
-        } else if (value instanceof UUID uuid) {
-            generator.writeString(uuid.toString());
-        } else if (value instanceof Map<?, ?> map) {
-            writeObjectMapSorted(map);
-        } else if (value instanceof List<?> list) {
-            writeArray(list.toArray());
-        } else if (value.getClass().isArray()) {
-            writeArray(toObjectArray(value));
         } else {
-            generator.writeString(value.toString());
+            return false;
         }
+        return true;
     }
 
     /**

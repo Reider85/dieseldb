@@ -242,6 +242,8 @@ public class SubqueryParser {
         return -1;
     }
 
+    private record MainFromStep(int nextPos, int bracketDepth, int fromIndex) {}
+
     private int findMainFromClause(String query) {
         int bracketDepth = 0;
         int currentPos = 0;
@@ -258,32 +260,39 @@ public class SubqueryParser {
             } else if (inQuotes) {
                 currentPos++;
             } else {
-                int subqueryEnd = trySkipSubqueryClause(query, currentPos);
-                if (subqueryEnd == -2) {
-                    return -1;
+                MainFromStep step = advanceMainFromPosition(query, currentPos, bracketDepth, fromPattern);
+                if (step.nextPos() == -1 || step.fromIndex() != -1) {
+                    return step.fromIndex();
                 }
-                if (subqueryEnd != -1) {
-                    currentPos = subqueryEnd;
-                } else if (query.charAt(currentPos) == '(') {
-                    bracketDepth++;
-                    currentPos++;
-                } else if (query.charAt(currentPos) == ')') {
-                    bracketDepth--;
-                    if (bracketDepth < 0) {
-                        return -1;
-                    }
-                    currentPos++;
-                } else if (bracketDepth == 0) {
-                    if (fromPattern.matcher(query).region(currentPos, query.length()).lookingAt()) {
-                        return currentPos;
-                    }
-                    currentPos++;
-                } else {
-                    currentPos++;
-                }
+                currentPos = step.nextPos();
+                bracketDepth = step.bracketDepth();
             }
         }
         return -1;
+    }
+
+    private MainFromStep advanceMainFromPosition(String query, int currentPos, int bracketDepth, Pattern fromPattern) {
+        int subqueryEnd = trySkipSubqueryClause(query, currentPos);
+        if (subqueryEnd == -2) {
+            return new MainFromStep(-1, bracketDepth, -1);
+        }
+        if (subqueryEnd != -1) {
+            return new MainFromStep(subqueryEnd, bracketDepth, -1);
+        }
+        char c = query.charAt(currentPos);
+        if (c == '(') {
+            return new MainFromStep(currentPos + 1, bracketDepth + 1, -1);
+        }
+        if (c == ')') {
+            int nextDepth = bracketDepth - 1;
+            return nextDepth < 0
+                    ? new MainFromStep(-1, bracketDepth, -1)
+                    : new MainFromStep(currentPos + 1, nextDepth, -1);
+        }
+        if (bracketDepth == 0 && fromPattern.matcher(query).region(currentPos, query.length()).lookingAt()) {
+            return new MainFromStep(currentPos, bracketDepth, currentPos);
+        }
+        return new MainFromStep(currentPos + 1, bracketDepth, -1);
     }
 
      private int findMatchingClosingParen(String query, int startPos) {
@@ -605,6 +614,26 @@ public class SubqueryParser {
         }
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<String, Class<?>> columnTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        collectDerivedTableRows(rawRows, rows, columnTypes, subQuery);
+
+        String tableName = alias != null ? alias : "DERIVED_" + Math.abs(subQuery.hashCode());
+        List<String> columns = new ArrayList<>();
+        if (!rows.isEmpty()) {
+            columns.addAll(rows.get(0).keySet());
+        }
+        completeDerivedColumns(columns, columnTypes);
+
+        Table virtualTable = new Table(database, tableName, columns, columnTypes, null, null);
+        for (Map<String, Object> row : rows) {
+            virtualTable.addRow(row);
+        }
+        LOGGER.info("Materialized derived table {} with {} rows and columns {}",
+                tableName, rows.size(), columns);
+        return virtualTable;
+    }
+
+    private void collectDerivedTableRows(List<?> rawRows, List<Map<String, Object>> rows,
+                                         Map<String, Class<?>> columnTypes, String subQuery) {
         for (Object raw : rawRows) {
             if (!(raw instanceof Map<?, ?> m)) {
                 throw new IllegalArgumentException("Derived table subquery returned a non-row result: " + subQuery);
@@ -612,19 +641,20 @@ public class SubqueryParser {
             @SuppressWarnings("unchecked")
             Map<String, Object> row = (Map<String, Object>) m;
             rows.add(row);
-            for (Map.Entry<String, Object> entry : row.entrySet()) {
-                Class<?> type = columnTypes.get(entry.getKey());
-                if (type == null && entry.getValue() != null) {
-                    columnTypes.put(entry.getKey(), entry.getValue().getClass());
-                }
+            inferDerivedColumnTypes(row, columnTypes);
+        }
+    }
+
+    private void inferDerivedColumnTypes(Map<String, Object> row, Map<String, Class<?>> columnTypes) {
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            Class<?> type = columnTypes.get(entry.getKey());
+            if (type == null && entry.getValue() != null) {
+                columnTypes.put(entry.getKey(), entry.getValue().getClass());
             }
         }
+    }
 
-        String tableName = alias != null ? alias : "DERIVED_" + Math.abs(subQuery.hashCode());
-        List<String> columns = new ArrayList<>();
-        if (!rows.isEmpty()) {
-            columns.addAll(rows.get(0).keySet());
-        }
+    private void completeDerivedColumns(List<String> columns, Map<String, Class<?>> columnTypes) {
         for (String column : new ArrayList<>(columns)) {
             if (!columnTypes.containsKey(column)) {
                 columnTypes.put(column, String.class);
@@ -635,14 +665,6 @@ public class SubqueryParser {
                 columns.add(column);
             }
         }
-
-        Table virtualTable = new Table(database, tableName, columns, columnTypes, null, null);
-        for (Map<String, Object> row : rows) {
-            virtualTable.addRow(row);
-        }
-        LOGGER.info("Materialized derived table {} with {} rows and columns {}",
-                tableName, rows.size(), columns);
-        return virtualTable;
     }
 
     private QueryParser.JoinType parseJoinType(String joinTypeStr) {
@@ -725,27 +747,42 @@ public class SubqueryParser {
                 validateJoinCondition(subCond, leftTable, rightTable, tableAliases);
             }
         } else if (cond.isColumnComparison()) {
-            String leftPrefix = cond.column.contains(".") ? cond.column.split(SubqueryConstants.DOT_SEPARATOR)[0] : null;
-            String rightPrefix = cond.rightColumn.contains(".") ? cond.rightColumn.split(SubqueryConstants.DOT_SEPARATOR)[0] : null;
-            if (leftPrefix == null || rightPrefix == null) {
-                throw new IllegalArgumentException("Join condition must reference qualified columns: " + cond);
-            }
-            String leftTableName = tableAliases.getOrDefault(leftPrefix, leftPrefix);
-            String rightTableName = tableAliases.getOrDefault(rightPrefix, rightPrefix);
-            if (!(leftTableName.equals(leftTable) && rightTableName.equals(rightTable)) &&
-                    !(leftTableName.equals(rightTable) && rightTableName.equals(leftTable))) {
-                throw new IllegalArgumentException("Join condition must compare columns from " + leftTable + " and " + rightTable + SubqueryConstants.COLON_SPACE + cond);
-            }
+            validateJoinColumnComparison(cond, leftTable, rightTable, tableAliases);
         } else if (cond.subQuery != null) {
-            // Разрешаем подзапросы в ON-условиях
-            String leftPrefix = cond.column.contains(".") ? cond.column.split(SubqueryConstants.DOT_SEPARATOR)[0] : null;
-            String leftTableName = tableAliases.getOrDefault(leftPrefix, leftPrefix);
-            if (!leftTableName.equals(leftTable) && !leftTableName.equals(rightTable)) {
-                throw new IllegalArgumentException("Subquery condition must reference column from " + leftTable + " or " + rightTable + SubqueryConstants.COLON_SPACE + cond);
-            }
+            validateJoinSubqueryCondition(cond, leftTable, rightTable, tableAliases);
         } else {
             // Разрешаем другие типы условий (например, сравнение с константой)
             LOGGER.trace("Allowing non-column condition type: {}", cond);
+        }
+    }
+
+    private void validateJoinColumnComparison(QueryParser.Condition cond, String leftTable, String rightTable,
+                                              Map<String, String> tableAliases) {
+        String leftPrefix = qualifiedColumnPrefix(cond.column);
+        String rightPrefix = qualifiedColumnPrefix(cond.rightColumn);
+        if (leftPrefix == null || rightPrefix == null) {
+            throw new IllegalArgumentException("Join condition must reference qualified columns: " + cond);
+        }
+        String leftTableName = tableAliases.getOrDefault(leftPrefix, leftPrefix);
+        String rightTableName = tableAliases.getOrDefault(rightPrefix, rightPrefix);
+        boolean matchesDirect = leftTableName.equals(leftTable) && rightTableName.equals(rightTable);
+        boolean matchesSwapped = leftTableName.equals(rightTable) && rightTableName.equals(leftTable);
+        if (!matchesDirect && !matchesSwapped) {
+            throw new IllegalArgumentException("Join condition must compare columns from " + leftTable + " and " + rightTable + SubqueryConstants.COLON_SPACE + cond);
+        }
+    }
+
+    private static String qualifiedColumnPrefix(String column) {
+        return column.contains(".") ? column.split(SubqueryConstants.DOT_SEPARATOR)[0] : null;
+    }
+
+    private void validateJoinSubqueryCondition(QueryParser.Condition cond, String leftTable, String rightTable,
+                                               Map<String, String> tableAliases) {
+        // Разрешаем подзапросы в ON-условиях
+        String leftPrefix = qualifiedColumnPrefix(cond.column);
+        String leftTableName = tableAliases.getOrDefault(leftPrefix, leftPrefix);
+        if (!leftTableName.equals(leftTable) && !leftTableName.equals(rightTable)) {
+            throw new IllegalArgumentException("Subquery condition must reference column from " + leftTable + " or " + rightTable + SubqueryConstants.COLON_SPACE + cond);
         }
     }
 
@@ -980,6 +1017,11 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
         }
     }
 
+    private static boolean isSubQueryExpression(String text) {
+        String upper = text.toUpperCase();
+        return upper.startsWith("(") && upper.contains(SqlKeywords.SELECT);
+    }
+
     private List<QueryParser.OrderByInfo> parseOrderByClause(String orderByClause, String tableName, Database database,
                                                              Map<String, Class<?>> combinedColumnTypes,
                                                              Map<String, String> tableAliases,
@@ -993,43 +1035,56 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
                 Pattern.DOTALL);
 
         for (String item : items) {
-            String trimmedItem = item.trim();
-            String explicitDirection = null;
-            java.util.regex.Matcher limit = Pattern.compile("(?i)^(.*?)\\s+LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?\\s*$")
-                    .matcher(trimmedItem);
-            if (limit.matches()) {
-                trimmedItem = limit.group(1).trim();
-            }
-            java.util.regex.Matcher direction = Pattern.compile("(?i)^(.*?)\\s+(ASC|DESC)\\s*$")
-                    .matcher(trimmedItem);
-            if (direction.matches()) {
-                trimmedItem = direction.group(1).trim();
-                explicitDirection = direction.group(2);
-            }
-            Matcher columnMatcher = columnPattern.matcher(trimmedItem);
-            if (columnMatcher.matches()) {
-                String columnOrSubQuery = columnMatcher.group(1);
-                String directionValue = explicitDirection != null ? explicitDirection : columnMatcher.group(2);
-                boolean ascending = directionValue == null || directionValue.equalsIgnoreCase(SqlKeywords.ASC);
-
-                if (columnOrSubQuery.toUpperCase().startsWith("(") && columnOrSubQuery.toUpperCase().contains(SqlKeywords.SELECT)) {
-                    String subQueryStr = columnOrSubQuery.substring(1, columnOrSubQuery.length() - 1).trim();
-                    validateSubQuery(subQueryStr);
-                    Query<?> subQuery = queryParser.parse(subQueryStr, database);
-                    subQueries.add(new QueryParser.SubQuery(subQuery, null));
-                    orderBy.add(new QueryParser.OrderByInfo(ErrorMessages.SUBQUERY_PREFIX + subQueries.size(), ascending));
-                } else {
-                    columnOrSubQuery = unquoteQualifiedIdentifier(columnOrSubQuery);
-                    String normalizedColumn = normalizeColumnName(columnOrSubQuery, tableName, tableAliases);
-                    combinedColumnTypes.putIfAbsent(normalizedColumn, Object.class);
-                    validateColumn(normalizedColumn, combinedColumnTypes);
-                    orderBy.add(new QueryParser.OrderByInfo(normalizedColumn, ascending));
-                }
-            } else {
-                throw new IllegalArgumentException("Invalid ORDER BY item: " + trimmedItem);
-            }
+            orderBy.add(parseOrderByItem(item.trim(), tableName, database, combinedColumnTypes, tableAliases,
+                    subQueries, columnPattern));
         }
         return orderBy;
+    }
+
+    private QueryParser.OrderByInfo parseOrderByItem(String item, String tableName, Database database,
+                                                     Map<String, Class<?>> combinedColumnTypes,
+                                                     Map<String, String> tableAliases,
+                                                     List<QueryParser.SubQuery> subQueries,
+                                                     Pattern columnPattern) {
+        String[] stripped = stripOrderBySuffixes(item);
+        String trimmedItem = stripped[0];
+        Matcher columnMatcher = columnPattern.matcher(trimmedItem);
+        if (!columnMatcher.matches()) {
+            throw new IllegalArgumentException("Invalid ORDER BY item: " + trimmedItem);
+        }
+        String columnOrSubQuery = columnMatcher.group(1);
+        String directionValue = stripped[1] != null ? stripped[1] : columnMatcher.group(2);
+        boolean ascending = directionValue == null || directionValue.equalsIgnoreCase(SqlKeywords.ASC);
+
+        if (isSubQueryExpression(columnOrSubQuery)) {
+            String subQueryStr = columnOrSubQuery.substring(1, columnOrSubQuery.length() - 1).trim();
+            validateSubQuery(subQueryStr);
+            Query<?> subQuery = queryParser.parse(subQueryStr, database);
+            subQueries.add(new QueryParser.SubQuery(subQuery, null));
+            return new QueryParser.OrderByInfo(ErrorMessages.SUBQUERY_PREFIX + subQueries.size(), ascending);
+        }
+        columnOrSubQuery = unquoteQualifiedIdentifier(columnOrSubQuery);
+        String normalizedColumn = normalizeColumnName(columnOrSubQuery, tableName, tableAliases);
+        combinedColumnTypes.putIfAbsent(normalizedColumn, Object.class);
+        validateColumn(normalizedColumn, combinedColumnTypes);
+        return new QueryParser.OrderByInfo(normalizedColumn, ascending);
+    }
+
+    private static String[] stripOrderBySuffixes(String item) {
+        String trimmedItem = item;
+        String explicitDirection = null;
+        Matcher limit = Pattern.compile("(?i)^(.*?)\\s+LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?\\s*$")
+                .matcher(trimmedItem);
+        if (limit.matches()) {
+            trimmedItem = limit.group(1).trim();
+        }
+        Matcher direction = Pattern.compile("(?i)^(.*?)\\s+(ASC|DESC)\\s*$")
+                .matcher(trimmedItem);
+        if (direction.matches()) {
+            trimmedItem = direction.group(1).trim();
+            explicitDirection = direction.group(2);
+        }
+        return new String[]{trimmedItem, explicitDirection};
     }
 
     private List<String> parseGroupByClause(String groupByClause, String tableName, Database database,
@@ -1045,7 +1100,7 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
             Matcher columnMatcher = columnPattern.matcher(trimmedItem);
             if (columnMatcher.matches()) {
                 String columnOrSubQuery = columnMatcher.group(1);
-                if (columnOrSubQuery.toUpperCase().startsWith("(") && columnOrSubQuery.toUpperCase().contains(SqlKeywords.SELECT)) {
+                if (isSubQueryExpression(columnOrSubQuery)) {
                     String subQueryStr = columnOrSubQuery.substring(1, columnOrSubQuery.length() - 1).trim();
                     validateSubQuery(subQueryStr);
                     queryParser.parse(subQueryStr, database);
@@ -1067,43 +1122,48 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
         return groupBy;
     }
 
+    private static final class CommaSplitState {
+        int parenDepth;
+        boolean inQuotes;
+        boolean inQuotedIdentifier;
+    }
+
     private List<String> splitCommaSeparatedItems(String input) {
         List<String> items = new ArrayList<>();
         StringBuilder currentItem = new StringBuilder();
-        int parenDepth = 0;
-        boolean inQuotes = false;
-        boolean inQuotedIdentifier = false;
-
-for (int i = 0; i < input.length(); i++) {
-             char c = input.charAt(i);
-             if (c == '\'') {
-                 inQuotes = !inQuotes;
-                 currentItem.append(c);
-             } else if (c == '"' && !inQuotes) {
-                 inQuotedIdentifier = !inQuotedIdentifier;
-                 currentItem.append(c);
-             } else if (!inQuotes && !inQuotedIdentifier) {
-                 if (c == '(') {
-                     parenDepth++;
-                     currentItem.append(c);
-                 } else if (c == ')') {
-                     parenDepth--;
-                     currentItem.append(c);
-                 } else if (c == ',' && parenDepth == 0) {
-                     addCommaSeparatedItem(currentItem, items);
-                 } else {
-                     currentItem.append(c);
-                 }
-             } else {
-                 currentItem.append(c);
-             }
-         }
+        CommaSplitState state = new CommaSplitState();
+        for (int i = 0; i < input.length(); i++) {
+            appendCommaSeparatedChar(input.charAt(i), currentItem, items, state);
+        }
 
         String lastItem = currentItem.toString().trim();
         if (!lastItem.isEmpty()) {
             items.add(lastItem);
         }
         return items;
+    }
+
+    private static void appendCommaSeparatedChar(char c, StringBuilder currentItem, List<String> items,
+                                                 CommaSplitState state) {
+        if (c == '\'') {
+            state.inQuotes = !state.inQuotes;
+            currentItem.append(c);
+        } else if (c == '"' && !state.inQuotes) {
+            state.inQuotedIdentifier = !state.inQuotedIdentifier;
+            currentItem.append(c);
+        } else if (state.inQuotes || state.inQuotedIdentifier) {
+            currentItem.append(c);
+        } else if (c == '(') {
+            state.parenDepth++;
+            currentItem.append(c);
+        } else if (c == ')') {
+            state.parenDepth--;
+            currentItem.append(c);
+        } else if (c == ',' && state.parenDepth == 0) {
+            addCommaSeparatedItem(currentItem, items);
+        } else {
+            currentItem.append(c);
+        }
     }
 
     private static void addCommaSeparatedItem(StringBuilder currentItem, List<String> items) {
@@ -1661,23 +1721,31 @@ for (int i = 0; i < input.length(); i++) {
             char c = condStr.charAt(i);
             if (c == '\'') {
                 inQuotes = !inQuotes;
-            } else if (!inQuotes) {
-                if (c == '(') {
-                    parenDepth++;
-                } else if (c == ')') {
-                    parenDepth--;
-                } else if (parenDepth == 0) {
-                    for (String op : operators) {
-                        Pattern opPattern = Pattern.compile("(?i)" + Pattern.quote(op));
-                        Matcher opMatcher = opPattern.matcher(condStr);
-                        if (opMatcher.find(i) && opMatcher.start() == i) {
-                            String matchedOp = opMatcher.group();
-                            int actualIndex = opMatcher.start();
-                            int actualEndIndex = opMatcher.end();
-                            return new QueryParser.OperatorInfo(matchedOp, actualIndex, actualEndIndex);
-                        }
-                    }
+                continue;
+            }
+            if (inQuotes) {
+                continue;
+            }
+            if (c == '(') {
+                parenDepth++;
+            } else if (c == ')') {
+                parenDepth--;
+            } else if (parenDepth == 0) {
+                QueryParser.OperatorInfo match = matchOperatorAt(condStr, i, operators);
+                if (match != null) {
+                    return match;
                 }
+            }
+        }
+        return null;
+    }
+
+    private QueryParser.OperatorInfo matchOperatorAt(String condStr, int index, String[] operators) {
+        for (String op : operators) {
+            Pattern opPattern = Pattern.compile("(?i)" + Pattern.quote(op));
+            Matcher opMatcher = opPattern.matcher(condStr);
+            if (opMatcher.find(index) && opMatcher.start() == index) {
+                return new QueryParser.OperatorInfo(opMatcher.group(), opMatcher.start(), opMatcher.end());
             }
         }
         return null;
@@ -1732,28 +1800,12 @@ for (int i = 0; i < input.length(); i++) {
         List<QueryParser.HavingCondition> conditions = new ArrayList<>();
         HavingParseState state = new HavingParseState();
 
-        for (int i = 0; i < havingClause.length(); i++) {
-            char c = havingClause.charAt(i);
-            if (c == '\'') {
-                state.inQuotes = !state.inQuotes;
-                state.currentCondition.append(c);
-            } else if (!state.inQuotes && c == '(') {
-                handleOpenParen(c, state);
-            } else if (!state.inQuotes && c == ')') {
-                handleCloseParen(state, conditions, ctx, aggregates);
-            } else if (!state.inQuotes && state.parenDepth == 0 && c == ' ') {
-                int newI = handleSpaceSeparator(i, havingClause, state, conditions, ctx, aggregates);
-                if (shouldBreakHavingProcessing(newI)) {
-                    break;
-                }
-                if (newI != i) {
-                    i = newI;
-                } else {
-                    state.currentCondition.append(c);
-                }
-            } else {
-                state.currentCondition.append(c);
+        for (int i = 0; i < havingClause.length(); ) {
+            int nextI = processHavingChar(i, havingClause, state, conditions, ctx, aggregates);
+            if (shouldBreakHavingProcessing(nextI)) {
+                break;
             }
+            i = nextI + 1;
         }
 
         appendFinalCondition(state, conditions, ctx, aggregates);
@@ -1761,6 +1813,37 @@ for (int i = 0; i < input.length(); i++) {
     }
 
     private static final int AND_OR_BREAK_SENTINEL = -1;
+
+    private int processHavingChar(int i, String havingClause, HavingParseState state,
+                                  List<QueryParser.HavingCondition> conditions, ParseContext ctx,
+                                  List<QueryParser.AggregateFunction> aggregates) {
+        char c = havingClause.charAt(i);
+        if (c == '\'') {
+            state.inQuotes = !state.inQuotes;
+            state.currentCondition.append(c);
+            return i;
+        }
+        if (state.inQuotes) {
+            state.currentCondition.append(c);
+            return i;
+        }
+        if (c == '(') {
+            handleOpenParen(c, state);
+            return i;
+        }
+        if (c == ')') {
+            handleCloseParen(state, conditions, ctx, aggregates);
+            return i;
+        }
+        if (state.parenDepth == 0 && c == ' ') {
+            int newI = handleSpaceSeparator(i, havingClause, state, conditions, ctx, aggregates);
+            if (newI != i && !shouldBreakHavingProcessing(newI)) {
+                return newI;
+            }
+        }
+        state.currentCondition.append(c);
+        return i;
+    }
 
     private void handleOpenParen(char c, HavingParseState state) {
         state.parenDepth++;
@@ -1841,21 +1924,32 @@ for (int i = 0; i < input.length(); i++) {
             char ch = condStr.charAt(i);
             if (ch == '\'') {
                 inQuotes = !inQuotes;
-            } else if (!inQuotes) {
-                if (ch == '(') {
-                    parenDepth++;
-                } else if (ch == ')') {
-                    parenDepth--;
-                } else if (parenDepth == 0) {
-                    for (String op : operators) {
-                        if (condStr.regionMatches(true, i, op, 0, op.length())) {
-                            char prevChar = i > 0 ? condStr.charAt(i - 1) : ' ';
-                            char nextChar = i + op.length() < condStr.length() ? condStr.charAt(i + op.length()) : ' ';
-                            if (Character.isWhitespace(prevChar) && Character.isWhitespace(nextChar)) {
-                                return new QueryParser.OperatorInfo(op, i, i + op.length());
-                            }
-                        }
-                    }
+                continue;
+            }
+            if (inQuotes) {
+                continue;
+            }
+            if (ch == '(') {
+                parenDepth++;
+            } else if (ch == ')') {
+                parenDepth--;
+            } else if (parenDepth == 0) {
+                QueryParser.OperatorInfo match = findHavingOperatorAt(condStr, i, operators);
+                if (match != null) {
+                    return match;
+                }
+            }
+        }
+        return null;
+    }
+
+    private QueryParser.OperatorInfo findHavingOperatorAt(String condStr, int index, String[] operators) {
+        for (String op : operators) {
+            if (condStr.regionMatches(true, index, op, 0, op.length())) {
+                char prevChar = index > 0 ? condStr.charAt(index - 1) : ' ';
+                char nextChar = index + op.length() < condStr.length() ? condStr.charAt(index + op.length()) : ' ';
+                if (Character.isWhitespace(prevChar) && Character.isWhitespace(nextChar)) {
+                    return new QueryParser.OperatorInfo(op, index, index + op.length());
                 }
             }
         }
@@ -1884,7 +1978,7 @@ for (int i = 0; i < input.length(); i++) {
         String funcName = aggMatcher.group(1);
         String columnOrSubQuery = aggMatcher.group(2);
         String alias = unquoteIdentifier(aggMatcher.group(3));
-        if (columnOrSubQuery.toUpperCase().startsWith("(") && columnOrSubQuery.toUpperCase().contains(SqlKeywords.SELECT)) {
+        if (isSubQueryExpression(columnOrSubQuery)) {
             String subQueryStr = columnOrSubQuery.substring(1, columnOrSubQuery.length() - 1).trim();
             validateSubQuery(subQueryStr);
             Query<?> subQuery = queryParser.parse(subQueryStr, ctx.database);
@@ -1897,11 +1991,15 @@ for (int i = 0; i < input.length(); i++) {
     }
 
     private Object resolveHavingValue(String rightPart, QueryParser.AggregateFunction aggregate, ParseContext ctx) {
-        if (!rightPart.startsWith("(") || !rightPart.toUpperCase().contains(SqlKeywords.SELECT)) {
+        if (!isSubQueryExpression(rightPart)) {
             Class<?> valueType = aggregate.functionName.equals(SqlKeywords.COUNT) ? Long.class :
                     (aggregate.column != null ? getColumnType(aggregate.column, ctx.combinedColumnTypes) : Double.class);
             return parseConditionValue(aggregate.toString(), rightPart, valueType);
         }
+        return resolveHavingSubQueryValue(rightPart, ctx);
+    }
+
+    private Object resolveHavingSubQueryValue(String rightPart, ParseContext ctx) {
         String cleanRightPart = rightPart.replaceFirst("(?i)\\s+AS\\s+" + IDENTIFIER_PATTERN + "\\s*$", "").trim();
         if (!(cleanRightPart.startsWith("(") && cleanRightPart.endsWith(")"))) {
             throw new IllegalArgumentException("Invalid HAVING subquery on right side: " + rightPart);

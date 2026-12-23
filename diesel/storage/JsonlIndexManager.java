@@ -425,26 +425,33 @@ public final class JsonlIndexManager {
             return false;
         }
         if (resolved.isPlain()) {
-            String column = resolved.column();
-            if (primaryKeyColumn != null && primaryKeyColumn.equalsIgnoreCase(column)) {
-                return true;
-            }
-            if (secondaryIndexes.containsKey(column)) {
-                return true;
-            }
-            NavigableMap<Object, LinkedHashSet<Long>> index = new TreeMap<>(KEY_ORDER);
-            for (Map.Entry<Long, Integer> e : rowIdToPosition.entrySet()) {
-                Object key = rowColumns.get(rows.get(e.getValue()), column);
-                if (key != null) {
-                    index.computeIfAbsent(key, k -> new LinkedHashSet<>()).add(e.getKey());
-                }
-            }
-            secondaryIndexes.put(column, index);
-            return true;
+            return createPlainIndex(resolved.column());
         }
         if (nestedIndexes.containsKey(columnOrPath)) {
             return true;
         }
+        NavigableMap<Object, LinkedHashSet<Long>> tree = buildNestedTree(resolved);
+        nestedIndexes.put(columnOrPath, new NestedIndex(resolved, tree));
+        return true;
+    }
+
+    private boolean createPlainIndex(String column) {
+        if (primaryKeyColumn != null && primaryKeyColumn.equalsIgnoreCase(column)
+                || secondaryIndexes.containsKey(column)) {
+            return true;
+        }
+        NavigableMap<Object, LinkedHashSet<Long>> index = new TreeMap<>(KEY_ORDER);
+        for (Map.Entry<Long, Integer> e : rowIdToPosition.entrySet()) {
+            Object key = rowColumns.get(rows.get(e.getValue()), column);
+            if (key != null) {
+                index.computeIfAbsent(key, k -> new LinkedHashSet<>()).add(e.getKey());
+            }
+        }
+        secondaryIndexes.put(column, index);
+        return true;
+    }
+
+    private NavigableMap<Object, LinkedHashSet<Long>> buildNestedTree(JsonPathResolver.ResolvedPath resolved) {
         NavigableMap<Object, LinkedHashSet<Long>> tree = new TreeMap<>(KEY_ORDER);
         for (Map.Entry<Long, Integer> e : rowIdToPosition.entrySet()) {
             Object key = nestedKey(resolved, rows.get(e.getValue()));
@@ -452,8 +459,7 @@ public final class JsonlIndexManager {
                 tree.computeIfAbsent(key, k -> new LinkedHashSet<>()).add(e.getKey());
             }
         }
-        nestedIndexes.put(columnOrPath, new NestedIndex(resolved, tree));
-        return true;
+        return tree;
     }
 
     /** Returns the column names / dot-paths that have a maintained index. */
@@ -805,29 +811,22 @@ public final class JsonlIndexManager {
             }
         }
         for (Map.Entry<String, NavigableMap<Object, LinkedHashSet<Long>>> entry : secondaryIndexes.entrySet()) {
-            Object key = rowColumns.get(row, entry.getKey());
-            if (key == null) {
-                continue;
-            }
-            LinkedHashSet<Long> ids = entry.getValue().get(key);
-            if (ids != null) {
-                ids.remove(rid); // o2 JSONL-4: O(1) hash-lookup, was O(k) ArrayList scan
-                if (ids.isEmpty()) {
-                    entry.getValue().remove(key);
-                }
-            }
+            removePosting(entry.getValue(), rowColumns.get(row, entry.getKey()), rid);
         }
         for (NestedIndex nested : nestedIndexes.values()) {
-            Object key = nestedKey(nested.path, row);
-            if (key == null) {
-                continue;
-            }
-            LinkedHashSet<Long> ids = nested.tree.get(key);
-            if (ids != null) {
-                ids.remove(rid); // o2 JSONL-4: O(1) hash-lookup, was O(k) ArrayList scan
-                if (ids.isEmpty()) {
-                    nested.tree.remove(key);
-                }
+            removePosting(nested.tree, nestedKey(nested.path, row), rid);
+        }
+    }
+
+    private static void removePosting(NavigableMap<Object, LinkedHashSet<Long>> tree, Object key, long rid) {
+        if (key == null) {
+            return;
+        }
+        LinkedHashSet<Long> ids = tree.get(key);
+        if (ids != null) {
+            ids.remove(rid); // o2 JSONL-4: O(1) hash-lookup, was O(k) ArrayList scan
+            if (ids.isEmpty()) {
+                tree.remove(key);
             }
         }
     }
@@ -988,26 +987,10 @@ public final class JsonlIndexManager {
             primaryKeyIndex.putAll(sidecar.primaryKeyRowIds);
         }
         if (sidecar.secondaryRowIds != null) {
-            for (Map.Entry<String, Map<Object, List<Long>>> e : sidecar.secondaryRowIds.entrySet()) {
-                NavigableMap<Object, LinkedHashSet<Long>> tree = new TreeMap<>(KEY_ORDER);
-                for (Map.Entry<Object, List<Long>> k : e.getValue().entrySet()) {
-                    tree.put(k.getKey(), new LinkedHashSet<>(k.getValue()));
-                }
-                secondaryIndexes.put(e.getKey(), tree);
-            }
+            adoptPostings(sidecar.secondaryRowIds, secondaryIndexes);
         }
         if (sidecar.nestedRowIds != null) {
-            for (Map.Entry<String, Map<Object, List<Long>>> e : sidecar.nestedRowIds.entrySet()) {
-                JsonPathResolver.ResolvedPath path = schemaIndex.resolve(e.getKey());
-                if (path.columnIndex() < 0) {
-                    continue;
-                }
-                NavigableMap<Object, LinkedHashSet<Long>> tree = new TreeMap<>(KEY_ORDER);
-                for (Map.Entry<Object, List<Long>> k : e.getValue().entrySet()) {
-                    tree.put(k.getKey(), new LinkedHashSet<>(k.getValue()));
-                }
-                nestedIndexes.put(e.getKey(), new NestedIndex(path, tree));
-            }
+            adoptNestedPostings(sidecar.nestedRowIds);
         }
         rowIdToPosition.clear();
         rowIdToPosition.putAll(sidecar.rowIdToPosition);
@@ -1018,6 +1001,30 @@ public final class JsonlIndexManager {
         }
         nextRowId = Math.max(sidecar.nextRowId,
                 (rowIdToPosition.isEmpty() ? 0L : rowIdToPosition.lastKey()) + 1);
+    }
+
+    private void adoptPostings(Map<String, Map<Object, List<Long>>> source,
+                               Map<String, NavigableMap<Object, LinkedHashSet<Long>>> target) {
+        for (Map.Entry<String, Map<Object, List<Long>>> e : source.entrySet()) {
+            target.put(e.getKey(), convertPostings(e.getValue()));
+        }
+    }
+
+    private void adoptNestedPostings(Map<String, Map<Object, List<Long>>> source) {
+        for (Map.Entry<String, Map<Object, List<Long>>> e : source.entrySet()) {
+            JsonPathResolver.ResolvedPath path = schemaIndex.resolve(e.getKey());
+            if (path.columnIndex() >= 0) {
+                nestedIndexes.put(e.getKey(), new NestedIndex(path, convertPostings(e.getValue())));
+            }
+        }
+    }
+
+    private static NavigableMap<Object, LinkedHashSet<Long>> convertPostings(Map<Object, List<Long>> source) {
+        NavigableMap<Object, LinkedHashSet<Long>> tree = new TreeMap<>(KEY_ORDER);
+        for (Map.Entry<Object, List<Long>> k : source.entrySet()) {
+            tree.put(k.getKey(), new LinkedHashSet<>(k.getValue()));
+        }
+        return tree;
     }
 
     /** A nested dot-path index bound to its resolved schema path. */

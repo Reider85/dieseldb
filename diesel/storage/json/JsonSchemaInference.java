@@ -155,16 +155,7 @@ public final class JsonSchemaInference {
         observed.kinds.add(value);
         switch (value) {
             case VALUE_NULL -> { /* null is compatible with any inferred type */ }
-            case VALUE_STRING -> {
-                if (observed.stringLine < 0) {
-                    observed.stringLine = line;
-                }
-                observed.sawString = true;
-                String text = p.getText();
-                observed.stringParsesAsDate &= parsesAs(() -> LocalDate.parse(text));
-                observed.stringParsesAsDateTime &= parsesAs(() -> LocalDateTime.parse(text));
-                observed.stringParsesAsUuid &= parsesAs(() -> UUID.fromString(text));
-            }
+            case VALUE_STRING -> observeString(observed, line, p);
             case VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT -> {
                 if (observed.numberLine < 0) {
                     observed.numberLine = line;
@@ -175,23 +166,42 @@ public final class JsonSchemaInference {
                     observed.booleanLine = line;
                 }
             }
-            case START_OBJECT -> {
-                if (config.nestedMode() == JsonParserConfig.NestedMode.FLATTEN) {
-                    observeNestedObject(byName, field, line, fileName, p, config);
-                } else {
-                    p.skipChildren();
-                }
-            }
-            case START_ARRAY -> {
-                if (config.nestedMode() == JsonParserConfig.NestedMode.FLATTEN) {
-                    observeNestedArray(observed, field, line, fileName, p, config);
-                } else {
-                    p.skipChildren();
-                }
-            }
+            case START_OBJECT -> observeObject(byName, field, line, fileName, p, config);
+            case START_ARRAY -> observeArray(observed, field, line, fileName, p, config);
             default -> { /* END_* tokens are structural and handled by the walk */ }
         }
         throwOnConflict(field, observed, line, fileName);
+    }
+
+    private static void observeString(FieldObserved observed, long line, JsonStreamParser p) throws IOException {
+        if (observed.stringLine < 0) {
+            observed.stringLine = line;
+        }
+        observed.sawString = true;
+        String text = p.getText();
+        observed.stringParsesAsDate &= parsesAs(() -> LocalDate.parse(text));
+        observed.stringParsesAsDateTime &= parsesAs(() -> LocalDateTime.parse(text));
+        observed.stringParsesAsUuid &= parsesAs(() -> UUID.fromString(text));
+    }
+
+    private static void observeObject(Map<String, FieldObserved> byName, String field, long line,
+                                      String fileName, JsonStreamParser p, JsonParserConfig config)
+            throws IOException {
+        if (config.nestedMode() == JsonParserConfig.NestedMode.FLATTEN) {
+            observeNestedObject(byName, field, line, fileName, p, config);
+        } else {
+            p.skipChildren();
+        }
+    }
+
+    private static void observeArray(FieldObserved observed, String field, long line,
+                                     String fileName, JsonStreamParser p, JsonParserConfig config)
+            throws IOException {
+        if (config.nestedMode() == JsonParserConfig.NestedMode.FLATTEN) {
+            observeNestedArray(observed, field, line, fileName, p, config);
+        } else {
+            p.skipChildren();
+        }
     }
 
     /**
@@ -283,21 +293,30 @@ public final class JsonSchemaInference {
                 continue;
             }
             if (expandArrays && observed.isArray && !observed.arrayHasObjectElements) {
-                int length = observed.arrayMaxLength;
-                for (int i = 0; i < length; i++) {
-                    String indexedColumn = field + "[" + i + "]";
-                    EnumSet<JsonEvent> kinds = observed.arrayIndexKinds.get(i);
-                    Class<?> type = kinds == null ? String.class : resolveElementType(kinds);
-                    columns.add(indexedColumn);
-                    columnTypes.put(indexedColumn, type);
-                }
+                addExpandedArrayColumns(columns, columnTypes, field, observed);
                 continue;
             }
-            Class<?> type = resolveType(field, observed, fileName);
-            columns.add(field);
-            columnTypes.put(field, type);
+            addColumn(columns, columnTypes, field, resolveType(observed));
         }
         return new InferredSchema(List.copyOf(columns), Map.copyOf(columnTypes));
+    }
+
+    private static void addExpandedArrayColumns(List<String> columns, Map<String, Class<?>> columnTypes,
+                                                 String field, FieldObserved observed) {
+        int length = observed.arrayMaxLength;
+        for (int i = 0; i < length; i++) {
+            String indexedColumn = field + "[" + i + "]";
+            EnumSet<JsonEvent> kinds = observed.arrayIndexKinds.get(i);
+            Class<?> type = kinds == null ? String.class : resolveElementType(kinds);
+            columns.add(indexedColumn);
+            columnTypes.put(indexedColumn, type);
+        }
+    }
+
+    private static void addColumn(List<String> columns, Map<String, Class<?>> columnTypes,
+                                  String field, Class<?> type) {
+        columns.add(field);
+        columnTypes.put(field, type);
     }
 
     /** Returns whether the observed kinds are only nested objects (plus nulls). */
@@ -329,30 +348,38 @@ public final class JsonSchemaInference {
         return String.class;
     }
 
-    private static Class<?> resolveType(String field, FieldObserved observed, String fileName) {
+    private static Class<?> resolveType(FieldObserved observed) {
         if (observed.kinds.contains(JsonEvent.START_OBJECT) || observed.kinds.contains(JsonEvent.START_ARRAY)) {
             return String.class; // captured JSON text (nested storage contract, prompt 45)
         }
-        boolean number = observed.kinds.contains(JsonEvent.VALUE_NUMBER_INT)
-                || observed.kinds.contains(JsonEvent.VALUE_NUMBER_FLOAT);
-        boolean booleanV = observed.kinds.contains(JsonEvent.VALUE_TRUE)
-                || observed.kinds.contains(JsonEvent.VALUE_FALSE);
-        if (number && !observed.kinds.contains(JsonEvent.VALUE_STRING) && !booleanV) {
-            return observed.kinds.contains(JsonEvent.VALUE_NUMBER_FLOAT) ? Double.class : Long.class;
+        return resolveScalarType(observed);
+    }
+
+    private static Class<?> resolveScalarType(FieldObserved observed) {
+        EnumSet<JsonEvent> kinds = observed.kinds;
+        boolean number = kinds.contains(JsonEvent.VALUE_NUMBER_INT)
+                || kinds.contains(JsonEvent.VALUE_NUMBER_FLOAT);
+        boolean booleanV = kinds.contains(JsonEvent.VALUE_TRUE)
+                || kinds.contains(JsonEvent.VALUE_FALSE);
+        boolean string = kinds.contains(JsonEvent.VALUE_STRING);
+        if (number && !string && !booleanV) {
+            return kinds.contains(JsonEvent.VALUE_NUMBER_FLOAT) ? Double.class : Long.class;
         }
-        if (booleanV && !number && !observed.kinds.contains(JsonEvent.VALUE_STRING)) {
+        if (booleanV && !number && !string) {
             return Boolean.class;
         }
-        if (observed.sawString) {
-            if (observed.stringParsesAsDate) {
-                return LocalDate.class;
-            }
-            if (observed.stringParsesAsDateTime) {
-                return LocalDateTime.class;
-            }
-            if (observed.stringParsesAsUuid) {
-                return UUID.class;
-            }
+        return observed.sawString ? resolveStringType(observed) : String.class;
+    }
+
+    private static Class<?> resolveStringType(FieldObserved observed) {
+        if (observed.stringParsesAsDate) {
+            return LocalDate.class;
+        }
+        if (observed.stringParsesAsDateTime) {
+            return LocalDateTime.class;
+        }
+        if (observed.stringParsesAsUuid) {
+            return UUID.class;
         }
         return String.class;
     }

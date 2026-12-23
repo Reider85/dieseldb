@@ -35,6 +35,9 @@ public final class AggregateOverFunction implements WindowFunction {
                 WindowFrameSpec.defaultFrame(), orderComparator, List.of(), List.of()));
     }
 
+    private record PrefixArrays(BigDecimal[] prefix, int[] valueCounts, int[] numericCounts) {
+    }
+
     @Override
     public void evaluate(List<Map<String, Object>> orderedPartition, String outputKey,
                          WindowFrameEvaluator frameEvaluator) {
@@ -42,6 +45,16 @@ public final class AggregateOverFunction implements WindowFunction {
         if (size == 0) {
             return;
         }
+        PrefixArrays arrays = buildPrefixArrays(orderedPartition, size);
+        for (int i = 0; i < size; i++) {
+            int[] bounds = frameEvaluator.boundsAt(i, orderedPartition);
+            int start = bounds[0];
+            int end = bounds[1];
+            orderedPartition.get(i).put(outputKey, computeWindowValue(orderedPartition, arrays, start, end));
+        }
+    }
+
+    private PrefixArrays buildPrefixArrays(List<Map<String, Object>> orderedPartition, int size) {
         BigDecimal[] prefix = new BigDecimal[size + 1];
         int[] valueCounts = new int[size + 1];
         int[] numericCounts = new int[size + 1];
@@ -53,30 +66,30 @@ public final class AggregateOverFunction implements WindowFunction {
             valueCounts[i + 1] = valueCounts[i] + (value == null ? 0 : 1);
             numericCounts[i + 1] = numericCounts[i] + (value instanceof Number ? 1 : 0);
         }
-        for (int i = 0; i < size; i++) {
-            int[] bounds = frameEvaluator.boundsAt(i, orderedPartition);
-            int start = bounds[0];
-            int end = bounds[1];
-            switch (functionName) {
-                case "COUNT" -> orderedPartition.get(i).put(outputKey, (long)
-                        (valueColumn == null ? end - start : valueCounts[end] - valueCounts[start]));
-                case "SUM", "AVG" -> {
-                    int count = numericCounts[end] - numericCounts[start];
-                    if (count == 0) {
-                        orderedPartition.get(i).put(outputKey, null);
-                    } else {
-                        BigDecimal sum = prefix[end].subtract(prefix[start]);
-                        BigDecimal result = functionName.equals("AVG")
-                                ? sum.divide(BigDecimal.valueOf(count), 12, RoundingMode.HALF_UP) : sum;
-                        Object sample = sample(orderedPartition, start, end);
-                        Object value = functionName.equals("AVG") && isIntegralSample(sample)
-                                ? result : coerce(result, sample);
-                        orderedPartition.get(i).put(outputKey, value);
-                    }
-                }
-                default -> orderedPartition.get(i).put(outputKey, extremum(orderedPartition, start, end));
-            }
+        return new PrefixArrays(prefix, valueCounts, numericCounts);
+    }
+
+    private Object computeWindowValue(List<Map<String, Object>> ordered,
+                                      PrefixArrays arrays, int start, int end) {
+        return switch (functionName) {
+            case "COUNT" -> (long) (valueColumn == null
+                    ? end - start : arrays.valueCounts()[end] - arrays.valueCounts()[start]);
+            case "SUM", "AVG" -> computeSumOrAvg(ordered, arrays, start, end);
+            default -> extremum(ordered, start, end);
+        };
+    }
+
+    private Object computeSumOrAvg(List<Map<String, Object>> ordered,
+                                   PrefixArrays arrays, int start, int end) {
+        int count = arrays.numericCounts()[end] - arrays.numericCounts()[start];
+        if (count == 0) {
+            return null;
         }
+        BigDecimal sum = arrays.prefix()[end].subtract(arrays.prefix()[start]);
+        BigDecimal result = functionName.equals("AVG")
+                ? sum.divide(BigDecimal.valueOf(count), 12, RoundingMode.HALF_UP) : sum;
+        Object sample = sample(ordered, start, end);
+        return functionName.equals("AVG") && isIntegralSample(sample) ? result : coerce(result, sample);
     }
 
     private Object sample(List<Map<String, Object>> ordered, int start, int end) {

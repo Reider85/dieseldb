@@ -453,47 +453,65 @@ LOGGER.warn(msg);
     }
 
     private static DataFields parseDataFieldsQuoted(String line) {
-        List<String> fields = new ArrayList<>();
-        boolean[] quoted = null;
-        StringBuilder sb = new StringBuilder();
-        boolean inQuotes = false;
-        boolean fieldQuoted = false;
-        int fieldCount = 0;
+        QuotedFieldState state = new QuotedFieldState();
         for (int i = 0; i < line.length(); i++) {
-            char c = line.charAt(i);
-            if (inQuotes) {
-                if (c == '"') {
-                    if (i + 1 < line.length() && line.charAt(i + 1) == '"') {
-                        sb.append('"');
-                        i++;
-                    } else {
-                        inQuotes = false;
-                    }
-                } else {
-                    sb.append(c);
-                }
+            if (state.inQuotes) {
+                i = state.consumeInsideQuotes(line, i);
             } else {
-                if (c == '"') {
-                    inQuotes = true;
-                    fieldQuoted = true;
-                } else if (c == ',') {
-                    if (fieldQuoted) {
-                        quoted = markQuoted(quoted, fieldCount);
-                    }
-                    fieldCount++;
-                    fieldQuoted = false;
-                    fields.add(sb.toString());
-                    sb.setLength(0);
-                } else {
-                    sb.append(c);
-                }
+                state.consumeOutsideQuotes(line.charAt(i));
             }
         }
-        if (fieldQuoted) {
-            quoted = markQuoted(quoted, fieldCount);
+        return state.finish();
+    }
+
+    /** Mutable state of the RFC 4180 quoted-field parser. */
+    private static final class QuotedFieldState {
+        final List<String> fields = new ArrayList<>();
+        final StringBuilder sb = new StringBuilder();
+        boolean[] quoted;
+        boolean inQuotes;
+        boolean fieldQuoted;
+        int fieldCount;
+
+        /** Consumes one character inside a quoted field; returns the resulting index. */
+        int consumeInsideQuotes(String line, int i) {
+            char c = line.charAt(i);
+            if (c == '"') {
+                if (i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    sb.append('"');
+                    return i + 1;
+                }
+                inQuotes = false;
+            } else {
+                sb.append(c);
+            }
+            return i;
         }
-        fields.add(sb.toString());
-        return new DataFields(fields, quoted);
+
+        void consumeOutsideQuotes(char c) {
+            if (c == '"') {
+                inQuotes = true;
+                fieldQuoted = true;
+            } else if (c == ',') {
+                if (fieldQuoted) {
+                    quoted = markQuoted(quoted, fieldCount);
+                }
+                fieldCount++;
+                fieldQuoted = false;
+                fields.add(sb.toString());
+                sb.setLength(0);
+            } else {
+                sb.append(c);
+            }
+        }
+
+        DataFields finish() {
+            if (fieldQuoted) {
+                quoted = markQuoted(quoted, fieldCount);
+            }
+            fields.add(sb.toString());
+            return new DataFields(fields, quoted);
+        }
     }
 
     private static boolean[] markQuoted(boolean[] quoted, int index) {

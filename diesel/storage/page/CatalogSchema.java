@@ -238,18 +238,8 @@ public final class CatalogSchema {
         gen.writeString(tableName);
         gen.writeFieldName("schemaVersion");
         gen.writeNumber(schemaVersion);
-        gen.writeFieldName("primaryKey");
-        if (primaryKey == null) {
-            gen.writeNull();
-        } else {
-            gen.writeString(primaryKey);
-        }
-        gen.writeFieldName("storageType");
-        if (storageType == null) {
-            gen.writeNull();
-        } else {
-            gen.writeString(storageType.getTypeName());
-        }
+        writeNullableString(gen, "primaryKey", primaryKey);
+        writeNullableString(gen, "storageType", storageType == null ? null : storageType.getTypeName());
 
         gen.writeFieldName("columns");
         gen.writeStartArray();
@@ -291,27 +281,22 @@ public final class CatalogSchema {
         gen.writeEndArray();
         gen.writeFieldName("isMaterializedView");
         gen.writeBoolean(materializedView);
-        gen.writeFieldName("materializedViewDefinition");
-        if (materializedViewDefinition == null) {
-            gen.writeNull();
-        } else {
-            gen.writeString(materializedViewDefinition);
-        }
-        gen.writeFieldName("materializedViewRefreshPolicy");
-        if (materializedViewRefreshPolicy == null) {
-            gen.writeNull();
-        } else {
-            gen.writeString(materializedViewRefreshPolicy);
-        }
-        gen.writeFieldName("materializedViewRefreshInterval");
-        if (materializedViewRefreshInterval == null) {
-            gen.writeNull();
-        } else {
-            gen.writeString(materializedViewRefreshInterval);
-        }
+        writeNullableString(gen, "materializedViewDefinition", materializedViewDefinition);
+        writeNullableString(gen, "materializedViewRefreshPolicy", materializedViewRefreshPolicy);
+        writeNullableString(gen, "materializedViewRefreshInterval", materializedViewRefreshInterval);
         gen.writeFieldName("materializedViewLastRefreshCsn");
         gen.writeNumber(materializedViewLastRefreshCsn);
         gen.writeEndObject();
+    }
+
+    private static void writeNullableString(JsonStreamGenerator gen, String field, String value)
+            throws IOException {
+        gen.writeFieldName(field);
+        if (value == null) {
+            gen.writeNull();
+        } else {
+            gen.writeString(value);
+        }
     }
 
     /** Reads one {@code {...}} schema object; the parser sits on its START_OBJECT. */
@@ -322,34 +307,49 @@ public final class CatalogSchema {
             JsonEvent value = parser.nextToken();
             switch (field) {
                 case "tableName" -> schema.tableName = text(parser, value, field);
-                case "schemaVersion" -> schema.schemaVersion = value == JsonEvent.VALUE_NULL
-                        ? 0L : parser.getLongValue();
-                case "primaryKey" -> schema.primaryKey = value == JsonEvent.VALUE_NULL
-                        ? null : text(parser, value, field);
-                case "storageType" -> schema.storageType = value == JsonEvent.VALUE_NULL
-                        ? null : StorageType.fromString(text(parser, value, field));
+                case "schemaVersion" -> schema.schemaVersion = nullableLong(parser, value);
+                case "primaryKey" -> schema.primaryKey = nullableText(parser, value, field);
+                case "storageType" -> schema.storageType = nullableStorageType(parser, value, field);
                 case "columns" -> readColumns(parser, value, schema.columns);
                 case "sequences" -> readStrings(parser, value, schema.sequences);
-                    case "indices" -> readIndices(parser, value, schema.indices);
-                    case "foreignKeys" -> readForeignKeys(parser, value, schema.foreignKeys);
-                    case "checkConstraints" -> readCheckConstraints(parser, value, schema.checkConstraints);
-                    case "triggers" -> readTriggers(parser, value, schema.triggers);
-                    case "isMaterializedView" -> schema.materializedView = bool(parser, value, field);
-                    case "materializedViewDefinition" -> schema.materializedViewDefinition = value == JsonEvent.VALUE_NULL
-                            ? null : text(parser, value, field);
-                    case "materializedViewRefreshPolicy" -> schema.materializedViewRefreshPolicy = value == JsonEvent.VALUE_NULL
-                            ? null : text(parser, value, field);
-                    case "materializedViewRefreshInterval" -> schema.materializedViewRefreshInterval = value == JsonEvent.VALUE_NULL
-                            ? null : text(parser, value, field);
-                    case "materializedViewLastRefreshCsn" -> schema.materializedViewLastRefreshCsn = value == JsonEvent.VALUE_NULL
-                            ? 0L : parser.getLongValue();
-                    default -> parser.skipChildren();
+                case "indices" -> readIndices(parser, value, schema.indices);
+                case "foreignKeys" -> readForeignKeys(parser, value, schema.foreignKeys);
+                case "checkConstraints" -> readCheckConstraints(parser, value, schema.checkConstraints);
+                case "triggers" -> readTriggers(parser, value, schema.triggers);
+                case "isMaterializedView" -> schema.materializedView = bool(parser, value, field);
+                case "materializedViewDefinition" -> schema.materializedViewDefinition =
+                        nullableText(parser, value, field);
+                case "materializedViewRefreshPolicy" -> schema.materializedViewRefreshPolicy =
+                        nullableText(parser, value, field);
+                case "materializedViewRefreshInterval" -> schema.materializedViewRefreshInterval =
+                        nullableText(parser, value, field);
+                case "materializedViewLastRefreshCsn" -> schema.materializedViewLastRefreshCsn =
+                        nullableLong(parser, value);
+                default -> parser.skipChildren();
             }
         }
         if (schema.tableName == null) {
             throw new CatalogCorruptedException("table schema without a tableName in catalog page");
         }
         return schema;
+    }
+
+    private static String nullableText(JsonStreamParser parser, JsonEvent value, String field)
+            throws IOException {
+        return value == JsonEvent.VALUE_NULL ? null : text(parser, value, field);
+    }
+
+    private static long nullableLong(JsonStreamParser parser, JsonEvent value) throws IOException {
+        return value == JsonEvent.VALUE_NULL ? 0L : parser.getLongValue();
+    }
+
+    private static int nullableInt(JsonStreamParser parser, JsonEvent value) throws IOException {
+        return value == JsonEvent.VALUE_NULL ? 0 : (int) parser.getLongValue();
+    }
+
+    private static StorageType nullableStorageType(JsonStreamParser parser, JsonEvent value, String field)
+            throws IOException {
+        return value == JsonEvent.VALUE_NULL ? null : StorageType.fromString(text(parser, value, field));
     }
 
     private static void readColumns(JsonStreamParser parser, JsonEvent event, List<ColumnSchema> out)
@@ -867,18 +867,12 @@ public final class CatalogSchema {
                 String field = parser.currentName();
                 JsonEvent value = parser.nextToken();
                 switch (field) {
-                    case "name" -> trigger.name = value == JsonEvent.VALUE_NULL
-                            ? null : text(parser, value, field);
-                    case "events" -> trigger.events = value == JsonEvent.VALUE_NULL
-                            ? null : text(parser, value, field);
-                    case "bodySql" -> trigger.bodySql = value == JsonEvent.VALUE_NULL
-                            ? null : text(parser, value, field);
-                    case "timing" -> trigger.timing = value == JsonEvent.VALUE_NULL
-                            ? null : text(parser, value, field);
-                    case "priority" -> trigger.priority = value == JsonEvent.VALUE_NULL
-                            ? 0 : (int) parser.getLongValue();
-                    case "granularity" -> trigger.granularity = value == JsonEvent.VALUE_NULL
-                            ? null : text(parser, value, field);
+                    case "name" -> trigger.name = nullableText(parser, value, field);
+                    case "events" -> trigger.events = nullableText(parser, value, field);
+                    case "bodySql" -> trigger.bodySql = nullableText(parser, value, field);
+                    case "timing" -> trigger.timing = nullableText(parser, value, field);
+                    case "priority" -> trigger.priority = nullableInt(parser, value);
+                    case "granularity" -> trigger.granularity = nullableText(parser, value, field);
                     default -> parser.skipChildren();
                 }
             }

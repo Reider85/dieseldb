@@ -1021,56 +1021,74 @@ public abstract class DelimitedIndexManager {
      * format can embed line breaks inside a logical row, every data line is
      * also probed via {@link #lineEndsInsideMultilineRow(String)}.
      */
+    private static final class OffsetBuffer {
+        private long[] offsets;
+        private int count;
+        private boolean hasMultiLine;
+
+        OffsetBuffer(int capacity) {
+            offsets = new long[capacity];
+        }
+
+        void add(long offset) {
+            if (count == offsets.length) {
+                offsets = grow(offsets);
+            }
+            offsets[count++] = offset;
+        }
+
+        void noteMultiLine(boolean multiLine) {
+            hasMultiLine |= multiLine;
+        }
+
+        long[] trimmed() {
+            return count == offsets.length ? offsets : java.util.Arrays.copyOf(offsets, count);
+        }
+    }
+
     private LineIndex scanLines(File file) throws IOException {
         byte[] bytes;
         try (InputStream in = new java.io.BufferedInputStream(new FileInputStream(file))) {
             bytes = in.readAllBytes();
         }
         java.nio.charset.Charset charset = StorageConfig.getCharset();
-        long[] offsets = new long[1024];
-        int count = 0;
-        boolean hasMultiLine = false;
+        OffsetBuffer buffer = new OffsetBuffer(1024);
         int lineStart = 0;
         int i = 0;
         while (i < bytes.length) {
             byte b = bytes[i];
             if (b == (byte) '\r' || b == (byte) '\n') {
                 if (lineStart > 0) {
-                    if (count == offsets.length) {
-                        offsets = grow(offsets);
-                    }
-                    offsets[count++] = lineStart;
-                    if (multiLineRows) {
-                        String text = new String(bytes, lineStart, i - lineStart, charset);
-                        if (lineEndsInsideMultilineRow(text)) {
-                            hasMultiLine = true;
-                        }
-                    }
+                    buffer.add(lineStart);
+                    buffer.noteMultiLine(checkMultiLine(bytes, lineStart, i, charset));
                 }
-                if (b == (byte) '\r' && i + 1 < bytes.length && bytes[i + 1] == (byte) '\n') {
-                    i += 2;
-                } else {
-                    i += 1;
-                }
+                i = advancePastTerminator(bytes, i);
                 lineStart = i;
             } else {
                 i += 1;
             }
         }
         if (lineStart > 0 && lineStart < bytes.length) {
-            if (count == offsets.length) {
-                offsets = grow(offsets);
-            }
-            offsets[count++] = lineStart;
-            if (multiLineRows) {
-                String text = new String(bytes, lineStart, bytes.length - lineStart, charset);
-                if (lineEndsInsideMultilineRow(text)) {
-                    hasMultiLine = true;
-                }
-            }
+            buffer.add(lineStart);
+            buffer.noteMultiLine(checkMultiLine(bytes, lineStart, bytes.length, charset));
         }
-        long[] trimmed = count == offsets.length ? offsets : java.util.Arrays.copyOf(offsets, count);
-        return new LineIndex(trimmed, hasMultiLine);
+        return new LineIndex(buffer.trimmed(), buffer.hasMultiLine);
+    }
+
+    private boolean checkMultiLine(byte[] bytes, int lineStart, int lineEnd,
+                                   java.nio.charset.Charset charset) {
+        if (!multiLineRows) {
+            return false;
+        }
+        String text = new String(bytes, lineStart, lineEnd - lineStart, charset);
+        return lineEndsInsideMultilineRow(text);
+    }
+
+    private static int advancePastTerminator(byte[] bytes, int i) {
+        if (bytes[i] == (byte) '\r' && i + 1 < bytes.length && bytes[i + 1] == (byte) '\n') {
+            return i + 2;
+        }
+        return i + 1;
     }
 
     private static long[] grow(long[] array) {

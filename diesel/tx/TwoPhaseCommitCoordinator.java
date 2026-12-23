@@ -31,52 +31,16 @@ public final class TwoPhaseCommitCoordinator {
         if (works == null || works.isEmpty()) {
             throw new IllegalArgumentException("2PC transaction has no participants");
         }
-        Map<String, List<Work>> grouped = new LinkedHashMap<>();
-        for (Work work : works) {
-            grouped.computeIfAbsent(work.participant().id(), ignored -> new ArrayList<>()).add(work);
-        }
+        Map<String, List<Work>> grouped = groupWorks(works);
         log.begin(gid, new ArrayList<>(grouped.keySet()));
         List<TransactionParticipant> started = new ArrayList<>();
         List<TransactionParticipant> prepared = new ArrayList<>();
         try {
-            for (List<Work> group : grouped.values()) {
-                TransactionParticipant participant = group.get(0).participant();
-                run(participant, "BEGIN TRANSACTION", gid, TwoPcTimeoutManager.prepareTimeoutMs());
-                started.add(participant);
-                for (Work work : group) {
-                    run(work.participant(), work.sql(), gid, TwoPcTimeoutManager.prepareTimeoutMs());
-                }
-            }
-            for (TransactionParticipant participant : started) {
-                ParticipantVote vote;
-                try {
-                    vote = TwoPcTimeoutManager.withRetry(
-                            () -> participant.vote("PREPARE TRANSACTION '" + gid + "'"),
-                            TwoPcTimeoutManager.prepareTimeoutMs(), gid);
-                } catch (RuntimeException e) {
-                    abort(gid, started, prepared);
-                    throw new DistributedTransactionException("2PC prepare failed for " + gid + ": "
-                            + e.getMessage(), e);
-                }
-                if (!vote.isYes()) {
-                    abort(gid, started, prepared);
-                    throw new DistributedTransactionException("2PC prepare voted NO for " + gid + ": "
-                            + vote.reason());
-                }
-                prepared.add(participant);
-            }
+            applyPhaseOne(grouped, started, gid);
+            prepareAll(gid, started, prepared);
             log.state(gid, CoordinatorState.PREPARED);
             log.state(gid, CoordinatorState.COMMITTING);
-            for (TransactionParticipant participant : prepared) {
-                try {
-                    run(participant, "COMMIT PREPARED '" + gid + "'", gid,
-                            TwoPcTimeoutManager.commitTimeoutMs());
-                } catch (RuntimeException e) {
-                    log.heuristic(gid, HeuristicDecision.NONE);
-                    throw new HeuristicException(gid, "2PC commit failed for " + gid + ": " + e.getMessage()
-                            + "; in-doubt, manual DBA resolution available", HeuristicDecision.NONE);
-                }
-            }
+            commitAll(gid, prepared);
             log.state(gid, CoordinatorState.COMMITTED);
             return "2PC committed: " + gid;
         } catch (DistributedTransactionException | HeuristicException e) {
@@ -84,6 +48,61 @@ public final class TwoPhaseCommitCoordinator {
         } catch (RuntimeException e) {
             abort(gid, started, prepared);
             throw new DistributedTransactionException("2PC transaction " + gid + " aborted: " + e.getMessage(), e);
+        }
+    }
+
+    private static Map<String, List<Work>> groupWorks(List<Work> works) {
+        Map<String, List<Work>> grouped = new LinkedHashMap<>();
+        for (Work work : works) {
+            grouped.computeIfAbsent(work.participant().id(), ignored -> new ArrayList<>()).add(work);
+        }
+        return grouped;
+    }
+
+    private static void applyPhaseOne(Map<String, List<Work>> grouped,
+                                      List<TransactionParticipant> started, String gid) {
+        for (List<Work> group : grouped.values()) {
+            TransactionParticipant participant = group.get(0).participant();
+            run(participant, "BEGIN TRANSACTION", gid, TwoPcTimeoutManager.prepareTimeoutMs());
+            started.add(participant);
+            for (Work work : group) {
+                run(work.participant(), work.sql(), gid, TwoPcTimeoutManager.prepareTimeoutMs());
+            }
+        }
+    }
+
+    private void prepareAll(String gid, List<TransactionParticipant> started,
+                            List<TransactionParticipant> prepared) {
+        for (TransactionParticipant participant : started) {
+            ParticipantVote vote;
+            try {
+                vote = TwoPcTimeoutManager.withRetry(
+                        () -> participant.vote("PREPARE TRANSACTION '" + gid + "'"),
+                        TwoPcTimeoutManager.prepareTimeoutMs(), gid);
+            } catch (RuntimeException e) {
+                abort(gid, started, prepared);
+                throw new DistributedTransactionException("2PC prepare failed for " + gid + ": "
+                        + e.getMessage(), e);
+            }
+            if (!vote.isYes()) {
+                abort(gid, started, prepared);
+                throw new DistributedTransactionException("2PC prepare voted NO for " + gid + ": "
+                        + vote.reason());
+            }
+            prepared.add(participant);
+        }
+    }
+
+    private void commitAll(String gid, List<TransactionParticipant> prepared) {
+        for (TransactionParticipant participant : prepared) {
+            try {
+                run(participant, "COMMIT PREPARED '" + gid + "'", gid,
+                        TwoPcTimeoutManager.commitTimeoutMs());
+            } catch (RuntimeException e) {
+                log.heuristic(gid, HeuristicDecision.NONE);
+                throw new HeuristicException(gid, "2PC commit failed for " + gid + ": " + e.getMessage()
+                        + "; in-doubt, manual DBA resolution available", HeuristicDecision.NONE);
+            }
         }
     }
 
@@ -105,31 +124,7 @@ public final class TwoPhaseCommitCoordinator {
 
     public void recover() {
         for (String gid : log.incomplete()) {
-            CoordinatorState state = log.stateOf(gid);
-            List<String> ids = log.participants(gid);
-            if (ids.isEmpty()) {
-                continue;
-            }
-            boolean commit = state == CoordinatorState.COMMITTING;
-            String sql = commit ? "COMMIT PREPARED '" + gid + "'" : "ROLLBACK PREPARED '" + gid + "'";
-            boolean allResolved = true;
-            for (String id : ids) {
-                TransactionParticipant participant = resolver.apply(id);
-                if (participant == null) {
-                    allResolved = false;
-                    warnUnresolved(gid, id);
-                    continue;
-                }
-                try {
-                    run(participant, sql, gid, TwoPcTimeoutManager.commitTimeoutMs());
-                } catch (RuntimeException e) {
-                    allResolved = false;
-                    warn(gid, participant, e);
-                }
-            }
-            if (allResolved) {
-                log.state(gid, commit ? CoordinatorState.COMMITTED : CoordinatorState.ABORTED);
-            }
+            recoverTransaction(gid);
         }
         String staleGid = staleHeuristicGid();
         if (staleGid != null) {
@@ -137,6 +132,38 @@ public final class TwoPhaseCommitCoordinator {
                     + " is in-doubt longer than " + TwoPcTimeoutManager.heuristicAfterMs()
                     + " ms; manual DBA resolution required", HeuristicDecision.NONE);
         }
+    }
+
+    private void recoverTransaction(String gid) {
+        CoordinatorState state = log.stateOf(gid);
+        List<String> ids = log.participants(gid);
+        if (ids.isEmpty()) {
+            return;
+        }
+        boolean commit = state == CoordinatorState.COMMITTING;
+        String sql = commit ? "COMMIT PREPARED '" + gid + "'" : "ROLLBACK PREPARED '" + gid + "'";
+        if (resolveParticipants(gid, ids, sql)) {
+            log.state(gid, commit ? CoordinatorState.COMMITTED : CoordinatorState.ABORTED);
+        }
+    }
+
+    private boolean resolveParticipants(String gid, List<String> ids, String sql) {
+        boolean allResolved = true;
+        for (String id : ids) {
+            TransactionParticipant participant = resolver.apply(id);
+            if (participant == null) {
+                allResolved = false;
+                warnUnresolved(gid, id);
+                continue;
+            }
+            try {
+                run(participant, sql, gid, TwoPcTimeoutManager.commitTimeoutMs());
+            } catch (RuntimeException e) {
+                allResolved = false;
+                warn(gid, participant, e);
+            }
+        }
+        return allResolved;
     }
 
     private String staleHeuristicGid() {

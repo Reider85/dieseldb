@@ -31,6 +31,7 @@ final class PageConfig {
     public static final String PAGE_SIZE_KEY = "page.size";
 
     private static final int DEFAULT_PAGE_SIZE = PAGE_SIZE_8K;
+    private static final String INVALID_FORMAT_MSG = "Invalid page.size format '{}': {}, using default {}";
 
     private PageConfig() {
         throw new AssertionError("No instances");
@@ -66,62 +67,48 @@ final class PageConfig {
         
         // Check for KB suffix (must check before K to avoid partial match)
         if (trimmed.endsWith("KB")) {
-            String numStr = trimmed.substring(0, trimmed.length() - 2);
-            if (numStr.isEmpty()) {
-                LOGGER.warn("Invalid page.size format '{}', using default {}", rawSize, DEFAULT_PAGE_SIZE);
-                return DEFAULT_PAGE_SIZE;
-            }
-            try {
-                int kilos = Integer.parseInt(numStr);
-                int bytes = kilos * 1024;
-                if (!isAllowedSize(bytes)) {
-                    LOGGER.warn("Invalid page.size '{}': {}K not in allowed sizes, using default {}", 
-                            rawSize, kilos, DEFAULT_PAGE_SIZE);
-                    return DEFAULT_PAGE_SIZE;
-                }
-                return bytes;
-            } catch (NumberFormatException e) {
-                LOGGER.warn("Invalid page.size format '{}': {}, using default {}", 
-                        rawSize, e.getMessage(), DEFAULT_PAGE_SIZE);
-                return DEFAULT_PAGE_SIZE;
-            }
+            return parseKiloSize(trimmed.substring(0, trimmed.length() - 2), rawSize);
         }
-        
+
         // Check for K suffix
         if (trimmed.endsWith("K")) {
-            String numStr = trimmed.substring(0, trimmed.length() - 1);
-            if (numStr.isEmpty()) {
-                LOGGER.warn("Invalid page.size format '{}', using default {}", rawSize, DEFAULT_PAGE_SIZE);
-                return DEFAULT_PAGE_SIZE;
-            }
-            try {
-                int kilos = Integer.parseInt(numStr);
-                int bytes = kilos * 1024;
-                if (!isAllowedSize(bytes)) {
-                    LOGGER.warn("Invalid page.size '{}': {}K not in allowed sizes, using default {}", 
-                            rawSize, kilos, DEFAULT_PAGE_SIZE);
-                    return DEFAULT_PAGE_SIZE;
-                }
-                return bytes;
-            } catch (NumberFormatException e) {
-                LOGGER.warn("Invalid page.size format '{}': {}, using default {}", 
-                        rawSize, e.getMessage(), DEFAULT_PAGE_SIZE);
-                return DEFAULT_PAGE_SIZE;
-            }
+            return parseKiloSize(trimmed.substring(0, trimmed.length() - 1), rawSize);
         }
-        
-        // Try raw integer
+
+        return parseRawSize(trimmed, rawSize);
+    }
+
+    private static int parseKiloSize(String numStr, String rawSize) {
+        if (numStr.isEmpty()) {
+            LOGGER.warn("Invalid page.size format '{}', using default {}", rawSize, DEFAULT_PAGE_SIZE);
+            return DEFAULT_PAGE_SIZE;
+        }
+        try {
+            int kilos = Integer.parseInt(numStr);
+            int bytes = kilos * 1024;
+            if (!isAllowedSize(bytes)) {
+                LOGGER.warn("Invalid page.size '{}': {}K not in allowed sizes, using default {}",
+                        rawSize, kilos, DEFAULT_PAGE_SIZE);
+                return DEFAULT_PAGE_SIZE;
+            }
+            return bytes;
+        } catch (NumberFormatException e) {
+            LOGGER.warn(INVALID_FORMAT_MSG, rawSize, e.getMessage(), DEFAULT_PAGE_SIZE);
+            return DEFAULT_PAGE_SIZE;
+        }
+    }
+
+    private static int parseRawSize(String trimmed, String rawSize) {
         try {
             int bytes = Integer.parseInt(trimmed);
             if (!isAllowedSize(bytes)) {
-                LOGGER.warn("Invalid page.size '{}': not in allowed sizes, using default {}", 
+                LOGGER.warn("Invalid page.size '{}': not in allowed sizes, using default {}",
                         rawSize, DEFAULT_PAGE_SIZE);
                 return DEFAULT_PAGE_SIZE;
             }
             return bytes;
         } catch (NumberFormatException e) {
-            LOGGER.warn("Invalid page.size format '{}': {}, using default {}", 
-                    rawSize, e.getMessage(), DEFAULT_PAGE_SIZE);
+            LOGGER.warn(INVALID_FORMAT_MSG, rawSize, e.getMessage(), DEFAULT_PAGE_SIZE);
             return DEFAULT_PAGE_SIZE;
         }
     }

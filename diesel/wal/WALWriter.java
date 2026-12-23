@@ -257,43 +257,17 @@ public final class WALWriter implements AutoCloseable, DynamicMBean {
                 long pendingBytes = 0;
                 for (WALWriteRequest request : drained) {
                     if (request.isFlushBarrier()) {
-                        writePending(pendingRequests, pendingEntries);
-                        pendingRequests.clear();
-                        pendingEntries.clear();
+                        processFlushBarrier(request, pendingRequests, pendingEntries);
                         pendingBytes = 0;
-                        try {
-                            manager.flush();
-                            request.future().complete(null);
-                        } catch (Throwable t) {
-                            request.future().completeExceptionally(t);
-                            LOGGER.error("Flush barrier failed", t);
-                        }
                         continue;
                     }
-
-                    try {
-                        long lsn = manager.allocateLsn();
-                        WALEntry entry = new WALEntry(lsn, request.txid(), request.op(),
-                                request.before(), request.after());
-                        pendingEntries.add(entry);
-                        pendingRequests.add(request);
-                        pendingBytes += entry.encodedSize();
-                        if (pendingEntries.size() >= MAX_BATCH_ENTRIES || pendingBytes >= MAX_BATCH_BYTES) {
-                            writePending(pendingRequests, pendingEntries);
-                            pendingRequests.clear();
-                            pendingEntries.clear();
-                            pendingBytes = 0;
-                        }
-                    } catch (Throwable t) {
-                        appendErrors.incrementAndGet();
-                        request.future().completeExceptionally(t);
-                        LOGGER.error("Failed to append WAL entry for txid={}, op={}",
-                                request.txid(), request.op(), t);
+                    pendingBytes += appendRequest(request, pendingRequests, pendingEntries);
+                    if (pendingEntries.size() >= MAX_BATCH_ENTRIES || pendingBytes >= MAX_BATCH_BYTES) {
+                        flushPending(pendingRequests, pendingEntries);
+                        pendingBytes = 0;
                     }
                 }
-                writePending(pendingRequests, pendingEntries);
-                pendingRequests.clear();
-                pendingEntries.clear();
+                flushPending(pendingRequests, pendingEntries);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -303,6 +277,43 @@ public final class WALWriter implements AutoCloseable, DynamicMBean {
         } finally {
             unregisterMBean();
         }
+    }
+
+    private void processFlushBarrier(WALWriteRequest request, List<WALWriteRequest> pendingRequests,
+                                     List<WALEntry> pendingEntries) {
+        flushPending(pendingRequests, pendingEntries);
+        try {
+            manager.flush();
+            request.future().complete(null);
+        } catch (Throwable t) {
+            request.future().completeExceptionally(t);
+            LOGGER.error("Flush barrier failed", t);
+        }
+    }
+
+    /** @return the encoded size of the appended entry, or 0 if appending failed */
+    private long appendRequest(WALWriteRequest request, List<WALWriteRequest> pendingRequests,
+                               List<WALEntry> pendingEntries) {
+        try {
+            long lsn = manager.allocateLsn();
+            WALEntry entry = new WALEntry(lsn, request.txid(), request.op(),
+                    request.before(), request.after());
+            pendingEntries.add(entry);
+            pendingRequests.add(request);
+            return entry.encodedSize();
+        } catch (Throwable t) {
+            appendErrors.incrementAndGet();
+            request.future().completeExceptionally(t);
+            LOGGER.error("Failed to append WAL entry for txid={}, op={}",
+                    request.txid(), request.op(), t);
+            return 0L;
+        }
+    }
+
+    private void flushPending(List<WALWriteRequest> pendingRequests, List<WALEntry> pendingEntries) {
+        writePending(pendingRequests, pendingEntries);
+        pendingRequests.clear();
+        pendingEntries.clear();
     }
 
     /**
