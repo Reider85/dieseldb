@@ -76,6 +76,17 @@ class CopyFromTest {
     }
 
     @Test
+    void failedExplicitCopyPreservesLoadErrorAndRollsBack() throws IOException {
+        Path file = write("bad-explicit.csv", "ID,NAME,AGE\n1,A,25\n1,B,30\n");
+        UUID tx = begin();
+        RuntimeException error = assertThrows(RuntimeException.class,
+                () -> database.executeQuery("COPY T FROM '" + sqlPath(file)
+                        + "' WITH (FORMAT csv, HEADER true)", tx));
+        assertTrue(error.getMessage().contains("bad-explicit.csv:"));
+        assertEquals(0L, count(null));
+    }
+
+    @Test
     void copyParticipatesInExplicitTransaction() throws IOException {
         Path file = write("tx.csv", "ID,NAME,AGE\n1,A,25\n2,B,30\n");
         UUID tx = begin();

@@ -3565,25 +3565,18 @@ public class Database {
         initBulkLoadTransaction(context, currentTransaction);
         configureBulkCommitter(context, rowsTotal);
 
-        boolean succeeded = false;
         try {
             if (implicit) {
                 MvccReadContext.set(MvccReadContext.contextFor(context.transaction));
             }
-            long count = runBulkLoad(context, action, operation);
-            succeeded = true;
-            return count;
-        } catch (RuntimeException e) {
-            if (context.progress != null) {
-                context.progress.fail(e.getMessage());
-            }
+            return runBulkLoad(context, action, operation);
+        } catch (RuntimeException | Error e) {
+            // Rollback and progress reporting belong to the failure path, not to
+            // finally: a rollback failure must be suppressed onto e, never replace it.
+            finishFailedBulkLoad(context, implicit, e);
             throw e;
         } finally {
-            if (implicit) {
-                finishImplicitBulkLoad(context, succeeded);
-            } else {
-                finishExplicitBulkLoad(context, succeeded);
-            }
+            restoreBulkLoadState(context, implicit);
         }
     }
 
@@ -3662,11 +3655,36 @@ public class Database {
         }
     }
 
-    private void finishImplicitBulkLoad(BulkLoadContext context, boolean succeeded) {
+    /** Restores thread-local state; idempotent so the failure path can restore before rolling back. */
+    private void restoreBulkLoadState(BulkLoadContext context, boolean implicit) {
         MvccReadContext.set(context.previousContext);
-        autoCommit = context.previousAutoCommit;
+        if (implicit) {
+            autoCommit = context.previousAutoCommit;
+        }
+    }
+
+    private void finishFailedBulkLoad(BulkLoadContext context, boolean implicit, Throwable failure) {
+        restoreBulkLoadState(context, implicit);
+        if (failure instanceof RuntimeException && context.progress != null) {
+            try {
+                context.progress.fail(failure.getMessage());
+            } catch (RuntimeException progressFailure) {
+                failure.addSuppressed(progressFailure);
+            }
+        }
+        if (implicit) {
+            rollbackImplicitBulkLoad(context);
+        } else {
+            DieselException rollbackFailure = rollbackExplicitBulkLoad(context);
+            if (rollbackFailure != null) {
+                failure.addSuppressed(rollbackFailure);
+            }
+        }
+    }
+
+    private void rollbackImplicitBulkLoad(BulkLoadContext context) {
         Transaction transaction = context.transaction;
-        if (succeeded || transaction == null || !transaction.isActive()) {
+        if (transaction == null || !transaction.isActive()) {
             return;
         }
         try {
@@ -3676,21 +3694,19 @@ public class Database {
         }
     }
 
-    private void finishExplicitBulkLoad(BulkLoadContext context, boolean succeeded) {
-        MvccReadContext.set(context.previousContext);
-        if (succeeded) {
-            return;
-        }
+    /** Returns any rollback failure for the caller to suppress instead of throwing from cleanup. */
+    private DieselException rollbackExplicitBulkLoad(BulkLoadContext context) {
         try {
             if (context.inserted.get() > 0) {
                 rollbackExplicitBulkRows(context);
             }
             context.transaction.restoreBookkeeping(context.bookkeeping);
             queryResultCache.invalidateAll();
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             LOGGER.error("{} statement rollback failed: {}", context.operation, e.getMessage());
-            throw new DieselException(context.operation + " rollback failed: " + e.getMessage(), e);
+            return new DieselException(context.operation + " rollback failed: " + e.getMessage(), e);
         }
+        return null;
     }
 
     private void rollbackExplicitBulkRows(BulkLoadContext context) throws IOException {

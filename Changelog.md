@@ -1489,3 +1489,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.87 Fix SonarQube S2093: try-with-resources in 3 files (4 issues)
 
 3.6.88 Fix SonarQube S3518: explicit zero-denominator guards in 3 files (3 issues)
+
+3.6.89 Fix SonarQube S1143: move throw out of finally in executeAtomicLoad
