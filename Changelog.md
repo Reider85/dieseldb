@@ -1499,3 +1499,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.92 Fix SonarQube S5994: make subquery-structure regex matchable
 
 3.6.93 Fix SonarQube S131: add default branch to switch in AvroBloomFilterTest
+
+3.6.94 Fix SonarQube S1598: move EnhancedRowStorageTest to diesel/storage
