@@ -437,7 +437,10 @@ public final class AdaptiveCompressionManager {
         }
         double textRatio = (double) counts.textValues / counts.knownValues;
         double numericRatio = (double) counts.numericValues / counts.knownValues;
-        double repeatedRatio = (double) counts.repeatedValues / Math.max(counts.textValues, 1);
+        // Guard the division explicitly; repeatedValues is always 0 when textValues is 0.
+        double repeatedRatio = counts.textValues > 0
+                ? (double) counts.repeatedValues / counts.textValues
+                : 0.0;
 
         if (repeatedRatio > 0.6 && counts.textValues > 0) {
             return "repetitive";

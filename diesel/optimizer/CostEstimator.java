@@ -249,7 +249,10 @@ public final class CostEstimator {
         double seqCost = pages * seqPageCost + totalRows * cpuTupleCost;
         double indexCost = matchingRows * randomPageCost + matchingRows * cpuTupleCost;
         double indexPages = indexPageCount(totalRows, false);
-        double bitmapPages = Math.min(pages, Math.ceil((double) matchingRows / Math.max(1, totalRows) * pages));
+        // Explicit non-zero denominator: Math.max(1, totalRows) is not recognized
+        // as non-zero by static analysis, and totalRows can be zero for an empty table.
+        long rowDenominator = totalRows > 0 ? totalRows : 1;
+        double bitmapPages = Math.min(pages, Math.ceil((double) matchingRows / rowDenominator * pages));
         double bitmapCost = BitmapScanPath.STARTUP_COST + indexPages * seqPageCost
                 + bitmapPages * randomPageCost + matchingRows * cpuTupleCost;
         return Math.min(indexCost, bitmapCost) < seqCost;

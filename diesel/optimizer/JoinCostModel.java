@@ -46,9 +46,10 @@ public final class JoinCostModel {
     public long estimateJoinRows(long leftRows, long rightRows, long leftDistinct, long rightDistinct) {
         long left = Math.max(0, leftRows);
         long right = Math.max(0, rightRows);
-        long distinct = Math.max(1, Math.max(leftDistinct > 0 ? leftDistinct : left,
-                rightDistinct > 0 ? rightDistinct : right));
-        double rows = (double) left * (double) right / distinct;
+        long distinct = Math.max(leftDistinct > 0 ? leftDistinct : left,
+                rightDistinct > 0 ? rightDistinct : right);
+        // Guard the division explicitly; distinct == 0 implies left == 0 and right == 0.
+        double rows = distinct > 0 ? (double) left * (double) right / distinct : 0.0;
         double upperBound = (double) left * (double) right;
         return rows <= 0 ? 0 : Math.round(Math.min(upperBound, rows));
     }
