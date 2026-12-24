@@ -1,1 +1,1 @@
-3.6.97 Fix SonarQube S5361: use replace for literal newline in SslContextFactory
+3.6.98 Fix SonarQube python:S1192: extract constant in replace_finerst.py
