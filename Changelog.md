@@ -1493,3 +1493,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.89 Fix SonarQube S1143: move throw out of finally in executeAtomicLoad
 
 3.6.90 Fix SonarQube S1175: rename finalize in AggregateMerger
+
+3.6.91 Mark SonarQube S1163 done (resolved with S1143)
