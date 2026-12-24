@@ -1,1 +1,1 @@
-3.6.92 Fix SonarQube S5994: make subquery-structure regex matchable
+3.6.93 Fix SonarQube S131: add default branch to switch in AvroBloomFilterTest

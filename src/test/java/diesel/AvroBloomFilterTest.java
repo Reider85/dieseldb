@@ -419,6 +419,7 @@ class AvroBloomFilterTest {
                 case 1 -> values.add(i);
                 case 2 -> values.add(i * 0.5);
                 case 3 -> values.add(i % 2 == 0);
+                default -> throw new IllegalStateException("Unexpected remainder: " + (i % 4));
             }
         }
         if (rnd.nextBoolean()) values.add(null);
