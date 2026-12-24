@@ -1505,3 +1505,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.95 Fix SonarQube S2447: primitive tri-state boolean parsing in DelimitedByteParser
 
 3.6.96 Fix SonarQube S2692: explicit indexOf guard in loadFunctionRow
+
+3.6.97 Fix SonarQube S5361: use replace for literal newline in SslContextFactory

@@ -339,7 +339,7 @@ public final class SslContextFactory {
 
     private static PrivateKey loadPemPrivateKey(Path keyPath) throws IOException, GeneralSecurityException {
         String keyContent = Files.readString(keyPath);
-        keyContent = keyContent.replaceAll("-----.*PRIVATE KEY-----", "").replaceAll("\n", "").trim();
+        keyContent = keyContent.replaceAll("-----.*PRIVATE KEY-----", "").replace("\n", "").trim();
         
         byte[] keyBytes = java.util.Base64.getDecoder().decode(keyContent);
         
