@@ -887,9 +887,10 @@ LOGGER.error("  Query context: rows produced={}, peak memory used={} bytes at {}
 
         @Override
         public void run() {
-            try {
-                out = new DataOutputStream(clientSocket.getOutputStream());
-                in = new DataInputStream(clientSocket.getInputStream());
+            try (DataOutputStream localOut = new DataOutputStream(clientSocket.getOutputStream());
+                 DataInputStream localIn = new DataInputStream(clientSocket.getInputStream())) {
+                out = localOut;
+                in = localIn;
 
                 // Startup handshake: optional AUTH (prompt4 #31) then compression
                 Message pendingInput = performStartupHandshake();
@@ -898,9 +899,9 @@ LOGGER.error("  Query context: rows produced={}, peak memory used={} bytes at {}
                 while (input != null && dispatchMessage(input)) {
                     input = readNextMessage(null);
                 }
-} catch (IOException e) {
-    LOGGER.error("Client handler error: {}", e.getMessage());
-} finally {
+            } catch (IOException e) {
+                LOGGER.error("Client handler error: {}", e.getMessage());
+            } finally {
                 cleanupClientResources();
             }
         }

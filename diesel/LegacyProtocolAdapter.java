@@ -107,11 +107,27 @@ final class LegacyProtocolAdapter {
         this.compressionLevel = Integer.parseInt(config.getProperty(
                 "compression.level", String.valueOf(defaultCompressionLevel)));
 
-        try {
-            out = new ObjectOutputStream(clientSocket.getOutputStream());
+        try (ObjectOutputStream localOut = new ObjectOutputStream(clientSocket.getOutputStream());
+                ObjectInputStream localIn = new ObjectInputStream(clientSocket.getInputStream())) {
+            out = localOut;
+            in = localIn;
             out.flush();
-            in = new ObjectInputStream(clientSocket.getInputStream());
+            serveSession();
+        } finally {
+            cleanup();
+        }
+    }
 
+    /**
+     * Reads legacy messages until EXIT, EOF, timeout or an unknown class.
+     * The EOF/ClassNotFound handlers stay here (inside the try-with-resources
+     * body) because {@link #writeError(String)} still needs the open stream;
+     * resource closing and {@link #cleanup()} happen afterwards.
+     *
+     * @throws IOException on unrecoverable stream failure
+     */
+    private void serveSession() throws IOException {
+        try {
             // Read first message with SocketTimeoutException handling
             Object pending;
             try {
@@ -121,7 +137,7 @@ final class LegacyProtocolAdapter {
                         clientSocket.getInetAddress(), e.getMessage());
                 return; // Exit the connection on timeout
             }
-            
+
             boolean serving = true;
             if (pending instanceof CompressionHandshakeMessage handshake) {
                 handleLegacyCompressionHandshake(handshake);
@@ -137,8 +153,8 @@ final class LegacyProtocolAdapter {
                     Object message = in.readObject();
                     serving = dispatch(message);
                 } catch (SocketTimeoutException e) {
-LOGGER.warn("Legacy client {} timed out while reading message: {}",
-                        clientSocket.getInetAddress(), e.getMessage());
+                    LOGGER.warn("Legacy client {} timed out while reading message: {}",
+                            clientSocket.getInetAddress(), e.getMessage());
                     break; // Exit the loop on timeout
                 }
             }
@@ -147,8 +163,6 @@ LOGGER.warn("Legacy client {} timed out while reading message: {}",
         } catch (ClassNotFoundException e) {
             LOGGER.error("Legacy client sent an unknown class", e);
             writeError("Error: Unknown message type");
-        } finally {
-            cleanup();
         }
     }
 

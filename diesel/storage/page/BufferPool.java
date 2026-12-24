@@ -202,28 +202,38 @@ public final class BufferPool implements BufferPoolMXBean, AutoCloseable {
         }
         lock.lock();
         try {
-            checkOpen();
-            BufferFrame frame = frames.get(pageId);
-            if (frame != null) {
-                hits.incrementAndGet();
-                pinFrameLocked(pageId, frame);
-                return new PinnedPage(this, pageId, frame.page);
-            }
-            misses.incrementAndGet();
-            if (loader == null) {
-                throw new IOException("Page " + pageId + " is not resident and no PageLoader is configured");
-            }
-            evictForRoomLocked();
-            Page page = loader.load(pageId);
-            validateLoadedPage(pageId, page);
-            frame = new BufferFrame(page);
-            frames.put(pageId, frame);
-            attachPageLocked(pageId, page);
-            pinFrameLocked(pageId, frame);
-            return new PinnedPage(this, pageId, page);
+            return pinLocked(pageId, loader);
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Critical section of {@link #pin(PageId, PageLoader)} with the pool lock
+     * held. Kept separate from the lock/unlock {@code try/finally} so the
+     * returned {@link PinnedPage} handle is never mistaken for a resource that
+     * should be closed by try-with-resources (Sonar S2093).
+     */
+    private PinnedPage pinLocked(PageId pageId, PageLoader loader) throws IOException {
+        checkOpen();
+        BufferFrame frame = frames.get(pageId);
+        if (frame != null) {
+            hits.incrementAndGet();
+            pinFrameLocked(pageId, frame);
+            return new PinnedPage(this, pageId, frame.page);
+        }
+        misses.incrementAndGet();
+        if (loader == null) {
+            throw new IOException("Page " + pageId + " is not resident and no PageLoader is configured");
+        }
+        evictForRoomLocked();
+        Page page = loader.load(pageId);
+        validateLoadedPage(pageId, page);
+        frame = new BufferFrame(page);
+        frames.put(pageId, frame);
+        attachPageLocked(pageId, page);
+        pinFrameLocked(pageId, frame);
+        return new PinnedPage(this, pageId, page);
     }
 
     /**
@@ -242,20 +252,28 @@ public final class BufferPool implements BufferPoolMXBean, AutoCloseable {
         }
         lock.lock();
         try {
-            checkOpen();
-            PageId pageId = page.getPageId();
-            BufferFrame frame = frames.get(pageId);
-            if (frame == null) {
-                evictForRoomLocked();
-                frame = new BufferFrame(page);
-                frames.put(pageId, frame);
-                attachPageLocked(pageId, page);
-            }
-            pinFrameLocked(pageId, frame);
-            return new PinnedPage(this, pageId, frame.page);
+            return insertLocked(page);
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * Critical section of {@link #insert(Page)} with the pool lock held; see
+     * {@link #pinLocked(PageId, PageLoader)} for why handle creation lives here.
+     */
+    private PinnedPage insertLocked(Page page) throws IOException {
+        checkOpen();
+        PageId pageId = page.getPageId();
+        BufferFrame frame = frames.get(pageId);
+        if (frame == null) {
+            evictForRoomLocked();
+            frame = new BufferFrame(page);
+            frames.put(pageId, frame);
+            attachPageLocked(pageId, page);
+        }
+        pinFrameLocked(pageId, frame);
+        return new PinnedPage(this, pageId, frame.page);
     }
 
     /**

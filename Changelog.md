@@ -1485,3 +1485,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.85 Fix SonarQube S5826: explicit JUnit 5 lifecycle annotations in 11 test files (5 issues)
 
 3.6.86 Fix SonarQube S4275: getters and setters access expected fields in 4 files (4 issues)
+
+3.6.87 Fix SonarQube S2093: try-with-resources in 3 files (4 issues)
