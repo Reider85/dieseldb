@@ -1,1 +1,1 @@
-3.6.89 Fix SonarQube S1143: move throw out of finally in executeAtomicLoad
+3.6.90 Fix SonarQube S1175: rename finalize in AggregateMerger

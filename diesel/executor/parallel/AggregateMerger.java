@@ -97,7 +97,7 @@ public final class AggregateMerger {
                                          Map<String, List<Object>> values) {
         for (int i = 0; i < specs.size(); i++) {
             PartialAggregate.Spec spec = specs.get(i);
-            row.put(spec.resultKey(), finalize(spec, i, values));
+            row.put(spec.resultKey(), finalizeAggregate(spec, i, values));
         }
     }
 
@@ -118,8 +118,8 @@ public final class AggregateMerger {
         }
     }
 
-    private static Object finalize(PartialAggregate.Spec spec, int index,
-                                   Map<String, List<Object>> values) {
+    private static Object finalizeAggregate(PartialAggregate.Spec spec, int index,
+                                            Map<String, List<Object>> values) {
         return switch (spec.function()) {
             case "COUNT" -> sumCounts(values.getOrDefault(spec.partialKey(index), List.of()));
             case "SUM" -> coerce(sumDecimals(values.getOrDefault(spec.sumKey(index), List.of())),
