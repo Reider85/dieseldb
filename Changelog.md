@@ -1481,3 +1481,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.83 Fix SonarQube S2479: escape U+0420 in 8 QueryParser log literals
 
 3.6.84 Fix SonarQube S1186: explain 7 intentional empty methods in 6 files
+
+3.6.85 Fix SonarQube S5826: explicit JUnit 5 lifecycle annotations in 11 test files (5 issues)
