@@ -4641,7 +4641,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         Table fromFunctionTable = parseFromFunction(original, database);
         SelectQueryPhaseContext phaseContext = parseSelectQueryPhases(original, database, fromFunctionTable);
         
-        LOGGER.info("Разобран SELECT-запрос: таблица={}, столбцы={}, агрегации={}, соединения={}, условия={}", phaseContext.tableName, phaseContext.columns, phaseContext.aggregates, phaseContext.joins, phaseContext.conditions);
+        LOGGER.info("\u0420азобран SELECT-запрос: таблица={}, столбцы={}, агрегации={}, соединения={}, условия={}", phaseContext.tableName, phaseContext.columns, phaseContext.aggregates, phaseContext.joins, phaseContext.conditions);
 
         // Get the table to check if it's JSONL storage to get the correct JSON configuration
         Table mainTable = fromFunctionTable != null
@@ -5678,7 +5678,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             parseSelectColumn(columnMatcher, ctx.columns, ctx.columnAliases);
         } else if (ctx.trimmedItem.equals("*")) {
             ctx.columns.add("*");
-            LOGGER.debug("Разобран столбец: *");
+            LOGGER.debug("\u0420азобран столбец: *");
         } else {
             addSqlMarkerColumn(ctx);
         }
@@ -6167,9 +6167,9 @@ LOGGER.error("Несбалансированные скобки в запрос�
         columns.add(column);
         if (alias != null) {
             columnAliases.put(column, alias);
-            LOGGER.debug("Разобран столбец с алиасом: {} AS {}", column, alias);
+            LOGGER.debug("\u0420азобран столбец с алиасом: {} AS {}", column, alias);
         } else {
-            LOGGER.debug("Разобран столбец: {}", column);
+            LOGGER.debug("\u0420азобран столбец: {}", column);
         }
     }
 
@@ -6208,7 +6208,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         }
         if (tableAlias != null) {
             tableAliases.put(tableAlias, tableName);
-            LOGGER.debug("Разобран алиас главной таблицы: {} -> {}", tableAlias, tableName);
+            LOGGER.debug("\u0420азобран алиас главной таблицы: {} -> {}", tableAlias, tableName);
         }
 
         Table mainTable = database.getTable(tableName);
@@ -6256,7 +6256,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             String joinTableAlias = parseJoinTableAlias(joinTableParts);
             if (joinTableAlias != null) {
                 tableAliases.put(joinTableAlias, joinTableName);
-                LOGGER.debug("Разобран алиас таблицы соединения: {} -> {}", joinTableAlias, joinTableName);
+                LOGGER.debug("\u0420азобран алиас таблицы соединения: {} -> {}", joinTableAlias, joinTableName);
             }
 
             if (joinType == JoinType.CROSS) {
@@ -6337,7 +6337,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 throw new IllegalArgumentException("CROSS JOIN не поддерживает ON: " + joinPart);
             }
         }
-        LOGGER.debug("Разобран CROSS JOIN: таблица={}, алиас={}", joinTableName, joinTableAlias);
+        LOGGER.debug("\u0420азобран CROSS JOIN: таблица={}, алиас={}", joinTableName, joinTableAlias);
         joins.add(new JoinInfo(tableName, joinTableName, joinTableAlias, null, null, joinType, onConditions));
     }
 
@@ -6364,7 +6364,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
             validateJoinCondition(cond, tableName, joinTableName, tableAliases);
         }
 
-        LOGGER.debug( "Разобранные условия ON для {0}: {1}", new Object[]{joinTypeStr, onConditions});
+        LOGGER.debug( "\u0420азобранные условия ON для {0}: {1}", new Object[]{joinTypeStr, onConditions});
         joins.add(new JoinInfo(tableName, joinTableName, joinTableAlias, null, null, joinType, onConditions));
     }
 

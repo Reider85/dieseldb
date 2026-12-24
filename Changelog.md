@@ -1477,3 +1477,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.81 Fix SonarQube S1948: make serializable-class fields transient/serializable in 12 files (30 issues)
 
 3.6.82 Fix SonarQube S1452: remove generic wildcard return types in 8 files (10 issues)
+
+3.6.83 Fix SonarQube S2479: escape U+0420 in 8 QueryParser log literals

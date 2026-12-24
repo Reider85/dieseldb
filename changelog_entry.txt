@@ -1,1 +1,1 @@
-3.6.82 Fix SonarQube S1452: remove generic wildcard return types in 8 files (10 issues)
+3.6.83 Fix SonarQube S2479: escape U+0420 in 8 QueryParser log literals
