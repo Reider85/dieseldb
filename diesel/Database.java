@@ -5314,8 +5314,11 @@ public class Database {
         Object returns = row.get(SqlFunction.RETURNS_COLUMN);
         Object body = row.get(SqlFunction.BODY_COLUMN);
         if (!(key instanceof String keyText) || !(params instanceof String paramsText)
-                || !(returns instanceof String returnsText) || !(body instanceof String bodyText)
-                || keyText.indexOf('(') <= 0) {
+                || !(returns instanceof String returnsText) || !(body instanceof String bodyText)) {
+            return;
+        }
+        int openParen = keyText.indexOf('(');
+        if (openParen < 0 || keyText.startsWith("(")) {
             return;
         }
         try {
@@ -5323,7 +5326,7 @@ public class Database {
             FunctionVolatility volatility = volatilityValue instanceof String volatilityText
                     ? FunctionVolatility.parse(volatilityText) : FunctionVolatility.VOLATILE;
             functionRegistry.register(SqlFunction.fromPersisted(
-                    keyText.substring(0, keyText.indexOf('(')), paramsText, returnsText,
+                    keyText.substring(0, openParen), paramsText, returnsText,
                     String.valueOf(row.get(SqlFunction.LANGUAGE_COLUMN)), volatility, bodyText));
         } catch (IllegalArgumentException e) {
             LOGGER.warn("Skipping invalid stored function definition for {}: {}", keyText, e.getMessage());

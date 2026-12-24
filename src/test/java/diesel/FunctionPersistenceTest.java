@@ -83,4 +83,15 @@ class FunctionPersistenceTest {
         database = new Database(tempDir.toString());
         assertThrows(FunctionNotFoundException.class, () -> select("SELECT add(1, 2)"));
     }
+
+    @Test
+    void malformedFunctionKeyAtStartOfStringIsSkippedOnRestart() {
+        database = new Database(tempDir.toString());
+        execute("CREATE FUNCTION add(a INT, b INT) RETURNS INT LANGUAGE SQL AS $$ SELECT a + b $$");
+        execute("INSERT INTO DIESEL_FUNCTIONS (FUNCTION_KEY, PARAMS, RETURNS_TYPE, LANGUAGE, VOLATILITY, BODY) "
+                + "VALUES ('(INT, INT)', 'INT, INT', 'INT', 'SQL', 'VOLATILE', 'SELECT 1')");
+        database.close();
+        database = new Database(tempDir.toString());
+        assertEquals(3L, ((Number) scalar("SELECT add(1, 2)")).longValue());
+    }
 }
