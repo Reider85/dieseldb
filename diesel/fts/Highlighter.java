@@ -7,6 +7,7 @@ public final class Highlighter {
     public static final int DEFAULT_MAX_LENGTH = 200;
 
     public Highlighter() {
+        // intentionally empty: stateless utility whose highlighting methods use no instance state.
     }
 
     public String highlight(String text, Collection<String> terms, Language language) {

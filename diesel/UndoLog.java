@@ -435,6 +435,7 @@ public class UndoLog {
 
         @Override
         public void apply(Table table) {
+            // intentionally empty: restoring a dropped sequence needs the database-wide registry, see apply(Database).
         }
 
         @Override

@@ -13,6 +13,7 @@ class ShowTablesQuery implements Query<List<Map<String, Object>>> {
      * Creates a new SHOW TABLES query.
      */
     public ShowTablesQuery() {
+        // intentionally empty: SHOW TABLES takes no parameters and holds no state.
     }
 
     @Override

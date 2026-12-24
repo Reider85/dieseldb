@@ -191,10 +191,14 @@ public class AvroRowStorage extends AbstractRowStorage {
     // ─── RowStorage lifecycle ───────────────────────────────────────
 
     @Override
-    public void open() { }
+    public void open() {
+        // intentionally empty: rows are held in memory, so no external resource is opened.
+    }
 
     @Override
-    public void close() { }
+    public void close() {
+        // intentionally empty: rows are held in memory, so no external resource is released.
+    }
 
     @Override
     public synchronized List<Map<String, Object>> scan() {

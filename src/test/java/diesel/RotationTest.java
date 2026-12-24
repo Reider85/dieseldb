@@ -427,6 +427,7 @@ class RotationTest {
 
         @Override
         protected void implCloseChannel() throws IOException {
+            // intentionally empty: the test owns the delegate channel's lifecycle; closing this probe must not close it.
         }
     }
 

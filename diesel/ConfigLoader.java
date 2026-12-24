@@ -16,6 +16,7 @@ public class ConfigLoader {
     private static final String EXECUTOR_MODE_VECTORIZED = "vectorized";
 
     public ConfigLoader() {
+        // intentionally empty: configuration is loaded statically; constructor kept for compatibility.
     }
 
     /** Loads {@code config.properties} from the working directory. */
