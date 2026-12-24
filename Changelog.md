@@ -1495,3 +1495,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.90 Fix SonarQube S1175: rename finalize in AggregateMerger
 
 3.6.91 Mark SonarQube S1163 done (resolved with S1143)
+
+3.6.92 Fix SonarQube S5994: make subquery-structure regex matchable

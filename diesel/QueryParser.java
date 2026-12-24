@@ -447,8 +447,10 @@ class QueryParser {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern HAVING_AGGREGATE_PATTERN = Pattern.compile(ErrorMessages.CASE_INSENSITIVE_START_PATTERN + "COUNT|MIN|MAX|AVG|SUM)\\s*+\\(\\s*+(" + QUALIFIED_IDENTIFIER_PATTERN + "|\\*|\\([^()]*+\\))\\s*+\\)(?:\\s++AS\\s++(" + IDENTIFIER_PATTERN + "))?$");
     private static final Pattern SUBQUERY_LOOKAHEAD_PATTERN = Pattern.compile("\\s*\\(\\s*SELECT\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern SUBQUERY_STRUCTURE_PATTERN = Pattern.compile(
-            "\\s*\\(\\s*SELECT\\s+[^()]*+\\s+FROM\\s+[^()]*+\\s*\\)",
+    // Reluctant (not possessive): a possessive [^()]*+ would consume the whitespace before FROM
+    // and make the following "\\s+FROM" impossible to match (SonarQube java:S5994).
+    static final Pattern SUBQUERY_STRUCTURE_PATTERN = Pattern.compile(
+            "\\s*\\(\\s*SELECT\\s+[^()]*?\\s+FROM\\s+[^()]*+\\s*\\)",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private static final String[] COMPARISON_OPERATORS = {"!=", "<>", ">=", "<=", "=", "<", ">", "\\bLIKE\\b", "\\bNOT LIKE\\b"};
