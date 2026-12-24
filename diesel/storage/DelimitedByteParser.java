@@ -260,39 +260,43 @@ public final class DelimitedByteParser {
     }
 
     /**
-     * Parse a boolean directly from ASCII bytes. Accepts "true"/"false" only.
-     * Returns null for any other value.
+     * Parse a boolean directly from ASCII bytes, returning a primitive tri-state
+     * instead of a nullable {@code Boolean} (S2447): {@code 1} for true,
+     * {@code 0} for false, {@code -1} when the value is not a recognized boolean
+     * synonym. The caller falls back to the strict String converter on {@code -1}
+     * so configured load-error modes stay unchanged.
      */
-    static Boolean parseBooleanAscii(byte[] b, int off, int len) {
+    static int parseBooleanAsciiCode(byte[] b, int off, int len) {
         if (len == 4 || len == 5) {
-            Boolean exact = parseExactLowercaseBoolean(b, off, len);
-            if (exact != null) {
+            int exact = parseExactLowercaseBoolean(b, off, len);
+            if (exact >= 0) {
                 return exact;
             }
         }
         if (len > 5) {
-            return null;
+            return -1;
         }
         // Also accept "1"/"0", "yes"/"no", "t"/"f" and case-insensitive "TRUE"/"FALSE"
         String s = new String(b, off, len, StandardCharsets.US_ASCII);
         return switch (s.toLowerCase(java.util.Locale.ROOT)) {
-            case "true", "1", "yes", "t" -> Boolean.TRUE;
-            case "false", "0", "no", "f" -> Boolean.FALSE;
-            default -> null;
+            case "true", "1", "yes", "t" -> 1;
+            case "false", "0", "no", "f" -> 0;
+            default -> -1;
         };
     }
 
-    private static Boolean parseExactLowercaseBoolean(byte[] b, int off, int len) {
+    /** @return 1 for "true", 0 for "false", -1 when no lowercase match */
+    private static int parseExactLowercaseBoolean(byte[] b, int off, int len) {
         if (len == 4 && b[off] == (byte) 't' && b[off + 1] == (byte) 'r'
                 && b[off + 2] == (byte) 'u' && b[off + 3] == (byte) 'e') {
-            return Boolean.TRUE;
+            return 1;
         }
         if (len == 5 && b[off] == (byte) 'f' && b[off + 1] == (byte) 'a'
                 && b[off + 2] == (byte) 'l' && b[off + 3] == (byte) 's'
                 && b[off + 4] == (byte) 'e') {
-            return Boolean.FALSE;
+            return 0;
         }
-        return null;
+        return -1;
     }
 
     /**
@@ -709,7 +713,12 @@ public final class DelimitedByteParser {
             case "Integer" -> parseIntAscii(b, off, len);
             case "Double" -> parseDoubleAscii(b, off, len);
             case "Float" -> parseFloatAscii(b, off, len);
-            case "Boolean" -> parseBooleanAscii(b, off, len);
+            case "Boolean" -> {
+                int parsed = parseBooleanAsciiCode(b, off, len);
+                // -1 → fast-path miss; fall through to convertStringToTypeThrowing
+                // (same error-mode handling as the other typed parsers returning null)
+                yield parsed < 0 ? null : Boolean.valueOf(parsed == 1);
+            }
             case "BigDecimal" -> parseBigDecimalAscii(b, off, len);
             case "LocalDate" -> LocalDate.parse(new String(b, off, len, StandardCharsets.US_ASCII));
             case "LocalDateTime" -> LocalDateTime.parse(new String(b, off, len, StandardCharsets.US_ASCII));

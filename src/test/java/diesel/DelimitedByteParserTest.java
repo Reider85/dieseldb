@@ -229,6 +229,35 @@ class DelimitedByteParserTest {
     }
 
     @Test
+    void parseBooleanSynonymsAndInvalidValue() {
+        List<String> cols = List.of("FLAG");
+        Map<String, Class<?>> types = Map.of("FLAG", Boolean.class);
+        // Lowercase fast path, case-insensitive synonyms, 1/0 and empty field (→ null)
+        byte[] bytes = ("FLAG\ntrue\nfalse\nTRUE\nFALSE\n1\n0\nyes\nno\nt\nf\n\n")
+                .getBytes(StandardCharsets.UTF_8);
+        List<Object[]> rows = DelimitedByteParser.parse(bytes, StandardCharsets.UTF_8, cols, types,
+                (byte) ',', (byte) '"', "booleans.csv");
+        assertEquals(11, rows.size());
+        assertEquals(Boolean.TRUE, rows.get(0)[0]);
+        assertEquals(Boolean.FALSE, rows.get(1)[0]);
+        assertEquals(Boolean.TRUE, rows.get(2)[0]);
+        assertEquals(Boolean.FALSE, rows.get(3)[0]);
+        assertEquals(Boolean.TRUE, rows.get(4)[0]);
+        assertEquals(Boolean.FALSE, rows.get(5)[0]);
+        assertEquals(Boolean.TRUE, rows.get(6)[0]);
+        assertEquals(Boolean.FALSE, rows.get(7)[0]);
+        assertEquals(Boolean.TRUE, rows.get(8)[0]);
+        assertEquals(Boolean.FALSE, rows.get(9)[0]);
+        assertNull(rows.get(10)[0]);
+
+        // An unrecognized value must fall back to the strict String converter's error path
+        byte[] invalid = "FLAG\nmaybe\n".getBytes(StandardCharsets.UTF_8);
+        DieselIOException ex = assertThrows(DieselIOException.class, () -> DelimitedByteParser.parse(
+                invalid, StandardCharsets.UTF_8, cols, types, (byte) ',', (byte) '"', "booleans.csv"));
+        assertTrue(ex.getMessage().contains("cannot parse \"maybe\" as Boolean"), ex.getMessage());
+    }
+
+    @Test
     void parseLocalDateColumn() {
         List<String> cols = List.of("DT");
         Map<String, Class<?>> types = Map.of("DT", LocalDate.class);
