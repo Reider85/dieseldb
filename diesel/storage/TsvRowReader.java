@@ -49,9 +49,9 @@ public class TsvRowReader implements DelimitedRowReader {
     private boolean finished;
     private int[] columnMapping;
     private boolean headerRead;
-    private long lineNumber;
+    private long scannedLineNumber;
     private long currentRowLine;
-    private long lastRowLine;
+    private long lineNumber;
     private boolean rowSkipped;
     private boolean extraFieldsWarned;
 
@@ -101,9 +101,9 @@ public class TsvRowReader implements DelimitedRowReader {
         this.finished = false;
         this.nextLine = null;
         this.headerRead = false;
-        this.lineNumber = 0;
+        this.scannedLineNumber = 0;
         this.currentRowLine = 0;
-        this.lastRowLine = 0;
+        this.lineNumber = 0;
         this.rowSkipped = false;
         this.extraFieldsWarned = false;
     }
@@ -174,8 +174,8 @@ public class TsvRowReader implements DelimitedRowReader {
         if (header == null) {
             throw new IOException("TSV file is empty – expected header line");
         }
-        lineNumber++;
-        lastRowLine = lineNumber;
+        scannedLineNumber++;
+        lineNumber = scannedLineNumber;
         String[] headerCols = header.split("\t", -1);
         List<String> headerList = new ArrayList<>(headerCols.length);
         for (String col : headerCols) {
@@ -275,7 +275,7 @@ LOGGER.warn(msg);
             prefetch();
         }
         Object[] row = parseLineArray(nextLine);
-        lastRowLine = currentRowLine;
+        lineNumber = currentRowLine;
         prefetch();
         return row;
     }
@@ -296,7 +296,7 @@ LOGGER.warn(msg);
 
     @Override
     public long getLineNumber() {
-        return lastRowLine;
+        return lineNumber;
     }
 
     @Override
@@ -308,7 +308,7 @@ LOGGER.warn(msg);
     public void initPartition(int[] mapping, long firstDataLine) {
         this.columnMapping = java.util.Arrays.copyOf(mapping, mapping.length);
         this.headerRead = true;
-        this.lineNumber = firstDataLine - 1;
+        this.scannedLineNumber = firstDataLine - 1;
         this.currentRowLine = firstDataLine - 1;
     }
 
@@ -325,12 +325,12 @@ LOGGER.warn(msg);
             if (nextLine == null) {
                 finished = true;
             } else {
-                lineNumber++;
-                currentRowLine = lineNumber;
+                scannedLineNumber++;
+                currentRowLine = scannedLineNumber;
             }
         } catch (IOException e) {
             finished = true;
-            throw new DieselIOException(contextPrefix() + "I/O error while reading file at line " + lineNumber, e);
+            throw new DieselIOException(contextPrefix() + "I/O error while reading file at line " + scannedLineNumber, e);
         }
     }
 

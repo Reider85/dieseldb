@@ -443,7 +443,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
     /** Per-query row limit, taken from {@link #maxResultRows} unless overridden
      * by the MAX_ROWS SQL hint. A value of 0 (or less) disables the limit. */
-    private long queryMaxResultRows = maxResultRows;
+    private long perQueryMaxRows = maxResultRows;
 
     /** True once the 80%-of-limit warning has been logged for this query. */
     private boolean resultLimitWarningLogged;
@@ -507,15 +507,17 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     /**
      * Overrides the result row limit for this query with the value of the
      * MAX_ROWS SQL comment hint. Called by {@link Database} after parsing.
+     * Kept distinct from the static {@link #maxResultRows} configuration so
+     * a per-query hint never mutates the global default.
      *
      * @param maxRows the limit, or 0 to disable
      */
-    void setMaxResultRows(long maxRows) {
-        queryMaxResultRows = maxRows;
+    void setPerQueryMaxRows(long maxRows) {
+        perQueryMaxRows = maxRows;
     }
 
     /**
-     * Enforces {@link #queryMaxResultRows} on a growing row collection: logs a single
+     * Enforces {@link #perQueryMaxRows} on a growing row collection: logs a single
      * warning once the collection reaches 80% of the limit, and aborts the query
      * with an explanatory exception as soon as the limit is exceeded. Also keeps
      * the {@link #QUERY_MEMORY} metrics fresh with a cheap periodic heap sample.
@@ -528,17 +530,17 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         if ((size & (memorySampleInterval - 1)) == 0) {
             QUERY_MEMORY.get().sample(size);
         }
-        if (queryMaxResultRows <= 0) {
+        if (perQueryMaxRows <= 0) {
             return;
         }
-        if (!resultLimitWarningLogged && size >= queryMaxResultRows - queryMaxResultRows / 5) {
+        if (!resultLimitWarningLogged && size >= perQueryMaxRows - perQueryMaxRows / 5) {
             LOGGER.warn("WARNING: query result is approaching the maximum allowed row limit: " + size
-                    + " of " + queryMaxResultRows + " rows (80%). Consider adding LIMIT or a MAX_ROWS hint.");
+                    + " of " + perQueryMaxRows + " rows (80%). Consider adding LIMIT or a MAX_ROWS hint.");
             resultLimitWarningLogged = true;
         }
-        if (size >= queryMaxResultRows) {
+        if (size >= perQueryMaxRows) {
             throw new IllegalArgumentException("Query result exceeds the maximum allowed row limit of "
-                    + queryMaxResultRows + " rows at stage '" + stage + "'. Add LIMIT or a /* MAX_ROWS=N */ hint to override.");
+                    + perQueryMaxRows + " rows at stage '" + stage + "'. Add LIMIT or a /* MAX_ROWS=N */ hint to override.");
         }
     }
 

@@ -3361,13 +3361,13 @@ public class Database {
             return;
         }
         if (parsedQuery instanceof SelectQuery sq) {
-            sq.setMaxResultRows(maxRowsHint);
+            sq.setPerQueryMaxRows(maxRowsHint);
         } else if (parsedQuery instanceof SetOperationQuery uq) {
             uq.setMaxResultRows(maxRowsHint);
         } else if (parsedQuery instanceof ExplainQuery eq) {
             Query<?> inner = eq.getInnerQuery();
             if (inner instanceof SelectQuery isq) {
-                isq.setMaxResultRows(maxRowsHint);
+                isq.setPerQueryMaxRows(maxRowsHint);
             }
         }
     }
@@ -7581,7 +7581,7 @@ public class Database {
                                                                              UUID transactionId, Long maxRowsHint) {
         Query<?> branch = parse(branchSql);
         if (branch instanceof SelectQuery select && maxRowsHint != null) {
-            select.setMaxResultRows(maxRowsHint);
+            select.setPerQueryMaxRows(maxRowsHint);
         }
         if (branch instanceof SelectQuery select && select.getDerivedMainTable() == null) {
             String tableName = extractTableName(branchSql);

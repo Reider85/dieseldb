@@ -49,9 +49,9 @@ public class CsvRowReader implements DelimitedRowReader {
     private boolean finished;
     private int[] columnMapping;
     private boolean headerRead;
-    private long lineNumber;
+    private long scannedLineNumber;
     private long currentRowLine;
-    private long lastRowLine;
+    private long lineNumber;
     private boolean rowSkipped;
     private boolean unterminatedRow;
     private boolean extraFieldsWarned;
@@ -102,9 +102,9 @@ public class CsvRowReader implements DelimitedRowReader {
         this.finished = false;
         this.nextLine = null;
         this.headerRead = false;
-        this.lineNumber = 0;
+        this.scannedLineNumber = 0;
         this.currentRowLine = 0;
-        this.lastRowLine = 0;
+        this.lineNumber = 0;
         this.rowSkipped = false;
         this.unterminatedRow = false;
         this.extraFieldsWarned = false;
@@ -178,8 +178,8 @@ public class CsvRowReader implements DelimitedRowReader {
         if (header == null) {
             throw new IOException("CSV file is empty – expected header line");
         }
-        lineNumber++;
-        lastRowLine = lineNumber;
+        scannedLineNumber++;
+        lineNumber = scannedLineNumber;
         List<String> headerCols = parseLine(header);
         if (!headerCols.isEmpty()) {
             String first = headerCols.get(0);
@@ -276,11 +276,11 @@ LOGGER.warn(msg);
         }
         if (unterminatedRow) {
             unterminatedRow = false;
-            lastRowLine = currentRowLine;
+            lineNumber = currentRowLine;
             return handleTruncatedRowArray();
         }
         Object[] row = parseDataLineArray(nextLine);
-        lastRowLine = currentRowLine;
+        lineNumber = currentRowLine;
         prefetch();
         return row;
     }
@@ -301,7 +301,7 @@ LOGGER.warn(msg);
 
     @Override
     public long getLineNumber() {
-        return lastRowLine;
+        return lineNumber;
     }
 
     @Override
@@ -313,7 +313,7 @@ LOGGER.warn(msg);
     public void initPartition(int[] mapping, long firstDataLine) {
         this.columnMapping = java.util.Arrays.copyOf(mapping, mapping.length);
         this.headerRead = true;
-        this.lineNumber = firstDataLine - 1;
+        this.scannedLineNumber = firstDataLine - 1;
         this.currentRowLine = firstDataLine - 1;
     }
 
@@ -331,8 +331,8 @@ LOGGER.warn(msg);
                 finished = true;
                 return;
             }
-            lineNumber++;
-            currentRowLine = lineNumber;
+            scannedLineNumber++;
+            currentRowLine = scannedLineNumber;
             StringBuilder sb = new StringBuilder(line);
             boolean inQuotes = scanQuotes(sb, 0, false);
             while (inQuotes) {
@@ -341,7 +341,7 @@ LOGGER.warn(msg);
                     unterminatedRow = true;
                     break;
                 }
-                lineNumber++;
+                scannedLineNumber++;
                 sb.append('\n');
                 int start = sb.length();
                 sb.append(more);
@@ -350,7 +350,7 @@ LOGGER.warn(msg);
             nextLine = sb.toString();
         } catch (IOException e) {
             finished = true;
-            throw new DieselIOException(contextPrefix() + "I/O error while reading file at line " + lineNumber, e);
+            throw new DieselIOException(contextPrefix() + "I/O error while reading file at line " + scannedLineNumber, e);
         }
     }
 

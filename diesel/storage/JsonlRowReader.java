@@ -119,8 +119,8 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
     private JsonStreamParser parser;
     private boolean finished;
     private boolean firstLine = true;
+    private long scannedLineNumber;
     private long lineNumber;
-    private long lastRowLine;
     private boolean unknownFieldWarned;
     private boolean duplicateFieldWarned;
     private boolean unresolvedProjectionWarned;
@@ -292,7 +292,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
      */
     private Object[] tryParseRow() {
         JsonStreamParser p = parser;
-        lastRowLine = lineNumber;
+        lineNumber = scannedLineNumber;
         Object[] row = new Object[columns.size()];
         boolean[] seen = new boolean[columns.size()];
         try {
@@ -306,7 +306,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
         } catch (IOException e) {
             closeQuietly(p);
             parser = null;
-            String msg = contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+            String msg = contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                     + (atPhysicalEof() ? StorageMessageConstants.JSONL_TRUNCATED_RECORD : "")
                     + ": " + e.getMessage();
             if (skipRow(msg, e)) {
@@ -346,14 +346,14 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
         boolean flatten = config.nestedMode() == JsonParserConfig.NestedMode.FLATTEN;
         while (p.nextToken() != JsonEvent.END_OBJECT) {
             if (p.currentEvent() != JsonEvent.FIELD_NAME) {
-                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                         + StorageMessageConstants.JSONL_EXPECTED_FIELD_NAME + p.currentEvent(), null);
             }
             String field = p.currentName();
             Integer idx = indexByName.get(field);
             JsonEvent valueToken = p.nextToken();
             if (valueToken == null) {
-                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                         + StorageMessageConstants.JSONL_MISSING_VALUE_FOR_FIELD + field + "'", null);
             }
             if (processFieldFlatten(p, row, seen, flatten, field, idx, valueToken)) {
@@ -403,7 +403,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
             parsedFieldCount++;
             String json = captureNested(p);
             schema.validateReadToken(idx, valueToken, json,
-                    contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': ");
+                    contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': ");
             row[idx] = json;
             seen[idx] = true;
             schema.markNestedJson(idx);
@@ -445,13 +445,13 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
     private void walkObjectFlat(JsonStreamParser p, Object[] row, boolean[] seen, String path) throws IOException {
         while (p.nextToken() != JsonEvent.END_OBJECT) {
             if (p.currentEvent() != JsonEvent.FIELD_NAME) {
-                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                         + StorageMessageConstants.JSONL_EXPECTED_FIELD_NAME + p.currentEvent(), null);
             }
             String child = p.currentName();
             JsonEvent childValue = p.nextToken();
             if (childValue == null) {
-                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                         + StorageMessageConstants.JSONL_MISSING_VALUE_FOR_FIELD + child + "'", null);
             }
             String full = path + "." + child;
@@ -486,7 +486,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
                 parsedFieldCount++;
                 String json = captureNested(p);
                 schema.validateReadToken(childIdx, childValue, json,
-                        contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine + StorageMessageConstants.JSON_FIELD_PREFIX + full + "': ");
+                        contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber + StorageMessageConstants.JSON_FIELD_PREFIX + full + "': ");
                 row[childIdx] = json;
                 seen[childIdx] = true;
                 schema.markNestedJson(childIdx);
@@ -529,7 +529,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
         if (idx != null && !seen[idx]) {
             parsedFieldCount++;
             schema.validateReadToken(idx, JsonEvent.START_ARRAY, json,
-                    contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': ");
+                    contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': ");
             row[idx] = json;
             seen[idx] = true;
             schema.markNestedJson(idx);
@@ -570,9 +570,9 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
                 }
                 String text = e.getText();
                 schema.validateReadToken(columnIndex, token, text,
-                        contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine + StorageMessageConstants.JSON_FIELD_PREFIX + column + "': ");
+                        contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber + StorageMessageConstants.JSON_FIELD_PREFIX + column + "': ");
                 row[columnIndex] = typeMapper.toColumnValue(typeAt(columnIndex), token, text,
-                        contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine + StorageMessageConstants.JSON_FIELD_PREFIX + column + "': ");
+                        contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber + StorageMessageConstants.JSON_FIELD_PREFIX + column + "': ");
                 seen[columnIndex] = true;
                 parsedFieldCount++;
                 populated++;
@@ -670,7 +670,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
         }
         while (true) {
             JsonStreamParser p = requireParser();
-            lastRowLine = lineNumber;
+            lineNumber = scannedLineNumber;
             Object[] values = new Object[projectionSlots.size()];
             boolean[] seenColumn = new boolean[columns.size()];
             if (tryParseProjected(p, values, seenColumn)) {
@@ -723,7 +723,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
     }
 
     private String projectedIoErrorMessage(IOException e) {
-        return contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+        return contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                 + (atPhysicalEof() ? StorageMessageConstants.JSONL_TRUNCATED_RECORD : "")
                 + ": " + e.getMessage();
     }
@@ -779,7 +779,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
 
     private void requireProjectedFieldName(JsonStreamParser p) {
         if (p.currentEvent() != JsonEvent.FIELD_NAME) {
-            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                     + StorageMessageConstants.JSONL_EXPECTED_FIELD_NAME + p.currentEvent(), null);
         }
     }
@@ -787,7 +787,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
     private JsonEvent requireProjectedValueToken(JsonStreamParser p, String field) throws IOException {
         JsonEvent valueToken = p.nextToken();
         if (valueToken == null) {
-            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                     + StorageMessageConstants.JSONL_MISSING_VALUE_FOR_FIELD + field + "'", null);
         }
         return valueToken;
@@ -883,7 +883,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
      * started, or {@code 0} before any row has been read.
      */
     public long getLineNumber() {
-        return lastRowLine;
+        return lineNumber;
     }
 
     /**
@@ -902,8 +902,8 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
      *                      physical line (BOM handling applies)
      */
     public void initPartition(long firstDataLine, boolean atFileStart) {
-        this.lineNumber = firstDataLine - 1;
-        this.lastRowLine = 0;
+        this.scannedLineNumber = firstDataLine - 1;
+        this.lineNumber = 0;
         this.firstLine = atFileStart;
     }
 
@@ -965,7 +965,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
                 emitSkipRowSummary();
                 return;
             }
-            lineNumber++;
+            scannedLineNumber++;
             if (firstLine) {
                 firstLine = false;
                 if (line.startsWith(BOM)) {
@@ -995,14 +995,14 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
             p = JsonStreams.createParser(line, config);
             if (p.nextToken() != JsonEvent.START_OBJECT) {
                 closeQuietly(p);
-                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
+                throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + scannedLineNumber
                         + ": JSON record must be a single JSON object, found " + p.currentEvent(), null);
             }
             parser = p;
             return true;
         } catch (IOException e) {
             closeQuietly(p);
-            String msg = contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
+            String msg = contextPrefix() + StorageMessageConstants.LINE_PREFIX + scannedLineNumber
                     + (atPhysicalEof() ? StorageMessageConstants.JSONL_TRUNCATED_RECORD : "")
                     + ": " + e.getMessage();
             if (skipRow(msg, e)) {
@@ -1023,24 +1023,24 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
             return reader.readLine();
         } catch (IOException e) {
             finished = true;
-            throw new DieselIOException(contextPrefix() + "I/O error while reading file at line " + lineNumber, e);
+            throw new DieselIOException(contextPrefix() + "I/O error while reading file at line " + scannedLineNumber, e);
         }
     }
 
     private Object parseFieldValue(JsonStreamParser p, int idx, String field, JsonEvent valueToken) throws IOException {
-        schema.validateReadToken(idx, valueToken, p.getText(), contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine + ": ");
+        schema.validateReadToken(idx, valueToken, p.getText(), contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber + ": ");
         switch (valueToken) {
             case VALUE_NULL -> {
                 return null;
             }
             case VALUE_STRING, VALUE_TRUE, VALUE_FALSE, VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT -> {
                 return typeMapper.toColumnValue(typeAt(idx), valueToken, p.getText(),
-                        contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': ");
+                        contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': ");
             }
             case START_OBJECT, START_ARRAY -> {
                 return captureNested(p);
             }
-            default -> throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+            default -> throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                     + StorageMessageConstants.JSON_FIELD_PREFIX + field + "': unsupported JSON value " + valueToken, null);
         }
     }
@@ -1077,7 +1077,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
     private void handleUnknownField(String field) {
         if (config.schemaMode() == JsonParserConfig.SchemaMode.STRICT) {
             String hint = schema.suggestNearestColumn(field);
-            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                     + ": unknown field '" + field + "' is not part of the table schema (strict schema mode)"
                     + (hint != null ? "; did you mean '" + hint + "'?" : ""), null);
         }
@@ -1087,7 +1087,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
     private void warnUnknownField(String field) {
         if (!unknownFieldWarned) {
             unknownFieldWarned = true;
-            LOGGER.warn(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine + ": unknown field '" + field
+            LOGGER.warn(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber + ": unknown field '" + field
                     + "' ignored (not part of the table schema); further occurrences are not reported "
                     + "(hybrid schema mode expands the schema, prompt 44)");
         }
@@ -1104,7 +1104,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
 
     private void handleDuplicateField(String field) {
         if (config.duplicateKeys() == JsonParserConfig.DuplicateKeyMode.FAIL) {
-            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                     + ": duplicate field '" + field
                     + "' (set jsonl.duplicate.keys=LAST_WINS to keep the last value)", null);
         }
@@ -1114,7 +1114,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
     private void warnDuplicateField(String field) {
         if (!duplicateFieldWarned) {
             duplicateFieldWarned = true;
-            LOGGER.warn(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine + ": duplicate field '" + field
+            LOGGER.warn(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber + ": duplicate field '" + field
                     + "' - last value wins; further occurrences are not reported "
                     + "(prompt 43 will add the jsonl.duplicate.keys config)");
         }
@@ -1149,7 +1149,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
             }
         }
         if (!missing.isEmpty()) {
-            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lastRowLine
+            throw new DieselIOException(contextPrefix() + StorageMessageConstants.LINE_PREFIX + lineNumber
                     + ": record is missing field(s) " + String.join(", ", missing)
                     + " (jsonl.missing.field=error, prompt 47)", null);
         }
