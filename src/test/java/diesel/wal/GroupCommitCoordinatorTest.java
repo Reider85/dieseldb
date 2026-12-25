@@ -1,5 +1,6 @@
 package diesel.wal;
 
+import diesel.TestWaitHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -97,8 +98,11 @@ public class GroupCommitCoordinatorTest {
         CompletableFuture<WALEntry> f1 = coordinator.submitCommit(1, WALOpcode.COMMIT, null, null);
         CompletableFuture<WALEntry> f2 = coordinator.submitCommit(2, WALOpcode.COMMIT, null, null);
         
-        // Wait for timeout flush
-        Thread.sleep(50); // Wait longer than 10ms window
+        // Wait for timeout flush (10ms window)
+        assertTrue(TestWaitHelper.waitForConditionWithin(
+                        () -> coordinator.getFsyncCount() >= 1,
+                        java.time.Duration.ofSeconds(1)),
+                "Timeout group commit should flush within 1s");
         
         WALEntry e1 = f1.get(1, TimeUnit.SECONDS);
         WALEntry e2 = f2.get(1, TimeUnit.SECONDS);

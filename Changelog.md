@@ -1521,3 +1521,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.7.3 Fix SonarQube S5869 part 2/2: remove duplicate case ranges in case-insensitive character classes
 
 3.7.4 Fix SonarQube S2925 part 1/2: replace Thread.sleep in 31 test files with Awaitility waits and isolated timing helper
+
+3.7.5 Fix SonarQube S2925 part 2/2: replace remaining 59 Thread.sleep calls in 28 test files with Awaitility waits and isolated timing helper

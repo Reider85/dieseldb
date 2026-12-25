@@ -145,7 +145,7 @@ class RollbackTest {
         Runtime runtime = Runtime.getRuntime();
         for (int i = 0; i < 3; i++) {
             System.gc();
-            Thread.sleep(100);
+            TestWaits.sleepForTiming(100); // GC settling window
         }
         return runtime.totalMemory() - runtime.freeMemory();
     }

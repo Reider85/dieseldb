@@ -215,11 +215,8 @@ class VacuumManagerTest {
         manager.startAutoVacuum(); // second call is a no-op
         assertTrue(manager.isAutoVacuumRunning());
 
-        long deadline = System.currentTimeMillis() + 5_000;
-        while (manager.getVacuumRuns() < 1 && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20);
-        }
-        assertTrue(manager.getVacuumRuns() >= 1,
+        assertTrue(TestWaitHelper.waitForConditionWithin(() -> manager.getVacuumRuns() >= 1,
+                        java.time.Duration.ofSeconds(5)),
                 "auto-vacuum must run at least once within 5s of a 40ms schedule");
         assertEquals(8, db.getTable(table).getRawRowCount(),
                 "the scheduled vacuum must have reclaimed the tombstones");
@@ -227,7 +224,7 @@ class VacuumManagerTest {
         manager.stop();
         assertFalse(manager.isAutoVacuumRunning());
         long runsAtStop = manager.getVacuumRuns();
-        Thread.sleep(120);
+        TestWaits.sleepForTiming(120); // ~3 schedule intervals with no vacuum running
         assertEquals(runsAtStop, manager.getVacuumRuns(), "no runs may happen after stop()");
         assertNull(manager.getObjectName(), "stop() must unregister the MBean");
     }

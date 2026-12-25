@@ -1,5 +1,7 @@
 package diesel.replication.raft;
 
+import diesel.TestWaits;
+import diesel.TestWaitHelper;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -76,8 +78,8 @@ public class SplitBrainTest extends BaseRaftTest {
                          ", " + partition1Follower.getConfig().getNodeId());
         System.out.println("Partition 2 (minority): " + partition2Node.getConfig().getNodeId());
         
-        // Wait for partition to take effect
-        Thread.sleep(1000);
+        // Wait for election timeout to elapse so the partition takes effect
+        TestWaits.sleepForTiming(1000);
         
         // Test that partition2 (minority) cannot accept writes
         assertFalse(partition2Node.isLeader(), "Minority partition should not have leader");
@@ -122,8 +124,8 @@ public class SplitBrainTest extends BaseRaftTest {
         System.out.println("Majority (2 nodes): " + partition2Leader.getConfig().getNodeId() + 
                          ", " + partition2Follower.getConfig().getNodeId());
         
-        // Wait for partition to take effect
-        Thread.sleep(1000);
+        // Wait for election timeout to elapse so the partition takes effect
+        TestWaits.sleepForTiming(1000);
         
         // Test that minority partition has no quorum and cannot accept writes
         assertFalse(partition1Node.isLeader(), "Minority node should not be leader");
@@ -244,7 +246,8 @@ public class SplitBrainTest extends BaseRaftTest {
         simulateNetworkPartition(List.of(leader), List.of(followers.get(0), followers.get(1)));
         
         // Wait for new election in 2-node partition
-        Thread.sleep(2000);
+        TestWaitHelper.waitForCondition(() -> getLeader() != null && getLeader().isLeader(),
+                java.time.Duration.ofSeconds(5));
         
         RaftNode newLeader = getLeader();
         assertNotNull(newLeader, "2-node partition should elect new leader");
@@ -277,19 +280,11 @@ public class SplitBrainTest extends BaseRaftTest {
     /**
      * Helper method to get leader from a specific partition.
      */
-    private RaftNode getLeaderFromPartition(List<RaftNode> partitionNodes) throws InterruptedException {
-        long startTime = System.currentTimeMillis();
-        
-        while (System.currentTimeMillis() - startTime < 5000) {
-            for (RaftNode node : partitionNodes) {
-                if (node.isLeader()) {
-                    return node;
-                }
-            }
-            Thread.sleep(100);
-        }
-        
-        return null;
+    private RaftNode getLeaderFromPartition(List<RaftNode> partitionNodes) {
+        TestWaitHelper.waitForConditionWithin(
+                () -> partitionNodes.stream().anyMatch(RaftNode::isLeader),
+                java.time.Duration.ofSeconds(5));
+        return partitionNodes.stream().filter(RaftNode::isLeader).findFirst().orElse(null);
     }
     
     /**

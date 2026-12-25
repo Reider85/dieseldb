@@ -1,6 +1,8 @@
 package diesel.replication;
 
 import diesel.Database;
+import diesel.TestWaits;
+import diesel.TestWaitHelper;
 import diesel.wal.WALManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -79,12 +81,12 @@ public class LogicalReplTest extends BaseReplicationTest {
             // Insert data on master with a unique ID to avoid conflicts
             insertTestDataInDatabase(freshMaster, 999, "John Doe", 100);
             
-            // Wait for replication to apply
-            try {
-                Thread.sleep(500); // Give more time for replication to apply
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+            // Wait for replication to apply the replicated row
+            assertTrue(TestWaitHelper.waitForConditionWithin(
+                            () -> !((List<?>) freshSubscriber.executeQuery(
+                                    "SELECT * FROM test_table WHERE id = 999", null)).isEmpty(),
+                            java.time.Duration.ofSeconds(5)),
+                    "Replicated row id=999 did not appear within 5s");
             
             // Verify the data was replicated to subscriber
             List<Map<String, Object>> results = (List<Map<String, Object>>) freshSubscriber.executeQuery("SELECT * FROM test_table WHERE id = 999", null);
@@ -117,9 +119,9 @@ public class LogicalReplTest extends BaseReplicationTest {
         // Commit the transaction
         db.executeQuery("COMMIT", txId);
         
-        // Wait for replication
+        // Allow the apply pipeline to consume the committed WAL entry
         try {
-            Thread.sleep(200);
+            TestWaits.sleepForTiming(200);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -197,12 +199,12 @@ public class LogicalReplTest extends BaseReplicationTest {
             // Commit the transaction
             freshMaster.executeQuery("COMMIT", txId1);
             
-            // Wait for replication to apply
-            try {
-                Thread.sleep(500); // Give more time for replication to apply
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+            // Wait for replication to apply both rows
+            assertTrue(TestWaitHelper.waitForConditionWithin(
+                            () -> ((List<?>) freshSubscriber.executeQuery(
+                                    "SELECT * FROM test_table ORDER BY id", null)).size() == 2,
+                            java.time.Duration.ofSeconds(5)),
+                    "Replicated rows did not appear within 5s");
             
             // Verify all data was replicated to subscriber
             List<Map<String, Object>> results = (List<Map<String, Object>>) freshSubscriber.executeQuery("SELECT * FROM test_table ORDER BY id", null);

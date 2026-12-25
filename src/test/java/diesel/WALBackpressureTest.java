@@ -156,7 +156,7 @@ class WALBackpressureTest {
             }
             
             // Small delay between batches
-            Thread.sleep(10);
+            TestWaits.sleepForTiming(10);
         }
 
         // Verify all appends completed
@@ -222,7 +222,8 @@ class WALBackpressureTest {
         }
 
         // Give the writer thread time to process some entries
-        Thread.sleep(100);
+        TestWaitHelper.waitForConditionWithin(() -> writer.getQueueSize() < 5,
+                java.time.Duration.ofSeconds(1));
 
         // Queue size should be >= 0 but could be empty if writer is fast
         int queueSize = writer.getQueueSize();

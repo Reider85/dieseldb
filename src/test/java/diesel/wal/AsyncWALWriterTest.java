@@ -1,5 +1,6 @@
 package diesel.wal;
 
+import diesel.TestWaitHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -136,9 +137,10 @@ public class AsyncWALWriterTest {
         asyncWriter.appendAsync(2, WALOpcode.UPDATE, null, null);
         asyncWriter.commitAsync(3, null, null);
         
-        Thread.sleep(50); // Wait for batching
-        
-        assertTrue(asyncWriter.getAsyncThroughput() > 0);
+        assertTrue(TestWaitHelper.waitForConditionWithin(
+                        () -> asyncWriter.getAsyncThroughput() > 0,
+                        java.time.Duration.ofSeconds(2)),
+                "Async batching should complete within 2s");
         assertTrue(asyncWriter.getPendingAsync() >= 0);
         assertTrue(asyncWriter.getCoordinatorPending() >= 0);
         assertTrue(asyncWriter.getCoordinatorFsyncCount() >= 0);

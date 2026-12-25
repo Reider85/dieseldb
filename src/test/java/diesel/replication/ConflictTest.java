@@ -1,6 +1,8 @@
 package diesel.replication;
 
 import diesel.Database;
+import diesel.TestWaits;
+import diesel.TestWaitHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -98,27 +100,30 @@ public class ConflictTest extends BaseReplicationTest {
         master.executeQuery("COMMIT", txId);
     }
 
-    private void startPipelineFromNow(Subscription subscription) {
-        subscription.setConfirmedLsn(master.getWalManager().getLastLsn());
+    private long startPipelineFromNow(Subscription subscription) {
+        long baselineLsn = master.getWalManager().getLastLsn();
+        subscription.setConfirmedLsn(baselineLsn);
         subscriber.startReplicationPipeline(subscription.getName(), master.getWalManager());
+        return baselineLsn;
     }
 
-    private void sleep(long ms) {
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+    private void awaitApplied(Subscription subscription, long baselineLsn) {
+        assertTrue(TestWaitHelper.waitForConditionWithin(
+                        () -> subscription.getConfirmedLsn() > baselineLsn,
+                        java.time.Duration.ofSeconds(5)),
+                "Replication did not apply changes past LSN " + baselineLsn + " within 5s");
     }
 
     @Test
-    void testConflictResolutionError() {
+    void testConflictResolutionError() throws Exception {
         // Existing row on subscriber, conflicting insert on master
         seedSubscriber(1, "Existing Customer", 100);
         startPipelineFromNow(errorSubscription);
 
         insertOnMaster(1, "New Customer", 200);
-        sleep(300);
+        // ERROR strategy rejects the conflicting change, so confirmed LSN does
+        // not advance: wait for the apply pipeline's rejection window instead.
+        TestWaits.sleepForTiming(300);
 
         // ERROR strategy: conflicting change must NOT be applied
         List<Map<String, Object>> results = (List<Map<String, Object>>) subscriber.executeQuery("SELECT * FROM orders", null);
@@ -132,10 +137,10 @@ public class ConflictTest extends BaseReplicationTest {
     @Test
     void testConflictResolutionSkip() {
         seedSubscriber(1, "Existing Customer", 100);
-        startPipelineFromNow(skipSubscription);
+        long baselineLsn = startPipelineFromNow(skipSubscription);
 
         insertOnMaster(1, "New Customer", 200);
-        sleep(300);
+        awaitApplied(skipSubscription, baselineLsn);
 
         // Verify the original data was preserved (skip strategy)
         List<Map<String, Object>> results = (List<Map<String, Object>>) subscriber.executeQuery("SELECT * FROM orders", null);
@@ -150,10 +155,10 @@ public class ConflictTest extends BaseReplicationTest {
     @Test
     void testConflictResolutionReplace() {
         seedSubscriber(1, "Existing Customer", 100);
-        startPipelineFromNow(replaceSubscription);
+        long baselineLsn = startPipelineFromNow(replaceSubscription);
 
         insertOnMaster(1, "New Customer", 200);
-        sleep(300);
+        awaitApplied(replaceSubscription, baselineLsn);
 
         // Verify the new data replaced the old data (replace strategy)
         List<Map<String, Object>> results = (List<Map<String, Object>>) subscriber.executeQuery("SELECT * FROM orders", null);
@@ -168,10 +173,10 @@ public class ConflictTest extends BaseReplicationTest {
     @Test
     void testNoConflictWhenDifferentKeys() {
         seedSubscriber(1, "Customer 1", 100);
-        startPipelineFromNow(skipSubscription);
+        long baselineLsn = startPipelineFromNow(skipSubscription);
 
         insertOnMaster(2, "Customer 2", 200);
-        sleep(300);
+        awaitApplied(skipSubscription, baselineLsn);
 
         // Verify both records exist
         List<Map<String, Object>> results = (List<Map<String, Object>>) subscriber.executeQuery("SELECT * FROM orders ORDER BY id", null);
@@ -191,13 +196,13 @@ public class ConflictTest extends BaseReplicationTest {
         // Same row exists on both sides before replication starts
         insertOnMaster(1, "Existing Customer", 100);
         seedSubscriber(1, "Existing Customer", 100);
-        startPipelineFromNow(skipSubscription);
+        long baselineLsn = startPipelineFromNow(skipSubscription);
 
         // Update the data on master
         UUID txId = beginTx(master);
         master.executeQuery("UPDATE orders SET amount = 200 WHERE id = 1", txId);
         master.executeQuery("COMMIT", txId);
-        sleep(300);
+        awaitApplied(skipSubscription, baselineLsn);
 
         // Verify the update was applied
         List<Map<String, Object>> results = (List<Map<String, Object>>) subscriber.executeQuery("SELECT * FROM orders", null);
@@ -213,13 +218,13 @@ public class ConflictTest extends BaseReplicationTest {
     void testDeleteConflictResolution() {
         insertOnMaster(1, "Existing Customer", 100);
         seedSubscriber(1, "Existing Customer", 100);
-        startPipelineFromNow(skipSubscription);
+        long baselineLsn = startPipelineFromNow(skipSubscription);
 
         // Delete the data on master
         UUID txId = beginTx(master);
         master.executeQuery("DELETE FROM orders WHERE id = 1", txId);
         master.executeQuery("COMMIT", txId);
-        sleep(300);
+        awaitApplied(skipSubscription, baselineLsn);
 
         // Verify the delete was applied
         List<Map<String, Object>> results = (List<Map<String, Object>>) subscriber.executeQuery("SELECT * FROM orders", null);

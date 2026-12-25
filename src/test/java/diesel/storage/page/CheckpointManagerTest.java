@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
+import diesel.TestWaits;
 import diesel.wal.WALManager;
 import diesel.wal.WALConfig;
 import diesel.wal.WALOpcode;
@@ -90,7 +91,7 @@ public class CheckpointManagerTest {
         
         try {
             // Wait a bit to ensure manager is started
-            Thread.sleep(100);
+            TestWaits.sleepForTiming(100);
             
             // Perform checkpoint
             long lsn = enabledManager.checkpointNow();
@@ -183,7 +184,7 @@ public class CheckpointManagerTest {
             while (enabledManager.getCheckpointCount() == initialCount && 
                    System.currentTimeMillis() - startTime < 5000) {
                 walManager.append(1L, WALOpcode.COMMIT, null, null);
-                Thread.sleep(10);
+                TestWaits.sleepForTiming(10); // pacing between WAL appends
             }
             
             // Verify checkpoint was triggered
@@ -228,8 +229,8 @@ public class CheckpointManagerTest {
                 // Signal that we're holding the lock
                 latch.countDown();
                 
-                // Wait for test completion
-                Thread.sleep(100);
+                // Hold the gate for a fixed window so the test can attempt a blocked write
+                TestWaits.sleepForTiming(100);
                 
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

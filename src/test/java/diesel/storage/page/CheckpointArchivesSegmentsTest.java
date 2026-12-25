@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
+import diesel.TestWaitHelper;
 import diesel.wal.WALManager;
 import diesel.wal.WALConfig;
 import diesel.wal.WALOpcode;
@@ -138,11 +139,9 @@ public class CheckpointArchivesSegmentsTest {
             List<Path> archivesBefore = listWALSegments(archiveDir);
             
             // Wait for checkpoint to trigger (should be triggered by WAL size)
-            long startTime = System.currentTimeMillis();
-            while (enabledManager.getCheckpointCount() == 0 && 
-                   System.currentTimeMillis() - startTime < 5000) {
-                Thread.sleep(10);
-            }
+            TestWaitHelper.waitForConditionWithin(
+                    () -> enabledManager.getCheckpointCount() > 0,
+                    java.time.Duration.ofSeconds(5));
             
             // List segments after checkpoint
             List<Path> archivesAfter = listWALSegments(archiveDir);
@@ -174,7 +173,9 @@ public class CheckpointArchivesSegmentsTest {
             List<Path> archivesBefore = listWALSegments(archiveDir);
             
             // Wait for checkpoint to trigger (should be triggered by interval)
-            Thread.sleep(100); // Wait longer than interval
+            TestWaitHelper.waitForConditionWithin(
+                    () -> enabledManager.getCheckpointCount() > 0,
+                    java.time.Duration.ofSeconds(5));
             
             // List segments after checkpoint
             List<Path> archivesAfter = listWALSegments(archiveDir);

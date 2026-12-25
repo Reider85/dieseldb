@@ -216,15 +216,9 @@ assertEquals(1, ((Number) HotStandbyTest.firstValue(
         }
     }
 
-    private boolean awaitConnected(long timeoutMs) throws InterruptedException {
-        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
-        while (System.nanoTime() < deadline) {
-            if (standbyCoord.isConnected()) {
-                return true;
-            }
-            Thread.sleep(10);
-        }
-        return standbyCoord.isConnected();
+    private boolean awaitConnected(long timeoutMs) {
+        return TestWaitHelper.waitForConditionWithin(standbyCoord::isConnected,
+                java.time.Duration.ofMillis(timeoutMs));
     }
 
     static void closeQuietly(Object closeable) {

@@ -81,7 +81,7 @@ public class PitrWithActiveTxTest {
 
         // Full backup of the committed-only state.
         takeFullBackup();
-        Thread.sleep(30);
+        TestWaits.sleepForTiming(30); // timestamp separation between backup and target
 
         // Two transactions that are still active at the restore target.
         UUID activeA = begin();
@@ -95,7 +95,7 @@ public class PitrWithActiveTxTest {
         long activeRows = database.getTable("T").getRawRowCount();
         assertEquals(3, activeRows, "all three rows are physically on disk before the restore");
 
-        Thread.sleep(30);
+        TestWaits.sleepForTiming(30); // timestamp separation from the active writes
         long targetTs = System.currentTimeMillis();
         database.close();
         database = null;

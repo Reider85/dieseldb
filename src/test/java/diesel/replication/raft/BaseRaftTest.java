@@ -1,5 +1,7 @@
 package diesel.replication.raft;
 
+import diesel.TestWaits;
+import diesel.TestWaitHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
@@ -155,30 +157,12 @@ public abstract class BaseRaftTest {
      * Wait for cluster to stabilize (elect a leader).
      */
     protected void waitForClusterStabilization(long timeoutMs) throws InterruptedException {
-        long startTime = System.currentTimeMillis();
-        RaftNode leader = null;
-        
-        while (System.currentTimeMillis() - startTime < timeoutMs) {
-            // Check if we have a leader
-            for (RaftNode node : raftNodes) {
-                if (node.isLeader()) {
-                    leader = node;
-                    break;
-                }
-            }
-            
-            if (leader != null) {
-                // Leader found, wait a bit more for stability
-                Thread.sleep(500);
-                return;
-            }
-            
-            Thread.sleep(100);
-        }
-        
-        if (leader == null) {
+        if (!TestWaitHelper.waitForConditionWithin(() -> raftNodes.stream().anyMatch(RaftNode::isLeader),
+                java.time.Duration.ofMillis(timeoutMs))) {
             throw new RuntimeException("Cluster did not stabilize within " + timeoutMs + "ms");
         }
+        // Leader found, wait a bit more for stability
+        TestWaits.sleepForTiming(500);
     }
     
     /**
@@ -261,7 +245,7 @@ public abstract class BaseRaftTest {
         public void sendAppendEntries(String targetNodeId, AppendEntriesRequest request) {
             // Simulate network delay
             try {
-                Thread.sleep(10);
+                TestWaits.sleepForTiming(10); // simulate network delay
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -271,7 +255,7 @@ public abstract class BaseRaftTest {
         public void sendAppendEntriesResponse(String targetNodeId, AppendEntriesResponse response) {
             // Simulate network delay
             try {
-                Thread.sleep(10);
+                TestWaits.sleepForTiming(10); // simulate network delay
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -281,7 +265,7 @@ public abstract class BaseRaftTest {
         public void sendRequestVote(String targetNodeId, RequestVoteRequest request) {
             // Simulate network delay
             try {
-                Thread.sleep(10);
+                TestWaits.sleepForTiming(10); // simulate network delay
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -291,7 +275,7 @@ public abstract class BaseRaftTest {
         public void sendRequestVoteResponse(String targetNodeId, RequestVoteResponse response) {
             // Simulate network delay
             try {
-                Thread.sleep(10);
+                TestWaits.sleepForTiming(10); // simulate network delay
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -301,7 +285,7 @@ public abstract class BaseRaftTest {
         public void sendHeartbeat(String targetNodeId, Heartbeat heartbeat) {
             // Simulate network delay
             try {
-                Thread.sleep(10);
+                TestWaits.sleepForTiming(10); // simulate network delay
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }

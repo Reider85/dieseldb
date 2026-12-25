@@ -167,20 +167,11 @@ public class TombstoneTest {
 
     private void awaitPhysicallyStripped() {
         Table table = database.getTable(TABLE);
-        long deadline = System.currentTimeMillis() + 15_000;
-        while (System.currentTimeMillis() < deadline) {
-            // In-memory mirror (what compact rewrites); getRows() may rescan
-            // the CSV file, whose rewrite lags on the background flusher.
-            if (table.getLiveRows().stream().noneMatch(r -> r.containsKey("NAME"))) {
-                return;
-            }
-            try {
-                Thread.sleep(20);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                fail("interrupted while waiting for physical strip");
-            }
-        }
-        fail("dropped column keys still materialized after 15s (background strip)");
+        // In-memory mirror (what compact rewrites); getRows() may rescan
+        // the CSV file, whose rewrite lags on the background flusher.
+        assertTrue(TestWaitHelper.waitForConditionWithin(
+                        () -> table.getLiveRows().stream().noneMatch(r -> r.containsKey("NAME")),
+                        java.time.Duration.ofSeconds(15)),
+                "dropped column keys still materialized after 15s (background strip)");
     }
 }

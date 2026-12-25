@@ -82,13 +82,10 @@ class WaitDieTest {
         assertEquals("WaitDiePolicy", policy.name());
     }
 
-    private static Exception awaitException(AtomicReference<Exception> ref) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 5000;
-        while (ref.get() == null && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10);
-        }
-        Exception exception = ref.get();
-        assertTrue(exception != null, "Expected the younger transaction to abort within 5000 ms");
-        return exception;
+    private static Exception awaitException(AtomicReference<Exception> ref) {
+        assertTrue(TestWaitHelper.waitForConditionWithin(() -> ref.get() != null,
+                        java.time.Duration.ofSeconds(5)),
+                "Expected the younger transaction to abort within 5000 ms");
+        return ref.get();
     }
 }

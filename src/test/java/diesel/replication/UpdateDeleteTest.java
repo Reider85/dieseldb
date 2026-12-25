@@ -1,6 +1,7 @@
 package diesel.replication;
 
 import diesel.Database;
+import diesel.TestWaits;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -63,12 +64,9 @@ public class UpdateDeleteTest extends BaseReplicationTest {
         subscription.setConfirmedLsn(master.getWalManager().getLastLsn());
         subscriber.startReplicationPipeline("products_sub", master.getWalManager());
 
-        // Wait for replication
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        // Wait for the seeded row to replicate
+        await().atMost(10, SECONDS).untilAsserted(() ->
+            assertEquals(1, subscriberProducts().size(), "Seeded row should replicate"));
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -89,14 +87,6 @@ public class UpdateDeleteTest extends BaseReplicationTest {
 
     private UUID beginTx() {
         return beginTx(master);
-    }
-
-    private void sleep(long ms) {
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 
     /**
@@ -152,7 +142,7 @@ public class UpdateDeleteTest extends BaseReplicationTest {
         master.executeQuery("UPDATE products SET price = 900 WHERE id = 1", txId);
         master.executeQuery("COMMIT", txId);
 
-        sleep(200);
+        await().atMost(5, SECONDS).until(() -> masterDecoder.decode(startLsn, 10).size() == 1);
 
         // Decode changes from master starting at the captured LSN
         List<LogicalChangeRecord> changes = masterDecoder.decode(startLsn, 10);
@@ -186,7 +176,7 @@ public class UpdateDeleteTest extends BaseReplicationTest {
         master.executeQuery("DELETE FROM products WHERE id = 1", txId);
         master.executeQuery("COMMIT", txId);
 
-        sleep(200);
+        await().atMost(5, SECONDS).until(() -> masterDecoder.decode(startLsn, 10).size() == 1);
 
         // Decode changes from master starting at the captured LSN
         List<LogicalChangeRecord> changes = masterDecoder.decode(startLsn, 10);
@@ -246,18 +236,14 @@ public class UpdateDeleteTest extends BaseReplicationTest {
     }
 
     @Test
-    void testDeleteNonExistentRecord() {
+    void testDeleteNonExistentRecord() throws InterruptedException {
         // Try to delete non-existent record
         UUID txId = beginTx();
         master.executeQuery("DELETE FROM products WHERE id = 999", txId);
         master.executeQuery("COMMIT", txId);
 
-        // Wait for replication
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        // Give the apply pipeline time to process any pending change
+        TestWaits.sleepForTiming(100);
 
         // Verify subscriber still has the original data
         List<Map<String, Object>> results = (List<Map<String, Object>>) subscriber.executeQuery("SELECT * FROM products", null);

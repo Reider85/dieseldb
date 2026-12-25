@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
+import diesel.TestWaits;
 import diesel.wal.WALManager;
 import diesel.wal.WALConfig;
 import diesel.wal.WALOpcode;
@@ -194,7 +195,7 @@ public class CheckpointDurationTest {
                         byte[] data = ("Concurrent write " + i).getBytes();
                         System.arraycopy(data, 0, page.getData(), 0, data.length);
                         pageManager.writePage(page);
-                        Thread.sleep(5); // Small delay
+                        TestWaits.sleepForTiming(5); // Small delay between concurrent writes
                     }
                 } catch (Exception e) {
                     Thread.currentThread().interrupt();

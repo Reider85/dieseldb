@@ -165,9 +165,10 @@ class WALWriterThroughputTest {
         }
 
         // Wait for completion
-        while (completedAppends.sum() < totalAppends) {
-            Thread.sleep(100);
-        }
+        assertTrue(TestWaitHelper.waitForConditionWithin(
+                        () -> completedAppends.sum() >= totalAppends,
+                        java.time.Duration.ofSeconds(60)),
+                "Not all WAL appends completed within 60s");
 
         long endTime = System.nanoTime();
         double durationSeconds = (endTime - startTime) / 1_000_000_000.0;

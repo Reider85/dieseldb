@@ -58,7 +58,7 @@ class VolatileNotInlinedTest {
     @Test
     void volatileFunctionIsEvaluatedEveryTime() throws InterruptedException {
         Object first = scalar("SELECT mynow()");
-        Thread.sleep(10);
+        TestWaits.sleepForTiming(10); // distinct timestamp for volatility check
         Object second = scalar("SELECT mynow()");
         assertTrue(first instanceof LocalDateTime, String.valueOf(first));
         assertTrue(second instanceof LocalDateTime, String.valueOf(second));

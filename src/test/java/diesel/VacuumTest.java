@@ -262,7 +262,7 @@ class VacuumTest {
         // Baseline phase: the writer runs without any vacuum so the test can
         // distinguish vacuum-induced stalls from writer-path noise (parse,
         // JIT). Persist is write-behind on the flusher daemon.
-        Thread.sleep(1_500);
+        TestWaits.sleepForTiming(1_500); // fixed baseline duration for writer-latency measurement
 
         // Retry the vacuum a bounded number of times if no writer op overlapped
         // its window: a sub-iteration vacuum can complete between two writer
@@ -335,7 +335,7 @@ class VacuumTest {
     private static long usedHeapViaJmx() throws InterruptedException {
         for (int i = 0; i < 3; i++) {
             System.gc();
-            Thread.sleep(150);
+            TestWaits.sleepForTiming(150); // GC settling window
         }
         return ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
     }

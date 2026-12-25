@@ -147,16 +147,10 @@ public class SelfSignedTest {
         }
     }
 
-    private static void waitForServer() throws InterruptedException {
-        int maxAttempts = 30;
-        for (int i = 0; i < maxAttempts; i++) {
-            try (var socket = new java.net.Socket("localhost", port)) {
-                return; // Connected
-            } catch (IOException e) {
-                Thread.sleep(1000);
-            }
+    private static void waitForServer() {
+        if (!TestWaitHelper.waitForServerReady(port, java.time.Duration.ofSeconds(30))) {
+            throw new RuntimeException("Server did not start in time");
         }
-        throw new RuntimeException("Server did not start in time");
     }
 
     private static void deleteDirectory(Path dir) throws IOException {

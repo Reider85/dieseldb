@@ -1,6 +1,8 @@
 package diesel.replication;
 
 import diesel.Database;
+import diesel.TestWaits;
+import diesel.TestWaitHelper;
 import diesel.wal.FsyncPolicy;
 import diesel.wal.WALConfig;
 import org.junit.jupiter.api.AfterEach;
@@ -140,7 +142,7 @@ public abstract class BaseReplicationTest {
             if (!anyLeft) {
                 return;
             }
-            Thread.sleep(50);
+            TestWaits.sleepForTiming(50); // retry pacing while descendant files are locked
         }
     }
     
@@ -149,18 +151,17 @@ public abstract class BaseReplicationTest {
         String beginResult = (String) master.executeQuery("BEGIN", null);
         UUID txId = UUID.fromString(beginResult.split(": ")[1]);
         
+        long baselineLsn = master.getWalManager().getLastLsn();
         // Execute INSERT within the transaction
         master.executeQuery("INSERT INTO test_table (id, name, value) VALUES (" + id + ", '" + name + "', " + value + ")", txId);
         
         // Commit the transaction
         master.executeQuery("COMMIT", txId);
         
-        // Wait for replication
-        try {
-            Thread.sleep(200);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        // Wait for replication to apply the committed change
+        TestWaitHelper.waitForConditionWithin(
+                () -> subscription.getConfirmedLsn() > baselineLsn,
+                java.time.Duration.ofSeconds(5));
     }
     
     protected int getSubscriberCount() {

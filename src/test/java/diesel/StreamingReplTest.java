@@ -186,7 +186,7 @@ public class StreamingReplTest {
                 seenTx++;
             }
             if (seenTx < TX_COUNT) {
-                Thread.sleep(1);
+                TestWaits.sleepForTiming(1); // short pacing between lag polls
             }
         }
         seeder.join(60_000);
@@ -352,21 +352,15 @@ public class StreamingReplTest {
         long deadline = System.nanoTime() + 10_000_000_000L;
         while (HotStandbyTest.countOf(standby, "SELECT COUNT(*) FROM T") != 0
                 && System.nanoTime() < deadline) {
-            Thread.sleep(1);
+            TestWaits.sleepForTiming(1); // short pacing between count polls
         }
         assertEquals(0, HotStandbyTest.countOf(standby, "SELECT COUNT(*) FROM T"),
                 "standby applied the warm-up delete before the measured load");
     }
 
-    private boolean awaitConnected(long timeoutMs) throws InterruptedException {
-        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
-        while (System.nanoTime() < deadline) {
-            if (standbyCoord.isConnected()) {
-                return true;
-            }
-            Thread.sleep(10);
-        }
-        return standbyCoord.isConnected();
+    private boolean awaitConnected(long timeoutMs) {
+        return TestWaitHelper.waitForConditionWithin(standbyCoord::isConnected,
+                java.time.Duration.ofMillis(timeoutMs));
     }
 
     static void closeQuietly(Object closeable) {

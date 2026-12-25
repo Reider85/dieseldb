@@ -1,6 +1,7 @@
 package diesel.tx;
 
 import diesel.ConfigLoader;
+import diesel.TestWaits;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -174,7 +175,7 @@ class TwoPcTimeoutTest {
 
     private static void sleep(long ms) {
         try {
-            Thread.sleep(ms);
+            TestWaits.sleepForTiming(ms);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

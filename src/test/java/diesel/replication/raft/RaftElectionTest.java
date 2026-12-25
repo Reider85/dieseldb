@@ -1,5 +1,6 @@
 package diesel.replication.raft;
 
+import diesel.TestWaitHelper;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -64,15 +65,7 @@ public class RaftElectionTest extends BaseRaftTest {
         
         // Wait for new leader election (should be < 5 seconds)
         long startTime = System.currentTimeMillis();
-        RaftNode newLeader = null;
-        
-        while (System.currentTimeMillis() - startTime < 5000) {
-            newLeader = getLeader();
-            if (newLeader != null && newLeader.isLeader()) {
-                break;
-            }
-            Thread.sleep(100);
-        }
+        RaftNode newLeader = awaitNewLeader(5000);
         
         // Verify new leader was elected within 5 seconds
         assertNotNull(newLeader, "New leader should be elected within 5 seconds");
@@ -112,15 +105,7 @@ public class RaftElectionTest extends BaseRaftTest {
         
         // Wait for second leader election
         long startTime1 = System.currentTimeMillis();
-        RaftNode secondLeader = null;
-        
-        while (System.currentTimeMillis() - startTime1 < 5000) {
-            secondLeader = getLeader();
-            if (secondLeader != null && secondLeader.isLeader()) {
-                break;
-            }
-            Thread.sleep(100);
-        }
+        RaftNode secondLeader = awaitNewLeader(5000);
         
         assertNotNull(secondLeader, "Second leader should be elected");
         System.out.println("Second leader: " + secondLeader.getConfig().getNodeId() + 
@@ -131,15 +116,7 @@ public class RaftElectionTest extends BaseRaftTest {
         
         // Wait for third leader election
         long startTime2 = System.currentTimeMillis();
-        RaftNode thirdLeader = null;
-        
-        while (System.currentTimeMillis() - startTime2 < 5000) {
-            thirdLeader = getLeader();
-            if (thirdLeader != null && thirdLeader.isLeader()) {
-                break;
-            }
-            Thread.sleep(100);
-        }
+        RaftNode thirdLeader = awaitNewLeader(5000);
         
         assertNotNull(thirdLeader, "Third leader should be elected");
         System.out.println("Third leader: " + thirdLeader.getConfig().getNodeId() + 
@@ -199,15 +176,7 @@ public class RaftElectionTest extends BaseRaftTest {
         
         // Wait for new leader election
         long startTime = System.currentTimeMillis();
-        RaftNode newLeader = null;
-        
-        while (System.currentTimeMillis() - startTime < 5000) {
-            newLeader = getLeader();
-            if (newLeader != null && newLeader.isLeader()) {
-                break;
-            }
-            Thread.sleep(100);
-        }
+        RaftNode newLeader = awaitNewLeader(5000);
         
         assertNotNull(newLeader, "New leader should be elected in 2-node cluster");
         System.out.println("New 2-node leader: " + newLeader.getConfig().getNodeId() + 
@@ -240,15 +209,7 @@ public class RaftElectionTest extends BaseRaftTest {
                 simulateNodeFailure(initialLeader);
                 
                 long startTime = System.currentTimeMillis();
-                RaftNode newLeader = null;
-                
-                while (System.currentTimeMillis() - startTime < 5000) {
-                    newLeader = getLeader();
-                    if (newLeader != null && newLeader.isLeader()) {
-                        break;
-                    }
-                    Thread.sleep(50);
-                }
+                RaftNode newLeader = awaitNewLeader(5000);
                 
                 if (newLeader != null) {
                     long electionTime = System.currentTimeMillis() - startTime;
@@ -267,5 +228,14 @@ public class RaftElectionTest extends BaseRaftTest {
         // Verify that most elections succeeded
         assertTrue(successfulElections >= totalTests * 0.8, 
                   "At least 80% of elections should succeed: " + successfulElections + "/" + totalTests);
+    }
+
+    private RaftNode awaitNewLeader(long timeoutMs) {
+        if (!TestWaitHelper.waitForConditionWithin(
+                () -> getLeader() != null && getLeader().isLeader(),
+                java.time.Duration.ofMillis(timeoutMs))) {
+            return null;
+        }
+        return getLeader();
     }
 }

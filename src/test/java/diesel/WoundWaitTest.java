@@ -86,11 +86,9 @@ class WoundWaitTest {
                 }
             });
 
-            long deadline = System.currentTimeMillis() + 5000;
-            while (manager.waiterCount(R1) == 0 && System.currentTimeMillis() < deadline) {
-                Thread.sleep(10);
-            }
-            assertTrue(manager.waiterCount(R1) == 1, "Younger transaction should be waiting on R1");
+            assertTrue(TestWaitHelper.waitForConditionWithin(() -> manager.waiterCount(R1) == 1,
+                            java.time.Duration.ofSeconds(5)),
+                    "Younger transaction should be waiting on R1");
 
             Future<?> oldFuture = pool.submit(() -> {
                 try {
@@ -102,10 +100,9 @@ class WoundWaitTest {
                 }
             });
 
-            deadline = System.currentTimeMillis() + 5000;
-            while (youngError.get() == null && System.currentTimeMillis() < deadline) {
-                Thread.sleep(10);
-            }
+            assertTrue(TestWaitHelper.waitForConditionWithin(() -> youngError.get() != null,
+                            java.time.Duration.ofSeconds(5)),
+                    "Younger transaction should be wounded within 5s");
             TransactionAbortedException exception = assertInstanceOf(TransactionAbortedException.class,
                     youngError.get());
             assertEquals(YOUNG, exception.getAbortedTxid());
@@ -127,11 +124,9 @@ class WoundWaitTest {
         assertEquals("WoundWaitPolicy", policy.name());
     }
 
-    private static void awaitWounded(LockManager manager) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 5000;
-        while (!manager.isWounded(YOUNG) && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10);
-        }
-        assertTrue(manager.isWounded(YOUNG), "Younger holder should have been wounded");
+    private static void awaitWounded(LockManager manager) {
+        assertTrue(TestWaitHelper.waitForConditionWithin(() -> manager.isWounded(YOUNG),
+                        java.time.Duration.ofSeconds(5)),
+                "Younger holder should have been wounded");
     }
 }

@@ -1,5 +1,7 @@
 package diesel.replication.raft;
 
+import diesel.TestWaits;
+import diesel.TestWaitHelper;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -68,7 +70,7 @@ public class RaftQuorumTest extends BaseRaftTest {
         System.out.println("Killed follower: " + followerToKill.getConfig().getNodeId());
         
         // Wait a moment for cluster to stabilize
-        Thread.sleep(500);
+        TestWaits.sleepForTiming(500);
         
         // Verify that the leader can still accept writes with quorum (2 out of 3 remaining nodes)
         boolean writeResult = initialLeader.executeWrite("INSERT INTO test VALUES (2, 'after')");
@@ -105,16 +107,9 @@ public class RaftQuorumTest extends BaseRaftTest {
         System.out.println("Killed leader: " + initialLeader.getConfig().getNodeId());
         
         // Wait for new leader election
-        long startTime = System.currentTimeMillis();
-        RaftNode newLeader = null;
-        
-        while (System.currentTimeMillis() - startTime < 5000) {
-            newLeader = getLeader();
-            if (newLeader != null && newLeader.isLeader()) {
-                break;
-            }
-            Thread.sleep(100);
-        }
+        TestWaitHelper.waitForCondition(() -> getLeader() != null && getLeader().isLeader(),
+                java.time.Duration.ofSeconds(5));
+        RaftNode newLeader = getLeader();
         
         assertNotNull(newLeader, "New leader should be elected after leader failure");
         
@@ -188,7 +183,7 @@ public class RaftQuorumTest extends BaseRaftTest {
         System.out.println("Killed 2 nodes, leaving no quorum");
         
         // Wait a moment for cluster to stabilize
-        Thread.sleep(500);
+        TestWaits.sleepForTiming(500);
         
         // Verify that the remaining node cannot accept writes (no quorum)
         RaftNode remainingNode = raftNodes.get(0);

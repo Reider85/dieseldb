@@ -156,16 +156,8 @@ class PsqlCopyTest {
     }
 
     private void awaitListening() throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (true) {
-            try (Socket probe = new Socket("localhost", port)) {
-                return;
-            } catch (IOException e) {
-                if (System.nanoTime() > deadline) {
-                    throw e;
-                }
-                Thread.sleep(20);
-            }
+        if (!TestWaitHelper.waitForServerReady(port, java.time.Duration.ofSeconds(5))) {
+            throw new java.io.IOException("Server did not start listening within 5s");
         }
     }
 
