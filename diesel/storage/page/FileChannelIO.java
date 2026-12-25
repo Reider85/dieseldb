@@ -1,4 +1,6 @@
 package diesel.storage.page;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -18,6 +20,8 @@ import java.nio.file.StandardOpenOption;
  * All writes are followed by channel.force(true) for durability.
  */
 final class FileChannelIO implements AutoCloseable {
+    private static final Logger LOGGER = LoggerFactory.getLogger(FileChannelIO.class);
+
 
     public static final String MODE_KEY = "page.io.mode";
     public static final String MODE_DEFAULT = "positional";
@@ -62,7 +66,7 @@ final class FileChannelIO implements AutoCloseable {
                 o_directIO_temp = new O_DIRECT_IO(file, pageSize);
                 channel_temp = null; // Not used in O_DIRECT mode
             } catch (IOException e) {
-                System.err.println("WARN: O_DIRECT mode failed, falling back to positional mode: " + e.getMessage());
+                LOGGER.warn("WARN: O_DIRECT mode failed, falling back to positional mode: {}", e.getMessage());
                 useO_DIRECT_temp = false;
                 o_directIO_temp = null;
                 channel_temp = FileChannel.open(
@@ -108,7 +112,7 @@ final class FileChannelIO implements AutoCloseable {
             try {
                 buffer = channel.map(FileChannel.MapMode.READ_ONLY, offset, pageSize);
             } catch (IOException | UnsupportedOperationException e) {
-                System.err.println("WARN: FileChannel.map failed for page " + pageId + ", falling back to positional read: " + e.getMessage());
+                LOGGER.warn("WARN: FileChannel.map failed for page {}, falling back to positional read: {}", pageId, e.getMessage());
                 buffer = ByteBuffer.allocate(pageSize);
                 readPositional(buffer, offset);
             }

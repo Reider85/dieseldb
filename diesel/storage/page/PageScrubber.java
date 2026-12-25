@@ -1,4 +1,6 @@
 package diesel.storage.page;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import diesel.checksum.ChecksummedPage;
 import diesel.observability.MetricsRegistry;
@@ -32,6 +34,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * - scrubNow(): synchronous full scan (for tests and manual triggers)
  */
 public final class PageScrubber implements AutoCloseable {
+    private static final Logger LOGGER = LoggerFactory.getLogger(PageScrubber.class);
+
     
     private final Path pageFile;
     private final int pageSize;
@@ -200,13 +204,11 @@ public final class PageScrubber implements AutoCloseable {
         // Log and metrics
         if (!corruptedPages.isEmpty()) {
             for (PageId corrupted : corruptedPages) {
-                System.err.println("PageScrubber: corrupted page detected: " + corrupted);
+                LOGGER.error("PageScrubber: corrupted page detected: {}", corrupted);
             }
-            System.err.println("PageScrubber: found " + corruptedPages.size() +
-                    " corrupted pages out of " + pageCount + " scanned");
+            LOGGER.error("PageScrubber: found {} corrupted pages out of {} scanned", corruptedPages.size(), pageCount);
         } else {
-            System.out.println("PageScrubber: successfully scrubbed " + pageCount +
-                    " pages, no corruption detected");
+            LOGGER.info("PageScrubber: successfully scrubbed {} pages, no corruption detected", pageCount);
         }
 
         // Record metrics
@@ -269,7 +271,7 @@ public final class PageScrubber implements AutoCloseable {
                     try {
                         scrubNow();
                     } catch (IOException e) {
-                        System.err.println("PageScrubber: scrub failed: " + e.getMessage());
+                        LOGGER.error("PageScrubber: scrub failed: {}", e.getMessage());
                     }
                 }
                 

@@ -1,4 +1,6 @@
 package diesel.replication;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import diesel.wal.WALEntry;
 import diesel.wal.WALSegment;
@@ -19,6 +21,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Reads WAL segments and converts low-level WAL records into high-level logical operations.
  */
 public class LogicalDecoder {
+    private static final Logger LOGGER = LoggerFactory.getLogger(LogicalDecoder.class);
+
 
     private static final String DEFAULT_TABLE_NAME = "test_table";
 
@@ -51,13 +55,13 @@ public class LogicalDecoder {
         
         // Get all segments from the WAL manager
         NavigableMap<Integer, WALSegment> segments = walManager.getSegments();
-        System.out.println("DEBUG: WAL Manager has " + (segments == null ? "null" : segments.size()) + " segments");
+        LOGGER.debug("DEBUG: WAL Manager has {} segments", (segments == null ? "null" : segments.size()));
         if (segments == null || segments.isEmpty()) {
-            System.out.println("DEBUG: No WAL segments found");
+            LOGGER.debug("DEBUG: No WAL segments found");
             return records;
         }
         
-        System.out.println("DEBUG: WAL segments: " + segments.keySet());
+        LOGGER.debug("DEBUG: WAL segments: {}", segments.keySet());
         
         // Find the segment that contains our start LSN
         for (WALSegment segment : segments.values()) {
@@ -76,7 +80,7 @@ public class LogicalDecoder {
                                List<LogicalChangeRecord> records) {
         try {
             List<WALEntry> entries = segment.readAll();
-            System.out.println("DEBUG: Segment " + segment.getNumber() + " has " + (entries == null ? "null" : entries.size()) + " entries");
+            LOGGER.debug("DEBUG: Segment {} has {} entries", segment.getNumber(), (entries == null ? "null" : entries.size()));
             if (entries == null || entries.isEmpty()) {
                 return;
             }
@@ -93,27 +97,27 @@ public class LogicalDecoder {
 
     /** Decodes a single WAL entry and records it when it belongs to the publication. */
     private void decodeEntry(WALEntry entry, long startLsn, List<LogicalChangeRecord> records) {
-        System.out.println("DEBUG: Processing WAL entry with LSN: " + entry.getLsn() + ", opcode: " + entry.getOp());
+        LOGGER.debug("DEBUG: Processing WAL entry with LSN: {}, opcode: {}", entry.getLsn(), entry.getOp());
         
         // Skip entries before our start LSN
         if (entry.getLsn() < startLsn) {
-            System.out.println("DEBUG: Skipping entry before start LSN: " + entry.getLsn());
+            LOGGER.debug("DEBUG: Skipping entry before start LSN: {}", entry.getLsn());
             return;
         }
         
         LogicalChangeRecord record = decodeWALEntry(entry);
         if (record == null) {
-            System.out.println("DEBUG: decodeWALEntry returned null for entry with LSN: " + entry.getLsn());
+            LOGGER.debug("DEBUG: decodeWALEntry returned null for entry with LSN: {}", entry.getLsn());
             return;
         }
         if (!decodeOnlyPublishedTables || publication.containsTable(record.getTableName())) {
-            System.out.println("DEBUG: Table " + record.getTableName() + " is in publication, adding record");
+            LOGGER.debug("DEBUG: Table {} is in publication, adding record", record.getTableName());
             records.add(record);
             
             // Update table LSN tracking
             tableLsnMap.put(record.getTableName(), entry.getLsn());
         } else {
-            System.out.println("DEBUG: Table " + record.getTableName() + " is NOT in publication, skipping");
+            LOGGER.debug("DEBUG: Table {} is NOT in publication, skipping", record.getTableName());
         }
     }
     
@@ -229,7 +233,7 @@ public class LogicalDecoder {
             }
             
         } catch (Exception e) {
-            System.err.println("Error deserializing WAL entry LSN " + entry.getLsn() + ": " + e.getMessage());
+            LOGGER.error("Error deserializing WAL entry LSN {}: {}", entry.getLsn(), e.getMessage());
             // Return empty map rather than mock data on error
         }
         
@@ -257,7 +261,7 @@ public class LogicalDecoder {
             }
             
         } catch (Exception e) {
-            System.err.println("Error extracting table name from WAL entry LSN " + entry.getLsn() + ": " + e.getMessage());
+            LOGGER.error("Error extracting table name from WAL entry LSN {}: {}", entry.getLsn(), e.getMessage());
         }
         
         // Fallback to hardcoded value if deserialization fails

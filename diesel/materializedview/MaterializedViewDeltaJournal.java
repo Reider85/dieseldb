@@ -1,4 +1,6 @@
 package diesel.materializedview;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import diesel.Database;
 import java.io.ByteArrayInputStream;
@@ -29,6 +31,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * every registered view has consumed a record.
  */
 public final class MaterializedViewDeltaJournal {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MaterializedViewDeltaJournal.class);
+
 
     /** A single source-row change: before/after images and the transaction CSN. */
     public static final class Record implements Serializable {
@@ -107,7 +111,7 @@ public final class MaterializedViewDeltaJournal {
                 }
             }
         } catch (IOException | ClassNotFoundException | IllegalArgumentException e) {
-            System.err.println("Failed to load materialized view delta journal: " + e.getMessage());
+            LOGGER.error("Failed to load materialized view delta journal: {}", e.getMessage());
         }
     }
 
@@ -127,7 +131,7 @@ public final class MaterializedViewDeltaJournal {
             Files.writeString(path(), Base64.getEncoder().encodeToString(bytes.toByteArray()) + "\n",
                     StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException e) {
-            System.err.println("Failed to persist materialized view delta: " + e.getMessage());
+            LOGGER.error("Failed to persist materialized view delta: {}", e.getMessage());
         }
     }
 
@@ -185,7 +189,7 @@ public final class MaterializedViewDeltaJournal {
             Files.writeString(path(), rebuilt, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
         } catch (IOException e) {
-            System.err.println("Failed to prune materialized view delta journal: " + e.getMessage());
+            LOGGER.error("Failed to prune materialized view delta journal: {}", e.getMessage());
         }
     }
 

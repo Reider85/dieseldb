@@ -1,4 +1,6 @@
 package diesel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import diesel.concurrency.ThreadModeSelector;
 import diesel.concurrency.VirtualThreadScheduler;
@@ -24,6 +26,8 @@ import java.util.concurrent.ExecutorService;
  * - psql meta-commands via pattern matching
  */
 public class LibpqServer {
+    private static final Logger LOGGER = LoggerFactory.getLogger(LibpqServer.class);
+
     
     private final Database database;
     private final int port;
@@ -53,9 +57,9 @@ public class LibpqServer {
         
         // Log port binding (non-fatal if port 5432 is occupied)
         try {
-            System.out.println("libpq server started on port " + port);
+            LOGGER.info("libpq server started on port {}", port);
         } catch (Exception e) {
-            System.err.println("WARNING: Could not start libpq server on port " + port + ": " + e.getMessage());
+            LOGGER.warn("WARNING: Could not start libpq server on port {}: {}", port, e.getMessage());
         }
         
         while (running) {
@@ -64,7 +68,7 @@ public class LibpqServer {
                 executor.submit(new LibpqClientHandler(clientSocket, database, authMethod));
             } catch (IOException e) {
                 if (running) {
-                    System.err.println("Error accepting client connection: " + e.getMessage());
+                    LOGGER.error("Error accepting client connection: {}", e.getMessage());
                 }
             }
         }
@@ -81,7 +85,7 @@ public class LibpqServer {
             try {
                 serverSocket.close();
             } catch (IOException e) {
-                System.err.println("Error closing server socket: " + e.getMessage());
+                LOGGER.error("Error closing server socket: {}", e.getMessage());
             }
         }
     }

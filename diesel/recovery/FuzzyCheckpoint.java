@@ -1,4 +1,6 @@
 package diesel.recovery;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import diesel.storage.page.BufferPool;
 import diesel.storage.page.BufferPoolFlusher;
@@ -20,6 +22,8 @@ import java.util.function.Predicate;
  * Uses WAL-before-page rule: only flush pages with LSN <= last flushed WAL LSN.
  */
 public final class FuzzyCheckpoint implements CheckpointStrategy {
+    private static final Logger LOGGER = LoggerFactory.getLogger(FuzzyCheckpoint.class);
+
 
     /**
      * Safe WAL-flush watermark when the actual flushed LSN is not exposed by
@@ -63,7 +67,7 @@ public final class FuzzyCheckpoint implements CheckpointStrategy {
                 flusher.flushNow();
             } catch (IOException e) {
                 // Log but continue - checkpoint record should still be written
-                System.err.println("FuzzyCheckpoint: flush failed, continuing with checkpoint: " + e.getMessage());
+                LOGGER.warn("FuzzyCheckpoint: flush failed, continuing with checkpoint: {}", e.getMessage());
             }
         } else if (bufferPool != null) {
             // Fallback: flush unpinned dirty pages directly
@@ -105,10 +109,10 @@ public final class FuzzyCheckpoint implements CheckpointStrategy {
         try {
             int flushed = bufferPool.flushDirtyMatching(eligible);
             if (flushed > 0) {
-                System.out.println("FuzzyCheckpoint: flushed " + flushed + " unpinned pages (fallback)");
+                LOGGER.info("FuzzyCheckpoint: flushed {} unpinned pages (fallback)", flushed);
             }
         } catch (IOException e) {
-            System.err.println("FuzzyCheckpoint: fallback flush failed: " + e.getMessage());
+            LOGGER.error("FuzzyCheckpoint: fallback flush failed: {}", e.getMessage());
             throw e;
         }
     }

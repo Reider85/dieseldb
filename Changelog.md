@@ -1513,3 +1513,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.99 Fix SonarQube S106 part 1/3: encapsulate CLI output and use logger in BackupManifest
 
 3.7.0 Fix SonarQube S106 part 2/3: encapsulate CLI and benchmark output
+
+3.7.1 Fix SonarQube S106 part 3/3: replace direct stdout/stderr with SLF4J logger in engine and server classes

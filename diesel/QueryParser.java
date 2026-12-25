@@ -3746,17 +3746,17 @@ class QueryParser {
         // Check if this is a partitioned table
         Matcher partitionMatcher = CREATE_PARTITIONED_TABLE_PATTERN.matcher(original);
         boolean isPartitioned = partitionMatcher.find();
-        System.out.println("DEBUG: Checking if query is partitioned: " + original);
-        System.out.println("DEBUG: Pattern matches: " + isPartitioned);
+        LOGGER.debug("DEBUG: Checking if query is partitioned: {}", original);
+        LOGGER.debug("DEBUG: Pattern matches: {}", isPartitioned);
         
         if (isPartitioned) {
-            System.out.println("DEBUG: Found partitioned table with groups: " + partitionMatcher.group(1) + ", " + partitionMatcher.group(2) + ", " + partitionMatcher.group(3));
+            LOGGER.debug("DEBUG: Found partitioned table with groups: {}, {}, {}", partitionMatcher.group(1), partitionMatcher.group(2), partitionMatcher.group(3));
             try {
                 Query<Void> result = parseCreatePartitionedTableQuery(original);
-                System.out.println("DEBUG: parseCreatePartitionedTableQuery returned: " + result);
+                LOGGER.debug("DEBUG: parseCreatePartitionedTableQuery returned: {}", result);
                 return result;
             } catch (Exception e) {
-                System.out.println("DEBUG: parseCreatePartitionedTableQuery failed with exception: " + e.getMessage());
+                LOGGER.debug("DEBUG: parseCreatePartitionedTableQuery failed with exception: {}", e.getMessage());
                 e.printStackTrace();
                 // Fall back to regular table creation
                 return parseCreateRegularTableQuery(original);
@@ -3901,7 +3901,7 @@ class QueryParser {
         String tableName = extractCreateTableName(original, firstParen);
         String columnsPart = original.substring(firstParen + 1, lastParen).trim();
         String tableDef = stripTrailingSemicolon(original.substring(lastParen + 1).trim());
-        System.out.println("DEBUG: tableDef = '" + tableDef + "'");
+        LOGGER.debug("DEBUG: tableDef = '{}'", tableDef);
         LOGGER.debug("Table definition for partition parsing: '{}'", tableDef);
         String partitionClause = requirePartitionByClause(tableDef);
         LOGGER.debug("Partition clause for parsing: '{}'", partitionClause);

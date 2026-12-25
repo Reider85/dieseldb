@@ -1,4 +1,6 @@
 package diesel.storage.page;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -20,6 +22,8 @@ import java.util.Properties;
  * Uses retry logic adapted from diesel.storage.AtomicFileWriter for consistency.
  */
 public final class AtomicFileWriter {
+    private static final Logger LOGGER = LoggerFactory.getLogger(AtomicFileWriter.class);
+
 
     // Config keys (same as diesel.storage.AtomicFileWriter for consistency)
     public static final String MOVE_MAX_ATTEMPTS_KEY = "atomic.write.move.max.attempts";
@@ -160,7 +164,7 @@ public final class AtomicFileWriter {
     public static void warnInterruptedWrite(Path target) {
         Path tmp = tmpPath(target);
         if (!Files.exists(target) && Files.exists(tmp)) {
-            System.err.println("WARN: interrupted write detected - target missing but temp exists: " + tmp);
+            LOGGER.warn("WARN: interrupted write detected - target missing but temp exists: {}", tmp);
         }
     }
 

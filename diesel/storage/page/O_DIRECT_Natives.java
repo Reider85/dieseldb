@@ -1,9 +1,13 @@
 package diesel.storage.page;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
 public class O_DIRECT_Natives {
+    private static final Logger LOGGER = LoggerFactory.getLogger(O_DIRECT_Natives.class);
+
     private static boolean nativeLibraryLoaded = false;
     
     static {
@@ -13,7 +17,7 @@ public class O_DIRECT_Natives {
         } catch (UnsatisfiedLinkError e) {
             // O_DIRECT is not available on this platform (e.g., Windows)
             // Fall back to regular file I/O
-            System.err.println("WARN: O_DIRECT native library not found, falling back to regular file I/O: " + e.getMessage());
+            LOGGER.warn("WARN: O_DIRECT native library not found, falling back to regular file I/O: {}", e.getMessage());
         }
     }
     

@@ -1,4 +1,6 @@
 package diesel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.*;
 import java.nio.file.Files;
@@ -26,6 +28,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * </ul>
  */
 public class UndoLog {
+    private static final Logger LOGGER = LoggerFactory.getLogger(UndoLog.class);
+
     
     /**
      * Base interface for undo records.
@@ -482,7 +486,7 @@ public class UndoLog {
             try {
                 spillRecordsToDisk();
             } catch (IOException e) {
-                System.err.println("Failed to spill undo log to disk: " + e.getMessage());
+                LOGGER.error("Failed to spill undo log to disk: {}", e.getMessage());
             }
         }
     }
@@ -680,7 +684,7 @@ public class UndoLog {
                     applyRecord(record, database);
                     appliedCount++;
                 } catch (ClassNotFoundException e) {
-                    System.err.println("Failed to deserialize undo record: " + e.getMessage());
+                    LOGGER.error("Failed to deserialize undo record: {}", e.getMessage());
                 }
             }
         }
@@ -758,7 +762,7 @@ public class UndoLog {
                     applyRecord(record, database);
                 } catch (ClassNotFoundException e) {
                     // Log error but continue processing other records
-                    System.err.println("Failed to deserialize undo record: " + e.getMessage());
+                    LOGGER.error("Failed to deserialize undo record: {}", e.getMessage());
                 }
             }
         }

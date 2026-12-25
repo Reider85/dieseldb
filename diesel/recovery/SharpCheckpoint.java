@@ -69,7 +69,7 @@ public class SharpCheckpoint implements CheckpointStrategy {
                     flusher.flushNow();
                 } catch (IOException e) {
                     // Log but continue - checkpoint record should still be written
-                    System.err.println("SharpCheckpoint: flush failed, continuing with checkpoint: " + e.getMessage());
+                    LOGGER.warn("SharpCheckpoint: flush failed, continuing with checkpoint: {}", e.getMessage());
                 }
             } else if (bufferPool != null) {
                 // Fallback: flush all dirty pages directly

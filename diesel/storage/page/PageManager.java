@@ -1,4 +1,6 @@
 package diesel.storage.page;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import diesel.wal.WALEntry;
 import diesel.wal.WALOpcode;
@@ -33,6 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Thread-safe: external synchronization required for multi-page operations.
  */
 public final class PageManager implements PageFlusher, PageLoader, AutoCloseable {
+    private static final Logger LOGGER = LoggerFactory.getLogger(PageManager.class);
+
     
     /** Default page size (8KB) */
     public static final int PAGE_SIZE = PageConfig.PAGE_SIZE_8K;
@@ -715,7 +719,7 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
                 Files.delete(tempFile);
             } catch (IOException e) {
                 // Log but don't fail the close operation
-                System.err.println("Warning: failed to delete temp file: " + tempFile + " - " + e.getMessage());
+                LOGGER.warn("Warning: failed to delete temp file: {} - {}", tempFile, e.getMessage());
             }
         }
     }

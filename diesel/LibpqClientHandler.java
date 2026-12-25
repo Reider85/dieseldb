@@ -1,4 +1,6 @@
 package diesel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import diesel.net.libpq.LibpqProtocol;
 import diesel.net.libpq.LibpqMessage;
@@ -20,6 +22,8 @@ import java.util.regex.Pattern;
  * Handles individual client connections for libpq protocol.
  */
 public class LibpqClientHandler implements Runnable {
+    private static final Logger LOGGER = LoggerFactory.getLogger(LibpqClientHandler.class);
+
     
 
     private static final String COPY_FROM_STDIN_ERROR_PREFIX = "COPY FROM STDIN failed: ";
@@ -67,15 +71,15 @@ public class LibpqClientHandler implements Runnable {
         try {
             handleConnection();
         } catch (IOException e) {
-            System.err.println("Error handling client connection: " + e.getMessage());
+            LOGGER.error("Error handling client connection: {}", e.getMessage());
         } catch (RuntimeException e) {
             // Prompt 55: surface protocol bugs instead of silently killing the socket.
-            System.err.println("Protocol error handling client connection: " + e);
+            LOGGER.error("Protocol error handling client connection: {}", e);
         } finally {
             try {
                 clientSocket.close();
             } catch (IOException e) {
-                System.err.println("Error closing client socket: " + e.getMessage());
+                LOGGER.error("Error closing client socket: {}", e.getMessage());
             }
         }
     }
@@ -254,7 +258,7 @@ public class LibpqClientHandler implements Runnable {
             return true;
             
         } catch (Exception e) {
-            System.err.println("SCRAM authentication error: " + e.getMessage());
+            LOGGER.error("SCRAM authentication error: {}", e.getMessage());
             return false;
         }
     }
@@ -353,8 +357,7 @@ public class LibpqClientHandler implements Runnable {
             Object result = database.executeQuery(query, UUID.randomUUID());
             sendQueryResult(query, result);
         } catch (Exception e) {
-            System.err.println("Query failed: " + query);
-            e.printStackTrace(System.err);
+            LOGGER.error("Query failed: {}", query, e);
             sendErrorResponse("Query execution error: " + e);
         }
 

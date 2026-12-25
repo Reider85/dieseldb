@@ -1,4 +1,6 @@
 package diesel.concurrency;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
@@ -21,6 +23,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * Runs as a daemon thread with configurable check interval.
  */
 public final class DeadlockDetector implements AutoCloseable {
+    private static final Logger LOGGER = LoggerFactory.getLogger(DeadlockDetector.class);
+
 
     private static final ThreadFactory DAEMON_THREAD_FACTORY = r -> {
         Thread thread = new Thread(r, "diesel-deadlock-detector");
@@ -116,7 +120,7 @@ public final class DeadlockDetector implements AutoCloseable {
             // Get current wait-for edges from lock manager
             Map<Long, Set<Long>> edges = lockManager.getWaitForEdges();
             if (edges == null) {
-                System.err.println("Warning: getWaitForEdges() returned null");
+                LOGGER.warn("Warning: getWaitForEdges() returned null");
                 return false;
             }
             
@@ -134,8 +138,7 @@ public final class DeadlockDetector implements AutoCloseable {
                 }
                 
                 // Log warning
-                System.err.println("Deadlock detected and resolved: cycle " + cycle + 
-                                 ", victim txid=" + victim);
+                LOGGER.warn("Deadlock detected and resolved: cycle {}, victim txid={}", cycle, victim);
                 
                 return true;
             }
@@ -143,7 +146,7 @@ public final class DeadlockDetector implements AutoCloseable {
             return false;
         } catch (Exception e) {
             // Log error but continue running
-            System.err.println("Error in deadlock detection: " + e.getMessage());
+            LOGGER.error("Error in deadlock detection: {}", e.getMessage());
             e.printStackTrace();
             return false;
         }

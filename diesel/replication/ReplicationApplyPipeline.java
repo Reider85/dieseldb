@@ -1,4 +1,6 @@
 package diesel.replication;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import diesel.Database;
 import diesel.wal.WALManager;
@@ -20,6 +22,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Monitors WAL entries and applies them to the subscriber database.
  */
 public class ReplicationApplyPipeline {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ReplicationApplyPipeline.class);
+
 
     private static final String AND_SEPARATOR = " AND ";
 
@@ -58,11 +62,11 @@ public class ReplicationApplyPipeline {
                 applyChanges();
             } catch (Exception e) {
                 // Log error but continue running
-                System.err.println("Replication apply error: " + e.getMessage());
+                LOGGER.error("Replication apply error: {}", e.getMessage());
             }
         }, 0, 100, TimeUnit.MILLISECONDS);
         
-        System.out.println("Replication apply pipeline started for subscription: " + subscription.getName());
+        LOGGER.info("Replication apply pipeline started for subscription: {}", subscription.getName());
     }
     
     /**
@@ -85,7 +89,7 @@ public class ReplicationApplyPipeline {
             Thread.currentThread().interrupt();
         }
         
-        System.out.println("Replication apply pipeline stopped for subscription: " + subscription.getName());
+        LOGGER.info("Replication apply pipeline stopped for subscription: {}", subscription.getName());
     }
     
 /**
@@ -99,12 +103,12 @@ public class ReplicationApplyPipeline {
         try {
             // Get the current position from the subscription
             long startLsn = getCurrentLsn();
-            System.out.println("DEBUG: Replication apply starting from LSN: " + startLsn);
+            LOGGER.debug("DEBUG: Replication apply starting from LSN: {}", startLsn);
             
             // Decode WAL entries from the master, start from next LSN after confirmed
             List<LogicalChangeRecord> changes = logicalDecoder.decode(startLsn + 1, 100);
             
-            System.out.println("DEBUG: Found " + changes.size() + " changes to apply");
+            LOGGER.debug("DEBUG: Found {} changes to apply", changes.size());
             
             if (changes.isEmpty()) {
                 return;
@@ -116,11 +120,11 @@ public class ReplicationApplyPipeline {
             for (LogicalChangeRecord change : changes) {
                 // Skip changes that have already been confirmed
                 if (change.getLsn() <= subscription.getConfirmedLsn()) {
-                    System.out.println("DEBUG: Skipping already applied change with LSN: " + change.getLsn() + ", confirmed LSN: " + subscription.getConfirmedLsn());
+                    LOGGER.debug("DEBUG: Skipping already applied change with LSN: {}, confirmed LSN: {}", change.getLsn(), subscription.getConfirmedLsn());
                     continue;
                 }
                 
-                System.out.println("DEBUG: Applying change: " + change);
+                LOGGER.debug("DEBUG: Applying change: {}", change);
                 applyChange(change);
                 anyChangeApplied = true;
                 
@@ -130,19 +134,19 @@ public class ReplicationApplyPipeline {
                 // Update table LSN tracking
                 tableLsnMap.put(change.getTableName(), change.getLsn());
                 
-                System.out.println("DEBUG: Applied change, updated confirmed LSN to: " + subscription.getConfirmedLsn());
+                LOGGER.debug("DEBUG: Applied change, updated confirmed LSN to: {}", subscription.getConfirmedLsn());
             }
             
             // Save the current position
             if (anyChangeApplied) {
                 saveCurrentPosition();
-                System.out.println("DEBUG: Updated confirmed LSN to: " + subscription.getConfirmedLsn());
+                LOGGER.debug("DEBUG: Updated confirmed LSN to: {}", subscription.getConfirmedLsn());
             } else {
-                System.out.println("DEBUG: No new changes applied, confirmed LSN remains: " + subscription.getConfirmedLsn());
+                LOGGER.debug("DEBUG: No new changes applied, confirmed LSN remains: {}", subscription.getConfirmedLsn());
             }
             
         } catch (Exception e) {
-            System.err.println("Error applying replication changes: " + e.getMessage());
+            LOGGER.error("Error applying replication changes: {}", e.getMessage());
             e.printStackTrace();
         }
     }
@@ -153,11 +157,11 @@ public class ReplicationApplyPipeline {
     private void applyChange(LogicalChangeRecord change) {
         String tableName = change.getTableName();
         
-        System.out.println("DEBUG: Applying change to table: " + tableName + ", operation: " + change.getOperation());
+        LOGGER.debug("DEBUG: Applying change to table: {}, operation: {}", tableName, change.getOperation());
         
         // Skip tables not in the publication
         if (!publication.containsTable(tableName)) {
-            System.out.println("DEBUG: Table " + tableName + " is not in publication, skipping");
+            LOGGER.debug("DEBUG: Table {} is not in publication, skipping", tableName);
             return;
         }
         
@@ -173,9 +177,9 @@ public class ReplicationApplyPipeline {
                     applyDelete(change);
                     break;
             }
-            System.out.println("DEBUG: Successfully applied change: " + change);
+            LOGGER.debug("DEBUG: Successfully applied change: {}", change);
         } catch (Exception e) {
-            System.err.println("ERROR: Failed to apply change: " + change + ", error: " + e.getMessage());
+            LOGGER.error("ERROR: Failed to apply change: {}, error: {}", change, e.getMessage());
             // Handle conflicts based on the subscription's conflict resolution strategy
             handleConflict(change, e);
         }
@@ -217,7 +221,7 @@ public class ReplicationApplyPipeline {
         String query = String.format("INSERT INTO %s (%s) VALUES (%s)", 
             change.getTableName(), columns.toString(), valuesStr.toString());
         
-        System.out.println("DEBUG: Applying INSERT query: " + query);
+        LOGGER.debug("DEBUG: Applying INSERT query: {}", query);
         
         // Execute the INSERT
         subscriberDatabase.executeQuery(query, null);
@@ -247,7 +251,7 @@ public class ReplicationApplyPipeline {
         String query = String.format("UPDATE %s SET %s WHERE %s", 
             change.getTableName(), setClause, whereClause);
         
-        System.out.println("DEBUG: Applying UPDATE query: " + query);
+        LOGGER.debug("DEBUG: Applying UPDATE query: {}", query);
         
         // Execute the UPDATE
         subscriberDatabase.executeQuery(query, null);
@@ -309,7 +313,7 @@ public class ReplicationApplyPipeline {
         String query = String.format("DELETE FROM %s WHERE %s", 
             change.getTableName(), whereClause.toString());
         
-        System.out.println("DEBUG: Applying DELETE query: " + query);
+        LOGGER.debug("DEBUG: Applying DELETE query: {}", query);
         
         // Execute the DELETE
         subscriberDatabase.executeQuery(query, null);
@@ -326,16 +330,16 @@ public class ReplicationApplyPipeline {
                 
             case SKIP:
                 // Skip the conflicting change
-                System.err.println("Skipping conflicting change: " + change);
+                LOGGER.warn("Skipping conflicting change: {}", change);
                 break;
                 
             case REPLACE:
                 // Apply the change anyway (overwrite)
-                System.err.println("Applying conflicting change with REPLACE strategy: " + change);
+                LOGGER.warn("Applying conflicting change with REPLACE strategy: {}", change);
                 try {
                     applyChangeForce(change);
                 } catch (Exception ex) {
-                    System.err.println("Failed to apply conflicting change: " + ex.getMessage());
+                    LOGGER.error("Failed to apply conflicting change: {}", ex.getMessage());
                 }
                 break;
         }
@@ -389,7 +393,7 @@ public class ReplicationApplyPipeline {
             subscriberDatabase.executeQuery(
                     "DELETE FROM " + change.getTableName() + " WHERE " + pk + " = " + literal, null);
         } catch (Exception e) {
-            System.err.println("REPLACE: could not delete conflicting row: " + e.getMessage());
+            LOGGER.error("REPLACE: could not delete conflicting row: {}", e.getMessage());
         }
     }
     

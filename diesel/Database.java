@@ -6670,12 +6670,12 @@ public class Database {
     private void loadReplicationSlots() {
         Table slotsTable = getTable(REPLICATION_SLOTS_TABLE);
         if (slotsTable != null) {
-            System.out.println("DEBUG: Loading " + slotsTable.getRows().size() + " replication slots from table");
+            LOGGER.debug("DEBUG: Loading {} replication slots from table", slotsTable.getRows().size());
             for (Map<String, Object> row : slotsTable.getRows()) {
                 String slotName = (String) row.get(COL_SLOT_NAME);
                 String confirmedFlushLsnStr = (String) row.get(COL_CONFIRMED_FLUSH_LSN);
                 String restartLsnStr = (String) row.get(COL_RESTART_LSN);
-                System.out.println("DEBUG: Loading slot " + slotName + " with confirmedFlushLsn=" + confirmedFlushLsnStr + ", restartLsn=" + restartLsnStr);
+                LOGGER.debug("DEBUG: Loading slot {} with confirmedFlushLsn={}, restartLsn={}", slotName, confirmedFlushLsnStr, restartLsnStr);
                 
                 long confirmedFlushLsn = Long.parseLong(confirmedFlushLsnStr);
                 long restartLsn = Long.parseLong(restartLsnStr);
@@ -6684,7 +6684,7 @@ public class Database {
                 slot.setConfirmedFlushLsn(confirmedFlushLsn);
                 getReplicationSlotRegistry().createSlot(slotName, restartLsn);
                 getReplicationSlotRegistry().updateConfirmedFlushLsn(slotName, confirmedFlushLsn);
-                System.out.println("DEBUG: Loaded slot " + slotName + " with confirmedFlushLsn=" + confirmedFlushLsn);
+                LOGGER.debug("DEBUG: Loaded slot {} with confirmedFlushLsn={}", slotName, confirmedFlushLsn);
             }
         }
     }
@@ -6693,7 +6693,7 @@ public class Database {
     private void loadReplicationRegistry() {
         Table registryTable = getTable(REPLICATION_REGISTRY_TABLE);
         if (registryTable != null) {
-            System.out.println("DEBUG: Loading " + registryTable.getRows().size() + " replication registry entries from table");
+            LOGGER.debug("DEBUG: Loading {} replication registry entries from table", registryTable.getRows().size());
             for (Map<String, Object> row : registryTable.getRows()) {
                 loadReplicationRegistryRow(row);
             }
@@ -6708,8 +6708,7 @@ public class Database {
         if (enabled == null) {
             enabled = true;
         }
-        System.out.println("DEBUG: Loading replication registry entry: type=" + type + ", name=" + name
-                + ", conflictResolution=" + conflictResolution + ", enabled=" + enabled);
+        LOGGER.debug("DEBUG: Loading replication registry entry: type={}, name={}, conflictResolution={}, enabled={}", type, name, conflictResolution, enabled);
         if ("PUBLICATION".equals(type)) {
             loadPublicationRegistryEntry(name, conflictResolution, (String) row.get(COL_PUBLICATION_NAME));
         } else if ("SUBSCRIPTION".equals(type)) {
@@ -6733,7 +6732,7 @@ public class Database {
             publication = new Publication(publicationName, strategy);
         }
         getReplicationRegistry().createPublication(publication);
-        System.out.println("DEBUG: Loaded publication " + publicationName);
+        LOGGER.debug("DEBUG: Loaded publication {}", publicationName);
     }
 
     private void loadSubscriptionRegistryEntry(String subscriptionName, String conflictResolution,
@@ -6746,7 +6745,7 @@ public class Database {
         Subscription subscription = new Subscription(subscriptionName, publicationName,
                 masterHost, masterPort, strategy, enabled);
         getReplicationRegistry().createSubscription(subscription);
-        System.out.println("DEBUG: Loaded subscription " + subscriptionName);
+        LOGGER.debug("DEBUG: Loaded subscription {}", subscriptionName);
     }
 
     /** CREATE TENANT — stores the SNI→keystore mapping (prompt4 #36). */
@@ -9347,7 +9346,7 @@ public class Database {
         replicationPipelines.put(subscriptionName, pipeline);
         pipeline.start();
         
-        System.out.println("Started replication pipeline for subscription: " + subscriptionName);
+        LOGGER.info("Started replication pipeline for subscription: {}", subscriptionName);
     }
     
     /**
@@ -9363,7 +9362,7 @@ public class Database {
         }
         
         pipeline.stop();
-        System.out.println("Stopped replication pipeline for subscription: " + subscriptionName);
+        LOGGER.info("Stopped replication pipeline for subscription: {}", subscriptionName);
     }
     
     /**

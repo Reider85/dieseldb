@@ -1,4 +1,6 @@
 package diesel.materializedview;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Locale;
 import java.util.Map;
@@ -15,6 +17,8 @@ import java.util.function.Consumer;
  * logged by the caller and never stop the scheduler.
  */
 public final class MaterializedViewRefreshScheduler {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MaterializedViewRefreshScheduler.class);
+
 
     private final Consumer<String> refreshTask;
     private final Map<String, ScheduledFuture<?>> tasks = new ConcurrentHashMap<>();
@@ -36,7 +40,7 @@ public final class MaterializedViewRefreshScheduler {
             try {
                 refreshTask.accept(viewName);
             } catch (RuntimeException e) {
-                System.err.println("Periodic materialized view refresh failed for " + viewName + ": " + e.getMessage());
+                LOGGER.error("Periodic materialized view refresh failed for {}: {}", viewName, e.getMessage());
             }
         }, millis, millis, TimeUnit.MILLISECONDS);
         tasks.put(key(viewName), future);

@@ -1,4 +1,6 @@
 package diesel.recovery;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Checkpoint strategy modes (Prompt4 #53).
@@ -14,6 +16,8 @@ public enum CheckpointMode {
     
     /** Sharp checkpoint: blocking, flushes all dirty pages with write gate held */
     SHARP;
+    private static final Logger LOGGER = LoggerFactory.getLogger(CheckpointMode.class);
+
     
     /**
      * Parses a string representation into CheckpointMode.
@@ -35,8 +39,7 @@ public enum CheckpointMode {
                 return SHARP;
             default:
                 // Unknown string -> default to FUZZY with warning
-                System.err.println("Warning: unknown checkpoint mode '" + mode + 
-                        "', defaulting to FUZZY");
+                LOGGER.warn("Warning: unknown checkpoint mode '{}', defaulting to FUZZY", mode);
                 return FUZZY;
         }
     }
