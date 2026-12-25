@@ -1509,3 +1509,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.6.97 Fix SonarQube S5361: use replace for literal newline in SslContextFactory
 
 3.6.98 Fix SonarQube python:S1192: extract constant in replace_finerst.py
+
+3.6.99 Fix SonarQube S106 part 1/3: encapsulate CLI output and use logger in BackupManifest

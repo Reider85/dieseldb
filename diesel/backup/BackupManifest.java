@@ -2,6 +2,8 @@ package diesel.backup;
 
 import com.fasterxml.jackson.annotation.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,6 +22,7 @@ import java.util.Map;
 public class BackupManifest {
     
     private static final ObjectMapper objectMapper = new ObjectMapper();
+    private static final Logger LOGGER = LoggerFactory.getLogger(BackupManifest.class);
     
     private BackupInfo info;
     private List<FileEntry> fileEntries = new ArrayList<>();
@@ -138,7 +141,7 @@ public class BackupManifest {
      * @return true if all files are valid, false otherwise
      */
     public boolean verifyIntegrity(Path backupDir) throws IOException {
-        System.out.println("Verifying backup integrity...");
+        LOGGER.info("Verifying backup integrity...");
         
         int validFiles = 0;
         int totalFiles = fileEntries.size();
@@ -147,28 +150,27 @@ public class BackupManifest {
             Path filePath = backupDir.resolve(entry.getRelativePath());
             
             if (!Files.exists(filePath)) {
-                System.err.println("Missing file: " + entry.getRelativePath());
+                LOGGER.error("Missing file: {}", entry.getRelativePath());
                 return false;
             }
             
             if (Files.size(filePath) != entry.getSize()) {
-                System.err.println("Size mismatch: " + entry.getRelativePath() + 
-                                 " (expected: " + entry.getSize() + 
-                                 ", actual: " + Files.size(filePath) + ")");
+                LOGGER.error("Size mismatch: {} (expected: {}, actual: {})",
+                        entry.getRelativePath(), entry.getSize(), Files.size(filePath));
                 return false;
             }
             
             // In production, implement proper checksum verification
             String actualChecksum = calculateChecksum(filePath);
             if (!entry.getChecksum().equals(actualChecksum)) {
-                System.err.println("Checksum mismatch: " + entry.getRelativePath());
+                LOGGER.error("Checksum mismatch: {}", entry.getRelativePath());
                 return false;
             }
             
             validFiles++;
         }
         
-        System.out.println("Integrity check passed: " + validFiles + "/" + totalFiles + " files valid");
+        LOGGER.info("Integrity check passed: {}/{} files valid", validFiles, totalFiles);
         return validFiles == totalFiles;
     }
     
