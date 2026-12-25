@@ -40,7 +40,17 @@ public class LogicalRestore {
         String content = Files.readString(inputFile);
         
         // For now, just log the content
-        System.out.println("Restore content:");
-        System.out.println(content);
+        out("Restore content:");
+        out(content);
+    }
+
+    /**
+     * Sole stdout channel of this restore tool: restored content output is
+     * the tool's public contract, not application logging. Direct writes are
+     * confined to this method, so java:S106 is suppressed here only.
+     */
+    @SuppressWarnings("java:S106")
+    private static void out(Object message) {
+        System.out.println(message);
     }
 }

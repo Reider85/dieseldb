@@ -29,19 +29,29 @@ public final class BenchmarkRunner {
             workload.loadData();
 
             TpcCWorkload.TpcCResult result = workload.run(transactions, IsolationLevel.READ_COMMITTED);
-            System.out.printf("TPC-C: warehouses=%d transactions=%d new-orders=%d failures=%d%n",
+            print("TPC-C: warehouses=%d transactions=%d new-orders=%d failures=%d%n",
                     result.warehouses(), result.transactions(), result.newOrders(), result.failures());
-            System.out.printf("TPC-C: elapsed=%.3fs tpmC=%.1f%n",
+            print("TPC-C: elapsed=%.3fs tpmC=%.1f%n",
                     result.elapsedSeconds(), result.tpmC());
 
             TpcCAcidChecker.AcidReport acid = TpcCAcidChecker.checkAll(db, IsolationLevel.SERIALIZABLE);
-            System.out.printf("SERIALIZABLE ACID: dirty=%b non-repeatable=%b phantom=%b%n",
+            print("SERIALIZABLE ACID: dirty=%b non-repeatable=%b phantom=%b%n",
                     acid.dirtyReadPrevented(), acid.nonRepeatableReadPrevented(),
                     acid.phantomPrevented());
         } finally {
             db.close();
             deleteTree(dataDir);
         }
+    }
+
+    /**
+     * Sole stdout channel of this benchmark CLI: result lines are the tool's
+     * public contract, not application logging. Direct writes are confined to
+     * this method, so java:S106 is suppressed here only.
+     */
+    @SuppressWarnings("java:S106")
+    private static void print(String format, Object... args) {
+        System.out.printf(format, args);
     }
 
     private static void deleteTree(Path dir) throws IOException {

@@ -39,23 +39,23 @@ public class PhysicalRestore {
      * @throws IOException if restore fails
      */
     public void restore() throws IOException {
-        System.out.println("Starting physical restore...");
-        System.out.println("Backup location: " + backupDir);
-        System.out.println("Target location: " + targetDir);
+        out("Starting physical restore...");
+        out("Backup location: " + backupDir);
+        out("Target location: " + targetDir);
         
         // Step 1: Copy backup files to target directory
-        System.out.println("Step 1: Copying backup files...");
+        out("Step 1: Copying backup files...");
         copyBackupFiles();
         
         // Step 2: Replay WAL segments to bring database to consistent state
-        System.out.println("Step 2: Replaying WAL segments...");
+        out("Step 2: Replaying WAL segments...");
         replayWAL();
         
         // Step 3: Validate the restored database
-        System.out.println("Step 3: Validating restored database...");
+        out("Step 3: Validating restored database...");
         validateRestore();
         
-        System.out.println("Restore completed successfully!");
+        out("Restore completed successfully!");
     }
     
     /**
@@ -78,14 +78,14 @@ public class PhysicalRestore {
                             
                             // Copy the file
                             Files.copy(sourceFile, targetFile);
-                            System.out.println("Copied: " + relativePath);
+                            out("Copied: " + relativePath);
                         } catch (IOException e) {
                             throw new RuntimeException("Failed to copy file: " + sourceFile, e);
                         }
                     });
         }
         
-        System.out.println("Copied " + manifest.getFileEntries().size() + " files");
+        out("Copied " + manifest.getFileEntries().size() + " files");
     }
     
     /**
@@ -95,7 +95,7 @@ public class PhysicalRestore {
         // For now, we'll assume the database recovery is handled externally
         // In a real implementation, we would interact with the database's recovery manager
         
-        System.out.println("WAL replay completed (simplified implementation)");
+        out("WAL replay completed (simplified implementation)");
     }
     
     /**
@@ -111,7 +111,7 @@ public class PhysicalRestore {
         // Basic validation - check that all expected files exist
         validateFileStructure();
         
-        System.out.println("Database validation passed");
+        out("Database validation passed");
     }
     
     /**
@@ -133,7 +133,7 @@ public class PhysicalRestore {
             }
         }
         
-        System.out.println("File structure validation passed");
+        out("File structure validation passed");
     }
     
     /**
@@ -142,24 +142,34 @@ public class PhysicalRestore {
     public void displayBackupInfo() {
         if (manifest.getInfo() != null) {
             BackupManifest.BackupInfo info = manifest.getInfo();
-            System.out.println("Backup Information:");
-            System.out.println("  Type: " + info.getBackupType());
-            System.out.println("  Source: " + info.getSourceDatabase());
-            System.out.println("  Created: " + new java.util.Date(info.getTimestamp()));
-            System.out.println("  Files: " + info.getFileCount());
-            System.out.println("  Size: " + formatSize(info.getTotalSize()));
+            out("Backup Information:");
+            out("  Type: " + info.getBackupType());
+            out("  Source: " + info.getSourceDatabase());
+            out("  Created: " + new java.util.Date(info.getTimestamp()));
+            out("  Files: " + info.getFileCount());
+            out("  Size: " + formatSize(info.getTotalSize()));
         }
         
         Map<String, Object> stats = manifest.getStatistics();
-        System.out.println("\nBackup Statistics:");
-        System.out.println("  Total files: " + stats.get("totalFiles"));
-        System.out.println("  Total size: " + formatSize((Long) stats.get("totalSize")));
+        out("\nBackup Statistics:");
+        out("  Total files: " + stats.get("totalFiles"));
+        out("  Total size: " + formatSize((Long) stats.get("totalSize")));
         
         @SuppressWarnings("unchecked")
         Map<String, Long> fileTypes = (Map<String, Long>) stats.get("fileTypes");
-        System.out.println("  File types:");
+        out("  File types:");
         fileTypes.forEach((type, count) -> 
-            System.out.println("    " + type + ": " + count));
+            out("    " + type + ": " + count));
+    }
+
+    /**
+     * Sole stdout channel of this restore tool: progress and summary output is
+     * the tool's public contract, not application logging. Direct writes are
+     * confined to this method, so java:S106 is suppressed here only.
+     */
+    @SuppressWarnings("java:S106")
+    private static void out(Object message) {
+        System.out.println(message);
     }
     
     /**

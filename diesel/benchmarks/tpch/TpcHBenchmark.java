@@ -35,15 +35,15 @@ public final class TpcHBenchmark {
                 try {
                     Latency latency = TpcHLatencyRunner.measure(db, query, 1, 3);
                     results.add(latency);
-                    System.out.println("TPC-H Q" + query + ": OK " + latency.micros()
+                    out("TPC-H Q" + query + ": OK " + latency.micros()
                             + " us, " + latency.rows() + " rows");
                 } catch (RuntimeException e) {
-                    System.out.println("TPC-H Q" + query + ": FAILED " + e.getMessage());
+                    out("TPC-H Q" + query + ": FAILED " + e.getMessage());
                 }
             }
             Path report = Paths.get("analytics", "tpch-latency.md");
             TpcHLatencyRunner.writeReport(report, results);
-            System.out.println("Report: " + report.toAbsolutePath());
+            out("Report: " + report.toAbsolutePath());
         } catch (Exception e) {
             e.printStackTrace();
         } finally {
@@ -54,6 +54,17 @@ public final class TpcHBenchmark {
                 deleteTree(dataDir);
             }
         }
+    }
+
+    /**
+     * Sole stdout channel of this benchmark CLI: per-query results and the
+     * report path are the tool's public contract, not application logging.
+     * Direct writes are confined to this method, so java:S106 is suppressed
+     * here only.
+     */
+    @SuppressWarnings("java:S106")
+    private static void out(Object message) {
+        System.out.println(message);
     }
 
     private static void deleteTree(Path root) {

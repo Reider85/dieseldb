@@ -36,22 +36,45 @@ public class DumpTool {
                                             true, false, 1000);
             dump.execute();
             
-            System.out.println("Dump completed successfully to: " + outputPath);
+            out("Dump completed successfully to: " + outputPath);
             System.exit(EXIT_SUCCESS);
             
         } catch (Exception e) {
-            System.err.println("Error: " + e.getMessage());
+            err("Error: " + e.getMessage());
             System.exit(EXIT_ERROR);
         }
     }
     
     private static void printHelp() {
-        System.out.println("DieselDB Database Dump Tool");
-        System.out.println();
-        System.out.println("Usage: java diesel.backup.DumpTool database outputFile");
-        System.out.println();
-        System.out.println("Examples:");
-        System.out.println("  java diesel.backup.DumpTool mydb.sql");
-        System.out.println("  java diesel.backup.DumpTool mydb backup.sql");
+        out("DieselDB Database Dump Tool");
+        out();
+        out("Usage: java diesel.backup.DumpTool database outputFile");
+        out();
+        out("Examples:");
+        out("  java diesel.backup.DumpTool mydb.sql");
+        out("  java diesel.backup.DumpTool mydb backup.sql");
+    }
+
+    private static void out() {
+        writeCli(false, "");
+    }
+
+    private static void out(Object message) {
+        writeCli(false, message);
+    }
+
+    private static void err(Object message) {
+        writeCli(true, message);
+    }
+
+    /**
+     * Sole stdout/stderr channel of this CLI tool: usage and status messages
+     * are the tool's public contract, not application logging. Direct writes
+     * are confined to this method, so java:S106 is suppressed here only.
+     */
+    @SuppressWarnings("java:S106")
+    private static void writeCli(boolean error, Object message) {
+        PrintStream stream = error ? System.err : System.out;
+        stream.println(message);
     }
 }

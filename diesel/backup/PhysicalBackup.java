@@ -66,12 +66,12 @@ public class PhysicalBackup {
         createManifest();
 
         report(progress, "Backup completed successfully!");
-        System.out.println("Backup location: " + backupDir);
-        System.out.println("Manifest: " + backupDir.resolve("backup_manifest.json"));
+        out("Backup location: " + backupDir);
+        out("Manifest: " + backupDir.resolve("backup_manifest.json"));
     }
 
     private static void report(Consumer<String> progress, String message) {
-        System.out.println(message);
+        out(message);
         if (progress != null) {
             progress.accept(message);
         }
@@ -90,7 +90,7 @@ public class PhysicalBackup {
         
         // For now, we'll assume the checkpoint is already completed
         // In a real implementation, we would interact with the database's checkpoint manager
-        System.out.println("Using existing checkpoint at: " + checkpointFile);
+        out("Using existing checkpoint at: " + checkpointFile);
         return 1000L; // Placeholder LSN
     }
     
@@ -111,7 +111,7 @@ public class PhysicalBackup {
                     });
         }
         
-        System.out.println("Copied " + manifest.getFileEntries().size() + " data files");
+        out("Copied " + manifest.getFileEntries().size() + " data files");
     }
     
     /**
@@ -131,7 +131,7 @@ public class PhysicalBackup {
                     });
         }
         
-        System.out.println("Copied WAL segments from LSN " + checkpointLsn);
+        out("Copied WAL segments from LSN " + checkpointLsn);
     }
     
     /**
@@ -185,6 +185,16 @@ public class PhysicalBackup {
         // Simple checksum implementation - in production, use a proper cryptographic hash
         long size = Files.size(file);
         return "checksum-" + size;
+    }
+
+    /**
+     * Sole stdout channel of this backup tool: progress and summary output is
+     * the tool's public contract, not application logging. Direct writes are
+     * confined to this method, so java:S106 is suppressed here only.
+     */
+    @SuppressWarnings("java:S106")
+    private static void out(Object message) {
+        System.out.println(message);
     }
     
     

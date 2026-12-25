@@ -24,7 +24,7 @@ public class RestoreTool {
             
             Path inputFilePath = Paths.get(inputPath);
             if (!Files.exists(inputFilePath)) {
-                System.err.println("Error: Input file not found: " + inputPath);
+                err("Error: Input file not found: " + inputPath);
                 System.exit(EXIT_ERROR);
             }
             
@@ -36,22 +36,45 @@ public class RestoreTool {
                                                        LogicalRestore.OnConflictStrategy.ERROR, true, 1000, false);
             restore.execute();
             
-            System.out.println("Restore completed successfully from: " + inputPath);
+            out("Restore completed successfully from: " + inputPath);
             System.exit(EXIT_SUCCESS);
             
         } catch (Exception e) {
-            System.err.println("Error: " + e.getMessage());
+            err("Error: " + e.getMessage());
             System.exit(EXIT_ERROR);
         }
     }
     
     private static void printHelp() {
-        System.out.println("DieselDB Database Restore Tool");
-        System.out.println();
-        System.out.println("Usage: java diesel.backup.RestoreTool database inputFile");
-        System.out.println();
-        System.out.println("Examples:");
-        System.out.println("  java diesel.backup.RestoreTool mydb.sql backup.sql");
-        System.out.println("  java diesel.backup.RestoreTool mydb dump.sql");
+        out("DieselDB Database Restore Tool");
+        out();
+        out("Usage: java diesel.backup.RestoreTool database inputFile");
+        out();
+        out("Examples:");
+        out("  java diesel.backup.RestoreTool mydb.sql backup.sql");
+        out("  java diesel.backup.RestoreTool mydb dump.sql");
+    }
+
+    private static void out() {
+        writeCli(false, "");
+    }
+
+    private static void out(Object message) {
+        writeCli(false, message);
+    }
+
+    private static void err(Object message) {
+        writeCli(true, message);
+    }
+
+    /**
+     * Sole stdout/stderr channel of this CLI tool: usage and status messages
+     * are the tool's public contract, not application logging. Direct writes
+     * are confined to this method, so java:S106 is suppressed here only.
+     */
+    @SuppressWarnings("java:S106")
+    private static void writeCli(boolean error, Object message) {
+        PrintStream stream = error ? System.err : System.out;
+        stream.println(message);
     }
 }
