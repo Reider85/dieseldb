@@ -7760,12 +7760,12 @@ public class Database {
     }
 
     private static final Pattern CREATE_TRIGGER_TARGET = Pattern.compile(
-            "^CREATE\\s+TRIGGER\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+(?:BEFORE|AFTER)\\s+"
+            "^CREATE\\s+TRIGGER\\s+(\"[^\"]*\"|[A-Z_]\\w*)\\s+(?:BEFORE|AFTER)\\s+"
                     + "((?:INSERT|UPDATE|DELETE)(?:\\s+OR\\s+(?:INSERT|UPDATE|DELETE))*)\\s+ON\\s+"
-                    + "(\"[^\"]*\"|[A-Za-z_]\\w*)", Pattern.CASE_INSENSITIVE);
+                    + "(\"[^\"]*\"|[A-Z_]\\w*)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DROP_TRIGGER_TARGET = Pattern.compile(
-            "^DROP\\s+TRIGGER\\s+(?:IF\\s+EXISTS\\s+)?(\"[^\"]*\"|[A-Za-z_]\\w*)"
-                    + "(?:\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*))?$", Pattern.CASE_INSENSITIVE);
+            "^DROP\\s+TRIGGER\\s+(?:IF\\s+EXISTS\\s+)?(\"[^\"]*\"|[A-Z_]\\w*)"
+                    + "(?:\\s+ON\\s+(\"[^\"]*\"|[A-Z_]\\w*))?$", Pattern.CASE_INSENSITIVE);
 
     private static String unquoteTriggerName(String name) {
         return name.length() > 1 && name.startsWith("\"") && name.endsWith("\"")
@@ -7824,7 +7824,7 @@ public class Database {
 
     private String extractTableFromPolicyKeywords(String normalized) {
         if (normalized.startsWith(SqlKeywords.CREATE_SHARDED_TABLE)) {
-            Matcher matcher = Pattern.compile("(?i)^CREATE\\s+SHARDED\\s+TABLE\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)")
+            Matcher matcher = Pattern.compile("(?i)^CREATE\\s+SHARDED\\s+TABLE\\s+(\"[^\"]*\"|[A-Z_]\\w*)")
                     .matcher(normalized);
             return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
         }
@@ -7837,7 +7837,7 @@ public class Database {
         }
         if (normalized.startsWith(SqlKeywords.CREATE_POLICY)) {
             Matcher matcher = Pattern.compile(
-                    "^CREATE\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)",
+                    "^CREATE\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Z_]\\w*)",
                     Pattern.CASE_INSENSITIVE).matcher(normalized);
             return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
         }
@@ -7847,20 +7847,20 @@ public class Database {
     private String extractTableFromRlsKeywords(String normalized) {
         if (normalized.startsWith(SqlKeywords.CREATE_MASKING_POLICY)) {
             Matcher matcher = Pattern.compile(
-                    "^CREATE\\s+MASKING\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)",
+                    "^CREATE\\s+MASKING\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Z_]\\w*)",
                     Pattern.CASE_INSENSITIVE).matcher(normalized);
             return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
         }
         if (normalized.startsWith(SqlKeywords.DROP_POLICY)) {
             Matcher matcher = Pattern.compile(
-                    "^DROP\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)",
+                    "^DROP\\s+POLICY\\s+(?:\"[^\"]*\"|[A-Z_]\\w*)\\s+ON\\s+(\"[^\"]*\"|[A-Z_]\\w*)",
                     Pattern.CASE_INSENSITIVE).matcher(normalized);
             return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
         }
         if (normalized.startsWith(SqlKeywords.ALTER_TABLE)
                 && normalized.contains(SqlKeywords.ROW_LEVEL_SECURITY)) {
             Matcher matcher = Pattern.compile(
-                    "^ALTER\\s+TABLE\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+(?:ENABLE|DISABLE)\\s+ROW\\s+LEVEL\\s+SECURITY",
+                    "^ALTER\\s+TABLE\\s+(\"[^\"]*\"|[A-Z_]\\w*)\\s+(?:ENABLE|DISABLE)\\s+ROW\\s+LEVEL\\s+SECURITY",
                     Pattern.CASE_INSENSITIVE).matcher(normalized);
             return matcher.find() ? firstIdentifier(matcher.group(1)) : null;
         }

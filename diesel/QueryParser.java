@@ -153,9 +153,11 @@ class QueryParser {
     private static final String UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
     private static final String QUOTED_IDENTIFIER_PATTERN = "\"[^\"]*\"";
     private static final Pattern CTE_START_PATTERN = Pattern.compile(
-            "^WITH\\s+(?:RECURSIVE\\s+)?(?:\"[^\"]*\"|[A-Za-z_]\\w*)\\s+AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(",
+            "^WITH\\s+(?:RECURSIVE\\s+)?(?:\"[^\"]*\"|[A-Z_]\\w*)\\s+AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(",
             Pattern.CASE_INSENSITIVE);
-    private static final String SIMPLE_IDENTIFIER_PATTERN = "[a-zA-Z_]\\w*";
+    // Scoped case-insensitive flag avoids duplicating A-Z and a-z ranges (java:S5869)
+    // while preserving the original match set in both case-sensitive and case-insensitive regexes.
+    private static final String SIMPLE_IDENTIFIER_PATTERN = "(?i:[A-Z_])\\w*";
     private static final String IDENTIFIER_PATTERN = "(?:" + QUOTED_IDENTIFIER_PATTERN + "|" + SIMPLE_IDENTIFIER_PATTERN + ")";
     private static final String QUALIFIED_IDENTIFIER_PATTERN = IDENTIFIER_PATTERN + "(?:\\." + IDENTIFIER_PATTERN + ")*+";
     private static final Pattern CREATE_TRIGGER_PATTERN = Pattern.compile(
@@ -261,7 +263,7 @@ class QueryParser {
     
     // Logical replication DDL (prompt4 #61): CREATE/DROP PUBLICATION/SUBSCRIPTION
     private static final Pattern CREATE_PUBLICATION_PATTERN = Pattern.compile(
-            "(?i)^CREATE\\s+PUBLICATION\\s+(" + IDENTIFIER_PATTERN + ")\\s+(?:FOR\\s+TABLE\\s+((?:[a-zA-Z_][a-zA-Z0-9_]*\\s*,\\s*)*[a-zA-Z_][a-zA-Z0-9_]*))?\\s*(?:WITH\\s+\\(\\s*conflict_resolution\\s*=\\s*(error|skip|replace)\\s*\\))?\\s*;?\\s*$");
+            "(?i)^CREATE\\s+PUBLICATION\\s+(" + IDENTIFIER_PATTERN + ")\\s+(?:FOR\\s+TABLE\\s+((?:[a-z_][a-z0-9_]*\\s*,\\s*)*[a-z_][a-z0-9_]*))?\\s*(?:WITH\\s+\\(\\s*conflict_resolution\\s*=\\s*(error|skip|replace)\\s*\\))?\\s*;?\\s*$");
     private static final Pattern CREATE_SUBSCRIPTION_PATTERN = Pattern.compile(
             "(?i)^CREATE\\s+SUBSCRIPTION\\s+(" + IDENTIFIER_PATTERN + ")\\s+TO\\s+PUBLICATION\\s+(" + IDENTIFIER_PATTERN + ")\\s+CONNECTION\\s+\\'([^\\']+)\\'\\s*(?:WITH\\s+\\(\\s*conflict_resolution\\s*=\\s*(error|skip|replace)\\s*\\))?\\s*;?\\s*$");
     private static final Pattern DROP_PUBLICATION_PATTERN = Pattern.compile(
@@ -308,7 +310,7 @@ class QueryParser {
     private static final Pattern SEQ_CACHE_PATTERN = Pattern.compile("(?i)\\bCACHE\\s+(\\d+)");
     private static final Pattern SEQ_NO_CYCLE_PATTERN = Pattern.compile("(?i)\\bNO\\s+CYCLE\\b");
     private static final Pattern SEQ_CYCLE_PATTERN = Pattern.compile("(?i)\\bCYCLE\\b");
-    private static final String SEQUENCE_ARG = "(?:'(?:''|[^'])*'|\"[^\"]*\"|[A-Za-z_]\\w*)";
+    private static final String SEQUENCE_ARG = "(?:'(?:''|[^'])*'|\"[^\"]*\"|[A-Z_]\\w*)";
     private static final Pattern SEQUENCE_FUNCTION_SELECT_PATTERN = Pattern.compile(
             "(?is)^SELECT\\s+(NEXTVAL|CURRVAL)\\s*\\(\\s*(" + SEQUENCE_ARG
                     + ")\\s*\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*;?\\s*$");
@@ -320,7 +322,7 @@ class QueryParser {
     // Prompt4 #122: accept the acceptance-criteria form SELECT (col1, col2) FROM t
     // as a synonym for the ordinary comma-separated projection list.
     private static final Pattern PARENTHESIZED_SELECT_LIST = Pattern.compile(
-            "(?is)^(\\s*SELECT\\s+)\\(\\s*([A-Za-z_][\\w\\s,.]*?)\\)\\s+(FROM\\b.*)$");
+            "(?is)^(\\s*SELECT\\s+)\\(\\s*([A-Z_][\\w\\s,.]*?)\\)\\s+(FROM\\b.*)$");
     private static final Pattern GRANT_COLUMN_PRIVILEGE_PATTERN = Pattern.compile(
             "(?i)^GRANT\\s+(SELECT|UPDATE)\\s*\\((?<columns>[^()]+)\\)\\s+ON\\s+(?<table>"
             + IDENTIFIER_PATTERN + ")\\s+TO\\s+(?<role>" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
@@ -328,9 +330,9 @@ class QueryParser {
             "(?i)^REVOKE\\s+(SELECT|UPDATE)\\s*\\((?<columns>[^()]+)\\)\\s+ON\\s+(?<table>"
             + IDENTIFIER_PATTERN + ")\\s+FROM\\s+(?<role>" + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern CREATE_MASKING_POLICY_PATTERN = Pattern.compile(
-            "(?is)^CREATE\\s+MASKING\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Za-z_]\\w*)"
-            + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Za-z_]\\w*)"
-            + "\\s+COLUMN\\s+(?<column>\"[^\"]*\"|[A-Za-z_]\\w*)"
+            "(?is)^CREATE\\s+MASKING\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Z_]\\w*)"
+            + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Z_]\\w*)"
+            + "\\s+COLUMN\\s+(?<column>\"[^\"]*\"|[A-Z_]\\w*)"
             + "\\s+USING\\s*\\((?<expression>.*)\\)\\s*;?\\s*$");
 
     private static final Pattern GRANT_PRIVILEGE_PATTERN = Pattern.compile(
@@ -377,11 +379,11 @@ class QueryParser {
     private static final Pattern FUNCTION_VOLATILITY = Pattern.compile(
             "(?i)\\b(IMMUTABLE|STABLE|VOLATILE)\\b");
     private static final Pattern EXPRESSION_INDEX_CALL = Pattern.compile(
-            "(?is)^([A-Za-z_]\\w*)\\s*\\(\\s*([A-Za-z_]\\w*)\\s*\\)$");
+            "(?is)^([A-Z_]\\w*)\\s*\\(\\s*([A-Z_]\\w*)\\s*\\)$");
     private static final Pattern DROP_FUNCTION_PATTERN = Pattern.compile(
             "(?is)^DROP\\s+FUNCTION\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")\\s*\\(([^)]*)\\)\\s*;?\\s*$");
     private static final Pattern FUNCTION_ARGUMENT_PATTERN = Pattern.compile(
-            "(?i)^\\s*(?:(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+)?([\\w\\[\\]]+)\\s*$");
+            "(?i)^\\s*(?:(\"[^\"]*\"|[A-Z_]\\w*)\\s+)?([\\w\\[\\]]+)\\s*$");
     private static final Pattern INTERVAL_EXPRESSION_SELECT = Pattern.compile(
             "(?is)^SELECT\\s+"
                     + "(?:INTERVAL\\s+'(?<interval>(?:''|[^'])*)'"
@@ -395,19 +397,19 @@ class QueryParser {
     private static final Pattern BIT_NOT_SELECT = TypeOperatorSql.BIT_NOT_SCALAR;
     private static final Pattern BIT_WIDTH = Pattern.compile("(?i)\\b(BIT_VARYING|BIT(?:\\s+VARYING)?|VARBIT)\\s*\\(\\s*(\\d+)\\s*\\)");
     private static final Pattern FUNCTION_CONSTANT_SELECT = Pattern.compile(
-            "(?is)^SELECT\\s+([A-Za-z_]\\w*)\\s*\\(([^()]*)\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*;?\\s*$");
+            "(?is)^SELECT\\s+([A-Z_]\\w*)\\s*\\(([^()]*)\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*;?\\s*$");
     private static final Pattern SELECT_FUNCTION_CALL_PATTERN = Pattern.compile(
-            "(?is)^\\s*([A-Za-z_]\\w*)\\s*\\(([^()]*)\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
+            "(?is)^\\s*([A-Z_]\\w*)\\s*\\(([^()]*)\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
     private static final Pattern WHERE_FUNCTION_PREDICATE = Pattern.compile(
-            "(?is)(?:\\b(AND|OR)\\s+)?([A-Za-z_]\\w*)\\s*\\(([^()]*)\\)\\s*(=|<>|!=|>=|<=|<|>)\\s*"
+            "(?is)(?:\\b(AND|OR)\\s+)?([A-Z_]\\w*)\\s*\\(([^()]*)\\)\\s*(=|<>|!=|>=|<=|<|>)\\s*"
                     + "('(?:''|[^'])*+'|[-+]?\\d+(?:\\.\\d+)?|TRUE|FALSE|NULL)");
     private static final Pattern FUNCTION_ARGUMENT_IDENTIFIER = Pattern.compile(
-            "(?i)^\\s*(?:\"[^\"]*\"|[A-Za-z_]\\w*)(?:\\.(?:\"[^\"]*\"|[A-Za-z_]\\w*))*\\s*$");
+            "(?i)^\\s*(?:\"[^\"]*\"|[A-Z_]\\w*)(?:\\.(?:\"[^\"]*\"|[A-Z_]\\w*))*\\s*$");
     private static final Pattern FUNCTION_DEFAULT_CLAUSE = Pattern.compile("(?i)\\bDEFAULT\\b");
     private static final Pattern TABLE_RETURN_CLAUSE = Pattern.compile("(?is)^TABLE\\s*\\((.*)\\)\\s*$");
     private static final Pattern FROM_FUNCTION_PATTERN = Pattern.compile(
-            "(?is)^\\s*(\"[^\"]*\"|[A-Za-z_]\\w*)\\s*\\(([^()]*)\\)\\s*"
-                    + "(?:(?:AS\\s+)?(\"[^\"]*\"|[A-Za-z_]\\w*))?\\s*$");
+            "(?is)^\\s*(\"[^\"]*\"|[A-Z_]\\w*)\\s*\\(([^()]*)\\)\\s*"
+                    + "(?:(?:AS\\s+)?(\"[^\"]*\"|[A-Z_]\\w*))?\\s*$");
 
     private static final List<Map.Entry<String, Pattern>> TOKEN_PATTERNS = List.of(
             Map.entry(SubqueryConstants.TOKEN_QUOTED_STRING, Pattern.compile("'(?:''|\\\\.|[^'\\\\])*+'")),
@@ -2642,7 +2644,7 @@ class QueryParser {
     }
 
     private static final java.util.regex.Pattern ALTER_RLS_PATTERN = java.util.regex.Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>\"[^\"]*\"|[A-Za-z_]\\w*)"
+            "^ALTER\\s+TABLE\\s+(?<table>\"[^\"]*\"|[A-Z_]\\w*)"
             + "\\s+(?<action>ENABLE|DISABLE)\\s+ROW\\s+LEVEL\\s+SECURITY\\s*$",
             java.util.regex.Pattern.CASE_INSENSITIVE);
 
@@ -2654,7 +2656,7 @@ class QueryParser {
      */
     private static final java.util.regex.Pattern ALTER_ADD_PATTERN = java.util.regex.Pattern.compile(
             "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+ADD\\s+COLUMN\\s+(?<column>[^\\s,]+)"
-            + "\\s+(?<type>[A-Za-z_]+)(?<opts>.*)$",
+            + "\\s+(?<type>[A-Z_]+)(?<opts>.*)$",
             java.util.regex.Pattern.CASE_INSENSITIVE);
 
     /** DROP COLUMN grammar (#39; CASCADE/RESTRICT since #149) plus optional KEY=VALUE options. */
@@ -2753,7 +2755,7 @@ class QueryParser {
 
     /** One {@code KEY=VALUE} ALTER option token. */
     private static final java.util.regex.Pattern ALTER_OPTION_PATTERN = java.util.regex.Pattern.compile(
-            "^(?<key>[A-Za-z_]+)\\s*=\\s*(?<val>[A-Za-z_]+)$",
+            "^(?<key>[A-Z_]+)\\s*=\\s*(?<val>[A-Z_]+)$",
             java.util.regex.Pattern.CASE_INSENSITIVE);
 
     /** Parsed ALTER option tokens (null when the clause was absent). */
@@ -3274,8 +3276,8 @@ class QueryParser {
     }
 
     private static final java.util.regex.Pattern CREATE_POLICY_PATTERN = java.util.regex.Pattern.compile(
-            "^CREATE\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Za-z_]\\w*)"
-            + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Za-z_]\\w*)"
+            "^CREATE\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Z_]\\w*)"
+            + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Z_]\\w*)"
             + "(?:\\s+AS\\s+(?<kindBefore>PERMISSIVE|RESTRICTIVE))?"
             + "(?:\\s+FOR\\s+(?<command>SELECT|INSERT|UPDATE|DELETE|ALL))?"
             + "(?:\\s+AS\\s+(?<kindAfter>PERMISSIVE|RESTRICTIVE))?"
@@ -3283,8 +3285,8 @@ class QueryParser {
             java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL);
 
     private static final java.util.regex.Pattern DROP_POLICY_PATTERN = java.util.regex.Pattern.compile(
-            "^DROP\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Za-z_]\\w*)"
-            + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Za-z_]\\w*)\\s*$",
+            "^DROP\\s+POLICY\\s+(?<name>\"[^\"]*\"|[A-Z_]\\w*)"
+            + "\\s+ON\\s+(?<table>\"[^\"]*\"|[A-Z_]\\w*)\\s*$",
             java.util.regex.Pattern.CASE_INSENSITIVE);
 
     private Query<?> parseCreatePolicyQuery(String original) {
@@ -7888,7 +7890,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
      * Parses a SAVEPOINT name query (prompt4.md #26).
      */
     private Query<?> parseSavepointQuery(String originalQuery, Database database) {
-        Pattern pattern = Pattern.compile("(?i)^SAVEPOINT\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*;?\\s*$");
+        Pattern pattern = Pattern.compile("(?i)^SAVEPOINT\\s+([a-z_][a-z0-9_]*)\\s*;?\\s*$");
         Matcher matcher = pattern.matcher(originalQuery.trim());
         if (!matcher.matches()) {
             throw new IllegalArgumentException("Invalid SAVEPOINT syntax: " + originalQuery);
@@ -7901,7 +7903,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
      * Parses a ROLLBACK TO SAVEPOINT name query (prompt4.md #26).
      */
     private Query<?> parseRollbackToSavepointQuery(String originalQuery, Database database) {
-        Pattern pattern = Pattern.compile("(?i)^ROLLBACK\\s+TO\\s+SAVEPOINT\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*;?\\s*$");
+        Pattern pattern = Pattern.compile("(?i)^ROLLBACK\\s+TO\\s+SAVEPOINT\\s+([a-z_][a-z0-9_]*)\\s*;?\\s*$");
         Matcher matcher = pattern.matcher(originalQuery.trim());
         if (!matcher.matches()) {
             throw new IllegalArgumentException("Invalid ROLLBACK TO SAVEPOINT syntax: " + originalQuery);
@@ -7914,7 +7916,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
      * Parses a RELEASE SAVEPOINT name query (prompt4.md #26).
      */
     private Query<?> parseReleaseSavepointQuery(String originalQuery, Database database) {
-        Pattern pattern = Pattern.compile("(?i)^RELEASE\\s+SAVEPOINT\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*;?\\s*$");
+        Pattern pattern = Pattern.compile("(?i)^RELEASE\\s+SAVEPOINT\\s+([a-z_][a-z0-9_]*)\\s*;?\\s*$");
         Matcher matcher = pattern.matcher(originalQuery.trim());
         if (!matcher.matches()) {
             throw new IllegalArgumentException("Invalid RELEASE SAVEPOINT syntax: " + originalQuery);

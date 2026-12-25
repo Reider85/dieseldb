@@ -22,7 +22,7 @@ public final class BulkErrorHandler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(BulkErrorHandler.class);
     private static final Pattern COLUMN = Pattern.compile(
-            "(?i)\\bcolumn\\s*:?\\s+['\"]?([A-Za-z_][A-Za-z0-9_]*)");
+            "(?i)\\bcolumn\\s*:?\\s+['\"]?([A-Z_][A-Z0-9_]*)");
     private static final AtomicLong LAST_SKIPPED = new AtomicLong();
     private static final AtomicReference<String> LAST_REPORT = new AtomicReference<>("");
 

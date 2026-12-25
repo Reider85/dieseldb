@@ -7,10 +7,10 @@ public final class SubqueryUnnester {
     private static final Pattern SELECT_FROM_WHERE = Pattern.compile(
             "(?is)^\\s*SELECT\\s+(.+?)\\s+FROM\\s+(.+?)\\s+WHERE\\s+(.+?)\\s*$");
     private static final Pattern QUALIFIED_EQUALITY = Pattern.compile(
-            "(?i)(?:^|\\s)(AND\\s+)?([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)?)"
-                    + "\\s*=\\s*([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)?)(?=\\s|$)");
+            "(?i)(?:^|\\s)(AND\\s+)?([A-Z_][A-Z0-9_]*(?:\\.[A-Z_][A-Z0-9_]*)?)"
+                    + "\\s*=\\s*([A-Z_][A-Z0-9_]*(?:\\.[A-Z_][A-Z0-9_]*)?)(?=\\s|$)");
     private static final Pattern SIMPLE_COLUMN = Pattern.compile(
-            "(?i)[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)?");
+            "(?i)[A-Z_][A-Z0-9_]*(?:\\.[A-Z_][A-Z0-9_]*)?");
     private static final Pattern UNSAFE_CLAUSE = Pattern.compile(
             "(?i)\\b(DISTINCT|GROUP|HAVING|ORDER|LIMIT|OFFSET|UNION|COUNT|SUM|AVG|MIN|MAX)\\b|\\(SELECT");
 

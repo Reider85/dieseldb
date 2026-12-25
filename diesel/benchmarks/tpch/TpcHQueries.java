@@ -67,12 +67,12 @@ public final class TpcHQueries {
     private static String columnName(String item) {
         String trimmed = item.trim();
         java.util.regex.Matcher alias = java.util.regex.Pattern
-                .compile("(?is)\\s+AS\\s+([A-Za-z_][A-Za-z0-9_$]*)\\s*$").matcher(trimmed);
+                .compile("(?is)\\s+AS\\s+([A-Z_][A-Z0-9_$]*)\\s*$").matcher(trimmed);
         if (alias.find()) {
             return alias.group(1).toUpperCase(java.util.Locale.ROOT);
         }
         java.util.regex.Matcher plain = java.util.regex.Pattern
-                .compile("(?i)^\\s*([A-Za-z_][A-Za-z0-9_$]*(?:\\.[A-Za-z_][A-Za-z0-9_$]*)?)\\s*$")
+                .compile("(?i)^\\s*([A-Z_][A-Z0-9_$]*(?:\\.[A-Z_][A-Z0-9_$]*)?)\\s*$")
                 .matcher(trimmed);
         if (plain.matches()) {
             String name = plain.group(1);

@@ -358,7 +358,7 @@ public final class CanonicalSqlRewriter {
         String trailing = item.substring(item.stripTrailing().length());
         String body = original;
         String alias = null;
-        Matcher as = Pattern.compile("(?is)^(.*?)\\s+AS\\s+([A-Za-z_][A-Za-z0-9_$]*)$").matcher(original);
+        Matcher as = Pattern.compile("(?is)^(.*?)\\s+AS\\s+([A-Z_][A-Z0-9_$]*)$").matcher(original);
         if (as.matches()) {
             body = as.group(1).trim();
             alias = as.group(2);
@@ -547,7 +547,7 @@ public final class CanonicalSqlRewriter {
 
     private boolean containsExpression(String body) {
         Matcher plainAggregate = Pattern.compile(
-                "(?i)^(SUM|AVG|COUNT|MIN|MAX)\\s*\\(\\s*(\\*|[A-Za-z_][A-Za-z0-9_.]*)\\s*\\)$")
+                "(?i)^(SUM|AVG|COUNT|MIN|MAX)\\s*\\(\\s*(\\*|[A-Z_][A-Z0-9_.]*)\\s*\\)$")
                 .matcher(body);
         if (plainAggregate.matches()) {
             return false;
@@ -578,7 +578,7 @@ public final class CanonicalSqlRewriter {
     }
 
     private static boolean isSimpleColumn(String text) {
-        return IDENT.matcher(text).matches() || text.matches("(?i)[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*");
+        return IDENT.matcher(text).matches() || text.matches("(?i)[A-Z_][A-Z0-9_$]*\\.[A-Z_][A-Z0-9_$]*");
     }
 
     private String marker(String expression, boolean afterAggregation) {

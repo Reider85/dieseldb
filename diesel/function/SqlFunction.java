@@ -206,7 +206,7 @@ public final class SqlFunction implements Serializable {
 
     private static ReturnColumn parseTableColumn(String part, int columnCount) {
         java.util.regex.Matcher column = java.util.regex.Pattern.compile(
-                "(?i)^\\s*(?:(\"[^\"]*\"|[A-Za-z_]\\w*)\\s+)?([\\w\\[\\]]+)\\s*$")
+                "(?i)^\\s*(?:(\"[^\"]*\"|[A-Z_]\\w*)\\s+)?([\\w\\[\\]]+)\\s*$")
                 .matcher(part.trim());
         if (!column.matches()) {
             throw new IllegalArgumentException("Invalid table function column: " + part);

@@ -74,7 +74,7 @@ public final class MaterializedViewDefinition {
 
     private static Set<String> extractSourceTables(String selectSql) {
         Set<String> tables = new LinkedHashSet<>();
-        Matcher matcher = Pattern.compile("\\b(?:FROM|JOIN)\\s+([A-Za-z_][A-Za-z0-9_$]*)",
+        Matcher matcher = Pattern.compile("\\b(?:FROM|JOIN)\\s+([A-Z_][A-Z0-9_$]*)",
                 Pattern.CASE_INSENSITIVE).matcher(selectSql);
         while (matcher.find()) {
             tables.add(matcher.group(1).toUpperCase(Locale.ROOT));

@@ -4,7 +4,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class NamedArgument {
-    private static final Pattern NAMED = Pattern.compile("(?is)^\\s*(\"[^\"]*\"|[A-Za-z_]\\w*)\\s*:=\\s*(.*)$");
+    private static final Pattern NAMED = Pattern.compile("(?is)^\\s*(\"[^\"]*\"|[A-Z_]\\w*)\\s*:=\\s*(.*)$");
 
     private final String name;
     private final String valueText;

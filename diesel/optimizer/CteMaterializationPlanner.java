@@ -100,7 +100,7 @@ public final class CteMaterializationPlanner {
             return null;
         }
         // Simple regex to find first FROM identifier
-        Pattern fromPattern = Pattern.compile("(?i)\\bFROM\\s+([A-Za-z_]\\w*|\"[^\"]+\")");
+        Pattern fromPattern = Pattern.compile("(?i)\\bFROM\\s+([A-Z_]\\w*|\"[^\"]+\")");
         Matcher matcher = fromPattern.matcher(cteSql);
         if (matcher.find()) {
             String tableName = matcher.group(1);
