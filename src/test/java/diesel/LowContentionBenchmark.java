@@ -75,10 +75,11 @@ class LowContentionBenchmark {
                 if (manager.waiterCount(HOT) > 0) {
                     sawWaiter.set(true);
                 }
-                Thread.sleep(1);
+                TestWaits.sleepForTiming(1);
             }
             assertTrue(sawWaiter.get(), "Detection-based mode must actually block the conflicting requester");
-            Thread.sleep(25);
+            // Keep the lock held briefly to measure the blocking duration.
+            TestWaits.sleepForTiming(25);
             manager.release(1L);
             requester.get(5, TimeUnit.SECONDS);
             assertNull(error.get());

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -67,9 +68,7 @@ public class CancelTimerTest {
         });
 
         // Wait for tx2 to start waiting
-        while (!tx2Started.get()) {
-            Thread.sleep(10);
-        }
+        TestWaitHelper.waitForCondition(tx2Started::get, Duration.ofSeconds(5));
 
         // Verify tx2 is waiting
         assertEquals(1, manager.waiterCount(RESOURCE));
@@ -117,9 +116,7 @@ public class CancelTimerTest {
         });
 
         // Wait for tx2 to start waiting
-        while (!tx2Started.get()) {
-            Thread.sleep(10);
-        }
+        TestWaitHelper.waitForCondition(tx2Started::get, Duration.ofSeconds(5));
 
         // Verify tx2 is waiting
         assertEquals(1, manager.waiterCount(RESOURCE));
@@ -169,9 +166,7 @@ public class CancelTimerTest {
         tx2Thread.start();
 
         // Wait for tx2 to start waiting
-        while (!tx2Started.get()) {
-            Thread.sleep(10);
-        }
+        TestWaitHelper.waitForCondition(tx2Started::get, Duration.ofSeconds(5));
 
         // Verify tx2 is waiting
         assertEquals(1, manager.waiterCount(RESOURCE));
@@ -202,15 +197,8 @@ public class CancelTimerTest {
      * Helper to wait for tx2 to succeed in getting the lock.
      * Polls periodically to avoid flaky tests due to thread scheduling.
      */
-    private void awaitSuccess(AtomicBoolean successFlag, long timeoutMs) throws InterruptedException {
-        long startTime = System.currentTimeMillis();
-        while (System.currentTimeMillis() - startTime < timeoutMs) {
-            if (successFlag.get()) {
-                return;
-            }
-            Thread.sleep(10);
-        }
-        // If we get here, tx2 did not get the lock within timeout
-        fail("tx2 did not get the lock within " + timeoutMs + "ms");
+    private void awaitSuccess(AtomicBoolean successFlag, long timeoutMs) {
+        TestWaitHelper.waitForCondition(successFlag::get, Duration.ofMillis(timeoutMs));
+        assertTrue(successFlag.get(), "tx2 did not get the lock within " + timeoutMs + "ms");
     }
 }

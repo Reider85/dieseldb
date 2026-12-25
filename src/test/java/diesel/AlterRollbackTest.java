@@ -8,6 +8,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.util.HashMap;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.nio.file.Path;
@@ -117,14 +118,11 @@ public class AlterRollbackTest {
         return null;
     }
 
-    private void awaitAlterState(String state, long timeoutMs) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline) {
-            if (findRow(state) != null) {
-                return;
-            }
-            Thread.sleep(10);
+    private void awaitAlterState(String state, long timeoutMs) {
+        TestWaitHelper.waitForConditionWithin(() -> findRow(state) != null,
+                Duration.ofMillis(timeoutMs));
+        if (findRow(state) == null) {
+            fail("timed out waiting for ALTER state " + state + "; status=" + alterStatus());
         }
-        fail("timed out waiting for ALTER state " + state + "; status=" + alterStatus());
     }
 }

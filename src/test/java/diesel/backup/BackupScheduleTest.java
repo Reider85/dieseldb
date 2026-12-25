@@ -1,9 +1,11 @@
 package diesel.backup;
 
+import diesel.TestWaitHelper;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -172,27 +174,20 @@ public class BackupScheduleTest {
     // Helpers
     // ------------------------------------------------------------------
 
-    private static void awaitAtLeast(AtomicInteger counter, int target, long timeoutMs)
-            throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (counter.get() < target && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20);
-        }
+    private static void awaitAtLeast(AtomicInteger counter, int target, long timeoutMs) {
+        TestWaitHelper.waitForConditionWithin(() -> counter.get() >= target,
+                Duration.ofMillis(timeoutMs));
         assertTrue(counter.get() >= target,
                 "counter did not reach " + target + " within " + timeoutMs + "ms");
     }
 
     /** Polls until the worker thread published the expected next run. */
-    private static void awaitNextRun(BackupScheduler scheduler, LocalDateTime expected)
-            throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 10_000;
-        while (System.currentTimeMillis() < deadline) {
-            if (expected.equals(scheduler.getNextRun())) {
-                return;
-            }
-            Thread.sleep(20);
+    private static void awaitNextRun(BackupScheduler scheduler, LocalDateTime expected) {
+        TestWaitHelper.waitForConditionWithin(() -> expected.equals(scheduler.getNextRun()),
+                Duration.ofSeconds(10));
+        if (!expected.equals(scheduler.getNextRun())) {
+            fail("next run did not become " + expected + " (was " + scheduler.getNextRun() + ")");
         }
-        fail("next run did not become " + expected + " (was " + scheduler.getNextRun() + ")");
     }
 
     /** Test clock whose instant can be pushed forward while the scheduler runs. */

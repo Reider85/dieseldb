@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -36,12 +37,8 @@ class ChainDeadlockTest {
     /**
      * Waits until the given exception reference is populated (victim was killed).
      */
-    private static DeadlockVictimException awaitVictim(AtomicReference<Exception> ref, long timeoutMs)
-            throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (ref.get() == null && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10);
-        }
+    private static DeadlockVictimException awaitVictim(AtomicReference<Exception> ref, long timeoutMs) {
+        TestWaitHelper.waitForConditionWithin(() -> ref.get() != null, Duration.ofMillis(timeoutMs));
         Exception e = ref.get();
         assertNotNull(e, "Victim transaction should have been killed within " + timeoutMs + "ms");
         assertTrue(e instanceof DeadlockVictimException, "Expected DeadlockVictimException but got: " + e);
@@ -51,19 +48,15 @@ class ChainDeadlockTest {
     /**
      * Waits until all CHAIN_SIZE waiters are registered in the lock manager.
      */
-    private static void awaitAllWaiting(LockManager manager) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 5000;
-        while (System.currentTimeMillis() < deadline) {
+    private static void awaitAllWaiting(LockManager manager) {
+        boolean registered = TestWaitHelper.waitForConditionWithin(() -> {
             int total = 0;
             for (String r : RESOURCES) {
                 total += manager.waiterCount(r);
             }
-            if (total == CHAIN_SIZE) {
-                return;
-            }
-            Thread.sleep(10);
-        }
-        fail("Expected " + CHAIN_SIZE + " waiters to be registered");
+            return total == CHAIN_SIZE;
+        }, Duration.ofSeconds(5));
+        assertTrue(registered, "Expected " + CHAIN_SIZE + " waiters to be registered");
     }
 
     @Test
@@ -163,10 +156,8 @@ class ChainDeadlockTest {
                 });
             }
 
-            long deadline = System.currentTimeMillis() + 5000;
-            while (manager.waiterCount(RESOURCES.get(1)) == 0 && System.currentTimeMillis() < deadline) {
-                Thread.sleep(10);
-            }
+            TestWaitHelper.waitForCondition(
+                    () -> manager.waiterCount(RESOURCES.get(1)) > 0, Duration.ofSeconds(5));
 
             // Chain is not a cycle -> no deadlock
             assertFalse(detector.detectAndResolveOnce());

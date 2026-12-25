@@ -80,7 +80,7 @@ public class OldVersionTimeoutTest {
         
         // Wait for timeout (30 seconds + buffer) with timeout annotation
         // Note: In real usage, the reaper runs periodically, so we need to wait for it to run
-        Thread.sleep(15000); // Additional wait for reaper to run
+        TestWaits.sleepForTiming(15000); // Additional wait for reaper to run
         
         // Release the pin (this should allow the version to be reaped)
         pinnedV1.close();
@@ -116,7 +116,7 @@ public class OldVersionTimeoutTest {
         assertEquals(2, registry.currentVersion());
         
         // Wait for timeout (30 seconds + buffer) with timeout annotation
-        Thread.sleep(15000); // Wait for reaper
+        TestWaits.sleepForTiming(15000); // Wait for reaper
         
         // Current version should still be accessible
         SchemaVersion v2 = registry.resolve(2);
@@ -176,7 +176,7 @@ public class OldVersionTimeoutTest {
         table.applySchemaChange(newColumns, newTypes, "ADD COLUMN NAME");
         
         // Wait for timeout (30 seconds + buffer) with timeout annotation
-        Thread.sleep(15000); // Wait for reaper
+        TestWaits.sleepForTiming(15000); // Wait for reaper
         
         // Closing should be idempotent
         assertDoesNotThrow(() -> {
@@ -229,7 +229,7 @@ public class OldVersionTimeoutTest {
         pin2.close();
         
         // Now version 1 can be reaped
-        Thread.sleep(15000); // Wait for reaper
+        TestWaits.sleepForTiming(15000); // Wait for reaper
         
         assertThrows(diesel.schema.SchemaVersionTimeoutException.class, () -> {
             registry.resolve(1);

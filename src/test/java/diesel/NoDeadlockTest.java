@@ -92,7 +92,8 @@ class NoDeadlockTest {
                         }
                     }
                     if (!done) {
-                        Thread.sleep(1);
+                        // Poll interval while checking for wait-for cycles in the live graph.
+                        TestWaits.sleepForTiming(1);
                     }
                 }
                 assertTrue(done, label + " workload " + workload + " did not finish");

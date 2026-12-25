@@ -6,6 +6,7 @@ import diesel.security.AuditBackend;
 import diesel.security.AuditRecord;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -70,14 +71,10 @@ public class AuditRetentionTest {
         AuditTestSupport.flush(database);
 
         // The consumer thread runs retention asynchronously; poll briefly.
-        List<Map<String, Object>> rows = null;
-        for (int i = 0; i < 20; i++) {
-            Thread.sleep(250);
-            rows = database.getTable(AuditBackend.AUDIT).getRows();
-            if (rows.size() <= 2) { // CREATE TABLE row + fresh audit row
-                break;
-            }
-        }
+        TestWaitHelper.waitForConditionWithin(() ->
+                database.getTable(AuditBackend.AUDIT).getRows().size() <= 2, // CREATE TABLE row + fresh audit row
+                Duration.ofSeconds(5));
+        List<Map<String, Object>> rows = database.getTable(AuditBackend.AUDIT).getRows();
         assertNotNull(rows);
         boolean oldGone = rows.stream().noneMatch(r -> "old-user".equals(r.get("USER_NAME")));
         boolean freshKept = rows.stream().anyMatch(r -> "new-user".equals(r.get("USER_NAME")));

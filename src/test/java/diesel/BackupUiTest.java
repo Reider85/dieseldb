@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -59,14 +61,15 @@ class BackupUiTest {
         assertTrue(started.body().get("status").getAsString().equals("RUNNING")
                 || started.body().get("status").getAsString().equals("SUCCESS"));
 
-        JsonObject status = null;
-        for (int attempt = 0; attempt < 100; attempt++) {
-            status = request("GET", AdminApiHandler.BACKUP_PATH, token, null).body();
-            if (!"RUNNING".equals(status.get("status").getAsString())) {
-                break;
+        TestWaitHelper.waitForConditionWithin(() -> {
+            try {
+                JsonObject current = request("GET", AdminApiHandler.BACKUP_PATH, token, null).body();
+                return !"RUNNING".equals(current.get("status").getAsString());
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
             }
-            Thread.sleep(50);
-        }
+        }, Duration.ofSeconds(5));
+        JsonObject status = request("GET", AdminApiHandler.BACKUP_PATH, token, null).body();
         assertNotNull(status);
         assertEquals("SUCCESS", status.get("status").getAsString(), status.toString());
         assertEquals("Backup completed successfully!", status.get("progress").getAsString());

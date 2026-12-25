@@ -8,6 +8,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.util.HashMap;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.nio.file.Path;
@@ -80,18 +81,14 @@ public class AlterProgressTest {
         assertEquals(Long.valueOf(ROWS), running.get("ROWS_TOTAL"));
 
         // ...and a partial percentage while batches are being copied.
-        boolean sawPartial = false;
-        long deadline = System.currentTimeMillis() + 30_000;
-        while (System.currentTimeMillis() < deadline && !sawPartial) {
+        boolean sawPartial = TestWaitHelper.waitForConditionWithin(() -> {
             Map<String, Object> current = findRow("RUNNING");
-            if (current != null) {
-                int percent = (int) current.get("PROGRESS_PERCENT");
-                sawPartial = percent > 0 && percent < 100;
+            if (current == null) {
+                return false;
             }
-            if (!sawPartial) {
-                Thread.sleep(5);
-            }
-        }
+            int percent = (int) current.get("PROGRESS_PERCENT");
+            return percent > 0 && percent < 100;
+        }, Duration.ofSeconds(30));
         assertTrue(sawPartial, "never observed a partial (0<percent<100) progress value; status="
                 + alterStatus());
 
@@ -153,16 +150,13 @@ public class AlterProgressTest {
         return null;
     }
 
-    private Map<String, Object> awaitAlterState(String state, long timeoutMs) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline) {
-            Map<String, Object> row = findRow(state);
-            if (row != null) {
-                return row;
-            }
-            Thread.sleep(10);
+    private Map<String, Object> awaitAlterState(String state, long timeoutMs) {
+        TestWaitHelper.waitForConditionWithin(() -> findRow(state) != null,
+                Duration.ofMillis(timeoutMs));
+        Map<String, Object> row = findRow(state);
+        if (row == null) {
+            fail("timed out waiting for ALTER state " + state + "; status=" + alterStatus());
         }
-        fail("timed out waiting for ALTER state " + state + "; status=" + alterStatus());
-        return null;
+        return row;
     }
 }

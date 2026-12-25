@@ -67,7 +67,8 @@ class NoWaitTest {
         AtomicInteger attempts = new AtomicInteger();
         try {
             pool.submit(() -> {
-                Thread.sleep(60);
+                // Hold the lock long enough for the retry loop to observe contention.
+                TestWaits.sleepForTiming(60);
                 manager.release(1L);
                 return null;
             });

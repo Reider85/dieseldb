@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -97,13 +98,12 @@ public class OnlineAlterTest {
             }
             writerWarmed.countDown();
             try {
-                while (!alterStarted.get()) {
-                    Thread.sleep(1);
-                }
+                TestWaitHelper.waitForCondition(alterStarted::get, Duration.ofSeconds(10));
                 while (!stopWorkers.get() && writerInserted.get() < 300) {
                     int id = 2_000_000 + writerInserted.getAndIncrement();
                     table.addRow(row(id, "during-" + id));
-                    Thread.sleep(2);
+                    // Pace concurrent writer inserts so reads overlap the ALTER copy.
+                    TestWaits.sleepForTiming(2);
                 }
             } catch (RuntimeException e) {
                 failures.add("writer: " + e);
@@ -135,7 +135,8 @@ public class OnlineAlterTest {
                         }
                         localReads++;
                         reads.incrementAndGet();
-                        Thread.sleep(READER_PAUSE_MS);
+                        // Pace concurrent reads so they overlap the ALTER copy.
+                        TestWaits.sleepForTiming(READER_PAUSE_MS);
                     }
                 } catch (RuntimeException e) {
                     failures.add("reader: " + e);
@@ -206,17 +207,22 @@ public class OnlineAlterTest {
         return (List<Map<String, Object>>) database.executeQuery("ALTER STATUS", null);
     }
 
-    private Map<String, Object> awaitAlterState(String state, long timeoutMs) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline) {
-            for (Map<String, Object> row : alterStatus()) {
-                if (TABLE.equals(row.get("TABLE_NAME")) && state.equals(row.get("STATE"))) {
-                    return row;
-                }
-            }
-            Thread.sleep(10);
+    private Map<String, Object> awaitAlterState(String state, long timeoutMs) {
+        TestWaitHelper.waitForConditionWithin(() -> findAlterState(state) != null,
+                Duration.ofMillis(timeoutMs));
+        Map<String, Object> row = findAlterState(state);
+        if (row == null) {
+            fail("timed out waiting for ALTER state " + state + "; status=" + alterStatus());
         }
-        fail("timed out waiting for ALTER state " + state + "; status=" + alterStatus());
+        return row;
+    }
+
+    private Map<String, Object> findAlterState(String state) {
+        for (Map<String, Object> row : alterStatus()) {
+            if (TABLE.equals(row.get("TABLE_NAME")) && state.equals(row.get("STATE"))) {
+                return row;
+            }
+        }
         return null;
     }
 }

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -75,8 +76,8 @@ class LockManagerTest {
             }
         });
         
-        // Give tx2 time to start waiting
-        Thread.sleep(500);
+        // Wait for tx2 to start waiting
+        TestWaitHelper.waitForCondition(() -> manager.waiterCount(TEST_RESOURCE) >= 1, Duration.ofSeconds(2));
         
         // Verify tx2 is waiting (before releasing tx1's lock)
         assertEquals(1, manager.waiterCount(TEST_RESOURCE));

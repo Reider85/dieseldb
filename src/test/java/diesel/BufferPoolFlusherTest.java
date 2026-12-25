@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import static org.junit.jupiter.api.Assertions.*;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
@@ -32,14 +33,9 @@ public class BufferPoolFlusherTest {
     /**
      * Polls a condition until true or timeout. Replaces fixed sleeps for robust async testing.
      */
-    private static void awaitTrue(BooleanSupplier condition, long timeoutMs, String message) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (!condition.getAsBoolean()) {
-            if (System.currentTimeMillis() >= deadline) {
-                fail(message);
-            }
-            Thread.sleep(10);
-        }
+    private static void awaitTrue(BooleanSupplier condition, long timeoutMs, String message) {
+        TestWaitHelper.waitForConditionWithin(condition::getAsBoolean, Duration.ofMillis(timeoutMs));
+        assertTrue(condition.getAsBoolean(), message);
     }
 
     @BeforeEach
@@ -120,9 +116,9 @@ public class BufferPoolFlusherTest {
         PinnedPage pinned = pool.insert(page);
         assertTrue(page.isDirty());
 
-        // Wait for flush cycle
+        // Wait for one background flush cycle; the pinned page must remain dirty.
         try {
-            Thread.sleep(100);
+            TestWaits.sleepForTiming(100);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

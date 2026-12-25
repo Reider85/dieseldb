@@ -8,6 +8,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -104,7 +105,8 @@ public class AlterLockTest {
         }, "lock-gate-writer");
         writer.start();
         try {
-            Thread.sleep(250);
+            // Fixed observation window: assert the gate still blocks after 250ms.
+            TestWaits.sleepForTiming(250);
             assertFalse(writerDone.get(), "writer must block while SHARED gate is armed");
         } finally {
             table.endAlterGate(diesel.schema.AlterLockMode.SHARED);
@@ -129,7 +131,8 @@ public class AlterLockTest {
         }, "lock-gate-reader");
         reader.start();
         try {
-            Thread.sleep(250);
+            // Fixed observation window: assert the gate still blocks after 250ms.
+            TestWaits.sleepForTiming(250);
             assertFalse(readerDone.get(), "reader must block while EXCLUSIVE gate is armed");
         } finally {
             table.endAlterGate(diesel.schema.AlterLockMode.EXCLUSIVE);
@@ -338,14 +341,10 @@ public class AlterLockTest {
 
     // ─── helpers ───────────────────────────────────────────────────────
 
-    private void awaitGateArmed(Table table, long timeoutMs) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (System.currentTimeMillis() < deadline) {
-            if (table.isAlterGateArmed()) {
-                return;
-            }
-            Thread.sleep(5);
+    private void awaitGateArmed(Table table, long timeoutMs) {
+        TestWaitHelper.waitForConditionWithin(table::isAlterGateArmed, Duration.ofMillis(timeoutMs));
+        if (!table.isAlterGateArmed()) {
+            fail("ALTER never armed its LOCK gate within " + timeoutMs + " ms");
         }
-        fail("ALTER never armed its LOCK gate within " + timeoutMs + " ms");
     }
 }

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -89,9 +90,7 @@ public class LockTimeoutConfigTest {
         });
 
         // Wait for tx2 to start waiting
-        while (!tx2Started.get()) {
-            Thread.sleep(10);
-        }
+        TestWaitHelper.waitForCondition(tx2Started::get, Duration.ofSeconds(5));
 
         // Measure elapsed time until timeout
         long startTime = System.currentTimeMillis();
@@ -152,15 +151,10 @@ public class LockTimeoutConfigTest {
      * Helper to wait for an exception to be thrown in the AtomicReference.
      * Polls periodically to avoid flaky tests due to thread scheduling.
      */
-    private void awaitThrow(AtomicReference<Exception> exceptionRef, long timeoutMs) throws InterruptedException {
-        long startTime = System.currentTimeMillis();
-        while (System.currentTimeMillis() - startTime < timeoutMs) {
-            if (exceptionRef.get() != null) {
-                return;
-            }
-            Thread.sleep(10);
+    private void awaitThrow(AtomicReference<Exception> exceptionRef, long timeoutMs) {
+        TestWaitHelper.waitForConditionWithin(() -> exceptionRef.get() != null, Duration.ofMillis(timeoutMs));
+        if (exceptionRef.get() == null) {
+            fail("Expected LockTimeoutException was not thrown within " + timeoutMs + "ms");
         }
-        // If we get here, no exception was thrown within timeout
-        fail("Expected LockTimeoutException was not thrown within " + timeoutMs + "ms");
     }
 }

@@ -51,7 +51,7 @@ public class VirtualThreadMemoryTest {
     private static void forceGc() throws InterruptedException {
         for (int i = 0; i < 3; i++) {
             System.gc();
-            Thread.sleep(100);
+            diesel.TestWaits.sleepForTiming(100);
         }
     }
 }

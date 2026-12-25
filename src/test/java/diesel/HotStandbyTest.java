@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -156,23 +157,14 @@ public class HotStandbyTest {
 
     /** Polls {@code SELECT COUNT(*)} until it reaches {@code expected}. */
     static boolean awaitCount(Database db, long expected, long timeoutMs) {
-        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
-        while (System.nanoTime() < deadline) {
+        return TestWaitHelper.waitForConditionWithin(() -> {
             try {
-                if (countOf(db, "SELECT COUNT(*) FROM T") >= expected) {
-                    return true;
-                }
+                return countOf(db, "SELECT COUNT(*) FROM T") >= expected;
             } catch (RuntimeException ignored) {
                 // table may not be visible for a moment during apply
-            }
-            try {
-                Thread.sleep(5);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
                 return false;
             }
-        }
-        return false;
+        }, Duration.ofMillis(timeoutMs));
     }
 
     static void closeQuietly(Object closeable) {

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -34,12 +35,8 @@ class DeadlockTest {
     /**
      * Waits until the given exception reference is populated (victim was killed).
      */
-    private static DeadlockVictimException awaitVictim(AtomicReference<Exception> ref, long timeoutMs)
-            throws InterruptedException {
-        long deadline = System.currentTimeMillis() + timeoutMs;
-        while (ref.get() == null && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10);
-        }
+    private static DeadlockVictimException awaitVictim(AtomicReference<Exception> ref, long timeoutMs) {
+        TestWaitHelper.waitForConditionWithin(() -> ref.get() != null, Duration.ofMillis(timeoutMs));
         Exception e = ref.get();
         assertNotNull(e, "Victim transaction should have been killed within " + timeoutMs + "ms");
         assertTrue(e instanceof DeadlockVictimException, "Expected DeadlockVictimException but got: " + e);
@@ -90,11 +87,9 @@ class DeadlockTest {
             });
 
             // Wait until both waiters are registered in the lock manager
-            long deadline = System.currentTimeMillis() + 5000;
-            while ((manager.waiterCount(RESOURCE1) == 0 || manager.waiterCount(RESOURCE2) == 0)
-                    && System.currentTimeMillis() < deadline) {
-                Thread.sleep(10);
-            }
+            TestWaitHelper.waitForCondition(
+                    () -> manager.waiterCount(RESOURCE1) > 0 && manager.waiterCount(RESOURCE2) > 0,
+                    Duration.ofSeconds(5));
             assertEquals(1, manager.waiterCount(RESOURCE1));
             assertEquals(1, manager.waiterCount(RESOURCE2));
 
@@ -219,10 +214,8 @@ class DeadlockTest {
         });
 
         // Wait until tx2 is registered as a waiter on r1
-        long deadline = System.currentTimeMillis() + 5000;
-        while (manager.waiterCount(RESOURCE1) == 0 && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10);
-        }
+        TestWaitHelper.waitForCondition(
+                () -> manager.waiterCount(RESOURCE1) > 0, Duration.ofSeconds(5));
 
         // Wait-for edge: tx2 -> tx1 (tx2 waits for a lock held by tx1)
         var edges = manager.getWaitForEdges();

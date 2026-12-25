@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * and the latest commit, reproduces exactly the committed state at that
  * instant.
  *
- * <p>The scenario anchors the clock with {@code Thread.sleep} gaps between
+ * <p>The scenario anchors the clock with {@code TestWaits.sleepForTiming} gaps between
  * phases (no wall-bound assertion — only the ordering of real timestamps
  * matters), then restores to a target captured <i>between</i> phase 1 and
  * phase 2. Phase 1 must be visible; phase 2 (committed after the target) must
@@ -97,7 +97,7 @@ public class PitrTest {
         takeFullBackup();
 
         // Phase 1: committed AFTER the backup but BEFORE the target.
-        Thread.sleep(30);
+        TestWaits.sleepForTiming(30);
         for (long id = 4; id <= 6; id++) {
             UUID tx = begin();
             database.executeQuery("INSERT INTO T (ID, NAME) VALUES (" + id + ", 'early-" + id + "')", tx);
@@ -105,11 +105,11 @@ public class PitrTest {
         }
 
         // The PITR target is captured between phase 1 and phase 2.
-        Thread.sleep(30);
+        TestWaits.sleepForTiming(30);
         long targetTs = System.currentTimeMillis();
 
         // Phase 2: committed AFTER the target (must NOT appear after restore).
-        Thread.sleep(30);
+        TestWaits.sleepForTiming(30);
         for (long id = 7; id <= 9; id++) {
             UUID tx = begin();
             database.executeQuery("INSERT INTO T (ID, NAME) VALUES (" + id + ", 'late-" + id + "')", tx);

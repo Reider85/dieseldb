@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -93,10 +94,8 @@ class DeadlockOverheadTest {
             }
 
             // Wait until waiters are registered
-            long deadline = System.currentTimeMillis() + 5000;
-            while (manager.waiterCount(RESOURCE_PREFIX + 10) == 0 && System.currentTimeMillis() < deadline) {
-                Thread.sleep(10);
-            }
+            TestWaitHelper.waitForCondition(
+                    () -> manager.waiterCount(RESOURCE_PREFIX + 10) > 0, Duration.ofSeconds(5));
             assertEquals(1, manager.waiterCount(RESOURCE_PREFIX + 10));
 
             // Warmup passes for JIT, then min-of-10 filters scheduler spikes under load
@@ -155,7 +154,8 @@ class DeadlockOverheadTest {
             }
             
             // Let workers run for the test duration
-            Thread.sleep(TEST_DURATION_MS);
+            // Benchmark workload duration: no observable state to poll, workers must run for this long.
+            TestWaits.sleepForTiming(TEST_DURATION_MS);
             
             // Stop workers
             endTime.set(0); // Signal to stop
@@ -201,7 +201,8 @@ class DeadlockOverheadTest {
                     manager.acquire(resource, LockMode.S, txid);
                     
                     // Simulate some work
-                    Thread.sleep(1);
+                    // Simulated per-operation work in the overhead benchmark.
+                    TestWaits.sleepForTiming(1);
                     
                     manager.release(txid);
                     operationsCompleted.incrementAndGet();

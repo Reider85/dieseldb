@@ -54,7 +54,8 @@ class ConcurrentRefreshTest {
         try {
             Future<Object> refresh = executor.submit(() ->
                     database.executeQuery("REFRESH MATERIALIZED VIEW MV_CONC CONCURRENTLY", null));
-            Thread.sleep(500);
+            // Ensure REFRESH CONCURRENTLY is inside its injected 1500ms delay window.
+            TestWaits.sleepForTiming(500);
 
             long start = System.nanoTime();
             List<Map<String, Object>> rows = select("SELECT id FROM MV_CONC WHERE id = 1");

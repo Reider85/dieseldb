@@ -1,5 +1,6 @@
 package diesel;
 
+import java.time.Duration;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -53,10 +54,8 @@ class PersistFlusherTest {
                     "auto-commit inserts must mark the table dirty for write-behind "
                             + "(or already be flushed by it)");
 
-            long deadline = System.currentTimeMillis() + 5_000;
-            while (table.hasPendingPersist() && System.currentTimeMillis() < deadline) {
-                Thread.sleep(20);
-            }
+            TestWaitHelper.waitForConditionWithin(
+                    () -> !table.hasPendingPersist(), Duration.ofSeconds(5));
             assertFalse(table.hasPendingPersist(),
                     "background flusher must clear pending persist within 5s");
 

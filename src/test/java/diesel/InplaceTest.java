@@ -8,6 +8,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.util.HashMap;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.nio.file.Path;
@@ -203,22 +204,14 @@ public class InplaceTest {
     /** Waits until the background strip physically removed the dropped keys. */
     private void awaitPhysicallyStripped() {
         Table table = database.getTable(TABLE);
-        long deadline = System.currentTimeMillis() + 15_000;
-        while (System.currentTimeMillis() < deadline) {
-            // getLiveRows reads the in-memory mirror - exactly what compact()
-            // rewrites; getRows() may rescan the CSV file, whose rewrite lags
-            // behind on the background flusher.
-            boolean stripped = table.getLiveRows().stream().noneMatch(r -> r.containsKey("NAME"));
-            if (stripped) {
-                return;
-            }
-            try {
-                Thread.sleep(20);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                fail("interrupted while waiting for physical strip");
-            }
+        // getLiveRows reads the in-memory mirror - exactly what compact()
+        // rewrites; getRows() may rescan the CSV file, whose rewrite lags
+        // behind on the background flusher.
+        TestWaitHelper.waitForConditionWithin(() ->
+                table.getLiveRows().stream().noneMatch(r -> r.containsKey("NAME")),
+                Duration.ofSeconds(15));
+        if (table.getLiveRows().stream().anyMatch(r -> r.containsKey("NAME"))) {
+            fail("dropped column keys still materialized after 15s (background strip)");
         }
-        fail("dropped column keys still materialized after 15s (background strip)");
     }
 }
