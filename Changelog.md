@@ -1517,3 +1517,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.7.1 Fix SonarQube S106 part 3/3: replace direct stdout/stderr with SLF4J logger in engine and server classes
 
 3.7.2 Fix SonarQube S5869 part 1/2: remove duplicate case ranges in case-insensitive character classes
+
+3.7.3 Fix SonarQube S5869 part 2/2: remove duplicate case ranges in case-insensitive character classes

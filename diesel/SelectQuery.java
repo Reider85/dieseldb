@@ -6885,7 +6885,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     private String substituteOuterReferences(String query, Map<String, Object> outerRow) {
-        Matcher matcher = Pattern.compile("(?i)\\b([A-Za-z_]\\w*)\\.([A-Za-z_]\\w*)\\b").matcher(query);
+        Matcher matcher = Pattern.compile("(?i)\\b([A-Z_]\\w*)\\.([A-Z_]\\w*)\\b").matcher(query);
         StringBuilder result = new StringBuilder();
         while (matcher.find()) {
             String prefix = matcher.group(1);
@@ -6913,7 +6913,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     private String substituteLateralReferences(String query, Map<String, Object> outerRow) {
-        Matcher matcher = Pattern.compile("(?i)\\b([A-Za-z_]\\w*)\\.([A-Za-z_]\\w*)\\b").matcher(query);
+        Matcher matcher = Pattern.compile("(?i)\\b([A-Z_]\\w*)\\.([A-Z_]\\w*)\\b").matcher(query);
         Map<String, Object> byLowerCaseKey = new HashMap<>();
         for (Map.Entry<String, Object> entry : outerRow.entrySet()) {
             byLowerCaseKey.put(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue());

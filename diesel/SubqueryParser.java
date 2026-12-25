@@ -466,7 +466,7 @@ public class SubqueryParser {
             return;
         }
         String selectPart = subQuery.substring(SqlKeywords.SELECT.length(), fromIndex).trim();
-        Pattern columnNamePattern = Pattern.compile("(?i)(?:AS\\s+)?([A-Za-z_]\\w*)\\s*$");
+        Pattern columnNamePattern = Pattern.compile("(?i)(?:AS\\s+)?([A-Z_]\\w*)\\s*$");
         for (String item : resolver.splitCommaSeparatedItems(selectPart)) {
             Matcher matcher = columnNamePattern.matcher(item.trim());
             if (matcher.find()) {
@@ -1352,7 +1352,7 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
             return parseGroupedCondition(condStr, ctx, effectiveTableName, conjunction, not);
         }
         Pattern scalarSubQuery = Pattern.compile(
-                "(?is)^\\s*[A-Za-z_][A-Za-z0-9_.]*\\s*(<>|!=|>=|<=|=|>|<)\\s*\\(\\s*SELECT\\b.*");
+                "(?is)^\\s*[A-Z_][A-Z0-9_.]*\\s*(<>|!=|>=|<=|=|>|<)\\s*\\(\\s*SELECT\\b.*");
         if (scalarSubQuery.matcher(condStr).matches()) {
             return parseSubQueryCondition(condStr, withDefaultTableName(ctx, effectiveTableName), conjunction, not);
         }
@@ -1516,7 +1516,7 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
 
     private QueryParser.Condition parseSubQueryCondition(String condStr, ParseContext ctx, String conjunction, boolean not) {
         String withoutTrailingAlias = condStr.replaceAll(
-                "(?is)\\s+AS\\s+[A-Za-z_][A-Za-z0-9_$]*\\s*$", "").trim();
+                "(?is)\\s+AS\\s+[A-Z_][A-Z0-9_$]*\\s*$", "").trim();
         Pattern subQueryPattern = Pattern.compile(
                 "(?is)^(.+?)\\s*(<>|!=|>=|<=|=|>|<|\\bLIKE\\b|NOT\\s+LIKE)\\s*\\(\\s*(SELECT\\b.*)\\)\\s*$",
                 Pattern.DOTALL);

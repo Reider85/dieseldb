@@ -15,8 +15,8 @@ public final class DistributedAggregate {
     }
 
     private static final Pattern ITEM = Pattern.compile(
-            "(?is)^\\s*(COUNT|SUM|MIN|MAX|AVG)\\s*\\(\\s*(\\*|[A-Za-z_][A-Za-z0-9_$.]*)\\s*\\)"
-                    + "(?:\\s+(?:AS\\s+)?([A-Za-z_][A-Za-z0-9_]*))?\\s*$");
+            "(?is)^\\s*(COUNT|SUM|MIN|MAX|AVG)\\s*\\(\\s*(\\*|[A-Z_][A-Z0-9_$.]*)\\s*\\)"
+                    + "(?:\\s+(?:AS\\s+)?([A-Z_][A-Z0-9_]*))?\\s*$");
     private static final Pattern ANY_AGGREGATE = Pattern.compile(
             "(?i)\\b(COUNT|SUM|MIN|MAX|AVG)\\s*\\(");
 

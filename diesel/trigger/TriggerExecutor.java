@@ -19,11 +19,11 @@ import java.util.regex.Pattern;
 public final class TriggerExecutor {
     private static final ThreadLocal<Boolean> IN_BODY = new ThreadLocal<>();
     private static final Pattern OLD_REFERENCE =
-            Pattern.compile("(?i)\\bOLD\\.([A-Za-z_][A-Za-z0-9_]*)");
+            Pattern.compile("(?i)\\bOLD\\.([A-Z_][A-Z0-9_]*)");
     private static final Pattern NEW_REFERENCE =
             Pattern.compile("(?i)\\bNEW\\.");
     private static final Pattern SELECT_ITEM =
-            Pattern.compile("(?is)^\\s*(.*?)\\s+AS\\s+(\"?[A-Za-z_][A-Za-z0-9_]*\"?)\\s*$");
+            Pattern.compile("(?is)^\\s*(.*?)\\s+AS\\s+(\"?[A-Z_][A-Z0-9_]*\"?)\\s*$");
 
     private TriggerExecutor() {
         throw new AssertionError("Utility class, do not instantiate");

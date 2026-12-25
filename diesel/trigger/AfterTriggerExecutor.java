@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 /** Fires row-level AFTER triggers for their side effects (prompt4 #98, R3-028). */
 public final class AfterTriggerExecutor {
     private static final Pattern REFERENCE =
-            Pattern.compile("(?i)\\b(OLD|NEW)\\.([A-Za-z_][A-Za-z0-9_]*)");
+            Pattern.compile("(?i)\\b(OLD|NEW)\\.([A-Z_][A-Z0-9_]*)");
 
     private AfterTriggerExecutor() {
         throw new AssertionError("Utility class, do not instantiate");

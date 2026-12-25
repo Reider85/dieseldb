@@ -17,7 +17,7 @@ public final class MaskingApplier {
     private static final Pattern SELECT_STATEMENT = Pattern.compile(
             "(?is)^\\s*(?:EXPLAIN\\s+(?:(?:ANALYZE|VERBOSE)\\s+){0,2})?SELECT\\b");
     private static final Pattern TABLE_NAME = Pattern.compile(
-            "(?is)\\bFROM\\s+(\"[^\"]*\"|[A-Za-z_]\\w*)");
+            "(?is)\\bFROM\\s+(\"[^\"]*\"|[A-Z_]\\w*)");
 
     private MaskingApplier() {
     }

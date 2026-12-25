@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 public final class ViewDefinition {
 
     private static final Pattern SOURCE_TABLE = Pattern.compile(
-            "\\b(?:FROM|JOIN)\\s+([A-Za-z_][A-Za-z0-9_$]*)", Pattern.CASE_INSENSITIVE);
+            "\\b(?:FROM|JOIN)\\s+([A-Z_][A-Z0-9_$]*)", Pattern.CASE_INSENSITIVE);
 
     private final String viewName;
     private final String selectSql;
