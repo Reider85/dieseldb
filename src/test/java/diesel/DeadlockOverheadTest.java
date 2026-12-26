@@ -28,7 +28,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag("concurrency")
 class DeadlockOverheadTest {
 
-    private static final int NUM_TRANSACTIONS = 1000;
     private static final int NUM_THREADS = 64;
     private static final String RESOURCE_PREFIX = "table:TEST_";
     private static final long TEST_DURATION_MS = 2000; // 2 seconds per run

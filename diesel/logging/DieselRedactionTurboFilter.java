@@ -5,8 +5,6 @@ import ch.qos.logback.classic.turbo.TurboFilter;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.core.spi.FilterReply;
 import org.slf4j.Marker;
-import java.util.regex.Pattern;
-import java.util.regex.Matcher;
 
 /**
  * TurboFilter for redacting sensitive information from log messages.
@@ -21,18 +19,10 @@ import java.util.regex.Matcher;
  */
 public class DieselRedactionTurboFilter extends TurboFilter {
     
-    private static final Pattern SECRET_KEY_PATTERN = Pattern.compile(
-        ".*(password|passwd|secret|token|privateKey|keystore\\.password|truststore\\.password).*"
-    );
-    
-    private static final Pattern CONFIG_VALUE_PATTERN = Pattern.compile(
-        "Config: (.+) = (.+)"
-    );
-    
-    private static final Pattern TLS_PASSWORD_PATTERN = Pattern.compile(
-        "tls\\..*password|audit\\.archive\\.dir"
-    );
-    
+    // Placeholders for the planned redaction logic (see TODO in decide() below).
+    // Suppressed because start()/stop()/setEnabled() maintain the filter lifecycle state
+    // ahead of that implementation, while decide() currently returns NEUTRAL.
+    @SuppressWarnings("unused")
     private boolean enabled = true;
     
     @Override

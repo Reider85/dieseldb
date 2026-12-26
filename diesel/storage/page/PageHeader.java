@@ -38,22 +38,6 @@ public final class PageHeader {
     public static final byte PAGE_TYPE_NORMAL = 0;
     public static final byte PAGE_TYPE_CATALOG = 1; // reserved for prompt 9
     
-    // Field offsets
-    private static final int OFFSET_MAGIC = 0;
-    private static final int OFFSET_FORMAT_VERSION = 4;
-    private static final int OFFSET_PAGE_TYPE = 6;
-    private static final int OFFSET_FLAGS = 7;
-    private static final int OFFSET_TABLESPACE_ID = 8;
-    private static final int OFFSET_FILE_ID = 16;
-    private static final int OFFSET_PAGE_NUM = 24;
-    private static final int OFFSET_LSN = 32;
-    private static final int OFFSET_CHECKSUM = 40;
-    private static final int OFFSET_SLOT_COUNT = 44;
-    private static final int OFFSET_FREE_SPACE_START = 48;
-    private static final int OFFSET_FREE_SPACE_END = 52;
-    private static final int OFFSET_PAGE_SIZE = 56;
-    private static final int OFFSET_RESERVED = 60;
-
     // Fields
     private final int magicValue;
     private final short formatVersion;

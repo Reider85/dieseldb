@@ -274,16 +274,10 @@ class QueryParser {
     // Partition syntax patterns
     private static final Pattern PARTITION_BY_PATTERN = Pattern.compile(
             "(?i)PARTITION\\s+BY\\s+(RANGE|LIST|HASH)\\s*\\(\\s*(" + IDENTIFIER_PATTERN + ")\\s*\\)");
-    private static final Pattern PARTITION_OF_PATTERN = Pattern.compile(
-            "(?i)\\bPARTITION\\s+OF\\s+(" + IDENTIFIER_PATTERN + ")\\s+FOR\\s+VALUES\\s+(RANGE|LIST|HASH)\\s*\\(([^)]+)\\)\\s*$");
-    private static final Pattern PARTITION_DEFAULT_PATTERN = Pattern.compile(
-            "(?i)\\bPARTITION\\s+OF\\s+(" + IDENTIFIER_PATTERN + ")\\s+DEFAULT\\s*$");
     private static final Pattern CREATE_PARTITIONED_TABLE_PATTERN = Pattern.compile(
             "CREATE\\s+TABLE\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\((?:[^()]|\\([^()]*\\))*\\)\\s*PARTITION\\s+BY\\s+(RANGE|LIST|HASH)\\s*\\(\\s*(" + IDENTIFIER_PATTERN + ")\\s*\\)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PARTITION_DEFINITION_PATTERN = Pattern.compile(
             "(?i)PARTITION\\s+(" + IDENTIFIER_PATTERN + ")\\s+VALUES\\s+(LESS\\s+THAN\\s*\\(([^)]*)\\)|IN\\s*\\(([^)]*)\\))");
-    private static final Pattern PARTITION_MAXVALUE_PATTERN = Pattern.compile(
-            "(?i)VALUES\\s+LESS\\s+THAN\\s*\\(MAXVALUE\\)");
     private static final Pattern HASH_PARTITION_PATTERN = Pattern.compile(
             "(?i)PARTITION\\s+BY\\s+HASH\\s*\\(\\s*(" + IDENTIFIER_PATTERN + ")\\s*\\)\\s+PARTITIONS\\s+(\\d+)");
     private static final Pattern CREATE_SHARDED_TABLE_PATTERN = Pattern.compile(

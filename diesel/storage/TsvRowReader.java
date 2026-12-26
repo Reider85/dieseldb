@@ -48,7 +48,6 @@ public class TsvRowReader implements DelimitedRowReader {
     private String nextLine;
     private boolean finished;
     private int[] columnMapping;
-    private boolean headerRead;
     private long scannedLineNumber;
     private long currentRowLine;
     private long lineNumber;
@@ -100,7 +99,6 @@ public class TsvRowReader implements DelimitedRowReader {
         this.converters = buildConverters();
         this.finished = false;
         this.nextLine = null;
-        this.headerRead = false;
         this.scannedLineNumber = 0;
         this.currentRowLine = 0;
         this.lineNumber = 0;
@@ -188,7 +186,6 @@ public class TsvRowReader implements DelimitedRowReader {
             }
         }
         buildColumnMapping(headerList);
-        headerRead = true;
         return headerList;
     }
 
@@ -307,7 +304,6 @@ LOGGER.warn(msg);
     @Override
     public void initPartition(int[] mapping, long firstDataLine) {
         this.columnMapping = java.util.Arrays.copyOf(mapping, mapping.length);
-        this.headerRead = true;
         this.scannedLineNumber = firstDataLine - 1;
         this.currentRowLine = firstDataLine - 1;
     }

@@ -14,7 +14,6 @@ import diesel.Database;
 public class PartitionManager {
     private static final Logger LOGGER = LoggerFactory.getLogger(PartitionManager.class);
     
-    private final Database database;
     private final String parentTableName;
     private final PartitionType partitionType;
     private final String partitionColumn;
@@ -54,7 +53,6 @@ public class PartitionManager {
     public PartitionManager(Database database, String parentTableName, 
                            PartitionType partitionType, String partitionColumn,
                            List<Partition> partitions, Partition defaultPartition) {
-        this.database = database;
         this.parentTableName = parentTableName;
         this.partitionType = partitionType;
         this.partitionColumn = partitionColumn;

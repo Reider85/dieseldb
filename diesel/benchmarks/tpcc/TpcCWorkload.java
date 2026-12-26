@@ -49,7 +49,6 @@ public final class TpcCWorkload {
         }
     }
 
-    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final BigDecimal ONE = BigDecimal.ONE;
 
     private final Database db;

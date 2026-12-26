@@ -1525,3 +1525,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.7.5 Fix SonarQube S2925 part 2/2: replace remaining 59 Thread.sleep calls in 28 test files with Awaitility waits and isolated timing helper
 
 3.7.6 Fix SonarQube S6206: convert 95 immutable classes to records
+
+3.7.7 Fix SonarQube S1068: remove 91 unused private fields

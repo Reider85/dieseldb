@@ -18,7 +18,6 @@ public class ScramSha256 {
 
     private static final String HMAC_SHA256_ALGORITHM = "HmacSHA256";
 
-    private static final String SCRAM_MECHANISM = "SCRAM-SHA-256";
     private static final int ITERATION_COUNT = 4096;
     private static final int KEY_LENGTH = 32;
     private static final int SALT_LENGTH = 16;

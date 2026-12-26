@@ -64,9 +64,6 @@ public final class AvroBufferConfig {
     public static final String STRATEGY_TIME = "time";
     public static final String STRATEGY_FORCED = "forced";
 
-    private static final java.util.Set<String> VALID_STRATEGIES =
-            java.util.Set.of(STRATEGY_SIZE, STRATEGY_TIME, STRATEGY_FORCED);
-
     private final int writeBufferSize;
     private final int readBufferSize;
     private final FlushStrategy flushStrategy;

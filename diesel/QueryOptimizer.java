@@ -53,14 +53,11 @@ public final class QueryOptimizer {
     private static final double  DEFAULT_THRESHOLD   = 0.5;  // replan when actual/est < 0.5 or > 2.0
     private static final boolean DEFAULT_LEARNING    = true;
     private static final int     DEFAULT_CACHE_SIZE  = 256;
-    private static final int     DEFAULT_SAMPLING    = 4096;
 
     /* ──────────────── loaded config ──────────────── */
     private static boolean enabled       = DEFAULT_ENABLED;
     private static double  threshold     = DEFAULT_THRESHOLD;
     private static boolean learning      = DEFAULT_LEARNING;
-    private static int     cacheSize     = DEFAULT_CACHE_SIZE;
-    private static int     samplingRows  = DEFAULT_SAMPLING;
 
     /* ──────────────── singleton (stateless) ──────────────── */
     private static final QueryOptimizer INSTANCE = new QueryOptimizer();
@@ -158,10 +155,6 @@ public final class QueryOptimizer {
             if (rawThreshold != null) threshold = Double.parseDouble(rawThreshold.trim());
             String rawLearning = props.getProperty(LEARNING_KEY);
             if (rawLearning != null) learning = Boolean.parseBoolean(rawLearning.trim());
-            String rawCache = props.getProperty(CACHE_SIZE_KEY);
-            if (rawCache != null) cacheSize = Integer.parseInt(rawCache.trim());
-            String rawSample = props.getProperty(SAMPLING_KEY);
-            if (rawSample != null) samplingRows = Integer.parseInt(rawSample.trim());
         } catch (Exception ignored) {
             LOGGER.debug("Adaptive config error, using defaults: " + ignored.getMessage());
         }
@@ -174,7 +167,6 @@ public final class QueryOptimizer {
     static void setEnabledForTest(boolean v) { enabled = v; }
     static void setThresholdForTest(double v) { threshold = v; }
     static void setLearningForTest(boolean v) { learning = v; }
-    static void setSamplingForTest(int v)     { samplingRows = v; }
     static void clearCacheForTest()           { planCache.clear(); }
 
     /* ──────────────────────────────────────────────
@@ -229,9 +221,6 @@ public final class QueryOptimizer {
         boolean replanned;
         double maxDeviation;
 
-        // Actual row counts tracked per pipeline stage
-        private long lastEstimatedRows;
-        private long lastActualRows;
         private int stepIndex;
 
         QueryExecutionState(String fingerprint, Set<String> learnedAlgorithms, double threshold) {
@@ -255,8 +244,6 @@ public final class QueryOptimizer {
                 return false;
             }
             if (estimatedRows <= 0 || actualRows <= 0) {
-                lastEstimatedRows = estimatedRows;
-                lastActualRows = actualRows;
                 stepIndex++;
                 return false;
             }
@@ -271,8 +258,6 @@ public final class QueryOptimizer {
             if (deviation > maxDeviation) {
                 maxDeviation = deviation;
             }
-            lastEstimatedRows = estimatedRows;
-            lastActualRows = actualRows;
             stepIndex++;
             // Deviation exceeds threshold → replan
             return deviation > threshold;

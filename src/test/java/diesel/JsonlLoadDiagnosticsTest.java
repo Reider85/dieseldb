@@ -34,8 +34,6 @@ class JsonlLoadDiagnosticsTest {
     @TempDir
     Path tempDir;
 
-    private static final String ID_NAME_TYPES_HINT = "ID (Long), NAME (String)";
-
     private static List<String> idNameCols() {
         return List.of("ID", "NAME");
     }

@@ -54,7 +54,6 @@ public final class AsyncWALWriter implements AutoCloseable, DynamicMBean {
     private final WALWriter writer;
     private final FsyncPolicy policy;
     private final GroupCommitCoordinator coordinator;
-    private final ScheduledExecutorService backgroundFlusher;
     private final AtomicLong pendingAsync = new AtomicLong();
     private final AtomicLong totalAsync = new AtomicLong();
     private final AtomicLong startTime = new AtomicLong(System.currentTimeMillis());
@@ -81,7 +80,6 @@ public final class AsyncWALWriter implements AutoCloseable, DynamicMBean {
         // COMMIT requests always take the policy-aware path.
         this.coordinator = new GroupCommitCoordinator(writer, policy, groupWindowMs, 
                                                    groupMaxSize, scheduler);
-        this.backgroundFlusher = scheduler;
         
         registerMBean();
     }

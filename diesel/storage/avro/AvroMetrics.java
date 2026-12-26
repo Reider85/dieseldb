@@ -112,11 +112,9 @@ public class AvroMetrics implements DynamicMBean {
     private volatile boolean jmxEnabled;
     private volatile boolean prometheusEnabled;
     private volatile String jmxObjectName;
-    private volatile String prometheusPath;
     private volatile long throughputWindowMs;
     private volatile long alertSlowReadMs;
     private volatile long alertSlowWriteMs;
-    private volatile double alertLowCompressionRatio;
     private volatile double alertHighErrorRate;
     private volatile int alertMaxActiveTables;
 
@@ -138,11 +136,9 @@ public class AvroMetrics implements DynamicMBean {
         jmxEnabled = getBoolean(JMX_ENABLED_KEY, DEFAULT_JMX_ENABLED);
         prometheusEnabled = getBoolean(PROMETHEUS_ENABLED_KEY, DEFAULT_PROMETHEUS_ENABLED);
         jmxObjectName = getString(JMX_OBJECT_NAME_KEY, DEFAULT_JMX_OBJECT_NAME);
-        prometheusPath = getString(PROMETHEUS_PATH_KEY, DEFAULT_PROMETHEUS_PATH);
         throughputWindowMs = getLong(THROUGHPUT_WINDOW_MS_KEY, DEFAULT_THROUGHPUT_WINDOW_MS);
         alertSlowReadMs = getLong(ALERT_SLOW_READ_MS_KEY, DEFAULT_ALERT_SLOW_READ_MS);
         alertSlowWriteMs = getLong(ALERT_SLOW_WRITE_MS_KEY, DEFAULT_ALERT_SLOW_WRITE_MS);
-        alertLowCompressionRatio = getDouble(ALERT_LOW_COMPRESSION_KEY, DEFAULT_ALERT_LOW_COMPRESSION_RATIO);
         alertHighErrorRate = getDouble(ALERT_HIGH_ERROR_RATE_KEY, DEFAULT_ALERT_HIGH_ERROR_RATE);
         alertMaxActiveTables = getInt(ALERT_MAX_TABLES_KEY, DEFAULT_ALERT_MAX_TABLES);
     }

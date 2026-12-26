@@ -523,9 +523,6 @@ public class Table implements Serializable {
      */
     private transient volatile VisibilityMap visibilityMap;
 
-    /** Fraction of rows that must be tombstoned before automatic compaction triggers. */
-    private static final double COMPACT_THRESHOLD = 0.3;
-
     /**
      * Daemon scheduler for the asynchronous statistics refresh. Daemon threads
      * never keep the JVM alive, so the refresh never blocks Maven/JUnit exit.

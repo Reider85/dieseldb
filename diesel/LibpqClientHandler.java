@@ -11,7 +11,6 @@ import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
-import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -40,10 +39,7 @@ public class LibpqClientHandler implements Runnable {
     private final OutputStream output;
     
     // Client state
-    private boolean authenticated = false;
     private String username = null;
-    private String currentDatabase = null;
-    private Map<String, Object> sessionParams = new HashMap<>();
 
     // Prompt 4 #156: active COPY FROM STDIN session. CopyData payloads are
     // buffered until CopyDone, then replayed through Database.executeCopyStream.
@@ -100,7 +96,6 @@ public class LibpqClientHandler implements Runnable {
         // Parse startup message
         String[] startupParams = parseStartupMessage(startupMessage);
         username = startupParams[0];
-        currentDatabase = startupParams[1];
         
         // Authenticate user
         if (!authenticateUser()) {
@@ -254,7 +249,6 @@ public class LibpqClientHandler implements Runnable {
             byte[] serverFinalResponse = LibpqProtocol.encodeMessage((byte)'c', serverFinal.getBytes(StandardCharsets.UTF_8));
             output.write(serverFinalResponse);
             
-            authenticated = true;
             return true;
             
         } catch (Exception e) {

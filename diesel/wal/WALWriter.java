@@ -73,7 +73,6 @@ public final class WALWriter implements AutoCloseable, DynamicMBean {
     private final Thread writerThread;
     private final AtomicLong appendCount = new AtomicLong();
     private final AtomicLong appendErrors = new AtomicLong();
-    private final AtomicLong queueBlockedCount = new AtomicLong();
     private final AtomicReference<ObjectName> registeredName = new AtomicReference<>();
     /** LSN of the last commit record written to WAL. */
     private final AtomicLong lastCommitLsn = new AtomicLong(0);

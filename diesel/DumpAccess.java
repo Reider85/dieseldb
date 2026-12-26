@@ -148,12 +148,9 @@ public class DumpAccess {
      * transaction visibility rules and filtering out dropped/hidden columns.
      */
     public static class RowCursor {
-        private final Database database;
         private final Table table;
-        private final long txid;
         private final int batchSize;
         private int currentRow;
-        private List<Map<String, Object>> currentBatch;
         private boolean closed;
 
         /**
@@ -164,9 +161,7 @@ public class DumpAccess {
          * @param txid the transaction id for MVCC consistency (null for autocommitted reads)
          */
         public RowCursor(Database database, Table table, Long txid) {
-            this.database = database;
             this.table = table;
-            this.txid = txid != null ? txid : -1; // -1 indicates autocommitted read
             this.batchSize = 1000; // Configurable batch size
             this.currentRow = 0;
             this.closed = false;

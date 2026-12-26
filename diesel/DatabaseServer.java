@@ -688,12 +688,8 @@ if (config.isEmpty()) {
             defaultCompressionLevel = ConfigLoader.getInt("compression.level", defaultCompressionLevel);
         }
 
-        private static final String DEFAULT_ALGORITHM = "GZIP";
-        
         private int compressionThreshold;
         private int compressionLevel;
-        private String compressionAlgorithm;
-        private boolean compressionEnabled;
         private CompressionHandshakeHandler compressionHandler;
         
         // Metrics
@@ -708,11 +704,9 @@ if (config.isEmpty()) {
             this.database = database;
             this.authenticator = authenticator;
             this.transactionId = null;
-            this.compressionAlgorithm = DEFAULT_ALGORITHM;
             // Default values, will be updated by handshake
             this.compressionThreshold = Integer.parseInt(config.getProperty("compression.threshold.bytes", String.valueOf(defaultCompressionThreshold)));
             this.compressionLevel = Integer.parseInt(config.getProperty("compression.level", String.valueOf(defaultCompressionLevel)));
-            this.compressionEnabled = true;
             // Auth is opt-out (prompt4 #31): unauthenticated data-plane queries
             // are rejected unless the deployment turns enforcement off.
             this.authRequired = Boolean.parseBoolean(config.getProperty("security.auth.required", "true"));
@@ -826,8 +820,6 @@ LOGGER.info("Client {} authenticated as user {}",
                 handshake, compressionThreshold, compressionLevel);
             
             // Update instance variables with agreed settings
-            this.compressionEnabled = compressionHandler.isCompressionEnabled();
-            this.compressionAlgorithm = compressionHandler.getChosenCodec().name();
             this.compressionLevel = compressionHandler.getActualLevel();
             this.compressionThreshold = compressionHandler.getActualThreshold();
             

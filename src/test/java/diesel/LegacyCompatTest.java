@@ -43,9 +43,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag("network")
 public class LegacyCompatTest {
 
-    /** Small table: two hand-written rows. */
-    private static final int SMALL_ROWS = 2;
-
     /** Bulk table: large enough to cross the legacy GZIP threshold. */
     private static final int BULK_ROWS = 200;
 

@@ -45,8 +45,6 @@ public final class SyncReplicationCoordinator {
     /** Default timeout for synchronous commit (5 seconds). */
     private static final long DEFAULT_TIMEOUT_MS = 5000;
     
-    /** Database instance for WAL access. */
-    private final Database database;
     /** Current synchronous commit mode. */
     private final SyncMode syncMode;
     /** Names of standbys that must acknowledge commits. */
@@ -64,7 +62,6 @@ public final class SyncReplicationCoordinator {
      * @param database the database instance
      */
     public SyncReplicationCoordinator(Database database) {
-        this.database = database;
         this.syncMode = parseSyncMode();
         this.requiredStandbyNames = parseRequiredStandbyNames();
         this.timeoutMs = ConfigLoader.getLong("synchronous_commit.timeout.ms", DEFAULT_TIMEOUT_MS);
@@ -200,7 +197,6 @@ public final class SyncReplicationCoordinator {
      * Collector for acknowledgments during a single commit.
      */
     private class AckCollector {
-        private final Transaction transaction;
         private final long commitLsn;
         private final Set<String> requiredStandbyNames;
         private final List<SyncAck> receivedAcks = new CopyOnWriteArrayList<>();
@@ -209,7 +205,6 @@ public final class SyncReplicationCoordinator {
         private final CountDownLatch completionLatch = new CountDownLatch(1);
         
         public AckCollector(Transaction transaction, long commitLsn, Set<String> requiredStandbyNames) {
-            this.transaction = transaction;
             this.commitLsn = commitLsn;
             this.requiredStandbyNames = requiredStandbyNames;
         }

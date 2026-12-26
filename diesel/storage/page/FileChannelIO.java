@@ -31,7 +31,6 @@ final class FileChannelIO implements AutoCloseable {
 
     private final FileChannel channel;
     private final int pageSize;
-    private final String mode;
     private final boolean useMapped;
     private final boolean useO_DIRECT;
     private final O_DIRECT_IO o_directIO;
@@ -54,7 +53,6 @@ final class FileChannelIO implements AutoCloseable {
         String resolvedMode = rawMode.toLowerCase();
         boolean resolvedMapped = MODE_MAPPED.equals(resolvedMode);
 
-        this.mode = resolvedMode;
         this.useMapped = resolvedMapped;
         boolean useO_DIRECT_temp = MODE_ODIRECT.equals(resolvedMode);
         O_DIRECT_IO o_directIO_temp = null;

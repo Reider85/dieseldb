@@ -4,7 +4,6 @@ import diesel.Database;
 import diesel.TestWaits;
 import diesel.TestWaitHelper;
 import diesel.wal.WALManager;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,17 +23,6 @@ import java.util.UUID;
 @Tag("logical")
 @Tag("storage")
 public class LogicalReplTest extends BaseReplicationTest {
-
-    private LogicalDecoder masterDecoder;
-    private LogicalDecoder subscriberDecoder;
-    
-    @BeforeEach
-    void setUpDecoders() {
-        masterDecoder = new LogicalDecoder(master.getWalManager());
-        subscriberDecoder = new LogicalDecoder(subscriber.getWalManager());
-    }
-
-
 
     @Test
     void testInsertSynchronization() {

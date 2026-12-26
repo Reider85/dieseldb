@@ -1,7 +1,5 @@
 package diesel.storage.avro;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -25,13 +23,9 @@ import java.util.zip.CRC32;
  */
 public final class AvroBlockManager {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(AvroBlockManager.class);
-
     /** The fixed 16-byte Avro sync marker size. */
     public static final int SYNC_SIZE = 16;
 
-    private final byte[] syncMarker;
-    private final String codecName;
     private final long headerSize;
     private final int configuredBlockSize;
     private final boolean syncEnabled;
@@ -74,8 +68,6 @@ public final class AvroBlockManager {
      */
     public AvroBlockManager(byte[] syncMarker, String codecName, long headerSize,
                             int configuredBlockSize, boolean syncEnabled) {
-        this.syncMarker = syncMarker != null ? syncMarker.clone() : new byte[SYNC_SIZE];
-        this.codecName = codecName != null ? codecName : "null";
         this.headerSize = headerSize;
         this.configuredBlockSize = configuredBlockSize;
         this.syncEnabled = syncEnabled;

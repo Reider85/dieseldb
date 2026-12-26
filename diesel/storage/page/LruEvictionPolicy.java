@@ -29,19 +29,12 @@ final class LruEvictionPolicy {
 
     /** Doubly-linked queue node. */
     private static final class Node {
-        private final PageId pageId;
         private Node prev;
         private Node next;
-
-        Node(PageId pageId) {
-            this.pageId = pageId;
-        }
     }
 
     /** Page id → queue node (unpinned pages only). */
     private final HashMap<PageId, Node> nodes = new HashMap<>();
-    /** Least-recently-released end (eviction side). */
-    private Node head;
     /** Most-recently-released end. */
     private Node tail;
     /** Queue of unpinned pages for O(1) eviction under any pin distribution. */
@@ -76,7 +69,7 @@ final class LruEvictionPolicy {
             moveToTail(existing);
             return;
         }
-        Node node = new Node(pageId);
+        Node node = new Node();
         nodes.put(pageId, node);
         appendTail(node);
         // Add to unpinned queue for O(1) eviction
@@ -115,7 +108,6 @@ final class LruEvictionPolicy {
     /** Drops all queued pages (pool close/clear). */
     void clear() {
         nodes.clear();
-        head = null;
         tail = null;
         unpinnedQueue.clear();
     }
@@ -125,8 +117,6 @@ final class LruEvictionPolicy {
         node.next = null;
         if (tail != null) {
             tail.next = node;
-        } else {
-            head = node;
         }
         tail = node;
     }
@@ -134,8 +124,6 @@ final class LruEvictionPolicy {
     private void detach(Node node) {
         if (node.prev != null) {
             node.prev.next = node.next;
-        } else {
-            head = node.next;
         }
         if (node.next != null) {
             node.next.prev = node.prev;

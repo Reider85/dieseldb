@@ -30,7 +30,6 @@ class AllocationProfileTest {
     File tempDir;
 
     private static final int ROWS = 1000;
-    private static final int COLS = 5;
 
     private static List<String> schema() {
         return List.of("C1", "C2", "C3", "C4", "C5");

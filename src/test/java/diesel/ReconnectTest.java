@@ -28,7 +28,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Isolated
 public class ReconnectTest {
 
-    private static final int ROWS_PER_TX = 25;
     private static final int INITIAL_ROWS = 50;
     private static final int OVERLAP_ROWS = 75;
     private static final int TOTAL_ROWS = INITIAL_ROWS + OVERLAP_ROWS;

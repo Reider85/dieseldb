@@ -66,7 +66,6 @@ public final class WALManager implements AutoCloseable {
      */
     private final AtomicLong totalAppendedBytes = new AtomicLong(0);
     private int nextSegmentNumber = 1;
-    private int persistCounter = 0;
     /**
      * Number of segments whose data was scanned by readRange since the last
      * reset. Package-private test hook (WAL-4) proving the lsnToSegment

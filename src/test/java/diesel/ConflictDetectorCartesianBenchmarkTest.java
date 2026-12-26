@@ -14,7 +14,6 @@ import static org.junit.jupiter.api.Assertions.*;
 public class ConflictDetectorCartesianBenchmarkTest {
 
     private static final int R = 500; // Number of rows each transaction reads
-    private static final int W = 10;   // Number of rows the committing transaction writes
     private static final int MAX_T = 1000; // Maximum number of active transactions to test
 
     @Test

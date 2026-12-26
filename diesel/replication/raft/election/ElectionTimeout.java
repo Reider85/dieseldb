@@ -3,7 +3,6 @@ package diesel.replication.raft.election;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import diesel.replication.raft.RaftConfig;
@@ -20,10 +19,8 @@ public class ElectionTimeout {
     
     // Configuration
     private final RaftConfig config;
-    private final Runnable onTimeout;
     
     // State
-    private final AtomicReference<Long> scheduledTimeout = new AtomicReference<>(null);
     private final AtomicLong lastResetTime = new AtomicLong(0);
     private final AtomicLong currentTimeout = new AtomicLong(0);
     
@@ -32,13 +29,6 @@ public class ElectionTimeout {
      */
     public ElectionTimeout(RaftConfig config) {
         this.config = config;
-        this.onTimeout = () -> {
-            LOGGER.debug("Election timeout triggered");
-            if (scheduledTimeout.compareAndSet(currentTimeout.get(), null)) {
-                // Timeout occurred - in a real implementation, this would trigger the timeout
-                LOGGER.info("Election timeout expired for node");
-            }
-        };
     }
     
     /**
@@ -58,9 +48,6 @@ public class ElectionTimeout {
     public void schedule(Runnable timeoutExecutor) {
         long timeout = currentTimeout.get();
         if (timeout > 0) {
-            long scheduledTime = System.currentTimeMillis() + timeout;
-            scheduledTimeout.set(scheduledTime);
-            
             // In a real implementation, this would use a scheduler
             // For now, we'll just log the scheduled time
             LOGGER.debug("Election timeout scheduled for {}ms from now", timeout);

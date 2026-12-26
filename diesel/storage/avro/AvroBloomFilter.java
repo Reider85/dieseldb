@@ -54,7 +54,6 @@ public final class AvroBloomFilter {
 
     /** Sidecar file extension for bloom filter persistence. */
     public static final String SIDECAR_EXTENSION = ".bf";
-    private static final int SIDECAR_VERSION = 1;
     private static final int DEFAULT_INITIAL_KEYS = 1024;
 
     // ─── State ──────────────────────────────────────────────────────
