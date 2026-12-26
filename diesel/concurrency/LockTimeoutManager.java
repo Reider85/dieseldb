@@ -171,17 +171,7 @@ public final class LockTimeoutManager {
     /**
      * Information about an active waiter for timeout tracking.
      */
-    private static final class WaitInfo {
-        private final String resource;
-        private final long deadlineNano;
-        private final ScheduledFuture<Void> future;
-
-        WaitInfo(String resource, long deadlineNano, ScheduledFuture<Void> future) {
-            this.resource = resource;
-            this.deadlineNano = deadlineNano;
-            this.future = future;
-        }
-
+    private static record WaitInfo(String resource, long deadlineNano, ScheduledFuture<Void> future) {
         String getResource() {
             return resource;
         }
@@ -190,8 +180,6 @@ public final class LockTimeoutManager {
             return deadlineNano;
         }
 
-        ScheduledFuture<Void> future() {
-            return future;
-        }
+        
     }
 }

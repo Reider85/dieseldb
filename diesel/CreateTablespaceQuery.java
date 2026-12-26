@@ -3,17 +3,9 @@ package diesel;
 import diesel.security.tde.EncryptionPolicy;
 
 /** Parsed CREATE TABLESPACE ... ENCRYPTION = 'AES-256-GCM' (prompt4 #125). */
-public final class CreateTablespaceQuery implements Query<Void> {
-    private final String name;
-    private final String location;
-    private final String algorithm;
-    private final boolean explicitEncryption;
-
-    public CreateTablespaceQuery(String name, String location, String algorithm, boolean explicitEncryption) {
-        this.name = name;
-        this.location = location;
-        this.algorithm = algorithm == null ? EncryptionPolicy.ALGORITHM_NONE : algorithm;
-        this.explicitEncryption = explicitEncryption;
+public record CreateTablespaceQuery(String name, String location, String algorithm, boolean explicitEncryption) implements Query<Void> {
+    public CreateTablespaceQuery {
+        algorithm = algorithm == null ? EncryptionPolicy.ALGORITHM_NONE : algorithm;
     }
 
     public String getName() {

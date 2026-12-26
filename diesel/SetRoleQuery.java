@@ -4,13 +4,7 @@ package diesel;
  * {@code SET ROLE <name>} / {@code SET ROLE NONE} / {@code RESET ROLE}
  * (prompt4 #121). A null role name means RESET ROLE.
  */
-final class SetRoleQuery implements Query<String> {
-    private final String roleName;
-
-    SetRoleQuery(String roleName) {
-        this.roleName = roleName;
-    }
-
+ record SetRoleQuery(String roleName) implements Query<String> {
     String getRoleName() {
         return roleName;
     }

@@ -14,21 +14,7 @@ import java.util.UUID;
  *   [type: u16 PREPARE][sqlTemplate: UTF][txid: 16 bytes]
  * </pre>
  */
-public final class PrepareMessage implements Message {
-    private final String sqlTemplate;
-    private final UUID transactionId;
-
-    /**
-     * Creates a prepare message.
-     *
-     * @param sqlTemplate   the SQL template with {@code ?} placeholders
-     * @param transactionId the caller's transaction id, or null
-     */
-    public PrepareMessage(String sqlTemplate, UUID transactionId) {
-        this.sqlTemplate = sqlTemplate;
-        this.transactionId = transactionId;
-    }
-
+public record PrepareMessage(String sqlTemplate, UUID transactionId) implements Message {
     /**
      * Returns the SQL template.
      *

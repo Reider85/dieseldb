@@ -4,13 +4,7 @@ package diesel;
  * {@code SET [SESSION] TENANT_ID = '<name>'} / {@code RESET TENANT_ID}
  * (prompt4 #121). A null tenant means RESET TENANT_ID.
  */
-final class SetTenantQuery implements Query<String> {
-    private final String tenantId;
-
-    SetTenantQuery(String tenantId) {
-        this.tenantId = tenantId;
-    }
-
+ record SetTenantQuery(String tenantId) implements Query<String> {
     String getTenantId() {
         return tenantId;
     }

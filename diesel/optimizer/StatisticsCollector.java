@@ -6,6 +6,7 @@ import diesel.Table;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -106,13 +107,13 @@ public final class StatisticsCollector {
             for (int i = 0; i < Math.min(mcvLimit, ranked.size()); i++) {
                 Map.Entry<Object, Long> entry = ranked.get(i);
                 double frequency = rowCount == 0 ? 0.0 : (double) entry.getValue() / rowCount;
-                common.add(new ColumnStatistics.ValueFrequency(entry.getKey(), entry.getValue(), frequency));
+                common.add(new ColumnStatistics.ValueFrequency((Serializable) entry.getKey(), entry.getValue(), frequency));
             }
             List<Object> sorted = new ArrayList<>(frequencies.keySet());
             sorted.sort(Histogram.comparator());
             List<Object> bounds = Histogram.equiDepth(sorted, buckets);
             result.put(column, new ColumnStatistics(column, rowCount, nullCount,
-                    frequencies.size(), common, bounds, analyzedAt));
+                    frequencies.size(), common, ColumnStatistics.serializableList(bounds), analyzedAt));
         }
         return result;
     }

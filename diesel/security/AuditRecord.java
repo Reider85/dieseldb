@@ -14,7 +14,7 @@ import java.util.UUID;
  * format round-trips them identically (same rule as the RBAC tables of
  * prompt4 #30).
  */
-public final class AuditRecord {
+public record AuditRecord(UUID id, LocalDateTime eventTime, String userName, String sourceIp, String query, String status, long durationMs) {
 
     /** Status recorded for a successful statement. */
     public static final String STATUS_OK = "OK";
@@ -24,24 +24,13 @@ public final class AuditRecord {
 
     /** User label for requests arriving without a session (embedded/legacy). */
     public static final String USER_EMBEDDED = "embedded";
-
-    private final UUID id;
-    private final LocalDateTime eventTime;
-    private final String userName;
-    private final String sourceIp;
-    private final String query;
-    private final String status;
-    private final long durationMs;
-
-    public AuditRecord(UUID id, LocalDateTime eventTime, String userName,
-                       String sourceIp, String query, String status, long durationMs) {
-        this.id = Objects.requireNonNull(id, "id");
-        this.eventTime = Objects.requireNonNull(eventTime, "eventTime");
-        this.userName = Objects.requireNonNull(userName, "userName");
-        this.sourceIp = Objects.requireNonNull(sourceIp, "sourceIp");
-        this.query = Objects.requireNonNull(query, "query");
-        this.status = Objects.requireNonNull(status, "status");
-        this.durationMs = durationMs;
+    public AuditRecord {
+        id = Objects.requireNonNull(id, "id");
+        eventTime = Objects.requireNonNull(eventTime, "eventTime");
+        userName = Objects.requireNonNull(userName, "userName");
+        sourceIp = Objects.requireNonNull(sourceIp, "sourceIp");
+        query = Objects.requireNonNull(query, "query");
+        status = Objects.requireNonNull(status, "status");
     }
 
     /**

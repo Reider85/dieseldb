@@ -7,16 +7,13 @@ import java.util.Locale;
 import java.util.Map;
 
 /** In-memory snapshot of the eight TPC-H relations produced by the generator. */
-public final class TpcHDataset {
-
-    private final Map<String, List<Map<String, Object>>> tables;
-
-    public TpcHDataset(Map<String, List<Map<String, Object>>> tables) {
+public record TpcHDataset(Map<String, List<Map<String, Object>>> tables) {
+    public TpcHDataset {
         Map<String, List<Map<String, Object>>> copy = new LinkedHashMap<>();
         for (Map.Entry<String, List<Map<String, Object>>> e : tables.entrySet()) {
             copy.put(e.getKey().toUpperCase(Locale.ROOT), List.copyOf(e.getValue()));
         }
-        this.tables = Collections.unmodifiableMap(copy);
+        tables = Collections.unmodifiableMap(copy);
     }
 
     public static List<String> tableNames() {

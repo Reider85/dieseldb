@@ -682,19 +682,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     /**
      * Parameter object for core SELECT query elements: table identification and selection.
      */
-    public static final class SelectQueryCore {
-        private final String tableName;
-        private final String tableAlias;
-        private final List<String> columns;
-        private final List<QueryParser.AggregateFunction> aggregates;
-
-        public SelectQueryCore(String tableName, String tableAlias,
-                               List<String> columns, List<QueryParser.AggregateFunction> aggregates) {
+    public static record SelectQueryCore(String tableName, String tableAlias, List<String> columns, List<QueryParser.AggregateFunction> aggregates) {
+        public SelectQueryCore {
             Objects.requireNonNull(tableName, "SelectQueryCore tableName must not be null");
-            this.tableName = tableName;
-            this.tableAlias = tableAlias;
-            this.columns = columns != null ? new ArrayList<>(columns) : new ArrayList<>();
-            this.aggregates = aggregates != null ? new ArrayList<>(aggregates) : new ArrayList<>();
+            columns = columns != null ? new ArrayList<>(columns) : new ArrayList<>();
+            aggregates = aggregates != null ? new ArrayList<>(aggregates) : new ArrayList<>();
         }
 
         public String getTableName() {
@@ -717,11 +709,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     /**
      * Parameter object for JOIN clauses in a SELECT query.
      */
-    public static final class SelectQueryJoins {
-        private final List<QueryParser.JoinInfo> joins;
-
-        public SelectQueryJoins(List<QueryParser.JoinInfo> joins) {
-            this.joins = joins != null ? new ArrayList<>(joins) : new ArrayList<>();
+    public static record SelectQueryJoins(List<QueryParser.JoinInfo> joins) {
+        public SelectQueryJoins {
+            joins = joins != null ? new ArrayList<>(joins) : new ArrayList<>();
         }
 
         public List<QueryParser.JoinInfo> getJoins() {
@@ -732,11 +722,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     /**
      * Parameter object for WHERE conditions in a SELECT query.
      */
-    public static final class SelectQueryWhere {
-        private final List<QueryParser.Condition> conditions;
-
-        public SelectQueryWhere(List<QueryParser.Condition> conditions) {
-            this.conditions = conditions != null ? new ArrayList<>(conditions) : new ArrayList<>();
+    public static record SelectQueryWhere(List<QueryParser.Condition> conditions) {
+        public SelectQueryWhere {
+            conditions = conditions != null ? new ArrayList<>(conditions) : new ArrayList<>();
         }
 
         public List<QueryParser.Condition> getConditions() {
@@ -747,17 +735,11 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     /**
      * Parameter object for GROUP BY and HAVING clauses in a SELECT query.
      */
-    public static final class SelectQueryGroupBy {
-        private final List<String> groupBy;
-        private final List<QueryParser.HavingCondition> havingConditions;
-        private final Map<String, String> groupBySubQueries;
-
-        public SelectQueryGroupBy(List<String> groupBy,
-                                  List<QueryParser.HavingCondition> havingConditions,
-                                  Map<String, String> groupBySubQueries) {
-            this.groupBy = groupBy != null ? new ArrayList<>(groupBy) : new ArrayList<>();
-            this.havingConditions = havingConditions != null ? new ArrayList<>(havingConditions) : new ArrayList<>();
-            this.groupBySubQueries = groupBySubQueries != null ? new HashMap<>(groupBySubQueries) : new HashMap<>();
+    public static record SelectQueryGroupBy(List<String> groupBy, List<QueryParser.HavingCondition> havingConditions, Map<String, String> groupBySubQueries) {
+        public SelectQueryGroupBy {
+            groupBy = groupBy != null ? new ArrayList<>(groupBy) : new ArrayList<>();
+            havingConditions = havingConditions != null ? new ArrayList<>(havingConditions) : new ArrayList<>();
+            groupBySubQueries = groupBySubQueries != null ? new HashMap<>(groupBySubQueries) : new HashMap<>();
         }
 
         public List<String> getGroupBy() {
@@ -776,11 +758,9 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     /**
      * Parameter object for ORDER BY clause in a SELECT query.
      */
-    public static final class SelectQueryOrderBy {
-        private final List<QueryParser.OrderByInfo> orderBy;
-
-        public SelectQueryOrderBy(List<QueryParser.OrderByInfo> orderBy) {
-            this.orderBy = orderBy != null ? new ArrayList<>(orderBy) : new ArrayList<>();
+    public static record SelectQueryOrderBy(List<QueryParser.OrderByInfo> orderBy) {
+        public SelectQueryOrderBy {
+            orderBy = orderBy != null ? new ArrayList<>(orderBy) : new ArrayList<>();
         }
 
         public List<QueryParser.OrderByInfo> getOrderBy() {
@@ -791,15 +771,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     /**
      * Parameter object for LIMIT and OFFSET clauses in a SELECT query.
      */
-    public static final class SelectQueryLimitOffset {
-        private final Integer limit;
-        private final Integer offset;
-
-        public SelectQueryLimitOffset(Integer limit, Integer offset) {
-            this.limit = limit;
-            this.offset = offset;
-        }
-
+    public static record SelectQueryLimitOffset(Integer limit, Integer offset) {
         public Integer getLimit() {
             return limit;
         }

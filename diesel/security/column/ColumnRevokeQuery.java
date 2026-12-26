@@ -6,18 +6,9 @@ import diesel.security.Privilege;
 import java.util.List;
 
 /** Parsed {@code REVOKE SELECT|UPDATE (cols) ON table FROM role} (prompt4 #122). */
-public final class ColumnRevokeQuery implements Query<String> {
-
-    private final String roleName;
-    private final Privilege.Action action;
-    private final String tableName;
-    private final List<String> columns;
-
-    public ColumnRevokeQuery(String roleName, Privilege.Action action, String tableName, List<String> columns) {
-        this.roleName = roleName;
-        this.action = action;
-        this.tableName = tableName;
-        this.columns = List.copyOf(columns);
+public record ColumnRevokeQuery(String roleName, Privilege.Action action, String tableName, List<String> columns) implements Query<String> {
+    public ColumnRevokeQuery {
+        columns = List.copyOf(columns);
     }
 
     public String getRoleName() {

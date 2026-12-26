@@ -8,23 +8,10 @@ import java.util.Objects;
  * Locks are immutable and uniquely identified by resource and txid.
  * A transaction can hold multiple locks on the same resource (e.g., S then upgrade to X).
  */
-public final class Lock {
-
-    private final String resource;
-    private final LockMode mode;
-    private final long txid;
-
-    /**
-     * Creates a new lock.
-     *
-     * @param resource the resource being locked (e.g., "table:USERS", "row:USERS#42")
-     * @param mode the lock mode
-     * @param txid the transaction ID holding the lock
-     */
-    public Lock(String resource, LockMode mode, long txid) {
-        this.resource = Objects.requireNonNull(resource, "Resource cannot be null");
-        this.mode = Objects.requireNonNull(mode, "Lock mode cannot be null");
-        this.txid = txid;
+public record Lock(String resource, LockMode mode, long txid) {
+    public Lock {
+        resource = Objects.requireNonNull(resource, "Resource cannot be null");
+        mode = Objects.requireNonNull(mode, "Lock mode cannot be null");
     }
 
     /**

@@ -9,27 +9,20 @@ import diesel.wal.WALFormatException;
  * Contains lastLSN, active transaction IDs, and timestamp.
  * Binary format: DCPT + version + lastLSN + timestamp + txidCount + txids + CRC32C.
  */
-public final class CheckpointRecord {
+public record CheckpointRecord(long lastLSN, long[] activeTxids, long timestampEpochMs) {
     public static final int MAGIC = 0x44504354; // "DCPT"
     public static final short VERSION = 1;
     private static final int HEADER_SIZE = 4 + 2 + 2 + 8 + 8 + 4; // magic + version + reserved + lastLSN + timestamp + txidCount
     private static final int TXID_SIZE = 8;
     public static final int MAX_TXIDS = 1_000_000;
-
-    private final long lastLSN;
-    private final long[] activeTxids;
-    private final long timestampEpochMs;
-
-    public CheckpointRecord(long lastLSN, long[] activeTxids, long timestampEpochMs) {
+    public CheckpointRecord {
         if (activeTxids == null) {
             throw new IllegalArgumentException("activeTxids cannot be null");
         }
         if (activeTxids.length > MAX_TXIDS) {
             throw new IllegalArgumentException("Too many txids: " + activeTxids.length);
         }
-        this.lastLSN = lastLSN;
-        this.activeTxids = activeTxids.clone(); // defensive copy
-        this.timestampEpochMs = timestampEpochMs;
+        activeTxids = activeTxids.clone(); // defensive copy
     }
 
     public long getLastLSN() {

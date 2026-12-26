@@ -4,23 +4,11 @@ package diesel.recovery;
  * Combined result of a full ARIES recovery run (prompt 4 #19): the analysis,
  * redo and undo phase results of one {@link ARIESAlgorithm#recover} call.
  */
-public final class RecoveryResult {
-
-    private final AnalysisResult analysis;
-    private final RedoResult redo;
-    private final UndoResult undo;
-
-    /**
-     * Creates a combined recovery result.
-     *
-     * @param analysis the analysis phase result
-     * @param redo     the redo phase result
-     * @param undo     the undo phase result
-     */
-    public RecoveryResult(AnalysisResult analysis, RedoResult redo, UndoResult undo) {
-        this.analysis = java.util.Objects.requireNonNull(analysis, "analysis");
-        this.redo = java.util.Objects.requireNonNull(redo, "redo");
-        this.undo = java.util.Objects.requireNonNull(undo, "undo");
+public record RecoveryResult(AnalysisResult analysis, RedoResult redo, UndoResult undo) {
+    public RecoveryResult {
+        analysis = java.util.Objects.requireNonNull(analysis, "analysis");
+        redo = java.util.Objects.requireNonNull(redo, "redo");
+        undo = java.util.Objects.requireNonNull(undo, "undo");
     }
 
     /**

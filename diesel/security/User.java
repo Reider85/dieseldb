@@ -9,18 +9,12 @@ import java.util.UUID;
  * The password is never stored in plaintext — {@code passwordHash} holds the
  * encoded salted hash produced by {@link PasswordHasher}.
  */
-public final class User {
-
-    private final UUID id;
-    private final String name;
-    private final String passwordHash;
-    private final LocalDateTime createdAt;
-
-    public User(UUID id, String name, String passwordHash, LocalDateTime createdAt) {
-        this.id = Objects.requireNonNull(id, "id");
-        this.name = Objects.requireNonNull(name, "name");
-        this.passwordHash = Objects.requireNonNull(passwordHash, "passwordHash");
-        this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
+public record User(UUID id, String name, String passwordHash, LocalDateTime createdAt) {
+    public User {
+        id = Objects.requireNonNull(id, "id");
+        name = Objects.requireNonNull(name, "name");
+        passwordHash = Objects.requireNonNull(passwordHash, "passwordHash");
+        createdAt = Objects.requireNonNull(createdAt, "createdAt");
     }
 
     public UUID getId() {

@@ -3,15 +3,7 @@ package diesel.constraint;
 import diesel.Query;
 import diesel.Table;
 
-public final class ValidateConstraintQuery implements Query<Void> {
-    private final String tableName;
-    private final String constraintName;
-
-    public ValidateConstraintQuery(String tableName, String constraintName) {
-        this.tableName = tableName;
-        this.constraintName = constraintName;
-    }
-
+public record ValidateConstraintQuery(String tableName, String constraintName) implements Query<Void> {
     public String getTableName() {
         return tableName;
     }

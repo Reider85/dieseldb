@@ -5,16 +5,7 @@ import diesel.Query;
 import diesel.Table;
 
 /** Parsed ALTER TABLE ... ENABLE|DISABLE ROW LEVEL SECURITY (prompt4 #119). */
-public final class AlterTableRlsQuery implements Query<Void> {
-
-    private final String table;
-    private final boolean enabled;
-
-    public AlterTableRlsQuery(String table, boolean enabled) {
-        this.table = table;
-        this.enabled = enabled;
-    }
-
+public record AlterTableRlsQuery(String table, boolean enabled) implements Query<Void> {
     public String getTable() {
         return table;
     }

@@ -4,16 +4,7 @@ import diesel.Database;
 import diesel.Query;
 import diesel.Table;
 
-public final class DropViewQuery implements Query<Void> {
-
-    private final String viewName;
-    private final boolean ifExists;
-
-    public DropViewQuery(String viewName, boolean ifExists) {
-        this.viewName = viewName;
-        this.ifExists = ifExists;
-    }
-
+public record DropViewQuery(String viewName, boolean ifExists) implements Query<Void> {
     public String getViewName() {
         return viewName;
     }

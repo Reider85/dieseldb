@@ -56,7 +56,7 @@ import diesel.ConfigKeys;
  *
  * @since Prompt 77
  */
-public final class AvroSyncMarkerManager {
+public record AvroSyncMarkerManager(boolean validateStrict, boolean createBackup) {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AvroSyncMarkerManager.class);
 
@@ -75,9 +75,6 @@ public final class AvroSyncMarkerManager {
 
     /** Config key: overrides the config.properties file location (test-support hook). */
     static final String CONFIG_FILE_KEY = "avro.syncmarker.config.file";
-
-    private final boolean validateStrict;
-    private final boolean createBackup;
 
     /**
      * A single sync marker occurrence inside a file.
@@ -131,29 +128,8 @@ public final class AvroSyncMarkerManager {
                                  long truncatedAt, boolean backupCreated, List<String> warnings) {
     }
 
-    /**
-     * Creates a manager with explicit behaviour flags.
-     *
-     * @param validateStrict whether {@link #validateIntegrity(File)} treats a
-     *                       truncated (interrupted-write) tail as a hard error
-     * @param createBackup   whether {@link #recoverToLastValidBlock(File)}
-     *                       writes a {@code .bak} copy before truncating
-     */
-    public AvroSyncMarkerManager(boolean validateStrict, boolean createBackup) {
-        this.validateStrict = validateStrict;
-        this.createBackup = createBackup;
-    }
-
     /** Whether strict validation is enabled. */
-    public boolean validateStrict() {
-        return validateStrict;
-    }
-
     /** Whether recovery writes a backup before truncating. */
-    public boolean createBackup() {
-        return createBackup;
-    }
-
     /**
      * Resolves the manager from a system property, then the root
      * {@code config.properties}, then the code defaults.

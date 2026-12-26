@@ -14,18 +14,7 @@ import java.util.UUID;
  *   [type: u16 CLOSE_CURSOR_RESPONSE][txid: 16 bytes]
  * </pre>
  */
-public final class CloseCursorResponseMessage implements Message {
-    private final UUID transactionId;
-
-    /**
-     * Creates a close cursor response message.
-     *
-     * @param transactionId the transaction id, or null
-     */
-    public CloseCursorResponseMessage(UUID transactionId) {
-        this.transactionId = transactionId;
-    }
-
+public record CloseCursorResponseMessage(UUID transactionId) implements Message {
     /**
      * Returns the transaction id.
      *

@@ -19,21 +19,7 @@ import java.util.UUID;
  *   [query: UTF]
  * </pre>
  */
-public final class BatchQueryMessage implements Message {
-    private final List<String> queries;
-    private final UUID transactionId;
-
-    /**
-     * Creates a batch query message.
-     *
-     * @param queries       the list of SQL queries to execute
-     * @param transactionId the caller's transaction id, or null
-     */
-    public BatchQueryMessage(List<String> queries, UUID transactionId) {
-        this.queries = queries;
-        this.transactionId = transactionId;
-    }
-
+public record BatchQueryMessage(List<String> queries, UUID transactionId) implements Message {
     /**
      * Returns the list of SQL queries.
      *

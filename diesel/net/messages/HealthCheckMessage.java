@@ -14,21 +14,7 @@ import java.util.UUID;
  *   [type: u16 HEALTH_CHECK][timestamp: long][txid: 16 bytes]
  * </pre>
  */
-public final class HealthCheckMessage implements Message {
-    private final long timestamp;
-    private final UUID transactionId;
-
-    /**
-     * Creates a health check message.
-     *
-     * @param timestamp     the timestamp when the check was requested
-     * @param transactionId the caller's transaction id, or null
-     */
-    public HealthCheckMessage(long timestamp, UUID transactionId) {
-        this.timestamp = timestamp;
-        this.transactionId = transactionId;
-    }
-
+public record HealthCheckMessage(long timestamp, UUID transactionId) implements Message {
     /**
      * Returns the timestamp.
      *

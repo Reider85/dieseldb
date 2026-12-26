@@ -382,19 +382,9 @@ public class PartitionManager {
     /**
      * Combined result of two-level partition pruning (prompt4 #65).
      */
-    public static final class TwoLevelPruningResult {
-        private final PartitionPruningResult level1;
-        private final Map<String, Subpartition.PruningResult> level2;
-        private final int subpartitionsSkipped;
-        private final int totalSubpartitions;
-
-        public TwoLevelPruningResult(PartitionPruningResult level1,
-                                     Map<String, Subpartition.PruningResult> level2,
-                                     int subpartitionsSkipped, int totalSubpartitions) {
-            this.level1 = level1;
-            this.level2 = Collections.unmodifiableMap(new LinkedHashMap<>(level2));
-            this.subpartitionsSkipped = subpartitionsSkipped;
-            this.totalSubpartitions = totalSubpartitions;
+    public static record TwoLevelPruningResult(PartitionPruningResult level1, Map<String, Subpartition.PruningResult> level2, int subpartitionsSkipped, int totalSubpartitions) {
+        public TwoLevelPruningResult {
+            level2 = Collections.unmodifiableMap(new LinkedHashMap<>(level2));
         }
 
         public PartitionPruningResult getLevel1() {

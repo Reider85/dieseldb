@@ -1,6 +1,7 @@
 package diesel.security.tde;
 
 import java.io.IOException;
+import java.util.Arrays;
 
 /**
  * Pluggable transport for the AWS KMS data-key operations used by
@@ -29,13 +30,10 @@ public interface KmsTransport {
     byte[] decryptDataKey(String keyId, byte[] encryptedBlob) throws IOException;
 
     /** A generated data key: plaintext bytes plus the KMS-encrypted blob. */
-    final class DataKey {
-        private final byte[] plaintext;
-        private final byte[] encryptedBlob;
-
-        public DataKey(byte[] plaintext, byte[] encryptedBlob) {
-            this.plaintext = plaintext.clone();
-            this.encryptedBlob = encryptedBlob.clone();
+ record DataKey(byte[] plaintext, byte[] encryptedBlob) {
+        public DataKey {
+            plaintext = plaintext.clone();
+            encryptedBlob = encryptedBlob.clone();
         }
 
         public byte[] getPlaintext() {
@@ -44,6 +42,18 @@ public interface KmsTransport {
 
         public byte[] getEncryptedBlob() {
             return encryptedBlob.clone();
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof DataKey other
+                    && Arrays.equals(plaintext, other.plaintext)
+                    && Arrays.equals(encryptedBlob, other.encryptedBlob);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Arrays.hashCode(plaintext) + Arrays.hashCode(encryptedBlob);
         }
     }
 }

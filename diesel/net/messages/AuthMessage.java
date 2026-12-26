@@ -19,28 +19,7 @@ import java.util.UUID;
  *   [databaseName: writeUTF][txid: 16 bytes]
  * </pre>
  */
-public final class AuthMessage implements Message {
-
-    private final String userName;
-    private final String password;
-    private final String databaseName;
-    private final UUID transactionId;
-
-    /**
-     * Creates an authentication message.
-     *
-     * @param userName      the account name
-     * @param password      the plaintext password
-     * @param databaseName  the requested database, or null for the default
-     * @param transactionId the caller's transaction id, or null
-     */
-    public AuthMessage(String userName, String password, String databaseName, UUID transactionId) {
-        this.userName = userName;
-        this.password = password;
-        this.databaseName = databaseName;
-        this.transactionId = transactionId;
-    }
-
+public record AuthMessage(String userName, String password, String databaseName, UUID transactionId) implements Message {
     public String getUserName() {
         return userName;
     }

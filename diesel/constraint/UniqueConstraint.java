@@ -1,15 +1,9 @@
 package diesel.constraint;
 
 /** Named UNIQUE constraint backed by a secondary index (prompt4 #93). */
-public final class UniqueConstraint implements NamedConstraint {
-    private final String name;
-    private final String tableName;
-    private final String column;
-
-    public UniqueConstraint(String name, String tableName, String column) {
-        this.name = ConstraintNames.normalize(name);
-        this.tableName = tableName;
-        this.column = column;
+public record UniqueConstraint(String name, String tableName, String column) implements NamedConstraint {
+    public UniqueConstraint {
+        name = ConstraintNames.normalize(name);
     }
 
     @Override

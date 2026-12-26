@@ -1,12 +1,6 @@
 package diesel;
 
-public final class DropShardedTableQuery implements Query<Void> {
-    private final String tableName;
-
-    public DropShardedTableQuery(String tableName) {
-        this.tableName = tableName;
-    }
-
+public record DropShardedTableQuery(String tableName) implements Query<Void> {
     public String getTableName() {
         return tableName;
     }

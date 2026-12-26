@@ -7,18 +7,7 @@ import diesel.cte.CteRegistry;
  * carries the scope chain so the database can activate it for the whole
  * statement execution (including nested subqueries and INSERT..SELECT).
  */
-final class CteQuery implements Query<Object> {
-    private final Query<Object> inner;
-    private final String innerSql;
-    private final CteRegistry registry;
-
-    @SuppressWarnings("unchecked")
-    CteQuery(Query<?> inner, String innerSql, CteRegistry registry) {
-        this.inner = (Query<Object>) inner;
-        this.innerSql = innerSql;
-        this.registry = registry;
-    }
-
+ record CteQuery(Query<Object> inner, String innerSql, CteRegistry registry) implements Query<Object> {
     Query<Object> getInner() {
         return inner;
     }

@@ -15,25 +15,16 @@ import java.util.Objects;
  * (prompt4 #65, R3-017 step 3). Supported combinations are RANGE then LIST
  * and RANGE then HASH.
  */
-public final class Subpartition {
-    private final String name;
-    private final String parentPartitionName;
-    private final PartitionType type;
-    private final String column;
-    private final List<Partition> partitions;
-    private final Partition defaultPartition;
-
-    public Subpartition(String name, String parentPartitionName, PartitionType type,
-                        String column, List<Partition> partitions, Partition defaultPartition) {
-        this.name = Objects.requireNonNull(name, "name");
-        this.parentPartitionName = Objects.requireNonNull(parentPartitionName, "parentPartitionName");
-        this.type = Objects.requireNonNull(type, "type");
+public record Subpartition(String name, String parentPartitionName, PartitionType type, String column, List<Partition> partitions, Partition defaultPartition) {
+    public Subpartition {
+        name = Objects.requireNonNull(name, "name");
+        parentPartitionName = Objects.requireNonNull(parentPartitionName, "parentPartitionName");
+        type = Objects.requireNonNull(type, "type");
         if (type != PartitionType.LIST && type != PartitionType.HASH) {
             throw new IllegalArgumentException("Subpartition type must be LIST or HASH: " + type);
         }
-        this.column = Objects.requireNonNull(column, "column");
-        this.partitions = Collections.unmodifiableList(new ArrayList<>(partitions));
-        this.defaultPartition = defaultPartition;
+        column = Objects.requireNonNull(column, "column");
+        partitions = Collections.unmodifiableList(new ArrayList<>(partitions));
     }
 
     public String getName() {
@@ -149,20 +140,9 @@ public final class Subpartition {
     /**
      * Result of pruning a single subpartitioning level.
      */
-    public static final class PruningResult {
-        private final List<Partition> partitionsToScan;
-        private final int partitionsSkipped;
-        private final int totalPartitions;
-        private final String reason;
-        private final double pruningRatio;
-
-        public PruningResult(List<Partition> partitionsToScan, int partitionsSkipped,
-                             int totalPartitions, String reason, double pruningRatio) {
-            this.partitionsToScan = Collections.unmodifiableList(new ArrayList<>(partitionsToScan));
-            this.partitionsSkipped = partitionsSkipped;
-            this.totalPartitions = totalPartitions;
-            this.reason = reason;
-            this.pruningRatio = pruningRatio;
+    public static record PruningResult(List<Partition> partitionsToScan, int partitionsSkipped, int totalPartitions, String reason, double pruningRatio) {
+        public PruningResult {
+            partitionsToScan = Collections.unmodifiableList(new ArrayList<>(partitionsToScan));
         }
 
         public List<Partition> getPartitionsToScan() {

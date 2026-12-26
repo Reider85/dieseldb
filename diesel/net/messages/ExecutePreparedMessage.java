@@ -21,24 +21,7 @@ import java.util.UUID;
  *   [type: byte][value: ...]
  * </pre>
  */
-public final class ExecutePreparedMessage implements Message {
-    private final String preparedId;
-    private final List<Object> parameters;
-    private final UUID transactionId;
-
-    /**
-     * Creates an execute prepared message.
-     *
-     * @param preparedId    the prepared statement id
-     * @param parameters    the query parameters
-     * @param transactionId the caller's transaction id, or null
-     */
-    public ExecutePreparedMessage(String preparedId, List<Object> parameters, UUID transactionId) {
-        this.preparedId = preparedId;
-        this.parameters = parameters;
-        this.transactionId = transactionId;
-    }
-
+public record ExecutePreparedMessage(String preparedId, List<Object> parameters, UUID transactionId) implements Message {
     /**
      * Returns the prepared statement id.
      *

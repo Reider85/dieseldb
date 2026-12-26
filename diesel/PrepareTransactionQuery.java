@@ -3,16 +3,8 @@ package diesel;
 /**
  * Parsed PREPARE TRANSACTION 'gid' statement (prompt4 #116).
  */
-final class PrepareTransactionQuery implements TransactionQuery {
-    private final String gid;
-
-    PrepareTransactionQuery(String gid) {
-        this.gid = gid;
-    }
-
-    String gid() {
-        return gid;
-    }
+ record PrepareTransactionQuery(String gid) implements TransactionQuery {
+    
 
     @Override
     public String execute(Table table) {

@@ -3,25 +3,10 @@ package diesel.optimizer;
 import java.util.List;
 import java.util.Objects;
 
-public final class ColumnFilter {
-    private final String column;
-    private final FilterOperator operator;
-    private final Object value;
-    private final List<Object> inValues;
-    private final boolean negated;
-    private final boolean grouped;
-    private final boolean columnComparison;
-
-    public ColumnFilter(String column, FilterOperator operator, Object value, List<Object> inValues,
-                        boolean negated, boolean grouped, boolean columnComparison) {
-        this.column = column;
-        this.operator = operator;
-        this.value = value;
-        this.inValues = inValues == null ? List.of()
+public record ColumnFilter(String column, FilterOperator operator, Object value, List<Object> inValues, boolean negated, boolean grouped, boolean columnComparison) {
+    public ColumnFilter {
+        inValues = inValues == null ? List.of()
                 : inValues.stream().filter(Objects::nonNull).toList();
-        this.negated = negated;
-        this.grouped = grouped;
-        this.columnComparison = columnComparison;
     }
 
     public static ColumnFilter equality(String column, Object value) {

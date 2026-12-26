@@ -24,26 +24,12 @@ import java.util.TreeSet;
  *
  * @see AnalysisPhase
  */
-public final class AnalysisResult {
-
-    private final Set<Long> committed;
-    private final Set<Long> active;
-    private final long lastLSN;
-
-    /**
-     * Creates a new analysis result.
-     *
-     * @param committed transactions committed after the checkpoint
-     * @param active    transactions still active at end of log
-     * @param lastLSN   end-of-log LSN captured at analysis start
-     * @throws NullPointerException if {@code committed} or {@code active} is null
-     */
-    public AnalysisResult(Set<Long> committed, Set<Long> active, long lastLSN) {
+public record AnalysisResult(Set<Long> committed, Set<Long> active, long lastLSN) {
+    public AnalysisResult {
         Objects.requireNonNull(committed, "committed");
         Objects.requireNonNull(active, "active");
-        this.committed = Collections.unmodifiableSet(new LinkedHashSet<>(committed));
-        this.active = Collections.unmodifiableSet(new LinkedHashSet<>(active));
-        this.lastLSN = lastLSN;
+        committed = Collections.unmodifiableSet(new LinkedHashSet<>(committed));
+        active = Collections.unmodifiableSet(new LinkedHashSet<>(active));
     }
 
     /**

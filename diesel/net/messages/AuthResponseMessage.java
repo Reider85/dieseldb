@@ -20,35 +20,7 @@ import java.util.UUID;
  *   [txid: 16 bytes]
  * </pre>
  */
-public final class AuthResponseMessage implements Message {
-
-    private final boolean success;
-    private final UUID token;
-    private final UUID userId;
-    private final boolean mustChangePassword;
-    private final String message;
-    private final UUID transactionId;
-
-    /**
-     * Creates an auth response message.
-     *
-     * @param success              whether authentication succeeded
-     * @param token                the session token, or null on failure
-     * @param userId               the authenticated user id, or null on failure
-     * @param mustChangePassword   whether the user must change the password first
-     * @param message              human-readable result message
-     * @param transactionId        the echoed transaction id, or null
-     */
-    public AuthResponseMessage(boolean success, UUID token, UUID userId,
-            boolean mustChangePassword, String message, UUID transactionId) {
-        this.success = success;
-        this.token = token;
-        this.userId = userId;
-        this.mustChangePassword = mustChangePassword;
-        this.message = message;
-        this.transactionId = transactionId;
-    }
-
+public record AuthResponseMessage(boolean success, UUID token, UUID userId, boolean mustChangePassword, String message, UUID transactionId) implements Message {
     public boolean isSuccess() {
         return success;
     }

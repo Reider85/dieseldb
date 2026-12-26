@@ -14,24 +14,7 @@ import java.util.UUID;
  *   [type: u16 OPEN_CURSOR][query: UTF][fetchSize: i32][txid: 16 bytes]
  * </pre>
  */
-public final class OpenCursorMessage implements Message {
-    private final String query;
-    private final int fetchSize;
-    private final UUID transactionId;
-
-    /**
-     * Creates an open cursor message.
-     *
-     * @param query         the SQL SELECT to run
-     * @param fetchSize     rows per fetch ({@code <= 0} lets the server pick)
-     * @param transactionId the caller's transaction id, or null
-     */
-    public OpenCursorMessage(String query, int fetchSize, UUID transactionId) {
-        this.query = query;
-        this.fetchSize = fetchSize;
-        this.transactionId = transactionId;
-    }
-
+public record OpenCursorMessage(String query, int fetchSize, UUID transactionId) implements Message {
     /**
      * Returns the SQL SELECT.
      *

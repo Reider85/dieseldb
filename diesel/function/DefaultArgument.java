@@ -8,21 +8,14 @@ import java.math.BigDecimal;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-public final class DefaultArgument implements Serializable {
+public record DefaultArgument(String expression) implements Serializable {
     private static final long serialVersionUID = 1L;
     private static final ConcurrentHashMap<String, Expression> COMPILED = new ConcurrentHashMap<>();
-
-    private final String expression;
-
-    public DefaultArgument(String expression) {
+    public DefaultArgument {
         if (expression == null || expression.isBlank()) {
             throw new IllegalArgumentException("Default argument expression must not be empty");
         }
-        this.expression = expression.trim();
-    }
-
-    public String expression() {
-        return expression;
+        expression = expression.trim();
     }
 
     public Object value() {

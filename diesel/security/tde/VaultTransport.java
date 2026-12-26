@@ -1,6 +1,7 @@
 package diesel.security.tde;
 
 import java.io.IOException;
+import java.util.Arrays;
 
 /**
  * Pluggable transport for HashiCorp Vault KV secret operations used by
@@ -31,13 +32,9 @@ public interface VaultTransport {
     int write(String path, String field, byte[] key) throws IOException;
 
     /** A key read from Vault together with its KV version. */
-    final class VaultKey {
-        private final byte[] key;
-        private final int version;
-
-        public VaultKey(byte[] key, int version) {
-            this.key = key.clone();
-            this.version = version;
+ record VaultKey(byte[] key, int version) {
+        public VaultKey {
+            key = key.clone();
         }
 
         public byte[] getKey() {
@@ -46,6 +43,18 @@ public interface VaultTransport {
 
         public int getVersion() {
             return version;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof VaultKey other
+                    && version == other.version
+                    && Arrays.equals(key, other.key);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Arrays.hashCode(key) + Integer.hashCode(version);
         }
     }
 }

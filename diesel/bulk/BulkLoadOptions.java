@@ -10,44 +10,15 @@ import java.util.Locale;
  * Immutable; every {@code withX} returns a new instance so a parsed statement
  * never mutates the defaults.
  */
-public final class BulkLoadOptions {
+public record BulkLoadOptions(int batchSize, OnError onError, boolean disableIndexes, boolean progress) {
 
     public enum OnError { STOP, CONTINUE }
-
-    private final int batchSize;
-    private final OnError onError;
-    private final boolean disableIndexes;
-    private final boolean progress;
-
-    public BulkLoadOptions(int batchSize, OnError onError, boolean disableIndexes, boolean progress) {
-        this.batchSize = batchSize;
-        this.onError = onError;
-        this.disableIndexes = disableIndexes;
-        this.progress = progress;
-    }
-
     /** Builds options from config (sysprop &gt; properties file &gt; default). */
     public static BulkLoadOptions defaults() {
         return new BulkLoadOptions(ConfigLoader.getBulkBatchSize(),
                 ConfigLoader.getBulkOnError(),
                 ConfigLoader.getBulkDisableIndexes(),
                 ConfigLoader.getBulkProgressEnabled());
-    }
-
-    public int batchSize() {
-        return batchSize;
-    }
-
-    public OnError onError() {
-        return onError;
-    }
-
-    public boolean disableIndexes() {
-        return disableIndexes;
-    }
-
-    public boolean progress() {
-        return progress;
     }
 
     public BulkLoadOptions withBatchSize(int value) {

@@ -4,13 +4,9 @@ import diesel.types.EnumType;
 import java.util.List;
 
 /** Parsed {@code CREATE TYPE name AS ENUM ('a', 'b')} (prompt4 #108). */
-public final class CreateTypeQuery implements Query<Void> {
-    private final String name;
-    private final List<String> labels;
-
-    public CreateTypeQuery(String name, List<String> labels) {
-        this.name = name;
-        this.labels = List.copyOf(labels);
+public record CreateTypeQuery(String name, List<String> labels) implements Query<Void> {
+    public CreateTypeQuery {
+        labels = List.copyOf(labels);
     }
 
     public String getName() {

@@ -7,31 +7,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-public final class ColumnStatistics implements Serializable {
+public record ColumnStatistics(String columnName, long rowCount, long nullCount, int distinctCount, List<ValueFrequency> mostCommonValues, List<Serializable> histogramBounds, long analyzedAtMillis) implements Serializable {
     private static final long serialVersionUID = 1L;
-
-    private final String columnName;
-    private final long rowCount;
-    private final long nullCount;
-    private final int distinctCount;
-    private final List<ValueFrequency> mostCommonValues;
-    private final List<Serializable> histogramBounds;
-    private final long analyzedAtMillis;
-
-    public ColumnStatistics(String columnName, long rowCount, long nullCount, int distinctCount,
-                            List<ValueFrequency> mostCommonValues, List<Object> histogramBounds,
-                            long analyzedAtMillis) {
-        this.columnName = columnName;
-        this.rowCount = rowCount;
-        this.nullCount = nullCount;
-        this.distinctCount = distinctCount;
-        this.mostCommonValues = List.copyOf(mostCommonValues);
-        this.histogramBounds = List.copyOf(serializableList(histogramBounds));
-        this.analyzedAtMillis = analyzedAtMillis;
+    public ColumnStatistics {
+        mostCommonValues = List.copyOf(mostCommonValues);
+        histogramBounds = List.copyOf(histogramBounds);
     }
 
     @SuppressWarnings("unchecked")
-    private static List<Serializable> serializableList(List<Object> values) {
+    static List<Serializable> serializableList(List<Object> values) {
         return (List<Serializable>) (List<?>) values;
     }
 
@@ -40,18 +24,8 @@ public final class ColumnStatistics implements Serializable {
         return (List<Object>) (List<?>) values;
     }
 
-    public static final class ValueFrequency implements Serializable {
+    public static record ValueFrequency(Serializable value, long count, double frequency) implements Serializable {
         private static final long serialVersionUID = 1L;
-
-        private final Serializable value;
-        private final long count;
-        private final double frequency;
-
-        public ValueFrequency(Object value, long count, double frequency) {
-            this.value = (Serializable) value;
-            this.count = count;
-            this.frequency = frequency;
-        }
 
         public Object getValue() {
             return value;
@@ -137,7 +111,7 @@ public final class ColumnStatistics implements Serializable {
                 }
             }
         }
-        List<Object> bounds = new ArrayList<>();
+        List<Serializable> bounds = new ArrayList<>();
         String encodedBounds = text(row.get(StatisticsCollector.COL_HISTOGRAM));
         if (!encodedBounds.isEmpty()) {
             for (String bound : splitEscaped(encodedBounds, ';')) {

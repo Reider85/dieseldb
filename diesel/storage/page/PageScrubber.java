@@ -49,15 +49,9 @@ public final class PageScrubber implements AutoCloseable {
     /**
      * Result of a scrub operation.
      */
-    public static final class ScrubResult {
-        private final long pagesScanned;
-        private final List<PageId> corruptedPages;
-        private final long durationMs;
-        
-        public ScrubResult(long pagesScanned, List<PageId> corruptedPages, long durationMs) {
-            this.pagesScanned = pagesScanned;
-            this.corruptedPages = new ArrayList<>(corruptedPages);
-            this.durationMs = durationMs;
+    public static record ScrubResult(long pagesScanned, List<PageId> corruptedPages, long durationMs) {
+        public ScrubResult {
+            corruptedPages = new ArrayList<>(corruptedPages);
         }
         
         public long getPagesScanned() { return pagesScanned; }

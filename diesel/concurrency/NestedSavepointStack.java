@@ -160,13 +160,10 @@ public final class NestedSavepointStack {
     /**
      * Result of a rollbackTo operation: the target savepoint and list of invalidated ones.
      */
-    public static final class RollbackResult {
-        private final Savepoint target;
-        private final List<Savepoint> invalidated;
-
-        public RollbackResult(Savepoint target, List<Savepoint> invalidated) {
-            this.target = Objects.requireNonNull(target, "target");
-            this.invalidated = Collections.unmodifiableList(
+    public static record RollbackResult(Savepoint target, List<Savepoint> invalidated) {
+        public RollbackResult {
+            target = Objects.requireNonNull(target, "target");
+            invalidated = Collections.unmodifiableList(
                     new ArrayList<>(Objects.requireNonNull(invalidated, "invalidated")));
         }
 

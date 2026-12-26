@@ -3,15 +3,10 @@ package diesel.optimizer;
 import java.util.List;
 import java.util.Objects;
 
-public final class PlanCacheKey {
-    private final String normalizedSql;
-    private final List<String> literals;
-    private final long statsVersion;
-
-    public PlanCacheKey(String normalizedSql, List<String> literals, long statsVersion) {
-        this.normalizedSql = Objects.requireNonNull(normalizedSql, "normalizedSql must not be null");
-        this.literals = literals == null ? List.of() : List.copyOf(literals);
-        this.statsVersion = statsVersion;
+public record PlanCacheKey(String normalizedSql, List<String> literals, long statsVersion) {
+    public PlanCacheKey {
+        normalizedSql = Objects.requireNonNull(normalizedSql, "normalizedSql must not be null");
+        literals = literals == null ? List.of() : List.copyOf(literals);
     }
 
     public static PlanCacheKey of(String normalizedSql, List<String> literals, long statsVersion) {

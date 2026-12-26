@@ -12,29 +12,10 @@ import java.util.Objects;
  * @see SchemaVersionRegistry
  * @see diesel.storage.page.CatalogSchema
  */
-public final class SchemaVersion {
-    private final long version;
-    private final long createdAtMs;
-    private final List<String> columns;
-    private final Map<String, Class<?>> columnTypes;
-    private final String description;
-
-    /**
-     * Creates a new schema version.
-     * 
-     * @param version        Monotonic version number (1-based, starting from 1)
-     * @param createdAtMs    System.currentTimeMillis() when version was created
-     * @param columns        Unmodifiable list of column names (defensive copy)
-     * @param columnTypes    Unmodifiable map of column name to type (defensive copy)
-     * @param description    Human-readable change description (e.g. "ADD COLUMN AGE Integer")
-     */
-    public SchemaVersion(long version, long createdAtMs, List<String> columns, 
-                         Map<String, Class<?>> columnTypes, String description) {
-        this.version = version;
-        this.createdAtMs = createdAtMs;
-        this.columns = Collections.unmodifiableList(Objects.requireNonNull(columns));
-        this.columnTypes = Collections.unmodifiableMap(Objects.requireNonNull(columnTypes));
-        this.description = description;
+public record SchemaVersion(long version, long createdAtMs, List<String> columns, Map<String, Class<?>> columnTypes, String description) {
+    public SchemaVersion {
+        columns = Collections.unmodifiableList(Objects.requireNonNull(columns));
+        columnTypes = Collections.unmodifiableMap(Objects.requireNonNull(columnTypes));
     }
 
     public long getVersion() {

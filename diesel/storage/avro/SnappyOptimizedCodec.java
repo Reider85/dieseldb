@@ -500,22 +500,7 @@ public final class SnappyOptimizedCodec {
     /**
      * Benchmark result container.
      */
-    public static final class BenchmarkResult {
-        private final int bufferSize;
-        private final long factoryTime;
-        private final long compressionTime;
-        private final long decompressionTime;
-        private final int dataSize;
-
-        public BenchmarkResult(int bufferSize, long factoryTime, long compressionTime,
-                             long decompressionTime, int dataSize) {
-            this.bufferSize = bufferSize;
-            this.factoryTime = factoryTime;
-            this.compressionTime = compressionTime;
-            this.decompressionTime = decompressionTime;
-            this.dataSize = dataSize;
-        }
-
+    public static record BenchmarkResult(int bufferSize, long factoryTime, long compressionTime, long decompressionTime, int dataSize) {
         public int getBufferSize() {
             return bufferSize;
         }

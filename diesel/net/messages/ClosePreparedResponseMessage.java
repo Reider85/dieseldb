@@ -14,18 +14,7 @@ import java.util.UUID;
  *   [type: u16 CLOSE_PREPARED_RESPONSE][txid: 16 bytes]
  * </pre>
  */
-public final class ClosePreparedResponseMessage implements Message {
-    private final UUID transactionId;
-
-    /**
-     * Creates a close prepared response message.
-     *
-     * @param transactionId the transaction id, or null
-     */
-    public ClosePreparedResponseMessage(UUID transactionId) {
-        this.transactionId = transactionId;
-    }
-
+public record ClosePreparedResponseMessage(UUID transactionId) implements Message {
     /**
      * Returns the transaction id.
      *

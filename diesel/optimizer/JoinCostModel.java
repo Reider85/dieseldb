@@ -6,24 +6,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
-public final class JoinCostModel {
+public record JoinCostModel(CostEstimator estimator) {
     public static final double HASH_BUILD_STARTUP_COST = 10.0;
     private static final int DEFAULT_ROW_BYTES = 64;
 
-    public record JoinCost(JoinAlgorithm algorithm, double cost, long estimatedRows) {}
-
-    private final CostEstimator estimator;
-
-    public JoinCostModel(CostEstimator estimator) {
-        this.estimator = Objects.requireNonNull(estimator, "CostEstimator must not be null");
+    public record JoinCost(JoinAlgorithm algorithm, double cost, long estimatedRows) {}public JoinCostModel {
+        estimator = Objects.requireNonNull(estimator, "CostEstimator must not be null");
     }
 
     public static JoinCostModel fromConfig() {
         return new JoinCostModel(CostEstimator.fromConfig());
-    }
-
-    public CostEstimator estimator() {
-        return estimator;
     }
 
     public double nestedLoopCost(long outerRows, long innerRows) {

@@ -16,7 +16,7 @@ import java.util.Objects;
  * NULL semantics: empty/all-null inputs yield {@code null} except COUNT, which
  * yields {@code 0L}.
  */
-public final class VectorizedAggregate {
+public record VectorizedAggregate(List<Spec> specs) {
 
 
     private static final String UNCHECKED_WARNING = "unchecked";
@@ -33,19 +33,11 @@ public final class VectorizedAggregate {
             this.column = column;
             this.alias = alias != null ? alias : function + "(" + (column == null ? "*" : column) + ")";
         }
-    }
-
-    private final List<Spec> specs;
-
-    public VectorizedAggregate(List<Spec> specs) {
+    }public VectorizedAggregate {
         if (specs == null || specs.isEmpty()) {
             throw new IllegalArgumentException("At least one aggregate spec is required");
         }
-        this.specs = List.copyOf(specs);
-    }
-
-    public List<Spec> specs() {
-        return specs;
+        specs = List.copyOf(specs);
     }
 
     /** Aggregates one batch into a single-row batch. */

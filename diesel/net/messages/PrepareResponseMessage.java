@@ -14,21 +14,7 @@ import java.util.UUID;
  *   [type: u16 PREPARE_RESPONSE][preparedId: UTF][txid: 16 bytes]
  * </pre>
  */
-public final class PrepareResponseMessage implements Message {
-    private final String preparedId;
-    private final UUID transactionId;
-
-    /**
-     * Creates a prepare response message.
-     *
-     * @param preparedId    the prepared statement id
-     * @param transactionId the transaction id, or null
-     */
-    public PrepareResponseMessage(String preparedId, UUID transactionId) {
-        this.preparedId = preparedId;
-        this.transactionId = transactionId;
-    }
-
+public record PrepareResponseMessage(String preparedId, UUID transactionId) implements Message {
     /**
      * Returns the prepared statement id.
      *

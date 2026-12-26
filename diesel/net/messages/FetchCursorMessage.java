@@ -14,21 +14,7 @@ import java.util.UUID;
  *   [type: u16 FETCH_CURSOR][cursorId: 16 bytes][txid: 16 bytes]
  * </pre>
  */
-public final class FetchCursorMessage implements Message {
-    private final UUID cursorId;
-    private final UUID transactionId;
-
-    /**
-     * Creates a fetch cursor message.
-     *
-     * @param cursorId      the server-assigned cursor id
-     * @param transactionId the caller's transaction id, or null
-     */
-    public FetchCursorMessage(UUID cursorId, UUID transactionId) {
-        this.cursorId = cursorId;
-        this.transactionId = transactionId;
-    }
-
+public record FetchCursorMessage(UUID cursorId, UUID transactionId) implements Message {
     /**
      * Returns the cursor id.
      *

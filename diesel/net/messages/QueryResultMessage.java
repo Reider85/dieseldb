@@ -34,7 +34,7 @@ import java.util.UUID;
  *       message String)</li>
  * </ul>
  */
-public final class QueryResultMessage implements Message {
+public record QueryResultMessage(String status, long duration, List<String> columnNames, List<List<Object>> rows, UUID transactionId) implements Message {
 
     /** Row result: rebuild as a list of rows keyed by column name. */
     public static final String STATUS_ROWS = "OK";
@@ -56,30 +56,7 @@ public final class QueryResultMessage implements Message {
     private static final int TAG_BIG_DECIMAL = 9;
     private static final int TAG_BIG_INTEGER = 10;
     private static final int TAG_STRING_FALLBACK = 11;
-
-    private final String status;
-    private final long duration;
-    private final List<String> columnNames;
-    private final List<List<Object>> rows;
-    private final UUID transactionId;
-
-    /**
-     * Creates a query result message.
-     *
-     * @param status        the execution status (e.g., "OK", "ERROR")
-     * @param duration      execution duration in nanoseconds
-     * @param columnNames   list of column names
-     * @param rows          list of result rows, each row is a list of values
-     * @param transactionId the transaction id, or null
-     */
-    public QueryResultMessage(String status, long duration, List<String> columnNames, 
-                             List<List<Object>> rows, UUID transactionId) {
-        this.status = status;
-        this.duration = duration;
-        this.columnNames = columnNames;
-        this.rows = rows;
-        this.transactionId = transactionId;
-    }
+    
 
     /**
      * Returns the execution status.

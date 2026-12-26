@@ -11,18 +11,12 @@ import java.util.TreeSet;
  * table-wide grant is represented by an empty column set and covers every
  * column; a column-scoped grant covers only the listed columns.
  */
-public final class ColumnPrivilege {
-
-    private final Privilege.Action action;
-    private final String tableName;
-    private final Set<String> columns;
-
-    public ColumnPrivilege(Privilege.Action action, String tableName, Collection<String> columns) {
+public record ColumnPrivilege(Privilege.Action action, String tableName, Set<String> columns) {
+    public ColumnPrivilege {
         if (action == null) {
             throw new IllegalArgumentException("Action must not be null");
         }
-        this.action = action;
-        this.tableName = tableName == null ? "" : tableName;
+        tableName = tableName == null ? "" : tableName;
         Set<String> normalized = new TreeSet<>();
         if (columns != null) {
             for (String column : columns) {
@@ -31,7 +25,7 @@ public final class ColumnPrivilege {
                 }
             }
         }
-        this.columns = Set.copyOf(normalized);
+        columns = Set.copyOf(normalized);
     }
 
     public Privilege.Action getAction() {

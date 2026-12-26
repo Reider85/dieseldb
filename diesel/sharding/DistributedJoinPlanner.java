@@ -10,33 +10,13 @@ import java.util.regex.Pattern;
 public final class DistributedJoinPlanner {
     private static final Pattern JOIN = Pattern.compile("(?i)\\bJOIN\\b");
 
-    public static final class JoinPlan {
-        private final List<ShardRouter.Target> targets;
-        private final String explainText;
-        private final boolean explain;
-        private final String kind;
-
-        public JoinPlan(List<ShardRouter.Target> targets, String explainText, boolean explain, String kind) {
-            this.targets = List.copyOf(targets);
-            this.explainText = explainText;
-            this.explain = explain;
-            this.kind = kind;
-        }
-
-        public List<ShardRouter.Target> targets() {
-            return targets;
+    public static record JoinPlan(List<ShardRouter.Target> targets, String explainText, boolean explain, String kind) {
+        public JoinPlan {
+            targets = List.copyOf(targets);
         }
 
         public boolean isExplain() {
             return explain;
-        }
-
-        public String explainText() {
-            return explainText;
-        }
-
-        public String kind() {
-            return kind;
         }
 
         public String executeSql() {

@@ -7,16 +7,9 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Applies a {@link VectorizedExpression} predicate to a batch, compacting the survivors. */
-public final class VectorizedFilter {
-
-    private final VectorizedExpression predicate;
-
-    public VectorizedFilter(VectorizedExpression predicate) {
-        this.predicate = Objects.requireNonNull(predicate, "predicate");
-    }
-
-    public VectorizedExpression predicate() {
-        return predicate;
+public record VectorizedFilter(VectorizedExpression predicate) {
+    public VectorizedFilter {
+        predicate = Objects.requireNonNull(predicate, "predicate");
     }
 
     public Batch apply(Batch input) {

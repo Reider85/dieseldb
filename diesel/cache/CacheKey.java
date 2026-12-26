@@ -9,14 +9,10 @@ import java.util.Objects;
  * produced the result. Two statements with the same key are guaranteed to have
  * been parsed from equivalent SQL and to carry identical literal values.
  */
-public final class CacheKey {
-
-    private final String sqlKey;
-    private final List<String> literals;
-
-    public CacheKey(String sqlKey, List<String> literals) {
-        this.sqlKey = Objects.requireNonNull(sqlKey, "sqlKey");
-        this.literals = List.copyOf(Objects.requireNonNull(literals, "literals"));
+public record CacheKey(String sqlKey, List<String> literals) {
+    public CacheKey {
+        sqlKey = Objects.requireNonNull(sqlKey, "sqlKey");
+        literals = List.copyOf(Objects.requireNonNull(literals, "literals"));
     }
 
     public String getSqlKey() {

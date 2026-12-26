@@ -17,22 +17,11 @@ public final class DistributedInsertPlanner {
     public record InsertWork(ShardPlacement placement, String sql) {
     }
 
-    public static final class InsertPlan {
-        private final ShardedTableDefinition definition;
-        private final List<InsertWork> works;
-
-        public InsertPlan(ShardedTableDefinition definition, List<InsertWork> works) {
-            this.definition = definition;
-            this.works = List.copyOf(works);
+    public static record InsertPlan(ShardedTableDefinition definition, List<InsertWork> works) {
+        public InsertPlan {
+            works = List.copyOf(works);
         }
 
-        public ShardedTableDefinition definition() {
-            return definition;
-        }
-
-        public List<InsertWork> works() {
-            return works;
-        }
     }
 
     private record DefinitionPlan(InsertPlan plan, boolean matched) {

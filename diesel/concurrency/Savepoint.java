@@ -15,32 +15,12 @@ import java.util.Objects;
  *
  * <p>Immutable once created.
  */
-public final class Savepoint {
-
-    private final String name;
-    private final long sequence;
-    private final long parentSequence;
-    private final Map<String, Set<Integer>> modifiedSnapshot;
-    private final Map<String, Set<Integer>> deletedSnapshot;
-
-    /**
-     * Creates a savepoint.
-     *
-     * @param name           the savepoint name (case-sensitive, normalized to upper)
-     * @param sequence       the monotonic sequence number (assigned by SavepointStack)
-     * @param parentSequence the parent savepoint sequence (-1 if root)
-     * @param modifiedSnapshot defensive copy of Transaction.modifiedRows at savepoint time
-     * @param deletedSnapshot defensive copy of Transaction.deletedRows at savepoint time
-     */
-    public Savepoint(String name, long sequence, long parentSequence,
-                     Map<String, Set<Integer>> modifiedSnapshot,
-                     Map<String, Set<Integer>> deletedSnapshot) {
-        this.name = Objects.requireNonNull(name, "name");
-        this.sequence = sequence;
-        this.parentSequence = parentSequence;
-        this.modifiedSnapshot = Collections.unmodifiableMap(
+public record Savepoint(String name, long sequence, long parentSequence, Map<String, Set<Integer>> modifiedSnapshot, Map<String, Set<Integer>> deletedSnapshot) {
+    public Savepoint {
+        name = Objects.requireNonNull(name, "name");
+        modifiedSnapshot = Collections.unmodifiableMap(
                 new java.util.LinkedHashMap<>(Objects.requireNonNull(modifiedSnapshot, "modifiedSnapshot")));
-        this.deletedSnapshot = Collections.unmodifiableMap(
+        deletedSnapshot = Collections.unmodifiableMap(
                 new java.util.LinkedHashMap<>(Objects.requireNonNull(deletedSnapshot, "deletedSnapshot")));
     }
 

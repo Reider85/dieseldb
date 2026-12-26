@@ -3,16 +3,8 @@ package diesel;
 /**
  * Parsed COMMIT PREPARED 'gid' statement (prompt4 #116).
  */
-final class CommitPreparedTransactionQuery implements TransactionQuery {
-    private final String gid;
-
-    CommitPreparedTransactionQuery(String gid) {
-        this.gid = gid;
-    }
-
-    String gid() {
-        return gid;
-    }
+ record CommitPreparedTransactionQuery(String gid) implements TransactionQuery {
+    
 
     @Override
     public String execute(Table table) {

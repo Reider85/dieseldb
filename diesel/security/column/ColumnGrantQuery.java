@@ -6,18 +6,9 @@ import diesel.security.Privilege;
 import java.util.List;
 
 /** Parsed {@code GRANT SELECT|UPDATE (cols) ON table TO role} (prompt4 #122). */
-public final class ColumnGrantQuery implements Query<String> {
-
-    private final String roleName;
-    private final Privilege.Action action;
-    private final String tableName;
-    private final List<String> columns;
-
-    public ColumnGrantQuery(String roleName, Privilege.Action action, String tableName, List<String> columns) {
-        this.roleName = roleName;
-        this.action = action;
-        this.tableName = tableName;
-        this.columns = List.copyOf(columns);
+public record ColumnGrantQuery(String roleName, Privilege.Action action, String tableName, List<String> columns) implements Query<String> {
+    public ColumnGrantQuery {
+        columns = List.copyOf(columns);
     }
 
     public String getRoleName() {

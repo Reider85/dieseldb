@@ -3,13 +3,7 @@ package diesel.constraint;
 import diesel.Query;
 import diesel.Table;
 
-public final class AlterTableAddForeignKeyQuery implements Query<Void> {
-    private final ForeignKeyConstraint constraint;
-
-    public AlterTableAddForeignKeyQuery(ForeignKeyConstraint constraint) {
-        this.constraint = constraint;
-    }
-
+public record AlterTableAddForeignKeyQuery(ForeignKeyConstraint constraint) implements Query<Void> {
     public ForeignKeyConstraint getConstraint() {
         return constraint;
     }

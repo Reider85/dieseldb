@@ -3,20 +3,15 @@ package diesel.constraint;
 import java.io.Serializable;
 import java.util.Locale;
 
-public final class CheckConstraint implements Serializable, NamedConstraint {
+public record CheckConstraint(String name, String tableName, String expression) implements Serializable, NamedConstraint {
     private static final long serialVersionUID = 1L;
-
-    private final String name;
-    private final String tableName;
-    private final String expression;
-
-    public CheckConstraint(String name, String tableName, String expression) {
+    public CheckConstraint {
         if (expression == null || expression.isBlank()) {
             throw new IllegalArgumentException("CHECK expression must not be blank");
         }
-        this.name = normalizeName(name);
-        this.tableName = normalizeName(tableName);
-        this.expression = expression.trim();
+        name = normalizeName(name);
+        tableName = normalizeName(tableName);
+        expression = expression.trim();
     }
 
     private static String normalizeName(String value) {

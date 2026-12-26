@@ -3,21 +3,7 @@ package diesel.sharding;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 
-public final class ShardPlacement {
-    private final int shardId;
-    private final String nodeId;
-    private final String host;
-    private final int port;
-    private final String physicalTable;
-
-    public ShardPlacement(int shardId, String nodeId, String host, int port, String physicalTable) {
-        this.shardId = shardId;
-        this.nodeId = nodeId;
-        this.host = host;
-        this.port = port;
-        this.physicalTable = physicalTable;
-    }
-
+public record ShardPlacement(int shardId, String nodeId, String host, int port, String physicalTable) {
     public int getShardId() {
         return shardId;
     }

@@ -8,44 +8,7 @@ package diesel.recovery;
  * restores), not in-memory stamps — the restored directory must stay correct
  * after a later reopen.
  */
-public final class PitrResult {
-
-    private final long targetTimestampMs;
-    private final long endLsn;
-    private final int visibleTxids;
-    private final int hiddenTxids;
-    private final long appliedInserts;
-    private final long appliedUpdates;
-    private final long tombstonedHiddenRows;
-    private final long restoredHiddenUpdates;
-    private final long commitTombstones;
-    private final long skippedRecords;
-    private final long legacyCommits;
-    private final long maxTxid;
-    private final long maxCommitCsn;
-
-    /** Creates a result snapshot. */
-    public PitrResult(long targetTimestampMs, long endLsn,
-                      int visibleTxids, int hiddenTxids,
-                      long appliedInserts, long appliedUpdates,
-                      long tombstonedHiddenRows, long restoredHiddenUpdates,
-                      long commitTombstones, long skippedRecords,
-                      long legacyCommits, long maxTxid, long maxCommitCsn) {
-        this.targetTimestampMs = targetTimestampMs;
-        this.endLsn = endLsn;
-        this.visibleTxids = visibleTxids;
-        this.hiddenTxids = hiddenTxids;
-        this.appliedInserts = appliedInserts;
-        this.appliedUpdates = appliedUpdates;
-        this.tombstonedHiddenRows = tombstonedHiddenRows;
-        this.restoredHiddenUpdates = restoredHiddenUpdates;
-        this.commitTombstones = commitTombstones;
-        this.skippedRecords = skippedRecords;
-        this.legacyCommits = legacyCommits;
-        this.maxTxid = maxTxid;
-        this.maxCommitCsn = maxCommitCsn;
-    }
-
+public record PitrResult(long targetTimestampMs, long endLsn, int visibleTxids, int hiddenTxids, long appliedInserts, long appliedUpdates, long tombstonedHiddenRows, long restoredHiddenUpdates, long commitTombstones, long skippedRecords, long legacyCommits, long maxTxid, long maxCommitCsn) {
     /** Returns the restore target in epoch millis. */
     public long getTargetTimestampMs() {
         return targetTimestampMs;

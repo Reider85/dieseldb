@@ -3,23 +3,10 @@ package diesel.function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public final class NamedArgument {
+public record NamedArgument(String name, String valueText) {
     private static final Pattern NAMED = Pattern.compile("(?is)^\\s*(\"[^\"]*\"|[A-Z_]\\w*)\\s*:=\\s*(.*)$");
-
-    private final String name;
-    private final String valueText;
-
-    public NamedArgument(String name, String valueText) {
-        this.name = name;
-        this.valueText = valueText == null ? "" : valueText.trim();
-    }
-
-    public String name() {
-        return name;
-    }
-
-    public String valueText() {
-        return valueText;
+    public NamedArgument {
+        valueText = valueText == null ? "" : valueText.trim();
     }
 
     public boolean isNamed() {

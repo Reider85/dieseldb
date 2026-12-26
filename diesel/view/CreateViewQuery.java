@@ -4,18 +4,7 @@ import diesel.Database;
 import diesel.Query;
 import diesel.Table;
 
-public final class CreateViewQuery implements Query<Void> {
-
-    private final String viewName;
-    private final String selectSql;
-    private final boolean orReplace;
-
-    public CreateViewQuery(String viewName, String selectSql, boolean orReplace) {
-        this.viewName = viewName;
-        this.selectSql = selectSql;
-        this.orReplace = orReplace;
-    }
-
+public record CreateViewQuery(String viewName, String selectSql, boolean orReplace) implements Query<Void> {
     public String getViewName() {
         return viewName;
     }

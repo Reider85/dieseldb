@@ -2,17 +2,7 @@ package diesel;
 
 import diesel.function.SqlFunction;
 
-public final class CreateExpressionIndexQuery implements Query<Void> {
-    private final String tableName;
-    private final SqlFunction function;
-    private final String sourceColumn;
-
-    public CreateExpressionIndexQuery(String tableName, SqlFunction function, String sourceColumn) {
-        this.tableName = tableName;
-        this.function = function;
-        this.sourceColumn = sourceColumn;
-    }
-
+public record CreateExpressionIndexQuery(String tableName, SqlFunction function, String sourceColumn) implements Query<Void> {
     public String getTableName() {
         return tableName;
     }

@@ -5,13 +5,9 @@ import diesel.Query;
 import diesel.Table;
 import java.util.List;
 
-public final class DropFunctionQuery implements Query<Void> {
-    private final String name;
-    private final List<Class<?>> parameterTypes;
-
-    public DropFunctionQuery(String name, List<Class<?>> parameterTypes) {
-        this.name = name;
-        this.parameterTypes = List.copyOf(parameterTypes);
+public record DropFunctionQuery(String name, List<Class<?>> parameterTypes) implements Query<Void> {
+    public DropFunctionQuery {
+        parameterTypes = List.copyOf(parameterTypes);
     }
 
     public String getName() {

@@ -9,7 +9,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /** Per-tablespace encryption policy persisted in DIESEL_ENCRYPTION (prompt4 #125). */
-public final class EncryptionPolicy {
+public record EncryptionPolicy(long id, String name, String directoryPath, String algorithm, boolean enabled) {
 
     public static final String TABLE = "DIESEL_ENCRYPTION";
     public static final String ID_COLUMN = "ID";
@@ -21,29 +21,14 @@ public final class EncryptionPolicy {
     public static final String ALGORITHM_AES_GCM = "AES-256-GCM";
     public static final String ALGORITHM_NONE = "NONE";
     public static final String DEFAULT_NAME = "default";
-
-    private final long id;
-    private final String name;
-    private final String directoryPath;
-    private final String algorithm;
-    private final boolean enabled;
-
-    public EncryptionPolicy(long id, String name, String directoryPath, String algorithm, boolean enabled) {
+    public EncryptionPolicy {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("tablespace name must not be blank");
         }
-        this.id = id;
-        this.name = name;
-        this.directoryPath = directoryPath == null || directoryPath.isBlank() ? "data/tablespaces/" + name : directoryPath;
-        this.algorithm = algorithm == null || algorithm.isBlank() ? ALGORITHM_NONE : algorithm.toUpperCase(java.util.Locale.ROOT);
-        this.enabled = enabled && ALGORITHM_AES_GCM.equals(this.algorithm);
+        directoryPath = directoryPath == null || directoryPath.isBlank() ? "data/tablespaces/" + name : directoryPath;
+        algorithm = algorithm == null || algorithm.isBlank() ? ALGORITHM_NONE : algorithm.toUpperCase(java.util.Locale.ROOT);
+        enabled = enabled && ALGORITHM_AES_GCM.equals(algorithm);
     }
-
-    public long id() { return id; }
-    public String name() { return name; }
-    public String directoryPath() { return directoryPath; }
-    public String algorithm() { return algorithm; }
-    public boolean enabled() { return enabled; }
 
     public byte[] deriveKey(byte[] masterKey) throws GeneralSecurityException {
         if (masterKey == null) {

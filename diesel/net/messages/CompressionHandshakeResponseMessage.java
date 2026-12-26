@@ -16,34 +16,7 @@ import java.util.UUID;
  *   [actualLevel: byte][actualThreshold: int][txid: 16 bytes]
  * </pre>
  */
-public final class CompressionHandshakeResponseMessage implements Message {
-    private final boolean success;
-    private final String chosenAlgorithm;
-    private final int actualCompressionLevel;
-    private final int actualCompressionThresholdBytes;
-    private final UUID transactionId;
-
-    /**
-     * Creates a compression handshake response message.
-     *
-     * @param success                    whether the handshake succeeded
-     * @param chosenAlgorithm            the chosen compression algorithm, or null if failed
-     * @param actualCompressionLevel     the actual compression level to use
-     * @param actualCompressionThresholdBytes the actual compression threshold in bytes
-     * @param transactionId              the caller's transaction id, or null
-     */
-    public CompressionHandshakeResponseMessage(boolean success, 
-                                            String chosenAlgorithm,
-                                            int actualCompressionLevel,
-                                            int actualCompressionThresholdBytes,
-                                            UUID transactionId) {
-        this.success = success;
-        this.chosenAlgorithm = chosenAlgorithm;
-        this.actualCompressionLevel = actualCompressionLevel;
-        this.actualCompressionThresholdBytes = actualCompressionThresholdBytes;
-        this.transactionId = transactionId;
-    }
-
+public record CompressionHandshakeResponseMessage(boolean success, String chosenAlgorithm, int actualCompressionLevel, int actualCompressionThresholdBytes, UUID transactionId) implements Message {
     /**
      * Returns whether the handshake succeeded.
      *

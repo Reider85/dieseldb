@@ -1,19 +1,8 @@
 package diesel.optimizer;
 
-public final class PlanDecision {
-    private final String tableName;
-    private final AccessPath accessPath;
-    private final boolean unnested;
-    private final long statsVersion;
-    private final String costBreakdown;
-
-    public PlanDecision(String tableName, AccessPath accessPath, boolean unnested,
-                        long statsVersion, String costBreakdown) {
-        this.tableName = tableName;
-        this.accessPath = accessPath;
-        this.unnested = unnested;
-        this.statsVersion = statsVersion;
-        this.costBreakdown = costBreakdown == null ? "" : costBreakdown;
+public record PlanDecision(String tableName, AccessPath accessPath, boolean unnested, long statsVersion, String costBreakdown) {
+    public PlanDecision {
+        costBreakdown = costBreakdown == null ? "" : costBreakdown;
     }
 
     public String getTableName() {

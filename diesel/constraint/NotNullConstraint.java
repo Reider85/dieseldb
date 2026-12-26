@@ -3,15 +3,9 @@ package diesel.constraint;
 /**
  * Marks a column that rejects NULL values on INSERT and UPDATE (prompt4 #92).
  */
-public final class NotNullConstraint implements NamedConstraint {
-    private final String name;
-    private final String tableName;
-    private final String column;
-
-    public NotNullConstraint(String name, String tableName, String column) {
-        this.name = ConstraintNames.normalize(name);
-        this.tableName = tableName;
-        this.column = column;
+public record NotNullConstraint(String name, String tableName, String column) implements NamedConstraint {
+    public NotNullConstraint {
+        name = ConstraintNames.normalize(name);
     }
 
     @Override

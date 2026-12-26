@@ -14,27 +14,7 @@ import java.util.UUID;
  *   [type: u16 HEALTH_CHECK_RESPONSE][status: UTF][timestamp: long][responseTime: long][txid: 16 bytes]
  * </pre>
  */
-public final class HealthCheckResponse implements Message {
-    private final String status;
-    private final long timestamp;
-    private final long responseTime;
-    private final UUID transactionId;
-
-    /**
-     * Creates a health check response message.
-     *
-     * @param status        the health status (e.g., "OK", "ERROR")
-     * @param timestamp     the original request timestamp
-     * @param responseTime  the response time in nanoseconds
-     * @param transactionId the caller's transaction id, or null
-     */
-    public HealthCheckResponse(String status, long timestamp, long responseTime, UUID transactionId) {
-        this.status = status;
-        this.timestamp = timestamp;
-        this.responseTime = responseTime;
-        this.transactionId = transactionId;
-    }
-
+public record HealthCheckResponse(String status, long timestamp, long responseTime, UUID transactionId) implements Message {
     /**
      * Returns the health status.
      *

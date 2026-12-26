@@ -35,27 +35,10 @@ public final class MaterializedViewDeltaJournal {
 
 
     /** A single source-row change: before/after images and the transaction CSN. */
-    public static final class Record implements Serializable {
+    public static record Record(long seq, long csn, String table, String operation,
+                                String rowKey, Map<String, Serializable> before,
+                                Map<String, Serializable> after) implements Serializable {
         private static final long serialVersionUID = 1L;
-
-        private final long seq;
-        private final long csn;
-        private final String table;
-        private final String operation;
-        private final String rowKey;
-        private final Map<String, Serializable> before;
-        private final Map<String, Serializable> after;
-
-        public Record(long seq, long csn, String table, String operation,
-                      String rowKey, Map<String, Object> before, Map<String, Object> after) {
-            this.seq = seq;
-            this.csn = csn;
-            this.table = table;
-            this.operation = operation;
-            this.rowKey = rowKey;
-            this.before = serializableMap(before);
-            this.after = serializableMap(after);
-        }
 
         @SuppressWarnings("unchecked")
         private static Map<String, Serializable> serializableMap(Map<String, Object> values) {
@@ -120,8 +103,8 @@ public final class MaterializedViewDeltaJournal {
                                     String rowKey, Map<String, Object> before, Map<String, Object> after) {
         ensureLoaded();
         Record record = new Record(sequence.incrementAndGet(), csn, table, operation, rowKey,
-                before == null ? null : new java.util.LinkedHashMap<>(before),
-                after == null ? null : new java.util.LinkedHashMap<>(after));
+                Record.serializableMap(before == null ? null : new java.util.LinkedHashMap<>(before)),
+                Record.serializableMap(after == null ? null : new java.util.LinkedHashMap<>(after)));
         records.add(record);
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();

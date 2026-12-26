@@ -14,21 +14,7 @@ import java.util.UUID;
  *   [type: u16 QUERY][query: UTF][txid: 16 bytes]
  * </pre>
  */
-public final class QueryMessage implements Message {
-    private final String query;
-    private final UUID transactionId;
-
-    /**
-     * Creates a query message.
-     *
-     * @param query         the SQL query
-     * @param transactionId the caller's transaction id, or null
-     */
-    public QueryMessage(String query, UUID transactionId) {
-        this.query = query;
-        this.transactionId = transactionId;
-    }
-
+public record QueryMessage(String query, UUID transactionId) implements Message {
     /**
      * Returns the SQL query.
      *

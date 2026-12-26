@@ -8,15 +8,11 @@ import java.util.Objects;
  * {@link diesel.partition.PartitionExchange} through
  * {@link Database#exchangePartition(String, String, String)}.
  */
-public final class AlterTableExchangePartitionQuery implements Query<String> {
-    private final String tableName;
-    private final String partitionName;
-    private final String otherTableName;
-
-    public AlterTableExchangePartitionQuery(String tableName, String partitionName, String otherTableName) {
-        this.tableName = Objects.requireNonNull(tableName, "Table name cannot be null");
-        this.partitionName = Objects.requireNonNull(partitionName, "Partition name cannot be null");
-        this.otherTableName = Objects.requireNonNull(otherTableName, "Other table name cannot be null");
+public record AlterTableExchangePartitionQuery(String tableName, String partitionName, String otherTableName) implements Query<String> {
+    public AlterTableExchangePartitionQuery {
+        tableName = Objects.requireNonNull(tableName, "Table name cannot be null");
+        partitionName = Objects.requireNonNull(partitionName, "Partition name cannot be null");
+        otherTableName = Objects.requireNonNull(otherTableName, "Other table name cannot be null");
         if (tableName.trim().isEmpty()) {
             throw new IllegalArgumentException("Table name cannot be empty");
         }

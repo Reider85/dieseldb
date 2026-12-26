@@ -9,15 +9,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-public final class SequenceFunctionSelectQuery implements Query<List<Map<String, Object>>> {
-    private final String columnName;
-    private final String functionName;
-    private final String sequenceName;
-
-    public SequenceFunctionSelectQuery(String columnName, String functionName, String sequenceName) {
-        this.columnName = columnName;
-        this.functionName = functionName.toUpperCase(java.util.Locale.ROOT);
-        this.sequenceName = sequenceName;
+public record SequenceFunctionSelectQuery(String columnName, String functionName, String sequenceName) implements Query<List<Map<String, Object>>> {
+    public SequenceFunctionSelectQuery {
+        functionName = functionName.toUpperCase(java.util.Locale.ROOT);
     }
 
     @Override

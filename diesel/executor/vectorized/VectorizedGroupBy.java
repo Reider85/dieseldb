@@ -12,28 +12,16 @@ import java.util.Map;
  * semantics, the same rule the row-based engine uses) and each group's
  * aggregates are accumulated incrementally, so no per-group value list is kept.
  */
-public final class VectorizedGroupBy {
-
-    private final List<String> groupColumns;
-    private final List<VectorizedAggregate.Spec> specs;
-
-    public VectorizedGroupBy(List<String> groupColumns, List<VectorizedAggregate.Spec> specs) {
+public record VectorizedGroupBy(List<String> groupColumns, List<VectorizedAggregate.Spec> specs) {
+    public VectorizedGroupBy {
         if (groupColumns == null || groupColumns.isEmpty()) {
             throw new IllegalArgumentException("At least one group column is required");
         }
         if (specs == null || specs.isEmpty()) {
             throw new IllegalArgumentException("At least one aggregate spec is required");
         }
-        this.groupColumns = List.copyOf(groupColumns);
-        this.specs = List.copyOf(specs);
-    }
-
-    public List<String> groupColumns() {
-        return groupColumns;
-    }
-
-    public List<VectorizedAggregate.Spec> specs() {
-        return specs;
+        groupColumns = List.copyOf(groupColumns);
+        specs = List.copyOf(specs);
     }
 
     public Batch apply(Iterator<Batch> batches) {

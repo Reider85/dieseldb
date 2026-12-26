@@ -1492,7 +1492,7 @@ class QueryParser {
         applyCteDecisions(mainSql, registry, database);
         CteRegistry.push(registry);
         try {
-            return new CteQuery(parseMainCteQuery(mainSql, database), mainSql, registry);
+            return new CteQuery(castQuery(parseMainCteQuery(mainSql, database)), mainSql, registry);
         } finally {
             CteRegistry.pop();
         }

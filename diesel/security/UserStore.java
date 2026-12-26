@@ -426,7 +426,7 @@ public final class UserStore {
         if (tableName == null) {
             tableName = "";
         }
-        String encodedColumns = new ColumnPrivilege(action, tableName, columns).encodedColumns();
+        String encodedColumns = new ColumnPrivilege(action, tableName, columns == null ? null : new java.util.TreeSet<>(columns)).encodedColumns();
         Role role = findRole(roleName)
                 .orElseThrow(() -> new RoleNotFoundException(ROLE_PREFIX + roleName + DOES_NOT_EXIST));
         for (Map<String, Object> row : backend.readAll(UserStoreBackend.PRIVILEGES)) {
@@ -469,7 +469,7 @@ public final class UserStore {
         if (tableName == null) {
             tableName = "";
         }
-        String encodedColumns = new ColumnPrivilege(action, tableName, columns).encodedColumns();
+        String encodedColumns = new ColumnPrivilege(action, tableName, columns == null ? null : new java.util.TreeSet<>(columns)).encodedColumns();
         Role role = findRole(roleName)
                 .orElseThrow(() -> new RoleNotFoundException(ROLE_PREFIX + roleName + DOES_NOT_EXIST));
         List<Map<String, Object>> privileges = backend.readAll(UserStoreBackend.PRIVILEGES);
