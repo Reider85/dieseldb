@@ -88,7 +88,7 @@ public final class CatalogTable implements AutoCloseable {
             } catch (IOException e) {
                 throw new CatalogCorruptedException("page 0 could not be read: " + e.getMessage(), e);
             }
-            if (json == null || json.length == 0) {
+            if (json.length == 0) {
                 return;
             }
             String text = new String(json, StandardCharsets.UTF_8);
@@ -340,12 +340,12 @@ public final class CatalogTable implements AutoCloseable {
     private static final int V2_HEADER_SIZE = 20; // magic(4) + chunkCount(4) + payloadLen(8) + crc(4)
     
     /**
-     * @return the raw JSON bytes of the catalog, or {@code null} when absent.
+     * @return the raw JSON bytes of the catalog, or an empty array when absent.
      * Handles both v1 (single-page) and v2 (multi-page) formats.
      */
     private byte[] readCatalogBytes() throws IOException {
         if (pageManager.getFileSize() < pageManager.pageSize()) {
-            return null;
+            return new byte[0];
         }
         try (PinnedPage pinned = pageManager.readPage(CATALOG_PAGE_ID)) {
             Page page = pinned.getPage();
@@ -358,7 +358,7 @@ public final class CatalogTable implements AutoCloseable {
                 }
             }
             if (firstTuple == null || firstTuple.length == 0) {
-                return null;
+                return new byte[0];
             }
             
             // v1 format: JSON array starts with '['

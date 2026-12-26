@@ -1962,10 +1962,11 @@ public class Database {
             }
             resultCacheKey = new CacheKey(normalizedSelect.key, normalizedSelect.literals);
             resultCacheVersion = queryResultCache.getVersion();
-            List<Map<String, Object>> cachedRows = queryResultCache.get(resultCacheKey);
-            if (cachedRows == null) {
+            Optional<List<Map<String, Object>>> cached = queryResultCache.lookup(resultCacheKey);
+            if (cached.isEmpty()) {
                 return null;
             }
+            List<Map<String, Object>> cachedRows = cached.get();
             cacheHit = true;
             recordQueryMetrics(QUERY_TYPE_SELECT, true, 0L);
             QueryProfiler.getInstance().record(cleanQuery, 0L, 0L, 0L, 0L, 0, 0);
@@ -5526,7 +5527,7 @@ public class Database {
                 beforeByTable.getOrDefault(tableName.toUpperCase(Locale.ROOT), Map.of());
         for (Integer rowIndex : entry.getValue()) {
             Map<String, Object> after = rowAt(table, rowIndex);
-            if (after == null) {
+            if (after.isEmpty()) {
                 continue;
             }
             Map<String, Object> before = beforeRows.get(rowIndex);
@@ -5547,7 +5548,7 @@ public class Database {
         }
         for (Integer rowIndex : entry.getValue()) {
             Map<String, Object> before = rowAt(table, rowIndex);
-            if (before == null) {
+            if (before.isEmpty()) {
                 continue;
             }
             materializedViewDeltaJournal.append(csn, tableName, QUERY_TYPE_DELETE,
@@ -5558,7 +5559,7 @@ public class Database {
     private static Map<String, Object> rowAt(Table table, int rowIndex) {
         List<Map<String, Object>> rows = table.rowMirror();
         if (rowIndex < 0 || rowIndex >= rows.size()) {
-            return null;
+            return Map.of();
         }
         return rows.get(rowIndex);
     }

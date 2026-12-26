@@ -294,6 +294,7 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         return built;
     }
 
+    @SuppressWarnings("java:S1168") // null = no RETURNING clause (documented DML contract); empty list = RETURNING with 0 rows
     private List<Map<String, Object>> returningRows(Table table, List<Map<String, Object>> storedRows) {
         if (returningColumns == null) {
             return null;

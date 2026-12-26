@@ -96,6 +96,7 @@ public final class AvroMapHandler {
      * converting every value through the given converter. {@code null} is
      * returned as-is.
      */
+    @SuppressWarnings("java:S1168") // null input encodes SQL NULL in Avro unions, distinct from an empty map
     public static Map<String, Object> fromAvroMap(Object avroValue, Schema mapSchema,
                                                   AvroUnionHandler.ValueConverter valueConverter) {
         if (avroValue == null) {

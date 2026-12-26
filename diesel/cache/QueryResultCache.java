@@ -2,10 +2,12 @@ package diesel.cache;
 
 import diesel.ConfigLoader;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -85,26 +87,37 @@ public final class QueryResultCache {
     }
 
     /**
-     * Looks up a cached result. A missing, expired or disabled entry is a miss
-     * and returns {@code null}; a live entry is a hit and returns a defensive
-     * copy of the cached rows.
+     * Looks up a cached result, distinguishing a miss from a cached empty
+     * result set. A missing, expired or disabled entry yields
+     * {@link Optional#empty()} (and increments the miss counter); a live entry
+     * yields a defensive copy of the cached rows.
      */
-    public synchronized List<Map<String, Object>> get(CacheKey key) {
+    public synchronized Optional<List<Map<String, Object>>> lookup(CacheKey key) {
         if (!enabled || key == null) {
-            return null;
+            return Optional.empty();
         }
         CachedResult entry = entries.get(key);
         if (entry == null) {
             missCount++;
-            return null;
+            return Optional.empty();
         }
         if (entry.isExpired(System.nanoTime())) {
             entries.remove(key);
             missCount++;
-            return null;
+            return Optional.empty();
         }
         hitCount++;
-        return entry.copyRows();
+        return Optional.of(entry.copyRows());
+    }
+
+    /**
+     * Looks up a cached result. A missing, expired or disabled entry is a miss
+     * and returns an empty list; a live entry is a hit and returns a defensive
+     * copy of the cached rows. Use {@link #lookup(CacheKey)} when a cached
+     * empty result must be distinguished from a miss.
+     */
+    public synchronized List<Map<String, Object>> get(CacheKey key) {
+        return lookup(key).orElseGet(Collections::emptyList);
     }
 
     /**

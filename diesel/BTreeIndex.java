@@ -822,7 +822,7 @@ class BTreeIndex implements Index, Serializable {
             return future.get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return null;
+            return Collections.emptyList();
         } catch (Exception e) {
             throw new QuerySyntaxException("", e.getMessage());
         }

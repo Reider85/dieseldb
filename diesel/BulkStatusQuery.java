@@ -1,5 +1,6 @@
 package diesel;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -12,7 +13,7 @@ public final class BulkStatusQuery implements Query<List<Map<String, Object>>> {
 
     @Override
     public List<Map<String, Object>> execute(Table table) {
-        return null;
+        return Collections.emptyList();
     }
 
     @Override

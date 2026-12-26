@@ -195,8 +195,7 @@ public final class DistributedQueryPlanner {
         if (builder.aggregates.isEmpty()) {
             return null;
         }
-        return new Analysis(builder.aggregates, builder.output, builder.rewritten,
-                groupBy == null ? List.of() : groupBy);
+        return new Analysis(builder.aggregates, builder.output, builder.rewritten, groupBy);
     }
 
     private static GroupItem parseGroupItem(String item) {
@@ -218,7 +217,7 @@ public final class DistributedQueryPlanner {
     private static List<String> groupByColumns(String statement) {
         Matcher matcher = GROUP_BY.matcher(statement);
         if (!matcher.find()) {
-            return null;
+            return List.of();
         }
         int start = matcher.end();
         int end = tailStart(statement, start);
@@ -230,7 +229,7 @@ public final class DistributedQueryPlanner {
         for (String column : splitTopLevel(text)) {
             GroupItem item = parseGroupItem(column);
             if (item == null) {
-                return null;
+                return List.of();
             }
             columns.add(item.column());
         }

@@ -374,6 +374,7 @@ LOGGER.warn(msg);
         return scanQuotes(text, 0, false);
     }
 
+    @SuppressWarnings("java:S1168") // null = row skipped by load-error policy (nextArray sentinel)
     private Object[] parseDataLineArray(String line) {
         DataFields raw = parseDataFields(line);
         if (raw.values.size() > columns.size() && !extraFieldsWarned) {
@@ -555,6 +556,7 @@ LOGGER.warn(msg);
     }
 
     /** Applies the load-error policy to a row terminated by an unterminated quoted field. */
+    @SuppressWarnings("java:S1168") // null = row skipped by load-error policy (nextArray sentinel)
     private Object[] handleTruncatedRowArray() {
         String msg = contextPrefix() + StorageMessageConstants.LINE_PREFIX + currentRowLine
                 + ": unterminated quoted field (truncated or malformed row)";

@@ -401,6 +401,7 @@ public final class AvroTransactionManager {
      * Returns the transaction's snapshot of the given table, or {@code null}
      * if the table was not snapshotted.
      */
+    @SuppressWarnings("java:S1168") // null = unknown transaction / table not snapshotted (tested contract)
     public List<Object[]> getSnapshot(UUID txId, String tableName) {
         AvroTransaction tx = activeTransactions.get(txId);
         if (tx == null) return null;

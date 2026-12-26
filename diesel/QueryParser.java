@@ -3975,7 +3975,7 @@ class QueryParser {
                 continue;
             }
             Map<String, Object> definition = parseSinglePartitionDefinition(trimmed);
-            if (definition != null) {
+            if (!definition.isEmpty()) {
                 partitionDefinitions.add(definition);
             }
         }
@@ -4048,7 +4048,7 @@ class QueryParser {
         }
         Matcher partitionMatcher = PARTITION_DEFINITION_PATTERN.matcher(partitionDef);
         if (!partitionMatcher.find()) {
-            return null;
+            return Map.of();
         }
         Map<String, Object> definition = new HashMap<>();
         definition.put("name", partitionMatcher.group(1));
@@ -7630,6 +7630,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
      * @return validated column names, {@code List.of("*")} for a star
      *         projection, or null when no clause was present
      */
+    @SuppressWarnings("java:S1168") // null distinguishes "no RETURNING clause" from an empty projection for DML constructors
     private List<String> parseReturningColumns(String returningSql, Map<String, Class<?>> columnTypes) {
         if (returningSql == null) {
             return null;
@@ -8920,17 +8921,10 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
         return SqlParsingUtils.normalizeColumnName(column, defaultTableName, tableAliases);
     }
 
-    private List<HavingCondition> checkForEmptyHavingClause(String havingClause) {
-        if (havingClause == null || havingClause.isEmpty()) {
-            return new ArrayList<>();
-        }
-        return null;
-    }
     private List<HavingCondition> parseHavingConditions(String havingClause, ParseContext ctx,
                                                     List<AggregateFunction> aggregates) {
-        List<HavingCondition> result = checkForEmptyHavingClause(havingClause);
-        if (result != null) {
-            return result;
+        if (havingClause == null || havingClause.isEmpty()) {
+            return List.of();
         }
         List<HavingCondition> conditions = new ArrayList<>();
         HavingParseState state = new HavingParseState();

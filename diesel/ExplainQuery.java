@@ -357,7 +357,7 @@ class ExplainQuery implements Query<String> {
             sb.append(" [").append(range.getMinValue()).append(" - ").append(range.getMaxValue()).append(")");
         } else if (partition instanceof ListPartition) {
             ListPartition list = (ListPartition) partition;
-            if (list.getPartitionValues() != null) {
+            if (!list.getPartitionValues().isEmpty()) {
                 sb.append(" ").append(list.getPartitionValues());
             }
         }

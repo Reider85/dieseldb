@@ -70,6 +70,7 @@ public final class KmsMasterKeyProvider implements RotatableMasterKeyProvider {
     }
 
     @Override
+    @SuppressWarnings("java:S1168") // null = no rotation pending (RotatableMasterKeyProvider contract)
     public synchronized byte[] getPreviousMasterKey() throws IOException {
         if (previousBlob == null || previousBlob.length == 0) {
             return null;

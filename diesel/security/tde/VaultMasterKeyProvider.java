@@ -66,6 +66,7 @@ public final class VaultMasterKeyProvider implements RotatableMasterKeyProvider 
     }
 
     @Override
+    @SuppressWarnings("java:S1168") // null = no rotation pending (RotatableMasterKeyProvider contract)
     public synchronized byte[] getPreviousMasterKey() throws IOException {
         if (previousVersion <= 0) {
             return null;

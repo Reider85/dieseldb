@@ -297,6 +297,7 @@ public class AvroSecondaryIndex implements Serializable {
         }
     }
     
+    @SuppressWarnings("java:S1168") // null = CoveringIndex contract for "cannot cover"; empty map would hide heap rows
     public Map<String, Object> getCoveredValues(int rowIndex) {
         // For secondary indexes, we don't store additional column values
         return null;

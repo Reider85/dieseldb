@@ -1,5 +1,6 @@
 package diesel;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -17,7 +18,7 @@ public final class AlterStatusQuery implements Query<List<Map<String, Object>>> 
     @Override
     public List<Map<String, Object>> execute(Table table) {
         // Handled by Database.dispatchInternal - never invoked with a table.
-        return null;
+        return Collections.emptyList();
     }
 
     @Override

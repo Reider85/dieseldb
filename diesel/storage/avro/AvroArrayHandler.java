@@ -92,6 +92,7 @@ public final class AvroArrayHandler {
      * Converts a decoded Avro array value (an {@link Iterable}) into a Java
      * {@link List}. {@code null} is returned as-is.
      */
+    @SuppressWarnings("java:S1168") // null input encodes SQL NULL in Avro unions, distinct from an empty array
     public static List<Object> fromAvroArray(Object avroValue, Schema arraySchema,
                                              AvroUnionHandler.ValueConverter elementConverter) {
         if (avroValue == null) {

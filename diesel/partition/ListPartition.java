@@ -51,11 +51,11 @@ public class ListPartition implements PartitionManager.Partition {
     /**
      * Returns the list of values that belong to this partition.
      * 
-     * @return unmodifiable list of partition values, or null for default partitions
+     * @return unmodifiable list of partition values, or an empty list for default partitions
      */
     public List<Object> getPartitionValues() {
         if (partitionValues == null) {
-            return null;
+            return Collections.emptyList();
         }
         return Collections.unmodifiableList(partitionValues);
     }

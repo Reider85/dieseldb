@@ -359,6 +359,7 @@ LOGGER.warn(msg);
         return result;
     }
 
+    @SuppressWarnings("java:S1168") // null = row skipped by load-error policy (nextArray sentinel)
     private Object[] parseLineArray(String line) {
         String[] raw = splitTab(line);
         if (raw.length > columns.size() && !extraFieldsWarned) {

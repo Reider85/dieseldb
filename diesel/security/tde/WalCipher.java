@@ -43,7 +43,7 @@ public final class WalCipher implements AutoCloseable {
         long end = offset + length;
         for (long chunk = offset / CHUNK_SIZE; chunk <= (end - 1) / CHUNK_SIZE; chunk++) {
             byte[] plain = readChunk(chunk);
-            if (plain == null) {
+            if (plain.length == 0) {
                 continue;
             }
             long chunkStart = chunk * (long) CHUNK_SIZE;
@@ -65,12 +65,10 @@ public final class WalCipher implements AutoCloseable {
         for (long chunk = offset / CHUNK_SIZE; chunk <= (end - 1) / CHUNK_SIZE; chunk++) {
             long chunkStart = chunk * (long) CHUNK_SIZE;
             byte[] oldPlain = readChunk(chunk);
-            int oldLength = oldPlain == null ? 0 : oldPlain.length;
+            int oldLength = oldPlain.length;
             int newLength = (int) Math.min(CHUNK_SIZE, Math.max(oldLength, end - chunkStart));
             byte[] plain = new byte[newLength];
-            if (oldPlain != null) {
-                System.arraycopy(oldPlain, 0, plain, 0, oldLength);
-            }
+            System.arraycopy(oldPlain, 0, plain, 0, oldLength);
             int from = (int) Math.max(0, offset - chunkStart);
             int to = (int) Math.min(newLength, end - chunkStart);
             System.arraycopy(data, (int) (chunkStart + from - offset), plain, from, to - from);
@@ -110,16 +108,16 @@ public final class WalCipher implements AutoCloseable {
 
     private byte[] readChunk(long chunk) throws IOException {
         byte[] record = readMetadata(chunk);
-        if (record == null) {
-            return null;
+        if (record.length == 0) {
+            return new byte[0];
         }
         int length = ByteBuffer.wrap(record, TdeCipher.IV_LENGTH + TdeCipher.TAG_LENGTH, 4).getInt();
         if (length <= 0 || length > CHUNK_SIZE) {
-            return null;
+            return new byte[0];
         }
         long chunkStart = chunk * (long) CHUNK_SIZE;
         if (chunkStart + length > channel.size()) {
-            return null;
+            return new byte[0];
         }
         byte[] body = new byte[length];
         readFully(channel, body, chunkStart);
@@ -131,7 +129,7 @@ public final class WalCipher implements AutoCloseable {
         try {
             return cipher.decrypt(sealed, iv);
         } catch (GeneralSecurityException e) {
-            return null;
+            return new byte[0];
         }
     }
 
@@ -147,7 +145,7 @@ public final class WalCipher implements AutoCloseable {
             total += n;
         }
         if (total != METADATA_LENGTH) {
-            return null;
+            return new byte[0];
         }
         byte[] record = buffer.array();
         for (byte b : record) {
@@ -155,7 +153,7 @@ public final class WalCipher implements AutoCloseable {
                 return record;
             }
         }
-        return null;
+        return new byte[0];
     }
 
     private void writeMetadata(long chunk, byte[] record) throws IOException {

@@ -668,6 +668,7 @@ public void buildIndex(List<Object[]> rows) {
         return loadFromSidecar(sidecarPath, dataFileSize, dataFileModified, null);
     }
 
+    @SuppressWarnings("java:S1168") // null = missing/stale/corrupt sidecar; empty map would skip rebuilding the PK index
     public static Map<Object, Integer> loadFromSidecar(Path sidecarPath,
                                                         long dataFileSize,
                                                         long dataFileModified,

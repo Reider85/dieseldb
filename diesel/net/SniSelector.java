@@ -269,12 +269,12 @@ public final class SniSelector {
 
         @Override
         public String[] getServerAliases(String keyType, Principal[] issuers) {
-            return null;
+            return new String[0];
         }
 
         @Override
         public String[] getClientAliases(String keyType, Principal[] issuers) {
-            return null;
+            return new String[0];
         }
 
         private String select(String keyType, Principal[] issuers, String hostname) {

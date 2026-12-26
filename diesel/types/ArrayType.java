@@ -55,6 +55,7 @@ public final class ArrayType {
     }
 
     /** Parses a PostgreSQL-style array literal such as {@code {1,2,3}} or {@code {{a,b},{c}}}. */
+    @SuppressWarnings("java:S1168") // null encodes SQL NULL; an empty list is an empty array literal '{}'
     public static List<Object> parse(String text) {
         if (text == null) {
             return null;
@@ -194,6 +195,7 @@ public final class ArrayType {
         return text;
     }
 
+    @SuppressWarnings("java:S1168") // null encodes SQL NULL; an empty list is an empty array value
     public static List<Object> asList(Object value) {
         if (value == null) {
             return null;
@@ -314,6 +316,7 @@ public final class ArrayType {
     }
 
     /** Convenience helper for storage boundary conversion of a JDBC-like list. */
+    @SuppressWarnings("java:S1168") // null propagates SQL NULL through element coercion
     public static List<Object> stringsToElements(List<?> values, Class<?> elementType, int depth) {
         if (values == null) {
             return null;

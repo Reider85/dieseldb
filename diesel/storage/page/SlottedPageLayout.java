@@ -123,6 +123,7 @@ public final class SlottedPageLayout {
      * @return tuple bytes, or null if slot is deleted/empty
      * @throws PageFormatException if slot data is corrupt (offset out of bounds)
      */
+    @SuppressWarnings("java:S1168") // null = deleted/empty slot (documented Page.get and defrag contract)
     public static byte[] readTuple(byte[] data, PageHeader header, int slotId) {
         if (slotId >= header.getSlotCount()) {
             return null; // slot beyond the live directory (defrag renumbers to 0..L-1, o2 Buffer-6)

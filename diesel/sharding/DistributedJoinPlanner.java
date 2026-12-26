@@ -63,7 +63,7 @@ public final class DistributedJoinPlanner {
         JoinTables tables = new JoinTables(first, second, fact, dimension,
                 fact.isBroadcast() != dimension.isBroadcast());
         String[] columns = ColocatedJoinChecker.joinKeyColumns(statement);
-        String joinKey = columns == null ? null
+        String joinKey = columns.length == 0 ? null
                 : (columns[0].replace("\"", "") + "=" + columns[1].replace("\"", "")).toUpperCase(Locale.ROOT);
         if (!tables.isValid(joinKey)) {
             return null;

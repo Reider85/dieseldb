@@ -29,7 +29,7 @@ public final class ColocatedJoinChecker {
     public static String[] joinKeyColumns(String sql) {
         Matcher matcher = ON_EQUALS.matcher(sql == null ? "" : sql);
         if (!matcher.find()) {
-            return null;
+            return new String[0];
         }
         String left = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
         String right = matcher.group(3) != null ? matcher.group(3) : matcher.group(4);

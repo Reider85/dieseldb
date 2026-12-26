@@ -290,6 +290,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
      * Returns the parsed row on success, or {@code null} when the row was
      * skipped via the skip-row policy (caller should retry).
      */
+    @SuppressWarnings("java:S1168") // null = row skipped by load-error policy (caller retries next record)
     private Object[] tryParseRow() {
         JsonStreamParser p = parser;
         lineNumber = scannedLineNumber;

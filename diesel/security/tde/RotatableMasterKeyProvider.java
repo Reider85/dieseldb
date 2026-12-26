@@ -27,6 +27,7 @@ public interface RotatableMasterKeyProvider extends MasterKeyProvider {
      * @return a copy of the previous key, or {@code null}
      * @throws IOException if the previous key cannot be fetched
      */
+    @SuppressWarnings("java:S1168") // null = no rotation pending (all provider implementations and tests share this contract)
     default byte[] getPreviousMasterKey() throws IOException {
         return null;
     }

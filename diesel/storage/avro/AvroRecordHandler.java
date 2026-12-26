@@ -135,6 +135,7 @@ public final class AvroRecordHandler {
      * Object>}, converting every field through the given converter. {@code null}
      * is returned as-is.
      */
+    @SuppressWarnings("java:S1168") // null input encodes SQL NULL in Avro unions, distinct from an empty record
     public static Map<String, Object> fromAvroRecord(Object avroValue, Schema recordSchema,
                                                      AvroUnionHandler.ValueConverter fieldConverter) {
         if (avroValue == null) {

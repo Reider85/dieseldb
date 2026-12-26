@@ -109,6 +109,7 @@ public class AvroRowStorage extends AbstractRowStorage {
      * @param key the primary-key value
      * @return the row as a Map, or {@code null} if not found
      */
+    @SuppressWarnings("java:S1168") // null = key not found / disabled / deleted (public lookup contract)
     public Map<String, Object> lookupByPrimaryKey(Object key) {
         if (primaryKeyIndex == null || !primaryKeyIndex.isEnabled()) return null;
         Integer idx = primaryKeyIndex.lookup(key);

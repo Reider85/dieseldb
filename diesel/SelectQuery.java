@@ -3203,6 +3203,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         out.write(b);
     }
 
+    @SuppressWarnings("java:S1168") // null is the EOF sentinel terminating binary row streams
     private static Map<String, Object> readBinaryRow(DataInputStream in) throws IOException {
         int n;
         try {
@@ -4636,6 +4637,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return result;
     }
 
+    @SuppressWarnings("java:S1168") // null = pushdown not applicable (fallback sentinel), empty list = 0 hits
     private List<Map<String, Object>> prepareFtsAndTryPushdown(Table table, String mainTableName) {
         ftsPushedDown = false;
         activeJsonb = List.copyOf(jsonbPredicates);
@@ -4688,6 +4690,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return result;
     }
 
+    @SuppressWarnings("java:S1168") // null = pushdown not applicable (fallback sentinel), empty list = 0 hits
     private List<Map<String, Object>> prepareJsonbAndTryPushdown(Table table, String mainTableName) {
         jsonbPushedDown = false;
         if (jsonbPredicates.isEmpty()) {
@@ -4972,6 +4975,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return getIndexedRows(table, conditions, tableName, combinedColumnTypes, !hasPushed);
     }
 
+    @SuppressWarnings("java:S1168") // null = no index applies (fallback sentinel), empty list = 0 matching rows
     private List<Map<String, Object>> getIndexedRows(Table table, List<QueryParser.Condition> conditions, String tableName, Map<String, Class<?>> combinedColumnTypes, boolean allowIndexOnly) {
         if (conditions == null || conditions.isEmpty()) {
             return null;
@@ -4983,7 +4987,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         List<Set<Integer>> indexedSets = collectIndexRowSets(conditions, table, tableName);
         List<Integer> compositeRows = lookupCompositeIndex(table, conditions, tableName);
 
-        if (indexedSets.isEmpty() && (compositeRows == null || compositeRows.isEmpty())) {
+        if (indexedSets.isEmpty() && compositeRows.isEmpty()) {
             return null;
         }
 
@@ -5075,7 +5079,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 continue;
             }
             List<Integer> rowIndices = lookupIndex(target.index, condition, tableName, target.column, table);
-            if (rowIndices != null && !rowIndices.isEmpty()) {
+            if (!rowIndices.isEmpty()) {
                 indexedSets.add(new LinkedHashSet<>(rowIndices));
                 lastIndexLookupCount++;
             }
@@ -5169,7 +5173,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
 
     private List<Integer> lookupCompositeIndex(Table table, List<QueryParser.Condition> conditions, String tableName) {
         Map<String, Object> equalityColumns = collectCompositeEqualityColumns(table, conditions, tableName);
-        if (equalityColumns.size() < 2) return null;
+        if (equalityColumns.size() < 2) return List.of();
 
         // Find best matching composite index
         for (Map.Entry<String, Index> entry : table.getIndexes().entrySet()) {
@@ -5180,7 +5184,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 }
             }
         }
-        return null;
+        return List.of();
     }
 
     /**
@@ -5264,6 +5268,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return tryUniqueIndexProjection(table, rowIndices, index, condition, unqualified, upperColumns);
     }
 
+    @SuppressWarnings("java:S1168") // null = covering index unusable (caller falls back to heap rows)
     private List<Map<String, Object>> tryCoveringIndex(Table table, Set<Integer> rowIndices,
                                                           List<QueryParser.Condition> conditions, String tableName) {
         Set<String> requiredColumns = collectRequiredSelectColumns();
@@ -5289,9 +5294,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     /**
-     * Performs an index lookup for a single WHERE condition.  Returns the
-     * matching row indices, or {@code null} if the condition cannot use an
-     * index.
+     * Performs an index lookup for a single WHERE condition.
      */
     private List<Integer> lookupIndexInValues(Index index, QueryParser.Condition condition,
             String tableName, String unqualifiedColumn, Class<?> colType, ConditionEvaluator evaluator) {
@@ -5340,7 +5343,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         if (index instanceof BTreeIndex bTreeIndex) {
             return lookupBTreeRangeForCondition(bTreeIndex, condition, tableName, unqualifiedColumn, colType, evaluator);
         }
-        return null;
+        return List.of();
     }
 
     /**
@@ -5373,7 +5376,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                         tableName, unqualifiedColumn, condition.value, r.size());
                 yield r;
             }
-            default -> null;
+            default -> List.of();
         };
     }
 
@@ -5640,6 +5643,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
      * (AND inside a segment, OR between segments) and fetches the matching
      * rows. A null result means the predicate shape was not eligible.
      */
+    @SuppressWarnings("java:S1168") // null = bitmap path inapplicable (caller tries another access path)
     private List<Map<String, Object>> bitmapMainRows(Table table) {
         BitSet segment = null;
         BitSet result = null;
@@ -6001,6 +6005,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return rows;
     }
 
+    @SuppressWarnings("java:S1168") // null = vectorized path cannot compile the WHERE predicate (fallback sentinel)
     private List<Map<String, Object>> vectorizedMainRows(Table table) {
         VectorizedExpression predicate = conditions.isEmpty() ? null
                 : compileVectorizedConditions(conditions, table);
@@ -6804,11 +6809,12 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return orderedRows;
     }
 
+    @SuppressWarnings("java:S1168") // null = no indexed sets available (caller falls back to sequential scan)
     private List<Map<String, Object>> getBitmapRows(Table table, List<QueryParser.Condition> conditions,
                                                     String tableName) {
         List<Set<Integer>> indexedSets = collectIndexRowSets(conditions, table, tableName);
         List<Integer> compositeRows = lookupCompositeIndex(table, conditions, tableName);
-        if (indexedSets.isEmpty() && (compositeRows == null || compositeRows.isEmpty())) {
+        if (indexedSets.isEmpty() && compositeRows.isEmpty()) {
             return null;
         }
         int tableSize = Math.max(0, table.getRawRowCount());
@@ -6823,7 +6829,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 bitmap.and(current);
             }
         }
-        if (compositeRows != null && !compositeRows.isEmpty()) {
+        if (!compositeRows.isEmpty()) {
             BitSet current = rowsToBitSet(compositeRows, tableSize);
             if (!initialized) {
                 bitmap.or(current);
