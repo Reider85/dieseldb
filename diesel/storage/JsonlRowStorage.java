@@ -365,7 +365,7 @@ public class JsonlRowStorage extends AbstractRowStorage {
             if (writeMode == JsonParserConfig.WriteMode.APPEND && deltaManager != null) {
                 deltaManager.reset();
                 // Re-initialize with current rows as base
-                deltaManager.onLoad(rows, rowPresence, rows.size());
+                deltaManager.onLoad(rows, rows.size());
             }
             LOGGER.info("JsonlRowStorage {} saved JSONL (rewrite) to {} with {} rows",
                     tableName, fileName, rows.size());
@@ -673,7 +673,7 @@ public class JsonlRowStorage extends AbstractRowStorage {
         // In append mode, apply delta on top of the base
         if (writeMode == JsonParserConfig.WriteMode.APPEND && deltaManager != null) {
             String deltaPath = resolveFilePath(JsonlDeltaManager.DELTA_FILE_SUFFIX);
-            deltaManager.onLoad(gathered.rows(), gathered.presence(), gathered.rows().size());
+            deltaManager.onLoad(gathered.rows(), gathered.rows().size());
             applyDelta(deltaPath);
         }
 
@@ -1143,7 +1143,7 @@ public class JsonlRowStorage extends AbstractRowStorage {
         // After setRows (compaction), reset delta manager
         if (writeMode == JsonParserConfig.WriteMode.APPEND && deltaManager != null) {
             deltaManager.reset();
-            deltaManager.onLoad(rows, rowPresence, rows.size());
+            deltaManager.onLoad(rows, rows.size());
         }
     }
 

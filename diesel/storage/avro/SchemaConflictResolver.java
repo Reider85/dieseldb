@@ -423,7 +423,7 @@ public final class SchemaConflictResolver {
             return NO_DEFAULT;
         }
         if (readerField.aliases().iterator().hasNext()
-                && matchesAnyAlias(writerByName, readerByName, readerField)) {
+                && matchesAnyAlias(writerByName, readerField)) {
             return NO_DEFAULT; // existing data will be found through the alias — no default needed
         }
         if (explicitDefaults != null && explicitDefaults.containsKey(readerField.name())) {
@@ -590,7 +590,6 @@ public final class SchemaConflictResolver {
 
     private static boolean matchesAnyAlias(
             Map<String, Schema.Field> writerByName,
-            Map<String, Schema.Field> readerByName,
             Schema.Field readerField) {
         for (String alias : readerField.aliases()) {
             if (writerByName.containsKey(alias.toLowerCase(Locale.ROOT))) {

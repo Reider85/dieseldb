@@ -83,7 +83,7 @@ public class JsonlDeltaManager {
      * Called after a successful load from the base file. Records the base
      * rows and resets all pending deltas (the delta is consumed by the load).
      */
-    public void onLoad(List<Object[]> loadedRows, List<boolean[]> loadedPresence, int lineCount) {
+    public void onLoad(List<Object[]> loadedRows, int lineCount) {
         baseRows.clear();
         rowToBaseLine.clear(); // o2 JSONL-5
         for (int i = 0; i < loadedRows.size(); i++) {

@@ -319,7 +319,7 @@ public final class CatalogSchema {
                 case "foreignKeys" -> readForeignKeys(parser, value, schema.foreignKeys);
                 case "checkConstraints" -> readCheckConstraints(parser, value, schema.checkConstraints);
                 case "triggers" -> readTriggers(parser, value, schema.triggers);
-                case "isMaterializedView" -> schema.materializedView = bool(parser, value, field);
+                case "isMaterializedView" -> schema.materializedView = bool( value, field);
                 case "materializedViewDefinition" -> schema.materializedViewDefinition =
                         nullableText(parser, value, field);
                 case "materializedViewRefreshPolicy" -> schema.materializedViewRefreshPolicy =
@@ -564,8 +564,8 @@ public final class CatalogSchema {
                 switch (field) {
                     case "name" -> column.name = text(parser, value, field);
                     case "type" -> column.type = text(parser, value, field);
-                    case "nullable" -> column.nullable = bool(parser, value, field);
-                    case FIELD_UNIQUE -> column.unique = bool(parser, value, field);
+                    case "nullable" -> column.nullable = bool( value, field);
+                    case FIELD_UNIQUE -> column.unique = bool( value, field);
                     case "defaultExpression" -> {
                         if (value != JsonEvent.VALUE_NULL) {
                             column.defaultExpression = text(parser, value, field);
@@ -647,7 +647,7 @@ public final class CatalogSchema {
                 JsonEvent value = parser.nextToken();
                 switch (field) {
                     case "name" -> index.name = text(parser, value, field);
-                    case FIELD_UNIQUE -> index.unique = bool(parser, value, field);
+                    case FIELD_UNIQUE -> index.unique = bool( value, field);
                     case FIELD_COLUMNS -> readStrings(parser, value, index.columns);
                     default -> parser.skipChildren();
                 }
@@ -656,7 +656,7 @@ public final class CatalogSchema {
         }
     }
 
-    private static boolean bool(JsonStreamParser parser, JsonEvent event, String field) throws IOException {
+    private static boolean bool( JsonEvent event, String field) throws IOException {
         if (event == JsonEvent.VALUE_TRUE) {
             return true;
         }

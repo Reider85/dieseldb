@@ -58,7 +58,7 @@ class IsCompatibleIsOIndexesTimesCoveredTest {
     private static AvroSecondaryIndexManager managerWithIndexes(int indexCount) {
         List<String> cols = columns();
         AvroSecondaryIndexManager manager =
-                new AvroSecondaryIndexManager("AVRO_COMPAT_T", cols, types());
+                new AvroSecondaryIndexManager( cols, types());
         for (int i = 0; i < indexCount; i++) {
             manager.createIndex("IDX_" + i, cols.get(COLS - indexCount + i));
         }

@@ -485,7 +485,7 @@ if (config.isEmpty()) {
         } catch (SocketException e) {
             LOGGER.warn("Failed to set socket timeout: {}", e.getMessage());
         }
-        handleClientConnection(clientSocket, executor, database, effectiveSocketTimeout, config);
+        handleClientConnection(clientSocket, executor, database, config);
     }
 
     /**
@@ -698,7 +698,7 @@ if (config.isEmpty()) {
         private long totalCompressionTimeNanos = 0;
         private int compressionCount = 0;
 
-        public ClientHandler(Socket socket, Database database, int socketTimeout, Properties config,
+        public ClientHandler(Socket socket, Database database, Properties config,
                 Authenticator authenticator) {
             this.clientSocket = socket;
             this.database = database;
@@ -1474,10 +1474,10 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
      * Handles a client connection, submitting it to the executor or closing it if rejected.
      */
     private void handleClientConnection(Socket clientSocket, ExecutorService executor,
-                                     Database database, int effectiveSocketTimeout, Properties config) {
+                                     Database database, Properties config) {
         activeConnections.incrementAndGet();
         try {
-            ClientHandler handler = new ClientHandler(clientSocket, database, effectiveSocketTimeout,
+            ClientHandler handler = new ClientHandler(clientSocket, database,
                     config, getAuthenticator());
             // prompt4 #44: decrement the gauge when the handler finishes,
             // whether it returned normally or threw.

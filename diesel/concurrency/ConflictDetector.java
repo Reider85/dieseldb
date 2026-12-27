@@ -183,11 +183,10 @@ public final class ConflictDetector {
       *   after this transaction's snapshot (handled by write-time check above)
       *
       * @param txid        current transaction ID
-      * @param commitCsn   commit sequence number of this transaction
       * @param writeSet    map of table name -> set of row indices written by this transaction
       * @throws SerializationFailureException if a rw-conflict is detected; victim is the committing transaction (writer detection loser)
       */
-    public void noteCommit(long txid, long commitCsn, java.util.Map<String, java.util.Set<Integer>> writeSet) {
+    public void noteCommit(long txid, java.util.Map<String, java.util.Set<Integer>> writeSet) {
         TxnTracking thisTxn = activeTxns.get(txid);
         if (thisTxn == null) {
             throw new IllegalStateException(TX_PREFIX + txid + " not being tracked during commit");

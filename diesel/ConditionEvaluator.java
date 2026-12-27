@@ -105,7 +105,7 @@ class ConditionEvaluator {
         }
 
         if (condition.isInOperator()) {
-            return evaluateInCondition(rowValue, condition, columnTypes, collations);
+            return evaluateInCondition(rowValue, condition, collations);
         }
 
         Object conditionValue = convertConditionValue(condition.value, condition.column, rowValue.getClass());
@@ -180,8 +180,7 @@ private ThreeValuedLogic evaluateGroupedCondition(Map<String, Object> row, Query
         return finalResult ? TRUE : FALSE;
     }
 
-    private ThreeValuedLogic evaluateInCondition(Object rowValue, QueryParser.Condition condition,
-                                                 Map<String, Class<?>> columnTypes, Map<String, String> collations) {
+    private ThreeValuedLogic evaluateInCondition(Object rowValue, QueryParser.Condition condition, Map<String, String> collations) {
         boolean caseInsensitive = isCaseInsensitive(condition.column, collations);
         boolean inResult = false;
         for (Object value : condition.inValues) {

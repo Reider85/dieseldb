@@ -38,16 +38,11 @@ public class AvroDataFileWriter {
 
     public AvroDataFileWriter(List<String> columns, Map<String, Class<?>> columnTypes, File outputFile,
                                  CodecFactory codec) throws IOException {
-        this(columns, columnTypes, outputFile, codec, 0);
+        this(columns, columnTypes, outputFile, codec, null);
     }
 
     public AvroDataFileWriter(List<String> columns, Map<String, Class<?>> columnTypes, File outputFile,
-                                 CodecFactory codec, int blockSize) throws IOException {
-        this(columns, columnTypes, outputFile, codec, blockSize, null);
-    }
-
-    public AvroDataFileWriter(List<String> columns, Map<String, Class<?>> columnTypes, File outputFile,
-                                 CodecFactory codec, int blockSize, AvroFileHeader header) throws IOException {
+                                 CodecFactory codec, AvroFileHeader header) throws IOException {
         this.outputFile = outputFile;
         this.schema = AvroSchemaManager.buildTableSchema("temp", columns, columnTypes);
         this.datumWriter = new GenericDatumWriter<>(schema);

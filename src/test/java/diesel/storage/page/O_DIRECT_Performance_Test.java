@@ -25,13 +25,13 @@ public class O_DIRECT_Performance_Test {
             
             // Test O_DIRECT performance
             long startTime = System.nanoTime();
-            testReadWritePerformance(pageFile, pageSize, pageCount, "O_DIRECT");
+            testReadWritePerformance(pageFile, pageSize, pageCount);
             long oDirectDuration = System.nanoTime() - startTime;
             
             // Test positional performance for comparison
             System.setProperty(FileChannelIO.MODE_KEY, FileChannelIO.MODE_POSITIONAL);
             startTime = System.nanoTime();
-            testReadWritePerformance(pageFile, pageSize, pageCount, "Positional");
+            testReadWritePerformance(pageFile, pageSize, pageCount);
             long positionalDuration = System.nanoTime() - startTime;
             
             System.out.println("O_DIRECT duration: " + TimeUnit.NANOSECONDS.toMillis(oDirectDuration) + " ms");
@@ -63,7 +63,7 @@ public class O_DIRECT_Performance_Test {
         }
     }
     
-    private void testReadWritePerformance(Path pageFile, int pageSize, int pageCount, String mode) throws IOException {
+    private void testReadWritePerformance(Path pageFile, int pageSize, int pageCount) throws IOException {
         // Create PageManager
         PageManager manager = new PageManager(pageFile, 100, pageSize);
         

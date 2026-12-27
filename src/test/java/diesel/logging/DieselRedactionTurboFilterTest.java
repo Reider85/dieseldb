@@ -121,7 +121,7 @@ FilterReply reply = filter.decide(null, logger, Level.INFO, "Config: server.name
     /**
      * Helper method to create a logging event for testing.
      */
-    private ILoggingEvent createLoggingEvent(Level level, String message) {
+    private ILoggingEvent createLoggingEvent() {
         // For now, return null to make compilation pass
         // TODO: Implement proper logging event creation
         return null;

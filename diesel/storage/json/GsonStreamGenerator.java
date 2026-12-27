@@ -23,7 +23,7 @@ final class GsonStreamGenerator implements JsonStreamGenerator {
         this.raw = raw;
     }
 
-    static JsonStreamGenerator open(Writer writer, JsonParserConfig config) throws IOException {
+    static JsonStreamGenerator open(Writer writer) throws IOException {
         JsonWriter gson = new JsonWriter(writer);
         gson.setHtmlSafe(false);
         gson.setSerializeNulls(true);

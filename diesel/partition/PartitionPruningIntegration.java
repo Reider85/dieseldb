@@ -35,7 +35,7 @@ public class PartitionPruningIntegration {
         if (partitionManager == null) {
             LOGGER.debug("Table {} is not partitioned, skipping pruning", tableName);
             // Return a result indicating no pruning was applied
-            return createNoPruningResult(table);
+            return createNoPruningResult();
         }
         
         // Apply partition pruning
@@ -50,7 +50,7 @@ public class PartitionPruningIntegration {
     /**
      * Creates a result indicating no partitioning was applied.
      */
-    private static PartitionManager.PartitionPruningResult createNoPruningResult(Table table) {
+    private static PartitionManager.PartitionPruningResult createNoPruningResult() {
         List<PartitionManager.Partition> partitions = Collections.emptyList();
         
         // Create a mock partition manager result for non-partitioned tables

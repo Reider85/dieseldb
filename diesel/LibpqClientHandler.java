@@ -238,7 +238,7 @@ public class LibpqClientHandler implements Runnable {
             
             // Verify client proof
             String clientFinalMessage = ScramSha256.createClientFinalMessage(clientFirstMessage, serverFirstMessage, storedPassword);
-            ScramSha256.ServerFinalMessage serverFinalMessage = ScramSha256.parseServerFinalMessage("v=signature", clientFinalMessage);
+            ScramSha256.ServerFinalMessage serverFinalMessage = ScramSha256.parseServerFinalMessage("v=signature");
             
             if (!ScramSha256.verifyServerSignature(serverFinalMessage, clientFirstMessage, serverFirstMessage, clientFinalMessage, storedPassword)) {
                 return false;
@@ -308,7 +308,7 @@ public class LibpqClientHandler implements Runnable {
                 handleParse(message);
                 break;
             case 'B': // Bind
-                handleBind(message);
+                handleBind();
                 break;
             case 'E': // Execute
                 handleExecute(message);
@@ -517,7 +517,7 @@ public class LibpqClientHandler implements Runnable {
         output.write(response);
     }
     
-    private void handleBind(LibpqMessage message) throws IOException {
+    private void handleBind() throws IOException {
         // Bind message format: [portalName][null][statementName][null][paramFormatCount][paramFormats...][paramCount][paramLengths][paramValues...][resultFormatCount][resultFormats...]
         // For now, just acknowledge
         byte[] response = LibpqProtocol.encodeMessage((byte)'2', new byte[0]); // BindComplete

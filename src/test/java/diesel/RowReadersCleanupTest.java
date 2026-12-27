@@ -37,7 +37,7 @@ public class RowReadersCleanupTest {
         // Commit txid1 - should cleanup its reader registration
         java.util.Map<String, java.util.Set<Integer>> writeSet1 = new java.util.HashMap<>();
         assertDoesNotThrow(() -> {
-            detector.noteCommit(txid1, commitCsn, writeSet1);
+            detector.noteCommit(txid1, writeSet1);
         });
         
         // Verify only txid2 remains in rowReaders
@@ -46,7 +46,7 @@ public class RowReadersCleanupTest {
         // Commit txid2 - should cleanup completely
         java.util.Map<String, java.util.Set<Integer>> writeSet2 = new java.util.HashMap<>();
         assertDoesNotThrow(() -> {
-            detector.noteCommit(txid2, commitCsn + 1, writeSet2);
+            detector.noteCommit(txid2, writeSet2);
         });
         
         // Verify rowReaders is empty
@@ -116,7 +116,7 @@ public class RowReadersCleanupTest {
         writeSet.put("test_table", java.util.Set.of(1));
         
         assertThrows(SerializationFailureException.class, () -> {
-            detector.noteCommit(txid2, commitCsn, writeSet);
+            detector.noteCommit(txid2, writeSet);
         });
         
         // Verify both txid1 and txid2 reader registrations still exist (cleanup only on success/rollback)
@@ -134,7 +134,7 @@ public class RowReadersCleanupTest {
         // txid1 can commit successfully
         java.util.Map<String, java.util.Set<Integer>> writeSet1 = new java.util.HashMap<>();
         assertDoesNotThrow(() -> {
-            detector.noteCommit(txid1, commitCsn + 1, writeSet1);
+            detector.noteCommit(txid1, writeSet1);
         });
         
         // Verify everything is cleaned up

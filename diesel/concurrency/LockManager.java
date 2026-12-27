@@ -217,7 +217,7 @@ public final class LockManager {
             return true;
         }
         // Check if upgrade is possible
-        if (!canUpgrade(existingLock.getMode(), mode, state.holders, txid)) {
+        if (!canUpgrade( mode, state.holders, txid)) {
             return false;
         }
         state.replaceLock(txid, merged);
@@ -342,7 +342,7 @@ public final class LockManager {
             Lock merged = existingLock.merge(new Lock(resource, mode, txid));
 
             // Check if upgrade is possible
-            if (canUpgrade(existingLock.getMode(), mode, state.holders, txid)) {
+            if (canUpgrade( mode, state.holders, txid)) {
                 state.replaceLock(txid, merged);
                 return true;
             }
@@ -394,7 +394,7 @@ public final class LockManager {
      * An upgrade is allowed only if the transaction can acquire the stronger mode
      * without conflicting with other holders.
      */
-    private boolean canUpgrade(LockMode current, LockMode requested, Iterable<Lock> otherHolders, long txid) {
+    private boolean canUpgrade( LockMode requested, Iterable<Lock> otherHolders, long txid) {
         // For upgrade, we need to check compatibility with OTHER holders only
         // (the transaction can always upgrade its own lock)
         for (Lock other : otherHolders) {

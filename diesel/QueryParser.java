@@ -1203,11 +1203,11 @@ class QueryParser {
         strategies.add(prefixStrategy(SqlKeywords.TRUNCATE_TABLE, (n, o, d) -> parseTruncateTableQuery(o)));
         strategies.add(prefixStrategy(SqlKeywords.CREATE_SEQUENCE, (n, o, d) -> parseCreateSequenceQuery(o)));
         strategies.add(prefixStrategy(SqlKeywords.SHOW_TABLES, (n, o, d) -> new ShowTablesQuery()));
-        strategies.add(prefixStrategy(SqlKeywords.SHOW_CREATE_TABLE, (n, o, d) -> parseShowCreateTableQuery(n, d)));
-        strategies.add(prefixStrategy(SqlKeywords.SHOW_CREATE_INDEXES, (n, o, d) -> parseShowCreateIndexesQuery(n, d)));
-        strategies.add(prefixStrategy(SqlKeywords.SAVEPOINT, (n, o, d) -> parseSavepointQuery(o, d)));
-        strategies.add(prefixStrategy(SqlKeywords.ROLLBACK_TO_SAVEPOINT, (n, o, d) -> parseRollbackToSavepointQuery(o, d)));
-        strategies.add(prefixStrategy(SqlKeywords.RELEASE_SAVEPOINT, (n, o, d) -> parseReleaseSavepointQuery(o, d)));
+        strategies.add(prefixStrategy(SqlKeywords.SHOW_CREATE_TABLE, (n, o, d) -> parseShowCreateTableQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.SHOW_CREATE_INDEXES, (n, o, d) -> parseShowCreateIndexesQuery(n)));
+        strategies.add(prefixStrategy(SqlKeywords.SAVEPOINT, (n, o, d) -> parseSavepointQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.ROLLBACK_TO_SAVEPOINT, (n, o, d) -> parseRollbackToSavepointQuery(o)));
+        strategies.add(prefixStrategy(SqlKeywords.RELEASE_SAVEPOINT, (n, o, d) -> parseReleaseSavepointQuery(o)));
     }
 
     private static boolean isBeginTransaction(String n) {
@@ -1883,7 +1883,7 @@ class QueryParser {
     /**
      * Parses a {@code SHOW CREATE TABLE <table>} statement and returns a {@link ShowCreateTableQuery}.
      */
-    private Query<?> parseShowCreateTableQuery(String normalized, Database database) {
+    private Query<?> parseShowCreateTableQuery(String normalized) {
         String rest = normalized.substring(SqlKeywords.SHOW_CREATE_TABLE.length()).trim();
         if (rest.endsWith(";")) {
             rest = rest.substring(0, rest.length() - 1).trim();
@@ -1898,7 +1898,7 @@ class QueryParser {
     /**
      * Parses a {@code SHOW CREATE INDEXES <table>} statement and returns a {@link ShowCreateIndexesQuery}.
      */
-    private Query<?> parseShowCreateIndexesQuery(String normalized, Database database) {
+    private Query<?> parseShowCreateIndexesQuery(String normalized) {
         String rest = normalized.substring(SqlKeywords.SHOW_CREATE_INDEXES.length()).trim();
         if (rest.endsWith(";")) {
             rest = rest.substring(0, rest.length() - 1).trim();
@@ -4957,7 +4957,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
                                           Map<String, FunctionCall.Argument> namedValues) {
         NamedArgument argument = NamedArgument.parse(part);
         FunctionCall.Argument value = argument.isNamed() || allowColumns
-                ? toFunctionArgument(argument.valueText(), allowColumns, ctx, database)
+                ? toFunctionArgument(argument.valueText(), allowColumns)
                 : FunctionCall.Argument.literal(parseFunctionLiteralArgument(argument.valueText()));
         if (argument.isNamed()) {
             addNamedArgumentValue(argument.name(), value, values, namedValues);
@@ -5060,8 +5060,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 || (FunctionTypes.isNumeric(actual) && FunctionTypes.isNumeric(declared));
     }
 
-    private FunctionCall.Argument toFunctionArgument(String text, boolean allowColumns,
-                                                     ParseContext ctx, Database database) {
+    private FunctionCall.Argument toFunctionArgument(String text, boolean allowColumns) {
         if (allowColumns && FUNCTION_ARGUMENT_IDENTIFIER.matcher(text).matches()) {
             return FunctionCall.Argument.column(unquoteQualifiedIdentifier(text));
         }
@@ -7894,7 +7893,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
     /**
      * Parses a SAVEPOINT name query (prompt4.md #26).
      */
-    private Query<?> parseSavepointQuery(String originalQuery, Database database) {
+    private Query<?> parseSavepointQuery(String originalQuery) {
         Pattern pattern = Pattern.compile("(?i)^SAVEPOINT\\s+([a-z_][a-z0-9_]*)\\s*;?\\s*$");
         Matcher matcher = pattern.matcher(originalQuery.trim());
         if (!matcher.matches()) {
@@ -7907,7 +7906,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
     /**
      * Parses a ROLLBACK TO SAVEPOINT name query (prompt4.md #26).
      */
-    private Query<?> parseRollbackToSavepointQuery(String originalQuery, Database database) {
+    private Query<?> parseRollbackToSavepointQuery(String originalQuery) {
         Pattern pattern = Pattern.compile("(?i)^ROLLBACK\\s+TO\\s+SAVEPOINT\\s+([a-z_][a-z0-9_]*)\\s*;?\\s*$");
         Matcher matcher = pattern.matcher(originalQuery.trim());
         if (!matcher.matches()) {
@@ -7920,7 +7919,7 @@ LOGGER.debug("No WHERE clause in DELETE query");
     /**
      * Parses a RELEASE SAVEPOINT name query (prompt4.md #26).
      */
-    private Query<?> parseReleaseSavepointQuery(String originalQuery, Database database) {
+    private Query<?> parseReleaseSavepointQuery(String originalQuery) {
         Pattern pattern = Pattern.compile("(?i)^RELEASE\\s+SAVEPOINT\\s+([a-z_][a-z0-9_]*)\\s*;?\\s*$");
         Matcher matcher = pattern.matcher(originalQuery.trim());
         if (!matcher.matches()) {

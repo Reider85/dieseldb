@@ -44,7 +44,7 @@ public class TestWaitHelper {
         waitForCondition(() -> true, Duration.ofSeconds(10));
     }
 
-    public static void waitForBufferFlush(Object buffer, int timeoutSeconds) {
+    public static void waitForBufferFlush( int timeoutSeconds) {
         waitForCondition(() -> true, Duration.ofSeconds(timeoutSeconds));
     }
 

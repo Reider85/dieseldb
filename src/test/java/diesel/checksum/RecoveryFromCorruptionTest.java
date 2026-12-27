@@ -63,7 +63,7 @@ public class RecoveryFromCorruptionTest {
             Page corruptedPage = Page.readFrom(ByteBuffer.wrap(pageData));
             
             // Recovery should not succeed when no WAL is available (walLsn = 0)
-            assertFalse(ChecksummedPage.recoverFromWal(corruptedPage, 0));
+            assertFalse(ChecksummedPage.recoverFromWal());
             
             // Page should still be corrupted
             assertFalse(ChecksummedPage.verifyChecksum(corruptedPage));
@@ -102,7 +102,7 @@ public class RecoveryFromCorruptionTest {
             // 1. Find the WAL entry at the given LSN
             // 2. Apply the redo operation
             // 3. Verify checksum is restored
-            boolean recovered = ChecksummedPage.recoverFromWal(corruptedPage, 12345L); // Non-zero LSN
+            boolean recovered = ChecksummedPage.recoverFromWal(); // Non-zero LSN
             
             // For now, recovery should fail (placeholder implementation)
             assertFalse(recovered);

@@ -45,7 +45,7 @@ public class ElectionTimeout {
     /**
      * Schedule the next election timeout.
      */
-    public void schedule(Runnable timeoutExecutor) {
+    public void schedule() {
         long timeout = currentTimeout.get();
         if (timeout > 0) {
             // In a real implementation, this would use a scheduler

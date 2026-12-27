@@ -312,7 +312,7 @@ public final class AdaptiveCompressionManager {
                     totalOperations(), minSamples(), fallback);
             return fallback;
         }
-        String best = pickBestCodec(estimatedBytes);
+        String best = pickBestCodec();
         if (best == null) {
             best = BZip2Codec.getRecommendedCodec(estimatedBytes, null);
         }
@@ -334,7 +334,7 @@ public final class AdaptiveCompressionManager {
         }
         String recommended = null;
         if (isEnabled() && totalOperations() >= minSamples()) {
-            recommended = pickBestCodec(-1L);
+            recommended = pickBestCodec();
         }
         return new MetricsSnapshot(copy, recommended, System.nanoTime(), windowSize(), totalOperations());
     }
@@ -580,7 +580,7 @@ public final class AdaptiveCompressionManager {
         return total;
     }
 
-    private static String pickBestCodec(long estimatedBytes) {
+    private static String pickBestCodec() {
         String bestCodec = null;
         double bestRatio = Double.MAX_VALUE;
         for (CodecMetrics m : METRICS_MAP.values()) {

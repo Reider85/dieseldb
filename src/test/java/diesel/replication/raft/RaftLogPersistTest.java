@@ -132,7 +132,7 @@ public class RaftLogPersistTest extends BaseRaftTest {
         }
         
         // Get log stats before shutdown
-        RaftLog initialLeaderLog = getRaftLog(initialLeader);
+        RaftLog initialLeaderLog = getRaftLog();
         long initialLastIndex = initialLeaderLog.getLastIndex();
         
         System.out.println("Initial leader: " + initialLeader.getConfig().getNodeId() + 
@@ -169,7 +169,7 @@ public class RaftLogPersistTest extends BaseRaftTest {
                    "New term should be >= original term");
         
         // Verify that log entries are preserved
-        RaftLog restartedLeaderLog = getRaftLog(restartedLeader);
+        RaftLog restartedLeaderLog = getRaftLog();
         assertTrue(restartedLeaderLog.getLastIndex() >= initialLastIndex,
                    "Restarted leader should have preserved log entries");
         
@@ -230,7 +230,7 @@ public class RaftLogPersistTest extends BaseRaftTest {
                    "Restarted term should be >= previous term");
         
         // Verify that log entries from both terms are preserved
-        RaftLog restartedLog = getRaftLog(restartedLeader);
+        RaftLog restartedLog = getRaftLog();
         assertTrue(restartedLog.getLastIndex() >= 2, "Both log entries should be preserved");
         
         System.out.println("Log persistence with different terms test passed");
@@ -252,7 +252,7 @@ public class RaftLogPersistTest extends BaseRaftTest {
         }
         
         // Verify multiple log segments exist
-        RaftLog leaderLog = getRaftLog(leader);
+        RaftLog leaderLog = getRaftLog();
         RaftLog.LogStats stats = leaderLog.getStats();
         assertTrue(stats.getSegmentCount() > 1, "Should have multiple log segments");
         
@@ -267,7 +267,7 @@ public class RaftLogPersistTest extends BaseRaftTest {
         assertNotNull(restartedLeader, "Leader should be elected after restart");
         
         // Verify log segments are preserved
-        RaftLog restartedLog = getRaftLog(restartedLeader);
+        RaftLog restartedLog = getRaftLog();
         RaftLog.LogStats restartedStats = restartedLog.getStats();
         assertTrue(restartedStats.getSegmentCount() > 0, "Should have preserved log segments");
         
@@ -412,7 +412,7 @@ public class RaftLogPersistTest extends BaseRaftTest {
         }
     }
     
-    private RaftLog getRaftLog(RaftNode node) {
+    private RaftLog getRaftLog() {
         // This would need to be implemented via a getter method or reflection
         // For now, we'll create a mock implementation
         try {

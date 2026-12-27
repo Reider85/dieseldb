@@ -175,7 +175,7 @@ public class LibpqMessageDecoder {
     /**
      * Decodes a sync message.
      */
-    public static SyncMessage decodeSyncMessage(LibpqMessage message) {
+    public static SyncMessage decodeSyncMessage() {
         // Sync message has no payload
         return new SyncMessage();
     }
@@ -198,7 +198,7 @@ public class LibpqMessageDecoder {
     /**
      * Decodes a flush message.
      */
-    public static FlushMessage decodeFlushMessage(LibpqMessage message) {
+    public static FlushMessage decodeFlushMessage() {
         // Flush message has no payload
         return new FlushMessage();
     }

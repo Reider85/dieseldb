@@ -1357,7 +1357,7 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
             return parseSubQueryCondition(condStr, withDefaultTableName(ctx, effectiveTableName), conjunction, not);
         }
         if (condStr.toUpperCase().contains(MessageConstants.SQL_IN_SPACED)) {
-            return parseInCondition(condStr, withDefaultTableName(ctx, effectiveTableName), conjunction, not);
+            return parseInCondition(condStr, withDefaultTableName(ctx, effectiveTableName), conjunction);
         }
         if (condStr.toUpperCase().contains(SqlKeywords.SELECT)) {
             LOGGER.debug("Attempting to parse subquery condition: {0}", condStr);
@@ -1394,7 +1394,7 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
 // Удаляем createCustomSubQuery, так как он несовместим с Query<T>
 // Вместо этого модифицируем parseInCondition для хранения подзапроса как строки
 
-    private QueryParser.Condition parseInCondition(String condStr, ParseContext ctx, String conjunction, boolean not) {
+    private QueryParser.Condition parseInCondition(String condStr, ParseContext ctx, String conjunction) {
         Pattern inPattern = Pattern.compile(
                 ErrorMessages.CASE_INSENSITIVE_START_PATTERN + QUALIFIED_IDENTIFIER_PATTERN + ")\\s++(NOT\\s++)?IN\\s*+\\(\\s*+(SELECT"
                         + SubqueryConstants.NESTED_EXPR_BODY + SubqueryConstants.NESTED_EXPR_CLOSE

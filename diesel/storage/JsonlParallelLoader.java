@@ -178,7 +178,7 @@ public final class JsonlParallelLoader {
      * until the file's mtime or size changes.
      */
     public static LineIndex preScan(File file, Charset charset) throws IOException {
-        return scan(file, charset, false);
+        return scan(file, false);
     }
 
     /**
@@ -187,10 +187,10 @@ public final class JsonlParallelLoader {
      * slice column projections without re-reading the file (prompt 55).
      */
     public static LineIndex preScanKeepBytes(File file, Charset charset) throws IOException {
-        return scan(file, charset, true);
+        return scan(file, true);
     }
 
-    private static LineIndex scan(File file, Charset charset, boolean keepBytes) throws IOException {
+    private static LineIndex scan(File file, boolean keepBytes) throws IOException {
         byte[] bytes;
         try (InputStream in = new java.io.BufferedInputStream(new FileInputStream(file))) {
             bytes = in.readAllBytes();

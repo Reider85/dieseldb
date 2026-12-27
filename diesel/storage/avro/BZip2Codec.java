@@ -169,14 +169,13 @@ public final class BZip2Codec {
     }
 
     /**
-     * Estimates the bzip2 compression ratio for the given data size.
+     * Estimates the bzip2 compression ratio for the given data type hint.
      * Returns a value in {@code (0, 1]} where smaller means better compression.
      *
-     * @param dataSize uncompressed size in bytes
      * @param dataType data type hint (text, numeric, repetitive)
      * @return estimated compressed/uncompressed size ratio
      */
-    public static double estimateCompressionRatio(long dataSize, String dataType) {
+    public static double estimateCompressionRatio(String dataType) {
         double baseRatio = 0.25; // bzip2 typically achieves 25-35% of original size
         if (dataType != null) {
             baseRatio *= switch (dataType.toLowerCase()) {

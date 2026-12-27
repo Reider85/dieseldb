@@ -4107,7 +4107,6 @@ public class Database {
         }
         conflictDetector.noteCommit(
             currentTransaction.getTxid(),
-            commitCsn,
             writeSet
         );
     }
@@ -9622,7 +9621,7 @@ public class Database {
         if (spec.partitionNumber == null) {
             throw new IllegalArgumentException("Hash partition requires partitionNumber");
         }
-        int totalPartitions = estimateTotalPartitions(spec.parentTable);
+        int totalPartitions = estimateTotalPartitions();
         return new HashPartition(spec.partitionName, getTable(spec.partitionTableName),
                 spec.partitionNumber, totalPartitions);
     }
@@ -9681,7 +9680,7 @@ public class Database {
      * Estimates the total number of partitions for a hash partitioned table.
      * This is a heuristic - in production, this would be configurable.
      */
-    private int estimateTotalPartitions(Table parentTable) {
+    private int estimateTotalPartitions() {
         // For now, assume 4 partitions for hash partitioning
         // This could be made configurable based on table size
         return 4;

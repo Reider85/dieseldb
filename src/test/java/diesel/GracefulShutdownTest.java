@@ -71,7 +71,7 @@ public class GracefulShutdownTest {
         outputPump.start();
 
         try {
-            waitForServerReady(port, outputLines);
+            waitForServerReady(port);
             LOGGER.log(Level.INFO, "Server process started on port {0}, opening a client connection", port);
 
             try (Socket client = new Socket("localhost", port)) {
@@ -112,7 +112,7 @@ public class GracefulShutdownTest {
         }
     }
 
-    private void waitForServerReady(int port, List<String> outputLines) {
+    private void waitForServerReady(int port) {
         TestWaitHelper.waitForCondition(() -> {
             try (Socket s = new Socket("localhost", port)) {
                 return true;

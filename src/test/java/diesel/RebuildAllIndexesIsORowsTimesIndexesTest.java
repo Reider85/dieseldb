@@ -90,14 +90,14 @@ class RebuildAllIndexesIsORowsTimesIndexesTest {
     /** Manager with ONE composite index over the first {@code width} columns. */
     private static AvroSecondaryIndexManager managerWithComposite(int width) {
         AvroSecondaryIndexManager manager =
-                new AvroSecondaryIndexManager("AVRO_REBUILD_T", columns(), types());
+                new AvroSecondaryIndexManager( columns(), types());
         manager.createCompositeIndex("CX", columns().subList(0, width));
         return manager;
     }
 
     private static AvroSecondaryIndexManager managerWithIndexes(int indexCount) {
         AvroSecondaryIndexManager manager =
-                new AvroSecondaryIndexManager("AVRO_REBUILD_T", columns(), types());
+                new AvroSecondaryIndexManager( columns(), types());
         for (int i = 0; i < indexCount; i++) {
             manager.createIndex("IDX_" + i, UPPER_COLS[i]);
         }
@@ -198,7 +198,7 @@ class RebuildAllIndexesIsORowsTimesIndexesTest {
 
     @Test
     void compositeAndMissingColumnsAreHandled() {
-        AvroSecondaryIndexManager manager = new AvroSecondaryIndexManager("AVRO_REBUILD_T", columns(), types());
+        AvroSecondaryIndexManager manager = new AvroSecondaryIndexManager( columns(), types());
         manager.createIndex("SINGLE", "COL_1");
         manager.createCompositeIndex("PAIR", List.of("COL_1", "COL_2"));
 

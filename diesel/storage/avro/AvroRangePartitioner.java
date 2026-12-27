@@ -248,7 +248,7 @@ public class AvroRangePartitioner {
         if (boundary == null) {
             return null;
         }
-        return getDataDir(tableName).resolve(tableName)
+        return getDataDir().resolve(tableName)
                 .resolve(PARTITION_PREFIX + formatBoundary(boundary));
     }
 
@@ -308,7 +308,7 @@ public class AvroRangePartitioner {
         if (!config.isEnabled()) {
             return Collections.emptyList();
         }
-        Path tableDir = getDataDir(tableName).resolve(tableName);
+        Path tableDir = getDataDir().resolve(tableName);
         if (!Files.exists(tableDir)) {
             return Collections.emptyList();
         }
@@ -465,7 +465,7 @@ public class AvroRangePartitioner {
             List<RangeBoundary> subRanges = strategy.computeSubRangeBoundaries(target, splitCount);
 
             // Read rows from the original range directory
-            Path oldDir = getDataDir(tableName).resolve(tableName)
+            Path oldDir = getDataDir().resolve(tableName)
                     .resolve(PARTITION_PREFIX + formatBoundary(target));
             List<Map<String, Object>> rows = new ArrayList<>();
             if (Files.exists(oldDir)) {
@@ -479,7 +479,7 @@ public class AvroRangePartitioner {
 
             // Ensure empty sub-range directories are created
             for (RangeBoundary sub : subRanges) {
-                Path subDir = getDataDir(tableName).resolve(tableName)
+                Path subDir = getDataDir().resolve(tableName)
                         .resolve(PARTITION_PREFIX + formatBoundary(sub));
                 if (!written.contains(subDir) && !Files.exists(subDir)) {
                     Files.createDirectories(subDir);
@@ -586,7 +586,7 @@ public class AvroRangePartitioner {
     }
 
     private Path rangeDir(String tableName, RangeBoundary boundary) {
-        return getDataDir(tableName).resolve(tableName)
+        return getDataDir().resolve(tableName)
                 .resolve(PARTITION_PREFIX + formatBoundary(boundary));
     }
 
@@ -734,7 +734,7 @@ public class AvroRangePartitioner {
     /**
      * Resolves the base data directory for the storage.
      */
-    private Path getDataDir(String tableName) {
+    private Path getDataDir() {
         try {
             java.lang.reflect.Method method = AbstractRowStorage.class
                     .getDeclaredMethod("resolveFilePath", String.class);

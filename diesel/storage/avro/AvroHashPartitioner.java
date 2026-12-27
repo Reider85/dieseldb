@@ -237,7 +237,7 @@ public class AvroHashPartitioner {
             return null;
         }
         int index = getPartitionIndex(value);
-        return getDataDir(tableName).resolve(tableName)
+        return getDataDir().resolve(tableName)
                 .resolve(PARTITION_PREFIX + index);
     }
 
@@ -286,7 +286,7 @@ public class AvroHashPartitioner {
         if (!config.isEnabled()) {
             return Collections.emptyList();
         }
-        Path tableDir = getDataDir(tableName).resolve(tableName);
+        Path tableDir = getDataDir().resolve(tableName);
         if (!Files.exists(tableDir)) {
             return Collections.emptyList();
         }
@@ -401,7 +401,7 @@ public class AvroHashPartitioner {
         Map<Integer, List<Map<String, Object>>> buckets = bucketize(allRows, targetCount);
         for (Map.Entry<Integer, List<Map<String, Object>>> entry : buckets.entrySet()) {
             int index = entry.getKey();
-            Path partitionDir = getDataDir(tableName).resolve(tableName)
+            Path partitionDir = getDataDir().resolve(tableName)
                     .resolve(PARTITION_PREFIX + index);
             try {
                 writePartitionRows(tableName, partitionDir, entry.getValue());
@@ -513,7 +513,7 @@ public class AvroHashPartitioner {
     /**
      * Resolves the base data directory for the storage.
      */
-    private Path getDataDir(String tableName) {
+    private Path getDataDir() {
         try {
             java.lang.reflect.Method method = AbstractRowStorage.class
                     .getDeclaredMethod("resolveFilePath", String.class);

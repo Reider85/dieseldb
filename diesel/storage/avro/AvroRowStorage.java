@@ -75,7 +75,7 @@ public class AvroRowStorage extends AbstractRowStorage {
         for (int i = 0; i < columns.size(); i++) {
             colIndex.put(columns.get(i), i);
         }
-        this.secondaryIndexManager = new AvroSecondaryIndexManager(tableName, columns, columnTypes);
+        this.secondaryIndexManager = new AvroSecondaryIndexManager( columns, columnTypes);
     }
 
     public boolean isFileInitialized() {

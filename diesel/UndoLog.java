@@ -479,7 +479,7 @@ public class UndoLog {
 
     public void addUndoRecord(UndoRecord record) {
         inMemoryRecords.addLast(record);
-        inMemoryBytes.addAndGet(estimateRecordSize(record));
+        inMemoryBytes.addAndGet(estimateRecordSize());
         
         // Check if we need to spill to disk
         if (inMemoryBytes.get() > spillThresholdBytes) {
@@ -509,7 +509,7 @@ public class UndoLog {
                 // applySpilledRecordsReverse can walk the file backwards.
                 dos.write(data);
                 dos.writeInt(data.length);
-                inMemoryBytes.addAndGet(-estimateRecordSize(record));
+                inMemoryBytes.addAndGet(-estimateRecordSize());
             }
         }
     }
@@ -586,7 +586,7 @@ public class UndoLog {
         // Apply in-memory records in reverse order (newest first)
         while (!inMemoryRecords.isEmpty()) {
             UndoRecord record = inMemoryRecords.removeLast();
-            inMemoryBytes.addAndGet(-estimateRecordSize(record));
+            inMemoryBytes.addAndGet(-estimateRecordSize());
             applyRecord(record, database);
         }
         
@@ -623,7 +623,7 @@ public class UndoLog {
             
             // Apply and remove the record
             record = inMemoryRecords.removeLast();
-            inMemoryBytes.addAndGet(-estimateRecordSize(record));
+            inMemoryBytes.addAndGet(-estimateRecordSize());
             applyRecord(record, database);
             appliedCount++;
         }
@@ -821,7 +821,7 @@ public class UndoLog {
     /**
      * Estimates the size of a record for accounting purposes.
      */
-    private long estimateRecordSize(UndoRecord record) {
+    private long estimateRecordSize() {
         // Rough estimate - actual size varies by record type
         return 100; // Average size in bytes
     }

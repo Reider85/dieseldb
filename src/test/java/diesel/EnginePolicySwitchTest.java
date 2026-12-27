@@ -53,7 +53,7 @@ class EnginePolicySwitchTest {
         return UUID.fromString(result.substring("Transaction started: ".length()));
     }
 
-    private String update(UUID tx, long balance) {
+    private String update( long balance) {
         return "UPDATE accounts SET balance = " + balance + " WHERE id = 1";
     }
 
@@ -62,10 +62,10 @@ class EnginePolicySwitchTest {
         open("detection", null);
         UUID holder = begin();
         UUID requester = begin();
-        db.executeQuery(update(holder, 900), holder);
+        db.executeQuery(update( 900), holder);
 
         assertThrows(SerializationFailureException.class,
-                () -> db.executeQuery(update(requester, 800), requester));
+                () -> db.executeQuery(update( 800), requester));
     }
 
     @Test
@@ -73,10 +73,10 @@ class EnginePolicySwitchTest {
         open("nowait", new NoWaitPolicy());
         UUID holder = begin();
         UUID requester = begin();
-        db.executeQuery(update(holder, 900), holder);
+        db.executeQuery(update( 900), holder);
 
         TransactionAbortedException error = assertThrows(TransactionAbortedException.class,
-                () -> db.executeQuery(update(requester, 800), requester));
+                () -> db.executeQuery(update( 800), requester));
         assertEquals("NoWaitPolicy", error.getPolicy());
         assertEquals(2L, error.getAbortedTxid());
     }
@@ -86,10 +86,10 @@ class EnginePolicySwitchTest {
         open("waitdie", new WaitDiePolicy());
         UUID holder = begin();
         UUID requester = begin();
-        db.executeQuery(update(holder, 900), holder);
+        db.executeQuery(update( 900), holder);
 
         TransactionAbortedException error = assertThrows(TransactionAbortedException.class,
-                () -> db.executeQuery(update(requester, 800), requester));
+                () -> db.executeQuery(update( 800), requester));
         assertEquals("WaitDiePolicy", error.getPolicy());
         assertEquals(2L, error.getAbortedTxid());
     }
@@ -99,9 +99,9 @@ class EnginePolicySwitchTest {
         open("woundwait", new WoundWaitPolicy());
         UUID requester = begin();
         UUID holder = begin();
-        db.executeQuery(update(holder, 900), holder);
+        db.executeQuery(update( 900), holder);
 
-        assertDoesNotThrow(() -> db.executeQuery(update(requester, 800), requester));
+        assertDoesNotThrow(() -> db.executeQuery(update( 800), requester));
         assertEquals(TxStatus.ABORTED, db.getTxStatusTracker().getStatus(2L),
                 "the younger holder must be wounded so the older requester can proceed");
     }

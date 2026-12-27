@@ -90,7 +90,7 @@ public final class AvroQueryExecutor {
             if (avroFile == null || !avroFile.isFile()) {
                 LOGGER.debug("Avro file not found for table {}, falling back to in-memory scan",
                         storage.getTableName());
-                return fallbackScan(storage, allColumns);
+                return fallbackScan(storage);
             }
 
             // Collect (or reuse cached) statistics first — this provides the
@@ -98,7 +98,7 @@ public final class AvroQueryExecutor {
             AvroStatistics stats = collectOrReuseStatistics(avroFile, allColumns, columnTypes);
             long totalScanned = stats != null && stats.getRowCount() >= 0
                     ? stats.getRowCount()
-                    : estimateTotalRows(avroFile, allColumns, columnTypes);
+                    : estimateTotalRows(avroFile);
 
             List<Map<String, Object>> rows;
             if (config.pushdownEnabled() && predicate != null) {
@@ -118,7 +118,7 @@ public final class AvroQueryExecutor {
 
         } catch (IOException e) {
             LOGGER.warn("Avro pushdown failed, falling back to in-memory scan: {}", e.getMessage());
-            return fallbackScan(storage, allColumns);
+            return fallbackScan(storage);
         }
     }
 
@@ -232,7 +232,7 @@ public final class AvroQueryExecutor {
 
     // ─── Fallback ───────────────────────────────────────────────────
 
-    private QueryResult fallbackScan(AvroRowStorage storage, List<String> allColumns) {
+    private QueryResult fallbackScan(AvroRowStorage storage) {
         List<Map<String, Object>> allRows = storage.scan();
         return new QueryResult(allRows, allRows.size(), null);
     }
@@ -329,7 +329,7 @@ private static Map<String, Object> convertRecordToMap(GenericRecord avroRecord,
             return cached;
         }
         try {
-            AvroStatistics stats = AvroStatistics.collectFromFile(avroFile, allColumns, columnTypes);
+            AvroStatistics stats = AvroStatistics.collectWithExactRowCount(avroFile);
             statsCache.put(key, stats);
             return stats;
         } catch (IOException e) {
@@ -338,8 +338,7 @@ private static Map<String, Object> convertRecordToMap(GenericRecord avroRecord,
         }
     }
 
-    private long estimateTotalRows(File avroFile, List<String> allColumns,
-                                    Map<String, Class<?>> columnTypes) throws IOException {
+    private long estimateTotalRows(File avroFile) throws IOException {
         try (AvroDataFileReader reader = new AvroDataFileReader(avroFile)) {
             long count = 0;
             while (reader.hasNext()) {

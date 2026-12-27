@@ -35,7 +35,7 @@ public final class BenchmarkReportGenerator {
         if (Files.exists(comparison)) {
             readComparison(comparison, latency, rows, matches);
         }
-        writeTpcH(docsDir, scenario, latency, rows, matches);
+        writeTpcH(docsDir, scenario, latency);
         writeTpcC(docsDir, scenario, entries);
         writeComparison(docsDir, scenario, latency, entries);
     }
@@ -62,9 +62,7 @@ public final class BenchmarkReportGenerator {
     }
 
     private static void writeTpcH(Path docsDir, String scenario,
-                                  Map<String, Map<Integer, Double>> latency,
-                                  Map<String, Map<Integer, Integer>> rows,
-                                  Map<String, Boolean> matches) throws IOException {
+                                  Map<String, Map<Integer, Double>> latency) throws IOException {
         StringBuilder md = new StringBuilder("# TPC-H results\n\n");
         md.append("Scenario: `").append(scenario).append("`. Latency is best-of-3 wall-clock ")
                 .append("milliseconds from the weekly CI run; results are checked against the ")

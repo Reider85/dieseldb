@@ -87,7 +87,7 @@ class FrameTest {
                 int[] bounds = bounds(frameId, rowIndex);
                 for (int functionIndex = 0; functionIndex < FUNCTIONS.length; functionIndex++) {
                     String alias = FUNCTIONS[functionIndex].toLowerCase() + '_' + column;
-                    long expected = reference(frameId, rowIndex, bounds, columnIndex, functionIndex);
+                    long expected = reference( rowIndex, bounds, columnIndex, functionIndex);
                     assertEquals(expected, ((Number) byId.get(IDS[rowIndex]).get(alias)).longValue(),
                             "frame=" + frameId + " row=" + IDS[rowIndex] + " " + alias);
                 }
@@ -113,7 +113,7 @@ class FrameTest {
         };
     }
 
-    private static long reference(String frameId, int rowIndex, int[] bounds, int columnIndex,
+    private static long reference( int rowIndex, int[] bounds, int columnIndex,
                                   int functionIndex) {
         int[] partition = DEPTS[rowIndex] == 0 ? new int[]{0, 1, 2} : new int[]{3, 4, 5};
         int low = bounds[0];

@@ -1294,7 +1294,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             Iterator<Map<String, Object>> sortedIterator;
             if (!orderBy.isEmpty()) {
                 long orderByStart = System.nanoTime();
-                sortedIterator = applyOrderByStreaming(groupedIterator, combinedColumnTypes);
+                sortedIterator = applyOrderByStreaming(groupedIterator);
                 long orderByEnd = System.nanoTime();
                 lastSortNanos = orderByEnd - orderByStart;
                 lastExecuteNanos += orderByEnd - execStart;
@@ -1305,7 +1305,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             }
             
             // Apply LIMIT/OFFSET
-            Iterator<Map<String, Object>> limitedIterator = applyLimitOffsetStreaming(sortedIterator, combinedColumnTypes);
+            Iterator<Map<String, Object>> limitedIterator = applyLimitOffsetStreaming(sortedIterator);
 
             LOGGER.debug("Selected streaming rows from table {} with joins {}, aggregates {}, groupBy={}, having={}, limit={}, offset={}, orderBy={}",
                     mainTableName, joins, aggregates, groupBy, havingConditions, limit, offset, orderBy);
@@ -1519,7 +1519,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         if (selectedPath.getType() == AccessPath.Type.BITMAP_SCAN) {
             return getBitmapRows(table, conditions, mainTableName);
         }
-        return getIndexedRows(table, conditions, mainTableName, combinedColumnTypes);
+        return getIndexedRows(table, conditions, mainTableName);
     }
 
     private List<Map<String, Object>> selectFallbackMainRows(Table table,
@@ -1794,8 +1794,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         return groupedRows.iterator();
     }
 
-    private Iterator<Map<String, Object>> applyOrderByStreaming(Iterator<Map<String, Object>> groupedIterator,
-            Map<String, Class<?>> combinedColumnTypes) {
+    private Iterator<Map<String, Object>> applyOrderByStreaming(Iterator<Map<String, Object>> groupedIterator) {
         // ORDER BY requires collecting all rows for sorting
         // TODO: Implement external sorting for large datasets
         List<Map<String, Object>> finalRows = new ArrayList<>();
@@ -1812,8 +1811,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         return finalRows.iterator();
     }
 
-    private Iterator<Map<String, Object>> applyLimitOffsetStreaming(Iterator<Map<String, Object>> sortedIterator,
-            Map<String, Class<?>> combinedColumnTypes) {
+    private Iterator<Map<String, Object>> applyLimitOffsetStreaming(Iterator<Map<String, Object>> sortedIterator) {
         if (offset == 0 && limit == -1) {
             return sortedIterator;
         }
@@ -1873,7 +1871,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             throw new IllegalStateException("Hash join equality column does not reference tables " + buildTableName + " and " + probeTableName);
         }
 
-        List<Map<String, Object>> buildRows = getIndexedRowsForJoin(buildTable, conditionsForJoin(join, buildTableName), buildTableName, ctx.combinedColumnTypes);
+        List<Map<String, Object>> buildRows = getIndexedRowsForJoin(buildTable, conditionsForJoin(join, buildTableName), buildTableName);
         if (buildRows == null) {
             buildRows = buildTable.getLiveRows();
         }
@@ -1904,7 +1902,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         long start = System.nanoTime();
         long count;
         List<Map<String, Object>> prefiltered = getIndexedRowsForJoin(
-                joinTable, conditionsForJoin(join, join.tableName), join.tableName, ctx.combinedColumnTypes);
+                joinTable, conditionsForJoin(join, join.tableName), join.tableName);
         if (prefiltered != null) {
             count = AdaptiveJoinExecutor.countRows(prefiltered.iterator());
         } else {
@@ -2735,7 +2733,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         long buildTimeMs = (System.nanoTime() - buildStart) / 1_000_000;
 
         long probeStart = System.nanoTime();
-        List<Map<String, Object>> probeRows = getIndexedRowsForJoin(probeTable, conditionsForJoin(ctx.join, ctx.probeTableName), ctx.probeTableName, ctx.combinedColumnTypes);
+        List<Map<String, Object>> probeRows = getIndexedRowsForJoin(probeTable, conditionsForJoin(ctx.join, ctx.probeTableName), ctx.probeTableName);
         if (probeRows == null) {
             probeRows = probeTable.getLiveRows();
         }
@@ -2903,7 +2901,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         long buildStart = System.nanoTime();
         spillBuildPartitions(buildRows, buildTable, buildColumnKey, partitionCount, tempDir, ctx);
 
-        List<Map<String, Object>> probeRows = getIndexedRowsForJoin(probeTable, conditionsForJoin(ctx.join, ctx.probeTableName), ctx.probeTableName, ctx.combinedColumnTypes);
+        List<Map<String, Object>> probeRows = getIndexedRowsForJoin(probeTable, conditionsForJoin(ctx.join, ctx.probeTableName), ctx.probeTableName);
         if (probeRows == null) {
             probeRows = probeTable.getLiveRows();
         }
@@ -3061,7 +3059,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             List<Map<String, Map<String, Object>>> joinedRows, Table joinTable, JoinContext ctx) {
 
         List<Map<String, Map<String, Object>>> newJoinedRows = new ArrayList<>();
-        List<Map<String, Object>> joinRows = getIndexedRowsForJoin(joinTable, conditionsForJoin(ctx.join, ctx.join.tableName), ctx.join.tableName, ctx.combinedColumnTypes);
+        List<Map<String, Object>> joinRows = getIndexedRowsForJoin(joinTable, conditionsForJoin(ctx.join, ctx.join.tableName), ctx.join.tableName);
         if (joinRows == null) {
             joinRows = joinTable.getLiveRows();
         }
@@ -3862,54 +3860,10 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
 
     /**
      * Determines if we can use a specialized hash join for OR conditions.
-     * This method checks if the OR conditions can be decomposed into individual
-     * equality conditions that can be handled by a hash join.
+     * Checks for at least one equality column comparison combined with an OR condition.
      *
      * @param join the join clause to inspect
      * @return true if a specialized hash join can be used
-     */
-    private boolean canUseSpecializedHashJoinForOrConditions(QueryParser.JoinInfo join, Map<String, Table> tables) {
-        if (join.onConditions == null || join.onConditions.isEmpty()) {
-            return false;
-        }
-
-        // Check if we have at least one equality condition that can be used for hash join
-        boolean hasEquality = false;
-        for (QueryParser.Condition condition : join.onConditions) {
-            if (condition.operator == QueryParser.Operator.EQUALS && condition.isColumnComparison()) {
-                hasEquality = true;
-                break;
-            }
-        }
-
-        if (!hasEquality) {
-            return false;
-        }
-
-        // Check if the OR conditions are structured in a way that allows decomposition
-        // For example: "A.id = B.id OR A.name = B.name" can be handled by hash join
-        // But: "A.id = B.id OR A.value > 100" might not benefit from hash join
-        
-        int orConditions = 0;
-        int equalityConditions = 0;
-        
-        for (QueryParser.Condition condition : join.onConditions) {
-            if (Objects.equals(condition.conjunction, SqlKeywords.OR)) {
-                orConditions++;
-                if (condition.operator == QueryParser.Operator.EQUALS && condition.isColumnComparison()) {
-                    equalityConditions++;
-                }
-            }
-        }
-
-        // Allow hash join if we have equality conditions mixed with OR conditions
-        // This covers cases like: "A.id = B.id OR A.name = B.name"
-        return equalityConditions > 0;
-    }
-
-    /**
-     * Planning version of canUseSpecializedHashJoinForOrConditions that doesn't require tables parameter.
-     * Used for explain plans and planning purposes.
      */
     private boolean canUseSpecializedHashJoinForOrConditions(QueryParser.JoinInfo join) {
         if (join.onConditions == null || join.onConditions.isEmpty()) {
@@ -4966,17 +4920,17 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         return normalizeColumnName(column, mainTableName);
     }
 
-    private List<Map<String, Object>> getIndexedRows(Table table, List<QueryParser.Condition> conditions, String tableName, Map<String, Class<?>> combinedColumnTypes) {
-        return getIndexedRows(table, conditions, tableName, combinedColumnTypes, true);
+    private List<Map<String, Object>> getIndexedRows(Table table, List<QueryParser.Condition> conditions, String tableName) {
+        return getIndexedRows(table, conditions, tableName, true);
     }
 
-    private List<Map<String, Object>> getIndexedRowsForJoin(Table table, List<QueryParser.Condition> conditions, String tableName, Map<String, Class<?>> combinedColumnTypes) {
+    private List<Map<String, Object>> getIndexedRowsForJoin(Table table, List<QueryParser.Condition> conditions, String tableName) {
         boolean hasPushed = pushedJoinConditions != null && pushedJoinConditions.containsKey(tableName);
-        return getIndexedRows(table, conditions, tableName, combinedColumnTypes, !hasPushed);
+        return getIndexedRows(table, conditions, tableName, !hasPushed);
     }
 
     @SuppressWarnings("java:S1168") // null = no index applies (fallback sentinel), empty list = 0 matching rows
-    private List<Map<String, Object>> getIndexedRows(Table table, List<QueryParser.Condition> conditions, String tableName, Map<String, Class<?>> combinedColumnTypes, boolean allowIndexOnly) {
+    private List<Map<String, Object>> getIndexedRows(Table table, List<QueryParser.Condition> conditions, String tableName, boolean allowIndexOnly) {
         if (conditions == null || conditions.isEmpty()) {
             return null;
         }

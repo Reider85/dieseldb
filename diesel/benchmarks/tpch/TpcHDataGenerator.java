@@ -99,8 +99,8 @@ public final class TpcHDataGenerator {
         int lineCount = (int) config.expectedRows("LINEITEM");
         int partsuppCount = partCount * 4;
 
-        emit("REGION", regions(rnd, regionCount), consumer);
-        emit(TABLE_NATION, nations(rnd, nationCount), consumer);
+        emit("REGION", regions( regionCount), consumer);
+        emit(TABLE_NATION, nations( nationCount), consumer);
         emit("PART", parts(rnd, partCount), consumer);
         emit("SUPPLIER", suppliers(rnd, supplierCount), consumer);
         partsupp(rnd, partCount, supplierCount, consumer);
@@ -157,7 +157,7 @@ public final class TpcHDataGenerator {
         }
     }
 
-    private static List<Map<String, Object>> regions(Random rnd, int count) {
+    private static List<Map<String, Object>> regions( int count) {
         List<Map<String, Object>> rows = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             rows.add(row(
@@ -168,7 +168,7 @@ public final class TpcHDataGenerator {
         return rows;
     }
 
-    private static List<Map<String, Object>> nations(Random rnd, int count) {
+    private static List<Map<String, Object>> nations( int count) {
         List<Map<String, Object>> rows = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             int region = i < NATIONS.length ? NATION_REGIONS[i] : i % REGIONS.length;

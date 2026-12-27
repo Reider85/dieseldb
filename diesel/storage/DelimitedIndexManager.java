@@ -1311,7 +1311,7 @@ public abstract class DelimitedIndexManager {
                 Charset charset = StorageConfig.getCharset();
                 if (isByteFastPathCompatible(charset) && !configPrefix.startsWith("tsv")) {
                     return DelimitedByteParser.parseRange(chunk, 0, position, charset,
-                            columns, columnTypes, columnMapping, firstDataLine,
+                            columns, columnTypes, columnMapping,
                             (byte) ',', (byte) '"', file.getPath());
                 }
                 try (BufferedReader bufferedReader = new BufferedReader(

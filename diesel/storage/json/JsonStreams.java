@@ -35,7 +35,7 @@ public final class JsonStreams {
     public static JsonStreamGenerator createGenerator(Writer writer, JsonParserConfig config) throws IOException {
         return switch (config.backend()) {
             case JACKSON -> JacksonStreamGenerator.open(writer, config);
-            case GSON -> GsonStreamGenerator.open(writer, config);
+            case GSON -> GsonStreamGenerator.open(writer);
         };
     }
 }

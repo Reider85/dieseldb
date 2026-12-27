@@ -231,7 +231,7 @@ class AvroFileHeaderTest {
                 .compressionLevel(-1)
                 .build();
         AvroDataFileWriter w = new AvroDataFileWriter(
-                simpleCols(), simpleTypes(), f, CodecFactory.nullCodec(), 0, header);
+                simpleCols(), simpleTypes(), f, CodecFactory.nullCodec(), header);
         try {
             w.writeRow(row(1));
             w.writeRow(row(2));
@@ -272,7 +272,7 @@ class AvroFileHeaderTest {
                 .compressionLevel(7)
                 .build();
         AvroDataFileWriter w = new AvroDataFileWriter(
-                simpleCols(), simpleTypes(), f, CodecFactory.zstandardCodec(7), 0, header);
+                simpleCols(), simpleTypes(), f, CodecFactory.zstandardCodec(7), header);
         try {
             w.writeRow(row(1));
             w.writeRow(row(2));

@@ -104,7 +104,7 @@ public class ScramSha256Test {
     void testParseServerFinalMessage() {
         String serverFinal = "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfzFbmY+TXCzEJBB6Wg8MOoW+GZdZ2MT1Nz+I4TKY0h4HGM2KFV+Rg,v=signature";
         
-        ScramSha256.ServerFinalMessage serverFinalMessage = ScramSha256.parseServerFinalMessage(serverFinal, "client-final-message");
+        ScramSha256.ServerFinalMessage serverFinalMessage = ScramSha256.parseServerFinalMessage(serverFinal);
         
         assertEquals("c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfzFbmY+TXCzEJBB6Wg8MOoW+GZdZ2MT1Nz+I4TKY0h4HGM2KFV+Rg,v=signature", serverFinalMessage.payload);
     }

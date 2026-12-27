@@ -117,13 +117,13 @@ public class SerializationConflictTest {
         writeSet.put("test_table", java.util.Set.of(1));
         
         assertThrows(SerializationFailureException.class, () -> {
-            detector.noteCommit(txid2, commitCsn, writeSet);
+            detector.noteCommit(txid2, writeSet);
         });
         
         // Transaction 1 can now commit successfully (no conflict with empty writeSet)
         java.util.Map<String, java.util.Set<Integer>> writeSet1 = new java.util.HashMap<>();
         assertDoesNotThrow(() -> {
-            detector.noteCommit(txid1, commitCsn + 1, writeSet1);
+            detector.noteCommit(txid1, writeSet1);
         });
         
         // Verify cleanup: rowReaders should be empty after successful commit

@@ -81,7 +81,7 @@ public class ConflictDetectorCartesianBenchmarkTest {
         detector.noteRead(committingTxid, "test_table", 100);
         
         assertThrows(diesel.SerializationFailureException.class, () -> {
-            detector.noteCommit(committingTxid, commitCsn, conflictingWriteSet);
+            detector.noteCommit(committingTxid, conflictingWriteSet);
         });
         detector.clear();
         
@@ -138,7 +138,7 @@ public class ConflictDetectorCartesianBenchmarkTest {
         }
         
         // Perform the commit operation being benchmarked
-        detector.noteCommit(committingTxid, 200, writeSet);
+        detector.noteCommit(committingTxid, writeSet);
         
         long endTime = System.nanoTime();
         return (endTime - startTime) / 1_000_000; // Convert to milliseconds

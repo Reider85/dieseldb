@@ -98,7 +98,7 @@ public final class QueryRewriter {
                 return exact;
             }
         }
-        return subsetRewrite(query.prefix(), query.candidate(), query.from(), query.source(),
+        return subsetRewrite(query.prefix(), query.candidate(), query.from(),
                 query.tail(), query.source().name(), definition, viewColumns);
     }
 
@@ -120,7 +120,7 @@ public final class QueryRewriter {
         return new Rewrite(rewritten, definition.getViewName());
     }
 
-    private Rewrite subsetRewrite(String prefix, String sql, int from, TableName source, String tail,
+    private Rewrite subsetRewrite(String prefix, String sql, int from, String tail,
                                   String sourceName, MaterializedViewDefinition definition,
                                   List<String> viewColumns) {
         if (!canSubsetRewrite(sourceName, definition, sql)) {

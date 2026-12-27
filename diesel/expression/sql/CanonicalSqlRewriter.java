@@ -188,7 +188,7 @@ public final class CanonicalSqlRewriter {
             }
             int start = matcher.start();
             int valueStart = matcher.end();
-            int close = findClosingKeyword(sql, valueStart, ")");
+            int close = findClosingKeyword(sql, valueStart);
             if (close < 0) {
                 out.append(sql, pos, sql.length());
                 return out.toString();
@@ -703,7 +703,7 @@ public final class CanonicalSqlRewriter {
         return -1;
     }
 
-    private static int findClosingKeyword(String sql, int from, String token) {
+    private static int findClosingKeyword(String sql, int from) {
         int depth = 0;
         boolean quoted = false;
         for (int i = from; i < sql.length(); i++) {

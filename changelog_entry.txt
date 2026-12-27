@@ -1,1 +1,1 @@
-3.7.16 Fix stale result cache after overlapping DML (nightly JSONL replication timeout)
+3.7.17 Fix SonarQube S1172: remove unused method parameters

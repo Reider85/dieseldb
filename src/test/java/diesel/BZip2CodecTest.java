@@ -351,11 +351,11 @@ class BZip2CodecTest {
 
     @Test
     void estimateCompressionRatioBounded() {
-        double ratio = BZip2Codec.estimateCompressionRatio(1_000_000, "text");
+        double ratio = BZip2Codec.estimateCompressionRatio( "text");
         assertTrue(ratio > 0.0 && ratio <= 1.0);
         // text should compress better than binary
-        double textRatio = BZip2Codec.estimateCompressionRatio(1_000_000, "text");
-        double binaryRatio = BZip2Codec.estimateCompressionRatio(1_000_000, "binary");
+        double textRatio = BZip2Codec.estimateCompressionRatio( "text");
+        double binaryRatio = BZip2Codec.estimateCompressionRatio( "binary");
         assertTrue(textRatio < binaryRatio);
     }
 }

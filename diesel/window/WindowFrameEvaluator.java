@@ -69,8 +69,8 @@ public final class WindowFrameEvaluator {
             case UNBOUNDED_PRECEDING -> 0;
             case UNBOUNDED_FOLLOWING -> ordered.size();
             case CURRENT_ROW -> firstPeer(rowIndex, ordered);
-            case PRECEDING -> lowerIndex(rowIndex, ordered, threshold(rowIndex, ordered, boundary, true));
-            case FOLLOWING -> lowerIndex(rowIndex, ordered, threshold(rowIndex, ordered, boundary, false));
+            case PRECEDING -> lowerIndex( ordered, threshold(rowIndex, ordered, boundary, true));
+            case FOLLOWING -> lowerIndex( ordered, threshold(rowIndex, ordered, boundary, false));
         };
     }
 
@@ -80,8 +80,8 @@ public final class WindowFrameEvaluator {
             case UNBOUNDED_PRECEDING -> 0;
             case UNBOUNDED_FOLLOWING -> ordered.size();
             case CURRENT_ROW -> lastPeer(rowIndex, ordered) + 1;
-            case PRECEDING -> lowerIndex(rowIndex, ordered, threshold(rowIndex, ordered, boundary, true));
-            case FOLLOWING -> upperIndex(rowIndex, ordered, threshold(rowIndex, ordered, boundary, false));
+            case PRECEDING -> lowerIndex( ordered, threshold(rowIndex, ordered, boundary, true));
+            case FOLLOWING -> upperIndex( ordered, threshold(rowIndex, ordered, boundary, false));
         };
     }
 
@@ -119,7 +119,7 @@ public final class WindowFrameEvaluator {
         return ascending.isEmpty() || ascending.get(0);
     }
 
-    private int lowerIndex(int rowIndex, List<Map<String, Object>> ordered, BigDecimal threshold) {
+    private int lowerIndex( List<Map<String, Object>> ordered, BigDecimal threshold) {
         for (int i = 0; i < ordered.size(); i++) {
             int comparison = numericValue(ordered.get(i)).compareTo(threshold);
             if (ascendingOrder() ? comparison >= 0 : comparison <= 0) {
@@ -129,7 +129,7 @@ public final class WindowFrameEvaluator {
         return ordered.size();
     }
 
-    private int upperIndex(int rowIndex, List<Map<String, Object>> ordered, BigDecimal threshold) {
+    private int upperIndex( List<Map<String, Object>> ordered, BigDecimal threshold) {
         for (int i = 0; i < ordered.size(); i++) {
             int comparison = numericValue(ordered.get(i)).compareTo(threshold);
             if (ascendingOrder() ? comparison > 0 : comparison < 0) {

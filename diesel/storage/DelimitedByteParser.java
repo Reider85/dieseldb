@@ -145,7 +145,6 @@ public final class DelimitedByteParser {
      * @param columns        schema column names
      * @param columnTypes    schema column types
      * @param columnMapping  header-to-schema mapping from {@link #parse}
-     * @param firstDataLine  1-based physical line number of the first data line in this range
      * @param delimiter      ',' for CSV, '\t' for TSV
      * @param quoteChar      '"' for CSV, 0 for TSV
      * @param fileName       for error diagnostics
@@ -153,7 +152,7 @@ public final class DelimitedByteParser {
      */
     public static List<Object[]> parseRange(byte[] bytes, int start, int end, Charset charset,
                                             List<String> columns, Map<String, Class<?>> columnTypes,
-                                            int[] columnMapping, long firstDataLine,
+                                            int[] columnMapping,
                                             byte delimiter, byte quoteChar, String fileName) {
         if (start >= end || start >= bytes.length) {
             return List.of();

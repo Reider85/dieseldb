@@ -106,7 +106,7 @@ public class ScramSha256 {
     /**
      * Parses the server's final message in SCRAM authentication.
      */
-    public static ServerFinalMessage parseServerFinalMessage(String serverResponse, String clientFinalMessage) {
+    public static ServerFinalMessage parseServerFinalMessage(String serverResponse) {
         return new ServerFinalMessage(serverResponse);
     }
     

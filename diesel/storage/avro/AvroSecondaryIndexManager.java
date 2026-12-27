@@ -42,7 +42,7 @@ public class AvroSecondaryIndexManager implements Serializable {
     // Bulk update mode flag - defers index rebuilds during bulk operations
     private transient boolean bulkMode = false;
     
-    public AvroSecondaryIndexManager(String tableName, List<String> columns, Map<?, ?> columnTypes) {
+    public AvroSecondaryIndexManager( List<String> columns, Map<?, ?> columnTypes) {
         this.columns = new ArrayList<>(columns);
         rebuildColumnIndex();
         this.columnTypes = normalizeColumnTypes(columnTypes);
@@ -83,7 +83,7 @@ public class AvroSecondaryIndexManager implements Serializable {
         AvroSecondaryIndex index = new AvroSecondaryIndex(indexName, columnName, keyType);
         
         // Rebuild index from existing data (if any)
-        rebuildIndex(index);
+        rebuildIndex();
         
         indexes.put(indexName, index);
     }
@@ -102,11 +102,11 @@ public class AvroSecondaryIndexManager implements Serializable {
             }
         }
         
-        Class<?> keyType = getCompositeKeyType(columnNames);
+        Class<?> keyType = getCompositeKeyType();
         AvroSecondaryIndex index = new AvroSecondaryIndex(indexName, columnNames, keyType);
         
         // Rebuild index from existing data (if any)
-        rebuildIndex(index);
+        rebuildIndex();
         
         indexes.put(indexName, index);
     }
@@ -440,7 +440,7 @@ public class AvroSecondaryIndexManager implements Serializable {
     /**
      * Rebuild a specific index from current data
      */
-    private synchronized void rebuildIndex(AvroSecondaryIndex index) {
+    private synchronized void rebuildIndex() {
         // This would need access to the current table data
         // For now, it's a placeholder - the actual rebuild happens during data loading
         // or when indexes are first created after data exists
@@ -566,7 +566,7 @@ public class AvroSecondaryIndexManager implements Serializable {
     /**
      * Get the Java class for a composite key
      */
-    private Class<?> getCompositeKeyType(List<String> columnNames) {
+    private Class<?> getCompositeKeyType() {
         // For composite keys, use CompositeKey class
         return AvroSecondaryIndex.CompositeKey.class;
     }

@@ -57,7 +57,7 @@ public static PruningResult prunePartitions(PartitionManager partitionManager,
                 return pruneListPartitions(partitionManager, filterValues);
             case HASH:
                 LOGGER.info("=== Using HASH pruning ===");
-                return pruneHashPartitions(partitionManager, filterValues);
+                return pruneHashPartitions(partitionManager);
             default:
                 throw new IllegalArgumentException("Unsupported partition type: " + partitionManager.getPartitionType());
         }
@@ -374,8 +374,7 @@ public static PruningResult prunePartitions(PartitionManager partitionManager,
     /**
      * Hash partitions cannot be pruned since values can be in any partition.
      */
-    private static PruningResult pruneHashPartitions(PartitionManager partitionManager, 
-                                                   Map<String, Object> filterValues) {
+    private static PruningResult pruneHashPartitions(PartitionManager partitionManager) {
         // For hash partitions, we must scan all partitions
         List<PartitionManager.Partition> allPartitions = getAllPartitions(partitionManager);
         

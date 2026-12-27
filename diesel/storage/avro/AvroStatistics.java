@@ -167,16 +167,13 @@ public final class AvroStatistics {
 
     /**
      * Collects block-level statistics from the Avro file and also
-     * performs a lightweight record scan to count rows.
+     * performs a lightweight record scan to count rows exactly.
      *
-     * @param avroFile    the Avro data file
-     * @param columns     column names
-     * @param columnTypes column types
+     * @param avroFile the Avro data file
      * @return the populated statistics object
      * @throws IOException if the file cannot be read
      */
-    public static AvroStatistics collectFromFile(File avroFile, List<String> columns,
-                                                  Map<String, Class<?>> columnTypes) throws IOException {
+    public static AvroStatistics collectWithExactRowCount(File avroFile) throws IOException {
         AvroStatistics stats = collectFromFile(avroFile);
         try (AvroDataFileReader reader = new AvroDataFileReader(avroFile)) {
             long count = 0;
@@ -197,12 +194,10 @@ public final class AvroStatistics {
      *
      * @param avroFile    the Avro data file
      * @param columns     column names
-     * @param columnTypes column types
      * @return this (for chaining)
      * @throws IOException if the file cannot be read
      */
-    public AvroStatistics collectColumnStatistics(File avroFile, List<String> columns,
-                                                   Map<String, Class<?>> columnTypes) throws IOException {
+    public AvroStatistics collectColumnStatistics(File avroFile, List<String> columns) throws IOException {
         columnStatistics.clear();
         for (String col : columns) {
             columnStatistics.put(col, new ColumnStats());

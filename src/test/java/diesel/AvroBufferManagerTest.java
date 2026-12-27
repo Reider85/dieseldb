@@ -198,7 +198,7 @@ class AvroBufferManagerTest {
             }
             assertTrue(buf.getBufferedRows() > 0);
 
-            TestWaitHelper.waitForBufferFlush(buf, 5000);
+            TestWaitHelper.waitForBufferFlush( 5000);
             assertEquals(0, buf.getBufferedRows());
             assertTrue(mgr.getTotalFlushes() > 0, "scheduler should have flushed");
         }

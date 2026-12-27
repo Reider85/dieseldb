@@ -80,7 +80,7 @@ class CollectColumnStatisticsIsORowsPlusColumnsTest {
                                       Map<String, Class<?>> types) throws IOException {
         AvroStatistics stats = new AvroStatistics();
         long start = System.nanoTime();
-        stats.collectColumnStatistics(f, columns, types);
+        stats.collectColumnStatistics(f, columns);
         long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         LAST.set(stats);
         return elapsed;

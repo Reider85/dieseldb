@@ -82,7 +82,7 @@ class JsonlDeleteInAppendModeIsO1Test {
     private static long timeDeletes(int baseCount, int deletes) {
         List<Object[]> loaded = baseRows(baseCount);
         JsonlDeltaManager dm = new JsonlDeltaManager(0.5);
-        dm.onLoad(loaded, allPresent(baseCount, 3), baseCount);
+        dm.onLoad(loaded, baseCount);
         List<Object[]> live = new ArrayList<>(loaded);
         long start = System.nanoTime();
         for (int j = 0; j < deletes; j++) {
@@ -154,7 +154,7 @@ class JsonlDeleteInAppendModeIsO1Test {
         loaded.add(dupB);
         JsonlDeltaManager dm = new JsonlDeltaManager(0.5);
         List<Object[]> live = new ArrayList<>(loaded);
-        dm.onLoad(live, allPresent(5, 3), 5);
+        dm.onLoad(live, 5);
 
         // Delete the SECOND duplicate (position 4): only line 4 is tombstoned.
         deleteAt(dm, live, 4);
@@ -186,7 +186,7 @@ class JsonlDeleteInAppendModeIsO1Test {
         List<Object[]> loaded = baseRows(5);
         JsonlDeltaManager dm = new JsonlDeltaManager(0.5);
         List<Object[]> live = new ArrayList<>(loaded);
-        dm.onLoad(live, allPresent(5, 3), 5);
+        dm.onLoad(live, 5);
 
         // Insert 3 pending rows, then persist them into the base.
         for (int i = 0; i < 3; i++) {
@@ -219,7 +219,7 @@ class JsonlDeleteInAppendModeIsO1Test {
         List<Object[]> loaded = baseRows(5);
         JsonlDeltaManager dm = new JsonlDeltaManager(0.5);
         List<Object[]> live = new ArrayList<>(loaded);
-        dm.onLoad(live, allPresent(5, 3), 5);
+        dm.onLoad(live, 5);
 
         for (int i = 0; i < 3; i++) {
             Object[] pending = row(100 + i);

@@ -456,7 +456,7 @@ class DelimitedByteParserTest {
         // parseRange parses from start to end of byte array (end param is only a guard check).
         // start=11 skips header + row 0; byte array ends after row 3.
         List<Object[]> rows = DelimitedByteParser.parseRange(bytes, 11, bytes.length, StandardCharsets.UTF_8, cols, types,
-                mapping, 2, (byte) ',', (byte) '"', "test.csv");
+                mapping, (byte) ',', (byte) '"', "test.csv");
         assertEquals(3, rows.size());
         assertArrayEquals(new Object[]{"1", "one"}, rows.get(0));
         assertArrayEquals(new Object[]{"2", "two"}, rows.get(1));

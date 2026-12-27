@@ -28,7 +28,7 @@ public final class CopyToExecutor {
             }
             long count;
             try {
-                count = writeRows(table, options, writer::writeRow);
+                count = writeRows(table, writer::writeRow);
             } catch (UncheckedIOException e) {
                 throw e.getCause();
             }
@@ -48,7 +48,7 @@ public final class CopyToExecutor {
             lines.accept(CopyDelimitedWriter.formatRow(List.copyOf(columns), options));
         }
         try {
-            return writeRows(table, options, values -> lines.accept(CopyDelimitedWriter.formatRow(values, options)));
+            return writeRows(table, values -> lines.accept(CopyDelimitedWriter.formatRow(values, options)));
         } catch (UncheckedIOException e) {
             throw e.getCause();
         }
@@ -59,7 +59,7 @@ public final class CopyToExecutor {
         void write(List<Object> values) throws IOException;
     }
 
-    private static long writeRows(Table table, CopyOptions options, RowWriter writer) throws IOException {
+    private static long writeRows(Table table, RowWriter writer) throws IOException {
         List<String> columns = table.getColumns();
         long[] count = {0};
         table.withReadLock(() -> {

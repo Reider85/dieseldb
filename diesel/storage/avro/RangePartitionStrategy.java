@@ -214,7 +214,7 @@ private AvroRangePartitioner.RangeBoundary findTargetSubRange(Double numeric,
     }
 
     private Path getPartitionDir(String tableName, AvroRangePartitioner.RangeBoundary boundary) {
-        Path dataDir = getDataDir(tableName);
+        Path dataDir = getDataDir();
         return dataDir.resolve(tableName).resolve("range=" + formatBoundary(boundary));
     }
 
@@ -229,7 +229,7 @@ private AvroRangePartitioner.RangeBoundary findTargetSubRange(Double numeric,
         return partitionStorage;
     }
 
-    private Path getDataDir(String tableName) {
+    private Path getDataDir() {
         try {
             java.lang.reflect.Method method = AbstractRowStorage.class
                     .getDeclaredMethod("resolveFilePath", String.class);

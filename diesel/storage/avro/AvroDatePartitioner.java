@@ -83,7 +83,7 @@ public class AvroDatePartitioner {
         }
         
         String partitionKey = getPartitionKey(partitionDate);
-        Path dataDir = getDataDir(tableName);
+        Path dataDir = getDataDir();
         return dataDir.resolve(tableName).resolve(partitionKey);
     }
     
@@ -208,7 +208,7 @@ public class AvroDatePartitioner {
     /**
      * Gets the data directory for AVRO storage
      */
-    private Path getDataDir(String tableName) {
+    private Path getDataDir() {
         try {
             // Extract dataDir from storage using reflection
             java.lang.reflect.Method method = AbstractRowStorage.class.getDeclaredMethod("resolveFilePath", String.class);
@@ -228,7 +228,7 @@ public class AvroDatePartitioner {
             return Collections.emptyList();
         }
         
-        Path tableDir = getDataDir(tableName).resolve(tableName);
+        Path tableDir = getDataDir().resolve(tableName);
         if (!Files.exists(tableDir)) {
             return Collections.emptyList();
         }
@@ -298,7 +298,7 @@ public class AvroDatePartitioner {
         }
         
         String partitionKey = getPartitionKey(date);
-        Path dataDir = getDataDir(tableName);
+        Path dataDir = getDataDir();
         return dataDir.resolve(tableName).resolve(partitionKey);
     }
     

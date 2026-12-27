@@ -53,7 +53,7 @@ public class DieselJsonLayoutTest {
     
     @Test
     void testJsonWithArguments() {
-        ILoggingEvent event = createLoggingEvent(Level.WARN, "User login failed for {0}", "auth.logger", "admin");
+        ILoggingEvent event = createLoggingEvent(Level.WARN, "User login failed for {0}", "auth.logger");
         
         String json = layout.doLayout(event);
         
@@ -63,7 +63,7 @@ public class DieselJsonLayoutTest {
     
     @Test
     void testJsonWithMultipleArguments() {
-        ILoggingEvent event = createLoggingEvent(Level.ERROR, "Transaction {0} failed after {1}ms", "tx.logger", "12345", "1500");
+        ILoggingEvent event = createLoggingEvent(Level.ERROR, "Transaction {0} failed after {1}ms", "tx.logger");
         
         String json = layout.doLayout(event);
         
@@ -142,7 +142,7 @@ public class DieselJsonLayoutTest {
     /**
      * Helper method to create a logging event for testing.
      */
-    private ILoggingEvent createLoggingEvent(Level level, String message, String loggerName, Object... args) {
+    private ILoggingEvent createLoggingEvent(Level level, String message, String loggerName) {
         // Create a simple logging event for testing
         LoggingEvent event = new LoggingEvent();
         event.setLoggerName(loggerName);

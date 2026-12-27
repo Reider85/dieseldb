@@ -129,12 +129,10 @@ public final class ChecksummedPage {
      * <p>WAL redo integration is not yet implemented (Prompt4 #53), so recovery
      * never succeeds and the page remains corrupted.
      * 
-     * @param page the corrupted page
-     * @param walLsn the LSN to recover from (0 if no WAL available)
      * @return true if recovery succeeded, false if page is still corrupted
      * @throws PageCorruptedException if recovery fails
      */
-    public static boolean recoverFromWal(Page page, long walLsn) throws PageCorruptedException {
+    public static boolean recoverFromWal() throws PageCorruptedException {
         // Placeholder until WAL redo integration (Prompt4 #53): no redo is applied.
         return false;
     }

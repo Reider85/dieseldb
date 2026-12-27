@@ -227,7 +227,7 @@ class SnappyOptimizationBenchmark {
         int bestSize = 8192;
         
         for (int bufferSize : SnappyOptimizedCodec.BENCHMARK_SIZES) {
-            long writeTime = benchmarkCompressionWriteForData("snappy_" + dataType + "_" + bufferSize, testData, bufferSize);
+            long writeTime = benchmarkCompressionWriteForData("snappy_" + dataType + "_" + bufferSize, testData);
             long readTime = benchmarkCompressionReadForData("snappy_" + dataType + "_" + bufferSize, testData.size());
             long fileSize = getFileSize("snappy_" + dataType + "_" + bufferSize);
             
@@ -302,7 +302,7 @@ class SnappyOptimizationBenchmark {
         return (System.nanoTime() - startTime) / 1_000_000;
     }
 
-    private long benchmarkCompressionWriteForData(String fileName, List<Object[]> data, int bufferSize) throws IOException {
+    private long benchmarkCompressionWriteForData(String fileName, List<Object[]> data) throws IOException {
         long startTime = System.nanoTime();
         
         AvroDataFileWriter writer = new AvroDataFileWriter(

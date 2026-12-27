@@ -339,7 +339,7 @@ class AvroQueryExecutorTest {
         File avroFile = s.resolveAvroFile();
         assertNotNull(avroFile);
 
-        AvroStatistics stats = AvroStatistics.collectFromFile(avroFile, cols(), types());
+        AvroStatistics stats = AvroStatistics.collectWithExactRowCount(avroFile);
         assertTrue(stats.estimateScanCost() > 0);
     }
 
@@ -352,8 +352,8 @@ class AvroQueryExecutorTest {
         File avroFile = s.resolveAvroFile();
         assertNotNull(avroFile);
 
-        AvroStatistics stats = AvroStatistics.collectFromFile(avroFile, cols(), types());
-        stats.collectColumnStatistics(avroFile, cols(), types());
+        AvroStatistics stats = AvroStatistics.collectWithExactRowCount(avroFile);
+        stats.collectColumnStatistics(avroFile, cols());
         double sel = stats.estimateFilterSelectivity("AGE");
         assertTrue(sel > 0.0 && sel <= 1.0);
     }

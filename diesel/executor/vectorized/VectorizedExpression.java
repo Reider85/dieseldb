@@ -309,7 +309,7 @@ public abstract class VectorizedExpression {
             int[] rows = new int[size];
             int count = gather(ints.values(), source, active, size, values, rows);
             boolean[] computed = compare(SimdAccelerator.greaterThan(values, threshold, count),
-                    values, threshold, count, true);
+                    values, threshold, count);
             scatter(result, computed, rows, count);
         }
 
@@ -320,7 +320,7 @@ public abstract class VectorizedExpression {
             int[] rows = new int[size];
             int count = gather(longs.values(), source, active, size, values, rows);
             boolean[] computed = compare(SimdAccelerator.greaterThan(values, threshold, count),
-                    values, threshold, count, false);
+                    values, threshold, count);
             scatter(result, computed, rows, count);
         }
 
@@ -331,7 +331,7 @@ public abstract class VectorizedExpression {
             int[] rows = new int[size];
             int count = gather(doubles.values(), source, active, size, values, rows);
             boolean[] computed = compare(SimdAccelerator.greaterThan(values, threshold, count),
-                    values, threshold, count, false);
+                    values, threshold, count);
             scatter(result, computed, rows, count);
         }
 
@@ -408,8 +408,7 @@ public abstract class VectorizedExpression {
             return count;
         }
 
-        private boolean[] compare(boolean[] greater, int[] values, int threshold, int count,
-                                  boolean isInt) {
+        private boolean[] compare(boolean[] greater, int[] values, int threshold, int count) {
             return switch (operator) {
                 case GREATER_THAN -> greater;
                 case LESS_THAN -> SimdAccelerator.greaterThan(negate(values, count), -threshold, count);
@@ -433,8 +432,7 @@ public abstract class VectorizedExpression {
             return equal;
         }
 
-        private boolean[] compare(boolean[] greater, long[] values, long threshold, int count,
-                                  boolean unused) {
+        private boolean[] compare(boolean[] greater, long[] values, long threshold, int count) {
             return switch (operator) {
                 case GREATER_THAN -> greater;
                 case LESS_THAN -> SimdAccelerator.greaterThan(negate(values, count), -threshold, count);
@@ -458,8 +456,7 @@ public abstract class VectorizedExpression {
             return equal;
         }
 
-        private boolean[] compare(boolean[] greater, double[] values, double threshold, int count,
-                                  boolean unused) {
+        private boolean[] compare(boolean[] greater, double[] values, double threshold, int count) {
             return switch (operator) {
                 case GREATER_THAN -> greater;
                 case LESS_THAN -> SimdAccelerator.greaterThan(negate(values, count), -threshold, count);

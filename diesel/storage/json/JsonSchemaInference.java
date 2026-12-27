@@ -198,7 +198,7 @@ public final class JsonSchemaInference {
                                      String fileName, JsonStreamParser p, JsonParserConfig config)
             throws IOException {
         if (config.nestedMode() == JsonParserConfig.NestedMode.FLATTEN) {
-            observeNestedArray(observed, field, line, fileName, p, config);
+            observeNestedArray(observed, p);
         } else {
             p.skipChildren();
         }
@@ -231,8 +231,7 @@ public final class JsonSchemaInference {
      * observed length so the schema can emit {@code field[0]},
      * {@code field[1]}, ... columns.
      */
-    private static void observeNestedArray(FieldObserved observed, String field, long line,
-                                           String fileName, JsonStreamParser p, JsonParserConfig config)
+    private static void observeNestedArray(FieldObserved observed, JsonStreamParser p)
             throws IOException {
         observed.isArray = true;
         int index = 0;

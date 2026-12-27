@@ -36,7 +36,7 @@ public final class PageValidator {
             return true; // Page is valid
         } catch (PageCorruptedException e) {
             // Attempt recovery from WAL
-            boolean recovered = ChecksummedPage.recoverFromWal(page, walLsn);
+            boolean recovered = ChecksummedPage.recoverFromWal();
             if (recovered) {
                 validate(page); // Verify recovery succeeded
                 return true;
