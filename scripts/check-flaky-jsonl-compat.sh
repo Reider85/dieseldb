@@ -1,24 +1,25 @@
 #!/bin/sh
-# check-flaky-jsonl-compat.sh - fail when a @Tag("flaky") test is not
-# accounted for in the flaky-jsonl profile's exclude list.
+# check-flaky-jsonl-compat.sh - verify the flaky-jsonl profile runs ONLY
+# the quarantined JSONL 1M-row benchmark (JsonlStorageAdvancedTest).
 #
 # Usage: ./scripts/check-flaky-jsonl-compat.sh
 #
-# Why this exists: profile `flaky-jsonl` runs every @Tag("flaky") class
-# under diesel.storage.type=jsonl. Some of those classes are jsonl-incompatible
-# and are explicitly excluded in pom.xml: FlusherTest and
-# GroupCommitThroughputTest take hours under jsonl, and AlterLockTest's LOCK=NONE
-# consistency check is a default-storage test (mixed schemas on jsonl). The
-# exclude list is a manually-maintained allowlist
-# — a new flaky test added without a jsonl-compat decision will silently
-# inherit the jsonl storage type and may run for hours on the next
-# `make test-flaky` invocation. This script fails the build at compile
-# time, before `mvn test` ever starts.
+# Why this exists: profile `flaky-jsonl` sets diesel.storage.type=jsonl and
+# runs @Tag("flaky") tests. It must select ONLY JsonlStorageAdvancedTest's
+# 1M-row benchmark; every other @Tag("flaky") class has its own dedicated
+# step via profile 'flaky'. Running engine-level flaky tests in the same
+# reused JVM as the 1M benchmark caused cross-test contamination and nightly
+# reds (WALReadAllIsAlreadySortedTest on windows-2022-23-ea, 2026-12-24/25).
+# This script fails when:
+#   1. a path in the flaky-jsonl <exclude> list no longer exists (stale), or
+#   2. a @Tag("flaky") class other than JsonlStorageAdvancedTest is missing
+#      from the exclude list (it would silently run in the JSONL step again).
 
 set -u
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 test_dir="$repo_root/src/test/java"
+benchmark_class="diesel/JsonlStorageAdvancedTest.java"
 
 # Step 1: enumerate every @Tag("flaky") class.
 flaky_classes=$(
@@ -28,12 +29,11 @@ flaky_classes=$(
 )
 
 if [ -z "$flaky_classes" ]; then
-    echo "WARN: no @Tag(\"flaky\") classes found — did the test layout change?"
+    echo "WARN: no @Tag(\"flaky\") classes found - did the test layout change?"
     exit 0
 fi
 
 # Step 2: extract the <exclude> paths from the flaky-jsonl profile in pom.xml.
-# Strip whitespace, take only the <exclude>...</exclude> content.
 excluded_paths=$(
     awk '
         /<id>flaky-jsonl<\/id>/ { in_profile = 1 }
@@ -43,43 +43,10 @@ excluded_paths=$(
             print m[1]
         }
     ' "$repo_root/pom.xml" \
-        | sed 's|^diesel/|diesel/|' \
         | sort -u
 )
 
-# Step 3: for every flaky class, check if it has a @StorageType annotation.
-# Classes WITHOUT @StorageType are storage-agnostic and run fine under jsonl.
-# Classes WITH @StorageType({"jsonl", ...}) are jsonl-compatible.
-# Classes WITH @StorageType but NOT including "jsonl" must be in the exclude list
-# OR they will be silently disabled by StorageTypeCondition (acceptable — but
-# we warn).
-missing=""
-for cls_path in $flaky_classes; do
-    cls_file="$test_dir/$cls_path"
-
-    # Check if the class has a @StorageType annotation.
-    if grep -qE '@StorageType\s*\(' "$cls_file"; then
-        # Check if jsonl is in the @StorageType value list.
-        if grep -qE '@StorageType\s*\(\s*\{?[^}]*"jsonl"' "$cls_file"; then
-            continue  # jsonl-compatible — runs under flaky-jsonl, OK.
-        else
-            # @StorageType but NOT jsonl — StorageTypeCondition will disable it.
-            # Acceptable: it simply won't run under jsonl. No action needed.
-            continue
-        fi
-    fi
-
-    # No @StorageType — the class is storage-agnostic and WILL run under jsonl.
-    # Check if it is in the exclude list (it should be there only if it is
-    # known to be slow/broken under jsonl; absence from the list is fine if
-    # the test is genuinely storage-agnostic and fast).
-    # We do NOT fail here — the exclude list is opt-in for known-bad cases.
-    # Instead, we list these classes as "running under jsonl, please verify".
-    :
-done
-
-# Step 4: check that every exclude in the flaky-jsonl profile still exists
-# as a source file (catches stale excludes from deleted tests).
+# Step 3: stale excludes.
 stale_excludes=""
 for excl in $excluded_paths; do
     if [ ! -f "$test_dir/$excl" ]; then
@@ -96,5 +63,27 @@ if [ -n "$stale_excludes" ]; then
     exit 1
 fi
 
-echo "Verified: flaky-jsonl exclusions are up to date ($excluded_paths in pom.xml)."
+# Step 4: every @Tag("flaky") class except the JSONL benchmark itself must be
+# excluded, otherwise it runs in the flaky-jsonl step in a shared reused JVM.
+missing_excludes=""
+for cls_path in $flaky_classes; do
+    if [ "$cls_path" = "$benchmark_class" ]; then
+        continue
+    fi
+    if ! printf '%s\n' "$excluded_paths" | grep -qxF "$cls_path"; then
+        missing_excludes="$missing_excludes $cls_path"
+    fi
+done
+
+if [ -n "$missing_excludes" ]; then
+    echo "ERROR: @Tag(\"flaky\") class(es) missing from flaky-jsonl <exclude> list:" >&2
+    for cls_path in $missing_excludes; do
+        echo "  $cls_path" >&2
+    done
+    echo "Only $benchmark_class may run in the flaky-jsonl profile." >&2
+    echo "Add the missing path(s) to the flaky-jsonl <excludes> block in pom.xml." >&2
+    exit 1
+fi
+
+echo "Verified: flaky-jsonl runs only $benchmark_class ($excluded_paths excluded)."
 exit 0

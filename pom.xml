@@ -6,7 +6,7 @@
 
     <groupId>com.dieseldb</groupId>
     <artifactId>dieseldb</artifactId>
-<version>3.7.12</version>
+<version>3.7.13</version>
     <packaging>jar</packaging>
 
     <licenses>
@@ -630,8 +630,13 @@
              they belong to the 'flaky' profile above. AlterLockTest is excluded
              too: its LOCK=NONE consistency check assumes delimited/default row
              semantics and observes mixed schemas on jsonl, which is a separate
-             default-storage concern. The storage-agnostic flaky classes that do
-             run keep the JVM warm for the 1M benchmark, as before. -->
+             default-storage concern. Every other storage-agnostic flaky class
+             is excluded too: this profile must run ONLY the 1M benchmark.
+             Running the other quarantined tests here in one reused JVM made
+             this step flake (WALReadAllIsAlreadySortedTest on windows-2022
+             23-ea, 2026-12-24/25) and duplicated their dedicated steps. The
+             guard scripts/check-flaky-jsonl-compat.{sh,ps1} enforces that every
+             @Tag("flaky") class except JsonlStorageAdvancedTest is excluded. -->
         <profile>
 <id>flaky-jsonl</id>
             <properties>
@@ -643,9 +648,16 @@
                         <artifactId>maven-surefire-plugin</artifactId>
                         <configuration>
                             <excludes combine.self="override">
-                                <exclude>diesel/FlusherTest.java</exclude>
-                                <exclude>diesel/wal/GroupCommitThroughputTest.java</exclude>
                                 <exclude>diesel/AlterLockTest.java</exclude>
+                                <exclude>diesel/AuditAsyncTest.java</exclude>
+                                <exclude>diesel/FallbackTest.java</exclude>
+                                <exclude>diesel/FlusherTest.java</exclude>
+                                <exclude>diesel/InplaceTest.java</exclude>
+                                <exclude>diesel/TombstoneTest.java</exclude>
+                                <exclude>diesel/WALBackpressureTest.java</exclude>
+                                <exclude>diesel/storage/page/CheckpointManagerTest.java</exclude>
+                                <exclude>diesel/wal/GroupCommitThroughputTest.java</exclude>
+                                <exclude>diesel/wal/WALReadAllIsAlreadySortedTest.java</exclude>
                             </excludes>
                             <groups>flaky</groups>
                             <forkCount>1</forkCount>

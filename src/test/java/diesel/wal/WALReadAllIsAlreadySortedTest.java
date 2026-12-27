@@ -5,11 +5,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -116,11 +118,62 @@ class WALReadAllIsAlreadySortedTest {
         }
     }
 
+    /** Old path simulation: read every segment, concatenate, then sort by LSN. */
+    private static List<WALEntry> readOldPath(WALManager manager) throws IOException {
+        List<WALEntry> allEntries = new ArrayList<>();
+        for (WALSegment segment : manager.getSegments().values()) {
+            List<WALEntry> entries = segment.readAll();
+            allEntries.addAll(entries);
+        }
+        allEntries.sort((e1, e2) -> Long.compare(e1.getLsn(), e2.getLsn()));
+        return allEntries;
+    }
+
+    private static long timeNewPath(WALManager manager) throws IOException {
+        long start = System.nanoTime();
+        manager.readAll();
+        return System.nanoTime() - start;
+    }
+
+    private static long timeOldPath(WALManager manager) throws IOException {
+        long start = System.nanoTime();
+        readOldPath(manager);
+        return System.nanoTime() - start;
+    }
+
+    /**
+     * Runs {@code rounds} rounds of {@code iterations} paired measurements and
+     * returns the best (fastest) per-round median for the new path and the old
+     * path: {@code [newMedian, oldMedian]}. {@code newFirst} selects which path
+     * is measured first inside each pair.
+     */
+    private static double[] measureBothPaths(WALManager manager, boolean newFirst,
+                                             int rounds, int iterations) throws IOException {
+        double bestNewMedian = Double.MAX_VALUE;
+        double bestOldMedian = Double.MAX_VALUE;
+        for (int round = 0; round < rounds; round++) {
+            long[] newTimes = new long[iterations];
+            long[] oldTimes = new long[iterations];
+            for (int i = 0; i < iterations; i++) {
+                if (newFirst) {
+                    newTimes[i] = timeNewPath(manager);
+                    oldTimes[i] = timeOldPath(manager);
+                } else {
+                    oldTimes[i] = timeOldPath(manager);
+                    newTimes[i] = timeNewPath(manager);
+                }
+            }
+            Arrays.sort(newTimes);
+            Arrays.sort(oldTimes);
+            bestNewMedian = Math.min(bestNewMedian, newTimes[iterations / 2]);
+            bestOldMedian = Math.min(bestOldMedian, oldTimes[iterations / 2]);
+        }
+        return new double[] {bestNewMedian, bestOldMedian};
+    }
+
     // Quarantined microbenchmark (two strikes: flaked after the 3.2.99 best-of-median
-    // fix, red again under -P all load at 594us vs 434us*1.1). The new path is always
-    // measured first (old path gets warm file-cache) and runs the isLsnAscending assert
-    // under -ea that the old-path simulation omits - sub-ms medians cannot survive
-    // 4-way class parallelism on this box. Correctness tests above stay in all gates.
+    // fix, red again under -P all load at 594us vs 434us*1.1). Dedicated nightly
+    // step via profile 'flaky' (fresh JVM, one test class).
     @Tag("flaky")
     @EnabledIfSystemProperty(named = "diesel.runFlaky", matches = "true")
     @Test
@@ -130,67 +183,39 @@ class WALReadAllIsAlreadySortedTest {
             // Warm up both paths equally (JIT, lazy caches, OS file cache)
             for (int i = 0; i < 5; i++) {
                 manager.readAll();
-                // Warm up old path once
-                List<WALEntry> allEntries = new ArrayList<>();
-                for (WALSegment segment : manager.getSegments().values()) {
-                    List<WALEntry> entries = segment.readAll();
-                    allEntries.addAll(entries);
-                }
-                allEntries.sort((e1, e2) -> Long.compare(e1.getLsn(), e2.getLsn()));
+                readOldPath(manager);
             }
 
-            // Use best-of approach: run multiple rounds, take best median to reduce noise
+            // Both measurement orders: the path measured first inside a pair pays
+            // the colder cache/allocator/JIT state, so measuring new->old only
+            // structurally penalises the new path (nightly red on windows-2022
+            // 23-ea, 2026-12-24/25: new ~183us vs old ~114us in a warm shared
+            // JVM, while an isolated run measured ratio ~1.0). Running new->old
+            // and old->new and taking the geometric mean of the two ratios
+            // cancels a symmetric multiplicative order penalty:
+            // sqrt((k*N/O) * (N/(k*O))) = N/O.
             int rounds = 5;
             int iterationsPerRound = 20;
-            double bestNewMedian = Double.MAX_VALUE;
-            double bestOldMedian = Double.MAX_VALUE;
-            
-            for (int round = 0; round < rounds; round++) {
-                long[] newTimes = new long[iterationsPerRound];
-                long[] oldTimes = new long[iterationsPerRound];
-                
-                for (int i = 0; i < iterationsPerRound; i++) {
-                    // Measure new path (current implementation)
-                    long start = System.nanoTime();
-                    List<WALEntry> result = manager.readAll();
-                    long end = System.nanoTime();
-                    newTimes[i] = (end - start);
-                    
-                    // Measure old path simulation: same loop + sort
-                    start = System.nanoTime();
-                    List<WALEntry> allEntries = new ArrayList<>();
-                    for (WALSegment segment : manager.getSegments().values()) {
-                        List<WALEntry> entries = segment.readAll();
-                        allEntries.addAll(entries);
-                    }
-                    // Old sort (redundant, as proved)
-                    allEntries.sort((e1, e2) -> Long.compare(e1.getLsn(), e2.getLsn()));
-                    end = System.nanoTime();
-                    oldTimes[i] = (end - start);
-                }
-                
-                // Calculate median for this round
-                Arrays.sort(newTimes);
-                Arrays.sort(oldTimes);
-                double newMedian = newTimes[iterationsPerRound / 2];
-                double oldMedian = oldTimes[iterationsPerRound / 2];
-                
-                // Track best (fastest) medians
-                if (newMedian < bestNewMedian) bestNewMedian = newMedian;
-                if (oldMedian < bestOldMedian) bestOldMedian = oldMedian;
-            }
+            double[] newFirst = measureBothPaths(manager, true, rounds, iterationsPerRound);
+            double[] oldFirst = measureBothPaths(manager, false, rounds, iterationsPerRound);
+            double ratioNewFirst = newFirst[0] / newFirst[1];
+            double ratioOldFirst = oldFirst[0] / oldFirst[1];
+            double ratio = Math.sqrt(ratioNewFirst * ratioOldFirst);
 
-            // Assert new path is not slower than old path (using best medians).
-            // The 1.5x slack absorbs scheduler/JIT noise on the sub-millisecond
-            // medians measured on shared runners; a real regression (the redundant
-            // sort cost) would push the ratio well past this bound.
-            assertTrue(bestNewMedian <= bestOldMedian * 1.5,
-                    String.format("New path best median (%.1f ns) should be <= old path best median (%.1f ns) * 1.5",
-                            bestNewMedian, bestOldMedian));
+            System.out.printf(Locale.ROOT,
+                    "WAL-5 benchmark: new->old new=%.1f ns old=%.1f ns (ratio=%.2f); "
+                            + "old->new new=%.1f ns old=%.1f ns (ratio=%.2f); geometric ratio=%.2f%n",
+                    newFirst[0], newFirst[1], ratioNewFirst,
+                    oldFirst[0], oldFirst[1], ratioOldFirst, ratio);
 
-            // Log observed performance for reporting
-            System.out.printf("WAL-5 benchmark: new best median=%.1f ns, old best median=%.1f ns, ratio=%.2f%n",
-                    bestNewMedian, bestOldMedian, bestOldMedian / bestNewMedian);
+            // Assert new path is not slower than old path. The 1.5x slack
+            // absorbs scheduler/JIT noise on shared runners; a real regression
+            // (the redundant sort cost) would push the ratio well past it.
+            assertTrue(ratio <= 1.5,
+                    String.format(Locale.ROOT,
+                            "New path ratio should be <= 1.5 but was %.2f "
+                                    + "(new->old %.1f/%.1f ns, old->new %.1f/%.1f ns)",
+                            ratio, newFirst[0], newFirst[1], oldFirst[0], oldFirst[1]));
         } finally {
             manager.close();
         }

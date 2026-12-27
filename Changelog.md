@@ -1537,3 +1537,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.7.11 Fix fast CI: isolate SQL marker context per parse (no stale markers disabling vectorized aggregate EXPLAIN)
 
 3.7.12 Fix dependency-check CI: disable RetireJS analyzer and retry transient data-source update failures
+
+3.7.13 Fix Nightly Flaky: scope flaky-jsonl to JSONL 1M benchmark and debias WALReadAll microbenchmark
