@@ -15,7 +15,12 @@ MAX_ATTEMPTS="${MVN_RETRY_ATTEMPTS:-5}"
 # the retired jvnet-nexus-releases repo (PKIX cert failure) on every run, and
 # retrying that WARN turned any real test failure into 5 full suite runs and a
 # 30-min job timeout.
-RETRY_PATTERN='status code: 429|Too Many Requests|HTTP Status: 429|Unresolveable build extension|Could not transfer artifact|Failed to read artifact descriptor|Connection reset|Connection timed out|Read timed out'
+# dependency-check data-source updates (NVD API, KEV, hosted suppressions,
+# RetireJS) are network fetches that can fail transiently (e.g. HTTP 503
+# "Backend.max_conn reached" from raw.githubusercontent.com). Retry the whole
+# Maven invocation in that case; a real analysis/vulnerability failure does not
+# match these markers.
+RETRY_PATTERN='status code: 429|Too Many Requests|HTTP Status: 429|Unresolveable build extension|Could not transfer artifact|Failed to read artifact descriptor|Connection reset|Connection timed out|Read timed out|Backend\.max_conn reached|Unable to continue dependency-check analysis|Failed to initialize the RetireJS repo'
 # Deterministic failures must never be retried: retrying a 7-min network test
 # run 5x is exactly what pushed profile-stability past its 30-min cap. A real
 # red build should surface once, fast.
