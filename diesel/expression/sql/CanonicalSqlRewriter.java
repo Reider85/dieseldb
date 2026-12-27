@@ -594,7 +594,6 @@ public final class CanonicalSqlRewriter {
         MARKER_TYPES.put(key, markerType(expression));
         markerCache.put(cacheKey, key);
         markers.add(new SqlMarker(key, expression, afterAggregation));
-        SqlMarkerContext.add(new SqlMarker(key, expression, afterAggregation));
         return key;
     }
 

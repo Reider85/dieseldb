@@ -3204,6 +3204,15 @@ public class Database {
     }
 
     private Query<?> parse(String query) {
+        diesel.expression.sql.SqlMarkerContext.begin();
+        try {
+            return parseInMarkerScope(query);
+        } finally {
+            diesel.expression.sql.SqlMarkerContext.end();
+        }
+    }
+
+    private Query<?> parseInMarkerScope(String query) {
         String upperForRewrite = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
         boolean sequenceSelect = upperForRewrite.startsWith(QUERY_TYPE_SELECT)
@@ -3213,13 +3222,12 @@ public class Database {
         }
         if ((upperForRewrite.startsWith(QUERY_TYPE_SELECT) || upperForRewrite.startsWith("WITH"))
                 && (BenchmarkSupport.isCanonicalRewriteEnabled() || sequenceSelect)) {
-            diesel.expression.sql.SqlMarkerContext.begin();
-            try {
-                query = diesel.expression.sql.CanonicalSqlRewriter.rewrite(query).sql();
-                return parseRewritten(query);
-            } finally {
-                diesel.expression.sql.SqlMarkerContext.end();
+            diesel.expression.sql.CanonicalRewriteResult rewriteResult =
+                    diesel.expression.sql.CanonicalSqlRewriter.rewrite(query);
+            for (diesel.expression.sql.SqlMarker marker : rewriteResult.markers()) {
+                diesel.expression.sql.SqlMarkerContext.add(marker);
             }
+            return parseRewritten(rewriteResult.sql());
         }
         return parseRewritten(query);
     }

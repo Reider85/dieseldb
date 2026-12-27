@@ -1533,3 +1533,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.7.9 Fix SonarQube S127: make for-loop stop conditions invariant
 
 3.7.10 Fix SonarQube S1854: remove unused assignments
+
+3.7.11 Fix fast CI: isolate SQL marker context per parse (no stale markers disabling vectorized aggregate EXPLAIN)

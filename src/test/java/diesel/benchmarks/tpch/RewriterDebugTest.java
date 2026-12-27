@@ -4,6 +4,7 @@ import diesel.expression.sql.CanonicalRewriteResult;
 import diesel.expression.sql.CanonicalSqlRewriter;
 import diesel.expression.sql.SqlEvalContext;
 import diesel.expression.sql.SqlExpression;
+import diesel.expression.sql.SqlMarkerContext;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -40,5 +41,10 @@ class RewriterDebugTest {
         }
         assertTrue(CanonicalSqlRewriter.rewrite(TpcHQueries.query(22)).sql().contains("__SQL_TPC_"),
                 "Q22 should rewrite SUBSTR into an expression marker");
+        assertTrue(SqlMarkerContext.current().isEmpty(),
+                "direct rewrite() must not leak markers into the thread-local context");
+        SqlMarkerContext.add(new diesel.expression.sql.SqlMarker("STALE", "1", false));
+        assertTrue(SqlMarkerContext.current().isEmpty(),
+                "add() outside a marker scope must be ignored");
     }
 }

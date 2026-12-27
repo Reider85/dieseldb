@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import diesel.ConfigLoader;
 import diesel.Database;
 import diesel.Table;
+import diesel.expression.sql.SqlMarker;
+import diesel.expression.sql.SqlMarkerContext;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -107,6 +109,20 @@ class ModeSwitchTest {
         String plan = (String) database.executeQuery("EXPLAIN SELECT SUM(VAL) FROM VMODE", null);
 
         assertTrue(plan.contains("Vectorized aggregate: enabled (batch="), plan);
+    }
+
+    @Test
+    void staleSqlMarkerScopeDoesNotDisableVectorizedAggregateExplanation() {
+        System.setProperty(ConfigLoader.EXECUTOR_MODE, "vectorized");
+        SqlMarkerContext.begin();
+        try {
+            SqlMarkerContext.add(new SqlMarker("__SQL_STALE", "1", false));
+            String plan = (String) database.executeQuery("EXPLAIN SELECT SUM(VAL) FROM VMODE", null);
+            assertTrue(plan.contains("Vectorized aggregate: enabled (batch="), plan);
+        } finally {
+            SqlMarkerContext.end();
+        }
+        assertTrue(SqlMarkerContext.current().isEmpty());
     }
 
     @SuppressWarnings("unchecked")
