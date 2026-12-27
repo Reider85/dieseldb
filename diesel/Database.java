@@ -7635,19 +7635,27 @@ public class Database {
         // depend on this table become stale immediately (conservative: also on
         // a later rollback, which only costs an extra miss).
         queryResultCache.invalidateTable(tableName);
-        Object dmlResult;
-        if (autoCommit && (currentTransaction == null || !currentTransaction.isActive())) {
-            dmlResult = executeAutoCommitDml(parsedQuery, table, tableName);
-        } else if (currentTransaction != null && currentTransaction.isActive()) {
-            dmlResult = executeTransactionDml(parsedQuery, table, tableName, currentTransaction);
-        } else {
-            dmlResult = parsedQuery.execute(table);
-            Table.flushPendingPersistsForDataDir(this.dataDir);
-            table.saveToFile(tableName);
+        try {
+            Object dmlResult;
+            if (autoCommit && (currentTransaction == null || !currentTransaction.isActive())) {
+                dmlResult = executeAutoCommitDml(parsedQuery, table, tableName);
+            } else if (currentTransaction != null && currentTransaction.isActive()) {
+                dmlResult = executeTransactionDml(parsedQuery, table, tableName, currentTransaction);
+            } else {
+                dmlResult = parsedQuery.execute(table);
+                Table.flushPendingPersistsForDataDir(this.dataDir);
+                table.saveToFile(tableName);
+            }
+            StatisticsCollector.noteRowsChanged(table, affectedRows(parsedQuery));
+            StatisticsCollector.maybeAutoAnalyze(this, table);
+            return dmlResult;
+        } finally {
+            // Invalidate again after the mutation: a SELECT that overlapped the
+            // DML could have read old rows after the pre-invalidation and stored
+            // them with the still-current cache version. The second invalidation
+            // rejects such a late put and removes any entry that already landed.
+            queryResultCache.invalidateTable(tableName);
         }
-        StatisticsCollector.noteRowsChanged(table, affectedRows(parsedQuery));
-        StatisticsCollector.maybeAutoAnalyze(this, table);
-        return dmlResult;
     }
 
     private static long affectedRows(Query<?> parsedQuery) {

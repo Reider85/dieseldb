@@ -11,8 +11,14 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Prompt4 #154 acceptance: INSERT/UPDATE/DELETE on a table mark that table's
@@ -102,5 +108,44 @@ class AutoInvalidationTest {
 
         database.executeQuery("SELECT * FROM CACHE_INV_B", null);
         assertEquals(hitsAfterWarmup + 1, cache.getHitCount(), "B must still be served from cache");
+    }
+
+    @Test
+    void overlappingSelectDoesNotLeaveStaleCacheEntryAfterInsert() throws Exception {
+        database.executeQuery("CREATE TABLE CACHE_RACE_T (ID LONG PRIMARY KEY)", null);
+        database.executeQuery("CREATE TABLE CACHE_RACE_GATE (ID LONG PRIMARY KEY)", null);
+        database.executeQuery("CREATE TRIGGER trg_cache_race_gate BEFORE INSERT ON CACHE_RACE_T "
+                + "FOR EACH ROW EXECUTE INSERT INTO CACHE_RACE_GATE (ID) VALUES (1) ON CONFLICT DO NOTHING", null);
+
+        ReentrantReadWriteLock gateLock = database.getTable("CACHE_RACE_GATE").getTableLock();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        gateLock.writeLock().lock();
+        Future<?> insertFuture = executor.submit(
+                () -> database.executeQuery("INSERT INTO CACHE_RACE_T (ID) VALUES (1)", null));
+        try {
+            assertTrue(TestWaitHelper.waitForConditionWithin(gateLock::hasQueuedThreads,
+                            java.time.Duration.ofSeconds(5)),
+                    "INSERT did not reach the BEFORE INSERT trigger");
+            // The DML already ran its pre-invalidation and is paused before the row
+            // is inserted, so this SELECT sees zero rows and caches that result.
+            assertEquals(0, rows(database.executeQuery("SELECT * FROM CACHE_RACE_T", null)).size());
+            gateLock.writeLock().unlock();
+            insertFuture.get(5, TimeUnit.SECONDS);
+            assertEquals(1, rows(database.executeQuery("SELECT * FROM CACHE_RACE_T", null)).size(),
+                    "post-DML SELECT must not be served the empty result cached during INSERT");
+        } finally {
+            if (gateLock.writeLock().isHeldByCurrentThread()) {
+                gateLock.writeLock().unlock();
+            }
+            executor.shutdown();
+            try {
+                if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+                    executor.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                executor.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 }
