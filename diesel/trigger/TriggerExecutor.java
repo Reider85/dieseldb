@@ -148,7 +148,8 @@ public final class TriggerExecutor {
         int depth = 0;
         boolean quoted = false;
         int start = 0;
-        for (int i = 0; i < text.length(); i++) {
+        int i = 0;
+        while (i < text.length()) {
             char current = text.charAt(i);
             if (current == '\'') {
                 if (quoted && i + 1 < text.length() && text.charAt(i + 1) == '\'') {
@@ -166,6 +167,7 @@ public final class TriggerExecutor {
                     start = i + 1;
                 }
             }
+            i++;
         }
         parts.add(text.substring(start));
         return parts;

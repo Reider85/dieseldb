@@ -181,7 +181,8 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
         boolean resetAdmin = false;
         String database = null;
         List<String> positional = new ArrayList<>();
-        for (int i = 0; i < args.length; i++) {
+        int i = 0;
+        while (i < args.length) {
             switch (args[i]) {
                 case "--local":
                     local = true;
@@ -214,6 +215,7 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
                     positional.add(args[i]);
                     break;
             }
+            i++;
         }
 
         validateTlsFlags(networkBuilder, local);
@@ -746,12 +748,14 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
     private DumpOptions parseDumpOptions(String[] parts) {
         DumpOptions options = new DumpOptions();
         options.outputPath = Path.of(parts[0]);
-        for (int i = 1; i < parts.length; i++) {
+        int i = 1;
+        while (i < parts.length) {
             int next = applyDumpOption(parts, i, options);
             if (next < 0) {
                 return null;
             }
             i = next;
+            i++;
         }
         return options;
     }
@@ -875,12 +879,14 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
     private RestoreOptions parseRestoreOptions(String[] parts) {
         RestoreOptions options = new RestoreOptions();
         options.inputPath = Path.of(parts[0]);
-        for (int i = 1; i < parts.length; i++) {
+        int i = 1;
+        while (i < parts.length) {
             int next = applyRestoreOption(parts, i, options);
             if (next < 0) {
                 return null;
             }
             i = next;
+            i++;
         }
         return options;
     }

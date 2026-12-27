@@ -145,7 +145,8 @@ public final class ArrayType {
     private static int matchingBrace(String text, int open, char left, char right) {
         int depth = 0;
         boolean quoted = false;
-        for (int i = open; i < text.length(); i++) {
+        int i = open;
+        while (i < text.length()) {
             char ch = text.charAt(i);
             if (ch == '\\' && quoted && i + 1 < text.length()) {
                 i++;
@@ -159,6 +160,7 @@ public final class ArrayType {
                     return i;
                 }
             }
+            i++;
         }
         return text.length() - 1;
     }

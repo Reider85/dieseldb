@@ -6075,7 +6075,8 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         ThreeValuedLogic andResult = UNKNOWN;
         boolean andInitialized = false;
 
-        for (int i = 0; i < conditions.size(); i++) {
+        int i = 0;
+        while (i < conditions.size()) {
             QueryParser.Condition condition = conditions.get(i);
             boolean orBoundary = i > 0 && Objects.equals(condition.conjunction, SqlKeywords.OR);
 
@@ -6098,6 +6099,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 ThreeValuedLogic value = evaluateCondition3vl(row, condition, combinedColumnTypes, tables);
                 andResult = andResult.and(value);
             }
+            i++;
         }
 
         return mergeOrResult(orResult, orInitialized, andResult);

@@ -110,7 +110,8 @@ public final class BenchmarkMetrics {
         List<String> cells = new ArrayList<>();
         StringBuilder cell = new StringBuilder();
         boolean quoted = false;
-        for (int i = 0; i < line.length(); i++) {
+        int i = 0;
+        while (i < line.length()) {
             char c = line.charAt(i);
             if (c == '"') {
                 if (quoted && i + 1 < line.length() && line.charAt(i + 1) == '"') {
@@ -125,6 +126,7 @@ public final class BenchmarkMetrics {
             } else {
                 cell.append(c);
             }
+            i++;
         }
         cells.add(cell.toString());
         return cells.toArray(String[]::new);

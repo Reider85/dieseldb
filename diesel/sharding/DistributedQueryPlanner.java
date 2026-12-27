@@ -302,15 +302,15 @@ public final class DistributedQueryPlanner {
 
     private static int findTopLevel(String sql, String keyword, int from) {
         TokenScanner scanner = new TokenScanner();
-        for (int i = from; i <= sql.length() - keyword.length(); i++) {
+        int i = from;
+        while (i <= sql.length() - keyword.length()) {
             int quote = scanner.consumeQuote(sql, i);
             if (quote != 0) {
-                if (quote == 2) {
-                    i++;
-                }
+                i += (quote == 2 ? 2 : 1);
                 continue;
             }
             if (scanner.insideQuotes()) {
+                i++;
                 continue;
             }
             char c = sql.charAt(i);
@@ -319,6 +319,7 @@ public final class DistributedQueryPlanner {
             } else if (scanner.depth == 0 && matchesKeyword(sql, i, keyword)) {
                 return i;
             }
+            i++;
         }
         return -1;
     }
@@ -336,15 +337,15 @@ public final class DistributedQueryPlanner {
         List<String> parts = new ArrayList<>();
         TokenScanner scanner = new TokenScanner();
         int start = 0;
-        for (int i = 0; i < text.length(); i++) {
+        int i = 0;
+        while (i < text.length()) {
             int quote = scanner.consumeQuote(text, i);
             if (quote != 0) {
-                if (quote == 2) {
-                    i++;
-                }
+                i += (quote == 2 ? 2 : 1);
                 continue;
             }
             if (scanner.insideQuotes()) {
+                i++;
                 continue;
             }
             char c = text.charAt(i);
@@ -354,6 +355,7 @@ public final class DistributedQueryPlanner {
                 parts.add(text.substring(start, i).trim());
                 start = i + 1;
             }
+            i++;
         }
         parts.add(text.substring(start).trim());
         return parts;

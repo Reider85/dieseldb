@@ -857,7 +857,8 @@ public void buildIndex(List<Object[]> rows) {
 
     private static String unescapeKey(String s) {
         StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
+        int i = 0;
+        while (i < s.length()) {
             char c = s.charAt(i);
             if (c == '\\' && i + 1 < s.length()) {
                 char next = s.charAt(++i);
@@ -870,6 +871,7 @@ public void buildIndex(List<Object[]> rows) {
             } else {
                 sb.append(c);
             }
+            i++;
         }
         return sb.toString();
     }

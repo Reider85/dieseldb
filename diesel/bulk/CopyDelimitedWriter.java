@@ -85,13 +85,15 @@ public final class CopyDelimitedWriter implements AutoCloseable {
     }
 
     private static int indexOfUnescaped(StringBuilder text, char target, char escape, int from) {
-        for (int i = from; i < text.length(); i++) {
+        int i = from;
+        while (i < text.length()) {
             char c = text.charAt(i);
             if (c == escape && i + 1 < text.length()) {
                 i++;
             } else if (c == target) {
                 return i;
             }
+            i++;
         }
         return -1;
     }

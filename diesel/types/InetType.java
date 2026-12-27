@@ -137,7 +137,8 @@ public final class InetType {
         }
         ZeroRun zeroRun = longestZeroRun(groups);
         StringBuilder result = new StringBuilder();
-        for (int i = 0; i < 8; ) {
+        int i = 0;
+        while (i < 8) {
             if (i == zeroRun.start()) {
                 result.append("::");
                 i += zeroRun.length();

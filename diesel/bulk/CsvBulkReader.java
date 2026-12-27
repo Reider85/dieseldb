@@ -145,7 +145,8 @@ public final class CsvBulkReader implements BulkFileReader {
     private static int quoteToggles(String text) {
         int toggles = 0;
         boolean inQuotes = false;
-        for (int i = 0; i < text.length(); i++) {
+        int i = 0;
+        while (i < text.length()) {
             if (text.charAt(i) == '"') {
                 if (inQuotes && i + 1 < text.length() && text.charAt(i + 1) == '"') {
                     i++;
@@ -154,6 +155,7 @@ public final class CsvBulkReader implements BulkFileReader {
                     toggles++;
                 }
             }
+            i++;
         }
         return toggles;
     }
@@ -176,8 +178,10 @@ public final class CsvBulkReader implements BulkFileReader {
         }
 
         List<Field> parse() throws IOException {
-            for (int i = 0; i < record.length(); i++) {
+            int i = 0;
+            while (i < record.length()) {
                 i = inQuotes ? consumeQuoted(i) : consumeUnquoted(i);
+                i++;
             }
             if (inQuotes) {
                 throw new IOException(path + ":" + line + ": unterminated quoted field");

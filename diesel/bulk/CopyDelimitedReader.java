@@ -165,7 +165,8 @@ public final class CopyDelimitedReader implements BulkFileReader {
     private int quoteToggles(String text) {
         int toggles = 0;
         boolean inQuotes = false;
-        for (int i = 0; i < text.length(); i++) {
+        int i = 0;
+        while (i < text.length()) {
             char c = text.charAt(i);
             if (c == options.quote()) {
                 if (inQuotes && i + 1 < text.length() && text.charAt(i + 1) == options.quote()) {
@@ -175,6 +176,7 @@ public final class CopyDelimitedReader implements BulkFileReader {
                     toggles++;
                 }
             }
+            i++;
         }
         return toggles;
     }
@@ -197,7 +199,8 @@ public final class CopyDelimitedReader implements BulkFileReader {
         }
 
         List<Field> parse() throws IOException {
-            for (int i = 0; i < record.length(); i++) {
+            int i = 0;
+            while (i < record.length()) {
                 if (!options.isCsv()) {
                     i = consumeText(i);
                 } else if (inQuotes) {
@@ -205,6 +208,7 @@ public final class CopyDelimitedReader implements BulkFileReader {
                 } else {
                     i = consumeUnquoted(i);
                 }
+                i++;
             }
             if (inQuotes) {
                 throw new IOException(location + ":" + line + ": unterminated quoted field");

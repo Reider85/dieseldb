@@ -70,7 +70,8 @@ public final class CacheInvalidator {
             return tables;
         }
         List<String> tokens = splitTokens(normalizedSql);
-        for (int i = 0; i < tokens.size(); i++) {
+        int i = 0;
+        while (i < tokens.size()) {
             String upper = tokens.get(i).toUpperCase(Locale.ROOT);
             if ("FROM".equals(upper)) {
                 i = collectFromList(tokens, i + 1, tables) - 1;
@@ -78,6 +79,7 @@ public final class CacheInvalidator {
                 int next = skipTableDecorators(tokens, i + 1);
                 addTable(tokens, next, tables);
             }
+            i++;
         }
         return tables;
     }

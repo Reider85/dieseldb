@@ -185,7 +185,8 @@ public final class TableReturningFunction {
         boolean quoted = false;
         int start = 0;
         boolean unionAll = false;
-        for (int i = 0; i < text.length(); i++) {
+        int i = 0;
+        while (i < text.length()) {
             char c = text.charAt(i);
             if (c == '\'') {
                 quoted = !quoted;
@@ -200,6 +201,7 @@ public final class TableReturningFunction {
                 i = marker.nextIndex() - 1;
                 start = marker.nextIndex();
             }
+            i++;
         }
         addUnionPart(parts, text.substring(start).trim(), unionAll);
         return parts;

@@ -70,7 +70,8 @@ public final class StatementTriggerExecutor {
 
     private static boolean insideLiteral(String sql, int position) {
         char delimiter = 0;
-        for (int i = 0; i < position; i++) {
+        int i = 0;
+        while (i < position) {
             char current = sql.charAt(i);
             if (current == '\\' && i + 1 < position) {
                 i++;
@@ -85,6 +86,7 @@ public final class StatementTriggerExecutor {
                     delimiter = 0;
                 }
             }
+            i++;
         }
         return delimiter != 0;
     }

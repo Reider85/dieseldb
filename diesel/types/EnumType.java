@@ -62,13 +62,15 @@ public final class EnumType {
     private static List<String> splitLabels(String body) {
         List<String> parts = new ArrayList<>();
         SplitState state = new SplitState();
-        for (int i = 0; i < body.length(); i++) {
+        int i = 0;
+        while (i < body.length()) {
             char c = body.charAt(i);
             if (c == '\'') {
                 i += state.consumeQuote(body, i);
             } else if (!state.quoted) {
                 state.consume(body, i, c, parts);
             }
+            i++;
         }
         if (state.quoted || state.depth != 0) {
             throw new IllegalArgumentException("Unbalanced ENUM definition: " + body);

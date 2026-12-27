@@ -59,12 +59,14 @@ public class DieselRestore {
         String backupDirPath = args[1];
         String targetDirPath = args[2];
         RestoreOptions options = new RestoreOptions();
-        for (int i = 3; i < args.length; i++) {
+        int i = 3;
+        while (i < args.length) {
             int next = parseRestoreOption(args, i, options);
             if (next < 0) {
                 return 1;
             }
             i = next;
+            i++;
         }
 
         Path backupDir = Paths.get(backupDirPath);

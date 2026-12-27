@@ -451,7 +451,8 @@ LOGGER.warn(msg);
             return raw;
         }
         StringBuilder sb = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
+        int i = 0;
+        while (i < raw.length()) {
             char c = raw.charAt(i);
             if (c == '\\' && i + 1 < raw.length()) {
                 char next = raw.charAt(++i);
@@ -468,6 +469,7 @@ LOGGER.warn(msg);
             } else {
                 sb.append(c);
             }
+            i++;
         }
         return sb.toString();
     }

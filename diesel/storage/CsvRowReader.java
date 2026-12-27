@@ -352,7 +352,8 @@ LOGGER.warn(msg);
 
     /** Scans {@code text} from {@code startOffset} given the initial {@code inQuotes} state. */
     private static boolean scanQuotes(CharSequence text, int startOffset, boolean inQuotes) {
-        for (int i = startOffset; i < text.length(); i++) {
+        int i = startOffset;
+        while (i < text.length()) {
             char c = text.charAt(i);
             if (inQuotes) {
                 if (c == '"') {
@@ -365,6 +366,7 @@ LOGGER.warn(msg);
             } else if (c == '"') {
                 inQuotes = true;
             }
+            i++;
         }
         return inQuotes;
     }
@@ -451,12 +453,14 @@ LOGGER.warn(msg);
 
     private static DataFields parseDataFieldsQuoted(String line) {
         QuotedFieldState state = new QuotedFieldState();
-        for (int i = 0; i < line.length(); i++) {
+        int i = 0;
+        while (i < line.length()) {
             if (state.inQuotes) {
                 i = state.consumeInsideQuotes(line, i);
             } else {
                 state.consumeOutsideQuotes(line.charAt(i));
             }
+            i++;
         }
         return state.finish();
     }

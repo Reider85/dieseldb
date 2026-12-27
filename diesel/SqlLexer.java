@@ -89,7 +89,8 @@ public class SqlLexer {
             return token;
         }
         StringBuilder sb = new StringBuilder();
-        for (int i = 1; i < token.length() - 1; i++) {
+        int i = 1;
+        while (i < token.length() - 1) {
             char c = token.charAt(i);
             if (c == '\'' && i + 1 < token.length() - 1 && token.charAt(i + 1) == '\'') {
                 sb.append('\'');
@@ -100,6 +101,7 @@ public class SqlLexer {
             } else {
                 sb.append(c);
             }
+            i++;
         }
         return sb.toString();
     }

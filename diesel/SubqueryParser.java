@@ -1801,7 +1801,8 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
         List<QueryParser.HavingCondition> conditions = new ArrayList<>();
         HavingParseState state = new HavingParseState();
 
-        for (int i = 0; i < havingClause.length(); ) {
+        int i = 0;
+        while (i < havingClause.length()) {
             int nextI = processHavingChar(i, havingClause, state, conditions, ctx, aggregates);
             if (shouldBreakHavingProcessing(nextI)) {
                 break;

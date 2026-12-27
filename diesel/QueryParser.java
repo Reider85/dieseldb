@@ -2178,7 +2178,8 @@ class QueryParser {
     /** Decodes the common backslash escapes used inside quoted COPY option values. */
     private static String decodeCopyEscapes(String value) {
         StringBuilder result = new StringBuilder(value.length());
-        for (int i = 0; i < value.length(); i++) {
+        int i = 0;
+        while (i < value.length()) {
             char c = value.charAt(i);
             if (c == '\\' && i + 1 < value.length()) {
                 char next = value.charAt(i + 1);
@@ -2191,6 +2192,7 @@ class QueryParser {
             } else {
                 result.append(c);
             }
+            i++;
         }
         return result.toString();
     }
@@ -2200,11 +2202,12 @@ class QueryParser {
         List<String> parts = new ArrayList<>();
         StringBuilder part = new StringBuilder();
         boolean inQuotes = false;
-        for (int i = 0; i < text.length(); i++) {
+        int i = 0;
+        while (i < text.length()) {
             char c = text.charAt(i);
             if (c == '\'' && inQuotes && i + 1 < text.length() && text.charAt(i + 1) == '\'') {
                 part.append("''");
-                i++;
+                i += 2;
                 continue;
             }
             if (c == '\'') {
@@ -2216,6 +2219,7 @@ class QueryParser {
             } else {
                 part.append(c);
             }
+            i++;
         }
         parts.add(part.toString().trim());
         return parts;
@@ -4216,7 +4220,8 @@ class QueryParser {
     private boolean isOutsideQuotes(String text, int index) {
         boolean singleQuote = false;
         boolean doubleQuote = false;
-        for (int i = 0; i < index; i++) {
+        int i = 0;
+        while (i < index) {
             char current = text.charAt(i);
             if (current == '\\' && singleQuote && i + 1 < index) {
                 i++;
@@ -4225,6 +4230,7 @@ class QueryParser {
             } else if (current == '"' && !singleQuote) {
                 doubleQuote = !doubleQuote;
             }
+            i++;
         }
         return !singleQuote && !doubleQuote;
     }
@@ -4481,7 +4487,8 @@ class QueryParser {
         boolean[] inQuotes = {false};
         int[] parenDepth = {0};
 
-        for (int i = 0; i < input.length(); ) {
+        int i = 0;
+        while (i < input.length()) {
             char c = input.charAt(i);
             if (inQuotes[0]) {
                 i = processCharInQuotes(c, i, input, current, inQuotes);
@@ -7562,13 +7569,15 @@ LOGGER.error("Несбалансированные скобки в запрос�
 
     private static int findOnConflictSuffix(String sql) {
         SuffixQuoteScanner quotes = new SuffixQuoteScanner();
-        for (int i = 0; i < sql.length(); i++) {
+        int i = 0;
+        while (i < sql.length()) {
             int jump = quotes.consumeQuoted(sql, i);
             if (jump >= 0) {
                 i = jump - 1;
             } else if (isOnConflictKeywordAt(sql, i)) {
                 return i - 1;
             }
+            i++;
         }
         return -1;
     }
@@ -7601,13 +7610,15 @@ LOGGER.error("Несбалансированные скобки в запрос�
     private static int findReturningSuffix(String sql) {
         String keyword = "RETURNING";
         SuffixQuoteScanner quotes = new SuffixQuoteScanner();
-        for (int i = 0; i < sql.length(); i++) {
+        int i = 0;
+        while (i < sql.length()) {
             int jump = quotes.consumeQuoted(sql, i);
             if (jump >= 0) {
                 i = jump - 1;
             } else if (isReturningKeywordAt(sql, i, keyword)) {
                 return i - 1;
             }
+            i++;
         }
         return -1;
     }
@@ -8929,7 +8940,8 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
         List<HavingCondition> conditions = new ArrayList<>();
         HavingParseState state = new HavingParseState();
 
-        for (int i = 0; i < havingClause.length(); ) {
+        int i = 0;
+        while (i < havingClause.length()) {
             char c = havingClause.charAt(i);
             if (c == '\'') {
                 state.inQuotes = !state.inQuotes;
@@ -9347,8 +9359,10 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
         }
         StringBuilder sb = new StringBuilder(input.length());
         UppercaseSqlState state = new UppercaseSqlState();
-        for (int i = 0; i < input.length(); i++) {
+        int i = 0;
+        while (i < input.length()) {
             i = state.append(input, sb, i);
+            i++;
         }
         return sb.toString();
     }

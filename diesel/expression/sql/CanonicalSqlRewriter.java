@@ -475,12 +475,14 @@ public final class CanonicalSqlRewriter {
         boolean quoted = false;
         int start = 0;
         Pattern and = Pattern.compile("(?i)\\bAND\\b");
-        for (int i = 0; i < whereClause.length(); i++) {
+        int i = 0;
+        while (i < whereClause.length()) {
             char c = whereClause.charAt(i);
             if (c == '\'') {
                 quoted = !quoted;
             }
             if (quoted) {
+                i++;
                 continue;
             }
             if (c == '(') {
@@ -495,6 +497,7 @@ public final class CanonicalSqlRewriter {
                     start = i + 1;
                 }
             }
+            i++;
         }
         parts.add(whereClause.substring(start));
         return parts;
@@ -743,18 +746,20 @@ public final class CanonicalSqlRewriter {
 
     private static int backtrackExpressionStart(String sql, int from) {
         int depth = 0;
-        for (int i = from; i >= 0; i--) {
+        int i = from;
+        while (i >= 0) {
             char c = sql.charAt(i);
             if (c == '\'') {
                 int open = findOpeningQuote(sql, i);
                 if (open < 0) {
                     return -1;
                 }
-                i = open;
+                i = open - 1;
                 continue;
             }
             if (c == ')') {
                 depth++;
+                i--;
                 continue;
             }
             if (c == '(') {
@@ -762,12 +767,14 @@ public final class CanonicalSqlRewriter {
                     return i;
                 }
                 depth--;
+                i--;
                 continue;
             }
             int stop = boundaryStop(sql, i, c, depth);
             if (stop >= 0) {
                 return stop;
             }
+            i--;
         }
         return -1;
     }
@@ -824,10 +831,11 @@ public final class CanonicalSqlRewriter {
 
     private static int skipLiteral(String sql, int start) {
         boolean quoted = false;
-        for (int i = start; i < sql.length(); i++) {
+        int i = start;
+        while (i < sql.length()) {
             if (sql.charAt(i) == '\'') {
                 if (quoted && i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
-                    i++;
+                    i += 2;
                     continue;
                 }
                 quoted = !quoted;
@@ -835,6 +843,7 @@ public final class CanonicalSqlRewriter {
                     return i + 1;
                 }
             }
+            i++;
         }
         return sql.length();
     }

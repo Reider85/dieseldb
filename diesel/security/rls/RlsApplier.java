@@ -221,7 +221,8 @@ public final class RlsApplier {
 
     private static int findTopLevelKeyword(String sql, String keyword) {
         int depth = 0;
-        for (int i = 0; i < sql.length(); i++) {
+        int i = 0;
+        while (i < sql.length()) {
             char c = sql.charAt(i);
             if (c == '\'' || c == '"') {
                 i = skipQuoted(sql, i, c);
@@ -232,6 +233,7 @@ public final class RlsApplier {
             } else if (depth == 0 && keywordAt(sql, i, keyword)) {
                 return i;
             }
+            i++;
         }
         return -1;
     }

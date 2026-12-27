@@ -329,10 +329,11 @@ public final class SetOperationParser {
     private static List<Integer> findAllTopLevelKeyword(String sql, String keyword) {
         List<Integer> found = new ArrayList<>();
         SqlScanner scanner = new SqlScanner();
-        for (int i = 0; i < sql.length(); i++) {
+        int i = 0;
+        while (i < sql.length()) {
             int triviaEnd = scanner.skipTrivia(sql, i);
             if (triviaEnd >= 0) {
-                i = triviaEnd;
+                i = triviaEnd + 1;
                 continue;
             }
             if (!scanner.updateDepth(sql.charAt(i))) {
@@ -342,6 +343,7 @@ public final class SetOperationParser {
                     i = keywordEnd;
                 }
             }
+            i++;
         }
         return found;
     }
@@ -425,15 +427,17 @@ public final class SetOperationParser {
 
     private static int findMatchingClose(String text) {
         SqlScanner scanner = new SqlScanner();
-        for (int i = 0; i < text.length(); i++) {
+        int i = 0;
+        while (i < text.length()) {
             int triviaEnd = scanner.skipTrivia(text, i);
             if (triviaEnd >= 0) {
-                i = triviaEnd;
+                i = triviaEnd + 1;
                 continue;
             }
             if (scanner.updateDepth(text.charAt(i)) && scanner.depth == 0) {
                 return i;
             }
+            i++;
         }
         return -1;
     }

@@ -78,7 +78,8 @@ public final class ViewExpander {
 
     private static int findTopLevel(String sql, String keyword) {
         int depth = 0;
-        for (int i = 0; i < sql.length(); i++) {
+        int i = 0;
+        while (i < sql.length()) {
             char c = sql.charAt(i);
             if (isQuoteChar(c)) {
                 int end = endOfQuoted(sql, i + 1, c);
@@ -91,6 +92,7 @@ public final class ViewExpander {
             } else if (depth == 0 && isKeywordAt(sql, i, keyword)) {
                 return i;
             }
+            i++;
         }
         return -1;
     }
@@ -101,7 +103,8 @@ public final class ViewExpander {
 
     /** Returns the index of the closing quote, or {@code -1} when unterminated. */
     private static int endOfQuoted(String sql, int start, char quote) {
-        for (int i = start; i < sql.length(); i++) {
+        int i = start;
+        while (i < sql.length()) {
             if (sql.charAt(i) == quote) {
                 if (quote == '\'' && i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
                     i++;
@@ -109,6 +112,7 @@ public final class ViewExpander {
                     return i;
                 }
             }
+            i++;
         }
         return -1;
     }

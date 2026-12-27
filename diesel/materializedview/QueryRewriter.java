@@ -225,7 +225,8 @@ public final class QueryRewriter {
     private static int findTopLevel(String sql, String keyword) {
         int depth = 0;
         char quote = 0;
-        for (int i = 0; i < sql.length(); i++) {
+        int i = 0;
+        while (i < sql.length()) {
             char c = sql.charAt(i);
             if (quote != 0) {
                 QuoteState state = advanceQuote(sql, i, quote);
@@ -239,6 +240,7 @@ public final class QueryRewriter {
                     return i;
                 }
             }
+            i++;
         }
         return -1;
     }
