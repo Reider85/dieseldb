@@ -1541,3 +1541,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.7.13 Fix Nightly Flaky: scope flaky-jsonl to JSONL 1M benchmark and debias WALReadAll microbenchmark
 
 3.7.14 Fix Nightly Flaky: isolate macOS capacity cancellations in dedicated max-parallel 1 workflow
+
+3.7.15 Harden UpdateRowIsOLogNTest ratio proof: @Isolated, interleaved best-of-3, denominator floor (fix GitHub CI flake)
