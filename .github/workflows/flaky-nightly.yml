@@ -3,15 +3,14 @@ name: Nightly Flaky
 on:
   schedule:
     # Offset 30 min from the main CI schedule (0 3 * * *) to reduce concurrent
-    # hosted-runner contention. GitHub macOS arm64 capacity is the bottleneck:
-    # the `macos-15` (arm64) jobs were repeatedly cancelled after 15 min of
-    # queueing ("The job was not acquired by Runner of type hosted even after
-    # multiple attempts"), and a cancelled job is NOT suppressed by
-    # `continue-on-error`. Use `macos-15-intel` (Intel x64, 4 CPU/14GB) instead:
-    # it is a standard public runner with available capacity and keeps cross-OS
-    # coverage. Keeping these schedule-only quarantined-flake runs in their own
-    # workflow also means a capacity cancellation can no longer mark the main CI
-    # run red.
+    # hosted-runner contention. macOS is intentionally NOT in this matrix:
+    # `macos-15-intel` jobs were repeatedly cancelled after 15 min of queueing
+    # ("The job was not acquired by Runner of type hosted even after multiple
+    # attempts"), and a job cancelled by runner capacity is NOT suppressed by
+    # `continue-on-error`, so it turned the whole Nightly Flaky run red (e.g.
+    # run 51934770045). macOS quarantined-flake coverage lives in the separate
+    # `flaky-nightly-macos.yml` workflow with max-parallel: 1, so a capacity
+    # cancellation cannot fail the primary Nightly Flaky run.
     - cron: '30 3 * * *'
   workflow_dispatch:
 
@@ -24,7 +23,6 @@ jobs:
     name: nightly-flaky-${{ matrix.os }}-${{ matrix.jdk }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    continue-on-error: ${{ matrix.os == 'macos-15-intel' }}
     env:
       MAVEN_OPTS: -Xmx2g -XX:+UseG1GC
     defaults:
@@ -33,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15-intel, windows-2022]
+        os: [ubuntu-24.04, windows-2022]
         jdk: [21, 22, 23-ea]
     steps:
       - uses: actions/checkout@v5

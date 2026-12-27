@@ -1539,3 +1539,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.7.12 Fix dependency-check CI: disable RetireJS analyzer and retry transient data-source update failures
 
 3.7.13 Fix Nightly Flaky: scope flaky-jsonl to JSONL 1M benchmark and debias WALReadAll microbenchmark
+
+3.7.14 Fix Nightly Flaky: isolate macOS capacity cancellations in dedicated max-parallel 1 workflow
