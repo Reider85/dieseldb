@@ -55,9 +55,6 @@ public class SplitBrainTest extends BaseRaftTest {
         RaftNode initialLeader = getLeader();
         assertNotNull(initialLeader, "Initial leader should exist");
         
-        // Record initial term
-        long initialTerm = initialLeader.getCurrentTerm();
-        
         // Get followers
         List<RaftNode> followers = getFollowers();
         assertEquals(2, followers.size(), "Should have 2 followers");

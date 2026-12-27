@@ -1531,3 +1531,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.7.8 Fix SonarQube S1168: return empty collections instead of null
 
 3.7.9 Fix SonarQube S127: make for-loop stop conditions invariant
+
+3.7.10 Fix SonarQube S1854: remove unused assignments

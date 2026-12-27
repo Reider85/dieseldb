@@ -19,7 +19,6 @@ public class RestoreTool {
             }
             
             // Simple argument parsing
-            String databasePath = args[0];
             String inputPath = args.length > 1 ? args[1] : "dump.sql";
             
             Path inputFilePath = Paths.get(inputPath);

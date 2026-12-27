@@ -47,7 +47,7 @@ public class CorruptionDetectionTest {
         
         // Insert some test data
         byte[] testData = "Hello, World!".getBytes();
-        int slotId = page.insert(testData);
+        page.insert(testData);
         
         // Write to disk
         pageManager.writePage(page);
@@ -68,7 +68,7 @@ public class CorruptionDetectionTest {
         
         // Insert test data
         byte[] testData = "Test data for corruption detection".getBytes();
-        int slotId = page.insert(testData);
+        page.insert(testData);
         
         // Write to disk
         pageManager.writePage(page);

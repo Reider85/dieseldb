@@ -497,7 +497,7 @@ class AvroTransactionManagerTest {
         mgr = createManager(new Properties() {{
             put(AvroTransactionManager.RECOVERY_ON_STARTUP_KEY, "true");
         }});
-        UUID txId = mgr.beginTransaction(IsolationLevel.READ_UNCOMMITTED);
+        mgr.beginTransaction(IsolationLevel.READ_UNCOMMITTED);
         // No commit — just abandon
 
         RecoveryReport report = mgr.recoverTransactions();

@@ -245,7 +245,6 @@ public class CheckpointManagerTest {
         assertTrue(latch.await(1, TimeUnit.SECONDS), "Thread should acquire write lock");
         
         // Try to write a page while gate is held
-        long startTime = System.currentTimeMillis();
         Page page = new Page(new PageId(0, 1, 0), 8192);
         
         // This should block until the lock is released

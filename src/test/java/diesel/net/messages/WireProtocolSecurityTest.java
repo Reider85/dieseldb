@@ -22,7 +22,7 @@ public class WireProtocolSecurityTest {
         byte[] maliciousPayload = createJavaSerializedPayload();
         
         try {
-            WireProtocol.Frame frame = WireProtocol.decodeFrame(
+            WireProtocol.decodeFrame(
                 new DataInputStream(new ByteArrayInputStream(maliciousPayload)));
             fail("Should have thrown InvalidMessageException for Java serialization payload");
         } catch (InvalidMessageException e) {

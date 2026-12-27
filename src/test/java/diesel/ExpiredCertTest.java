@@ -96,27 +96,16 @@ public class ExpiredCertTest {
         
         // Look for CertificateException or SSLHandshakeException with CertificateException cause
         boolean foundCertException = false;
-        boolean foundExpiredMessage = false;
         Throwable current = cause;
         while (current != null) {
             if (current instanceof java.security.cert.CertificateException) {
                 foundCertException = true;
-                if (current.getMessage() != null && 
-                    (current.getMessage().contains("expired") || 
-                     current.getMessage().contains("not yet valid"))) {
-                    foundExpiredMessage = true;
-                }
             }
             if (current instanceof javax.net.ssl.SSLHandshakeException) {
                 // Check if this SSLHandshakeException has a CertificateException cause
                 Throwable sslCause = current.getCause();
                 if (sslCause instanceof java.security.cert.CertificateException) {
                     foundCertException = true;
-                    if (sslCause.getMessage() != null && 
-                        (sslCause.getMessage().contains("expired") || 
-                         sslCause.getMessage().contains("not yet valid"))) {
-                        foundExpiredMessage = true;
-                    }
                 }
             }
             current = current.getCause();

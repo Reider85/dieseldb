@@ -5466,7 +5466,6 @@ LOGGER.error("Несбалансированные скобки в запрос�
         }
         
         String selectPartOriginal = original.substring(selectIndex + 6, fromIndex).trim();
-        String tableAndJoinsOriginal = original.substring(fromIndex + 4).trim();
 
         // Парсим элементы SELECT
         SelectItems selectItems = parseSelectItems(selectPartOriginal, database);
@@ -6181,7 +6180,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
     // Парсит таблицы и соединения
     private TableJoins parseTableAndJoins(String tableAndJoinsOriginal, Database database) {
         String tableAndJoins = normalizeQueryString(tableAndJoinsOriginal).trim();
-        List<JoinInfo> joins = new ArrayList<>();
+        List<JoinInfo> joins;
         String tableName;
         String tableAlias = null;
         Map<String, String> tableAliases = new HashMap<>();
@@ -8393,7 +8392,6 @@ LOGGER.debug("Processing logical operator: {}, setting conjunction to {}", token
     
     private Condition processConditionToken(String condStr, ParseContext ctx, String conjunction, boolean not) {
         if (condStr.equalsIgnoreCase(SqlKeywords.NOT)) {
-            not = true;
             LOGGER.debug("Processing NOT keyword, negation enabled for next condition");
             return null;
         }

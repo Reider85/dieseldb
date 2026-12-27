@@ -83,10 +83,10 @@ public class GroupCommitCoordinatorTest {
         CompletableFuture<WALEntry> f4 = coordinator.submitCommit(4, WALOpcode.COMMIT, null, null);
         
         // Should flush immediately due to size
-        WALEntry e1 = f1.get(1, TimeUnit.SECONDS);
-        WALEntry e2 = f2.get(1, TimeUnit.SECONDS);
-        WALEntry e3 = f3.get(1, TimeUnit.SECONDS);
-        WALEntry e4 = f4.get(1, TimeUnit.SECONDS);
+        f1.get(1, TimeUnit.SECONDS);
+        f2.get(1, TimeUnit.SECONDS);
+        f3.get(1, TimeUnit.SECONDS);
+        f4.get(1, TimeUnit.SECONDS);
         
         assertEquals(1, coordinator.getFsyncCount());
         assertEquals(0, coordinator.getPendingCommits());
@@ -104,8 +104,8 @@ public class GroupCommitCoordinatorTest {
                         java.time.Duration.ofSeconds(1)),
                 "Timeout group commit should flush within 1s");
         
-        WALEntry e1 = f1.get(1, TimeUnit.SECONDS);
-        WALEntry e2 = f2.get(1, TimeUnit.SECONDS);
+        f1.get(1, TimeUnit.SECONDS);
+        f2.get(1, TimeUnit.SECONDS);
         
         assertEquals(1, coordinator.getFsyncCount());
         assertEquals(0, coordinator.getPendingCommits());
@@ -134,8 +134,8 @@ public class GroupCommitCoordinatorTest {
         CompletableFuture<WALEntry> f1 = coordinator.submitCommit(1, WALOpcode.COMMIT, null, null);
         CompletableFuture<WALEntry> f2 = coordinator.submitCommit(2, WALOpcode.COMMIT, null, null);
         
-        WALEntry e1 = f1.get(1, TimeUnit.SECONDS);
-        WALEntry e2 = f2.get(1, TimeUnit.SECONDS);
+        f1.get(1, TimeUnit.SECONDS);
+        f2.get(1, TimeUnit.SECONDS);
         
         assertEquals(2, coordinator.getFsyncCount()); // Each commit gets its own fsync
     }
@@ -146,7 +146,7 @@ public class GroupCommitCoordinatorTest {
         coordinator = new GroupCommitCoordinator(writer, FsyncPolicy.NONE, 10, 4, scheduler);
         
         CompletableFuture<WALEntry> f1 = coordinator.submitCommit(1, WALOpcode.COMMIT, null, null);
-        WALEntry e1 = f1.get(1, TimeUnit.SECONDS);
+        f1.get(1, TimeUnit.SECONDS);
         
         assertEquals(0, coordinator.getFsyncCount()); // No fsync
     }

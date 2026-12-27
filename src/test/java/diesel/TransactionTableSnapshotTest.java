@@ -256,8 +256,6 @@ class TransactionTableSnapshotTest {
         // Commit transaction 1
         txStatusTracker.markCommitted(txid1);
         
-        // Now transaction 2 should see the committed row
-        rows2 = snapshot2.getRows();
         // Note: This test might need adjustment based on the actual visibility logic
         // The current implementation might not refresh snapshotCsn for existing snapshots
     }

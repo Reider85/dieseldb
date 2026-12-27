@@ -295,7 +295,7 @@ class AvroRestoreManagerTest {
         Files.write(new File(sourceDir, "test.avro").toPath(), "data".getBytes());
 
         File backupDir = tempDir.resolve("backups").toFile();
-        BackupReport backup = AvroBackupManager.backupFull(sourceDir,
+        AvroBackupManager.backupFull(sourceDir,
                 new BackupConfig(backupDir.getAbsolutePath(), 30, true, false));
 
         File targetDir = tempDir.resolve("target").toFile();
@@ -313,7 +313,7 @@ class AvroRestoreManagerTest {
         Files.write(new File(sourceDir, "test.avro").toPath(), "data".getBytes());
 
         File backupDir = tempDir.resolve("backups").toFile();
-        BackupReport backup = AvroBackupManager.backupFull(sourceDir,
+        AvroBackupManager.backupFull(sourceDir,
                 new BackupConfig(backupDir.getAbsolutePath(), 30, true, false));
 
         File targetDir = tempDir.resolve("target").toFile();

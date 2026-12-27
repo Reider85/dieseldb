@@ -95,7 +95,7 @@ class ReplicationSlotTest {
         assertTrue(registry.getAllSlots().containsKey("test_slot"));
         
         // Add another slot
-        ReplicationSlot slot2 = registry.createSlot("test_slot2", 2000);
+        registry.createSlot("test_slot2", 2000);
         assertEquals(2, registry.getAllSlots().size());
         assertTrue(registry.getAllSlots().containsKey("test_slot2"));
     }
@@ -188,7 +188,7 @@ class ReplicationSlotTest {
         registry.clear();
         
         // Create fresh slot
-        ReplicationSlot freshSlot = registry.createSlot("fresh_slot", 2000);
+        registry.createSlot("fresh_slot", 2000);
         
         // Create old slot using registry (this will work correctly)
         registry.createSlot("old_slot", 1000);

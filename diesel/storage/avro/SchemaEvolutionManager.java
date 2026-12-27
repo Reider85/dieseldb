@@ -413,8 +413,7 @@ public final class SchemaEvolutionManager {
             case START_ARRAY -> {
                 sb.append('[');
                 boolean first = true;
-                JsonEvent token;
-                while ((token = parser.nextToken()) != JsonEvent.END_ARRAY) {
+                while (parser.nextToken() != JsonEvent.END_ARRAY) {
                     if (!first) {
                         sb.append(',');
                     }

@@ -151,10 +151,9 @@ class WALWriterThroughputTest {
         for (int i = 0; i < threadCount; i++) {
             final int threadId = i;
             for (int j = 0; j < appendsPerThread; j++) {
-                final int seq = j;
                 executor.submit(() -> {
                     try {
-                        writer.append(threadId, WALOpcode.INSERT, null, 
+                        writer.append(threadId, WALOpcode.INSERT, null,
                                      new byte[4]); // 4-byte payload
                         completedAppends.increment();
                     } catch (IOException e) {

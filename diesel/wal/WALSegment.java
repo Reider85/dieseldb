@@ -454,7 +454,6 @@ public final class WALSegment implements AutoCloseable {
 
         while (buffer.remaining() >= WALFormat.MIN_ENTRY_SIZE) {
             try {
-                int position = buffer.position();
                 WALEntry entry = WALEntry.readFrom(buffer);
                 entries.add(entry);
             } catch (WALFormatException e) {
@@ -769,10 +768,6 @@ public final class WALSegment implements AutoCloseable {
 
         // Scan backwards from the end of the buffer
         // Entry starts are 8-aligned: positions p where p >= headerSize, p % 8 == 0
-        long lastValidPos = -1;
-        int lastRawSize = 0;
-        int lastFullSize = 0;
-
         for (long p = alignDown(end - WALFormat.MIN_ENTRY_SIZE); p >= start && p >= headerSize; p -= 8) {
             int bufferPos = (int) (p - start);
             if (bufferPos + 24 > buffer.remaining()) {
@@ -781,7 +776,7 @@ public final class WALSegment implements AutoCloseable {
 
             // Peek entry size info
             buffer.position(bufferPos);
-            long entryLsn = buffer.getLong();
+            buffer.getLong(); // skip LSN
             // Skip txid, op, flags, reserved
             buffer.position(bufferPos + 20);
             int beforeLen = buffer.getInt();
@@ -805,9 +800,6 @@ public final class WALSegment implements AutoCloseable {
                 // Check if this entry is valid (CRC optional here for performance)
                 // For now, accept the first candidate that fits (should be the last entry)
                 // If multiple candidates exist, the first found (largest p) is the true last
-                lastValidPos = p;
-                lastRawSize = rawSize;
-                lastFullSize = fullSize;
 
                 // Found a valid candidate - try to decode it
                 buffer.position(bufferPos);

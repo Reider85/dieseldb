@@ -512,12 +512,6 @@ class AvroSchemaTest {
 
     @Test
     void validateCompatibilityDetectsExtraAvroField() {
-        List<String> cols = List.of("ID");
-        Map<String, Class<?>> types = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        types.put("ID", Long.class);
-
-        Schema schema = AvroSchemaManager.buildTableSchema("T", cols, types);
-
         // DieselDB has fewer columns than Avro schema
         List<String> fewerCols = List.of("ID");
         Map<String, Class<?>> fewerTypes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);

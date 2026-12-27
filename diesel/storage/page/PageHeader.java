@@ -145,7 +145,7 @@ public final class PageHeader {
         }
         
         byte pageType = bb.get();
-        byte flags = bb.get();
+        bb.get(); // reserved flags byte
         long tablespaceId = bb.getLong();
         long fileId = bb.getLong();
         long pageNum = bb.getLong();

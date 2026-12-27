@@ -213,9 +213,6 @@ public class RaftQuorumTest extends BaseRaftTest {
         List<RaftNode> followers = getFollowers();
         assertEquals(2, followers.size(), "Should have 2 followers");
         
-        // Simulate slow follower (not actually killing it, just marking it as slow)
-        RaftNode slowFollower = followers.get(0);
-        
         // Test that writes still work even with one slow node
         boolean writeResult = initialLeader.executeWrite("INSERT INTO test VALUES (2, 'with_slow')");
         assertTrue(writeResult, "Write should succeed even with slow node");

@@ -345,9 +345,6 @@ public class AvroRowStorage extends AbstractRowStorage {
      * This is a synchronous operation that should be called infrequently.
      */
     private synchronized void compact() {
-        int originalSize = rows.size();
-        int originalDeleted = deletedRows.cardinality();
-        
         List<Object[]> compactedRows = new ArrayList<>();
         BitSet compactedDeleted = new BitSet();
         

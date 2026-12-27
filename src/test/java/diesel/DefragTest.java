@@ -204,7 +204,7 @@ class DefragTest {
         int freeBeforeDefrag = page.getFreeSpace();
 
         // Defragment should reclaim almost all space, including the tombstone directory
-        int reclaimed = page.defrag();
+        page.defrag();
         int expectedFreeSpace = pageSize - PageHeader.HEADER_SIZE; // header only: directory compacted to 0 slots
         assertEquals(expectedFreeSpace, page.getFreeSpace(), 
                 "Free space should be almost entire page");

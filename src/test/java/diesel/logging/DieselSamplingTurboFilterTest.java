@@ -139,11 +139,7 @@ public class DieselSamplingTurboFilterTest {
     @Test
     void testModuleMapping() {
         // Test different logger names map to correct modules
-        Logger walLogger = loggerContext.getLogger("diesel.wal.WALWriter");
-        Logger bufferpoolLogger = loggerContext.getLogger("diesel.storage.page.BufferPool");
-        Logger replicationLogger = loggerContext.getLogger("diesel.replication.Replication");
-        Logger otherLogger = loggerContext.getLogger("diesel.DatabaseServer");
-        
+
         Map<String, String> config = new HashMap<>();
         config.put("logging.sampling.wal", "100");
         config.put("logging.sampling.bufferpool", "50");

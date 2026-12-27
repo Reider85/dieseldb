@@ -234,7 +234,7 @@ public class LibpqClientHandler implements Runnable {
             // In a real implementation, we would look up the user's stored password hash
             // For now, we'll use a hardcoded password for testing
             String storedPassword = "testpassword";
-            String storedHash = ScramSha256.hashPassword(storedPassword, salt);
+            ScramSha256.hashPassword(storedPassword, salt);
             
             // Verify client proof
             String clientFinalMessage = ScramSha256.createClientFinalMessage(clientFirstMessage, serverFirstMessage, storedPassword);
@@ -499,10 +499,10 @@ public class LibpqClientHandler implements Runnable {
         ByteBuffer buffer = ByteBuffer.wrap(message.getPayload());
         
         // Read statement name
-        String statementName = readNullTerminatedString(buffer);
+        readNullTerminatedString(buffer);
         
         // Read query
-        String query = readNullTerminatedString(buffer);
+        readNullTerminatedString(buffer);
         
         // Read parameter count and types
         int paramCount = buffer.getShort() & 0xFFFF;
@@ -529,10 +529,10 @@ public class LibpqClientHandler implements Runnable {
         ByteBuffer buffer = ByteBuffer.wrap(message.getPayload());
         
         // Read portal name
-        String portalName = readNullTerminatedString(buffer);
+        readNullTerminatedString(buffer);
         
         // Read max rows
-        int maxRows = buffer.getInt();
+        buffer.getInt();
         
         // Execute the query (in a real implementation, this would use the bound portal)
         try {
@@ -660,7 +660,7 @@ public class LibpqClientHandler implements Runnable {
         if (tableName.startsWith("+")) {
             tableName = tableName.substring(1);
         }
-        tableName = tableName.replaceAll("\\s+", "");
+        tableName.replaceAll("\\s+", "");
         
         // Send row description
         LibpqMessage.FieldDescription[] fields = {

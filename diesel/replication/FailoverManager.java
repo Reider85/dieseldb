@@ -195,10 +195,6 @@ public class FailoverManager implements AutoCloseable {
             return false;
         }
         
-        // Check cluster size and quorum requirements
-        int clusterSize = network.getClusterSize();
-        int quorumSize = (clusterSize / 2) + 1;
-        
         // For now, assume we can become leader if we're not already
         // In a real implementation, this would check more conditions
         return true;

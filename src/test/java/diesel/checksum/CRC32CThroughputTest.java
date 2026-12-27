@@ -36,12 +36,10 @@ class CRC32CThroughputTest {
         
         // Warmup: process ~1 GiB to let JIT optimize
         long warmupBytes = 1L << 30; // 1 GiB
-        long warmupStart = System.nanoTime();
         while (totalBytesProcessed < warmupBytes) {
             CRC32C.compute(buffer);
             totalBytesProcessed += buffer.length;
         }
-        long warmupEnd = System.nanoTime();
         
         // Measurement: process at least MIN_GIBIBYTES_TO_PROCESS GiB
         totalBytesProcessed = 0;
@@ -123,12 +121,10 @@ class CRC32CThroughputTest {
         
         // Warmup (smaller for software since it's slower)
         long warmupBytes = 256 << 20; // 256 MiB
-        long warmupStart = System.nanoTime();
         while (totalBytesProcessed < warmupBytes) {
             CRC32C.computeSoftware(buffer);
             totalBytesProcessed += buffer.length;
         }
-        long warmupEnd = System.nanoTime();
         
         // Measurement: same as hardware test
         totalBytesProcessed = 0;

@@ -37,7 +37,7 @@ public class PsqlCompatTest {
         };
         
         // Create handler (note: LibpqClientHandler is in diesel package, not diesel.net.libpq)
-        diesel.LibpqClientHandler handler = new diesel.LibpqClientHandler(socket, null, "scram-sha-256");
+        new diesel.LibpqClientHandler(socket, null, "scram-sha-256");
     }
     
     @Test

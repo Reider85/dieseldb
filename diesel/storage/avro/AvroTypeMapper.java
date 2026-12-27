@@ -139,14 +139,7 @@ public final class AvroTypeMapper {
         if (avroSchema.getType() == Schema.Type.UNION) {
             return AvroUnionHandler.unwrapNonNullType(avroSchema);
         }
-        // Unwrap logical types on primitives
-        Schema base = avroSchema.getType() == Schema.Type.RECORD
-                || avroSchema.getType() == Schema.Type.ARRAY
-                || avroSchema.getType() == Schema.Type.MAP
-                || avroSchema.getType() == Schema.Type.ENUM
-                ? avroSchema
-                : avroSchema; // logical type is attached to the same Schema object
-
+        // Unwrap logical types on primitives (logical type is attached to the same Schema object)
         if (avroSchema.getLogicalType() != null) {
             return switch (avroSchema.getLogicalType().getName()) {
                 case "date" -> LocalDate.class;

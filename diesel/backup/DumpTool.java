@@ -19,7 +19,6 @@ public class DumpTool {
             }
             
             // Simple argument parsing
-            String databasePath = args[0];
             String outputPath = args.length > 1 ? args[1] : "dump.sql";
             
             Path outputFilePath = Paths.get(outputPath);

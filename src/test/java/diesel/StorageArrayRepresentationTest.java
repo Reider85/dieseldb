@@ -373,6 +373,8 @@ class StorageArrayRepresentationTest {
         List<?> build();
     }
 
+    // The null assignment below is a deliberate GC barrier, not a dead store.
+    @SuppressWarnings("java:S1854")
     private long usedDelta(ListFactory factory) {
         List<?> retained = factory.build();
         for (int i = 0; i < 3; i++) {

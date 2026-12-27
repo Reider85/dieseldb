@@ -74,7 +74,7 @@ class JsonlSchemaModeTest {
 
     @Test
     void suggestNearestColumnReturnsCloseColumn() {
-        JsonlSchemaManager manager = new JsonlSchemaManager(COLS, TYPES);
+        new JsonlSchemaManager(COLS, TYPES);
         assertEquals("AGE", new JsonlSchemaManager(List.of("ID", "NAME", "AGE"), TYPES)
                 .suggestNearestColumn("AG"));
         assertEquals("NAME", new JsonlSchemaManager(COLS, TYPES).suggestNearestColumn("NAEM"));

@@ -118,7 +118,6 @@ public class PerformanceTest {
     }
 
     private void insertRecords(int count) {
-        Random random = new Random();
         List<String> columns = Arrays.asList("ID", "USER_CODE", "NAME", "AGE", "ACTIVE", "BIRTHDATE", "LASTLOGIN", "LASTACTION", "USERSCORE", "LEVEL", "RANK", "BALANCE", "SCORE", "PRECISION", "INITIAL", "SESSION_ID");
         String tableName = "USERS";
         Table table = database.getTable(tableName);

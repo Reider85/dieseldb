@@ -47,8 +47,7 @@ public abstract class BaseRaftTest {
             tempDirs.add(tempDir);
             
             // Create Raft configuration
-            RaftConfig config = RaftConfig.createThreeNodeConfig();
-            config = new RaftConfig(
+            RaftConfig config = new RaftConfig(
                 true,
                 "node-" + (i + 1),
                 List.of("node-1", "node-2", "node-3"),

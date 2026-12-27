@@ -148,7 +148,7 @@ public class AdminTest {
     void adminUserCanAlterAnyUser() {
         userStore.createUser("alice", "password");
         Session adminSession = loginAdmin();
-        Session aliceSession = authenticator.authenticate("alice", "password");
+        authenticator.authenticate("alice", "password");
         
         // Admin can change Alice's password (cross-account, requires ADMIN)
         assertDoesNotThrow(() -> {

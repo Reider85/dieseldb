@@ -158,7 +158,6 @@ public final class DelimitedByteParser {
         if (start >= end || start >= bytes.length) {
             return List.of();
         }
-        end = Math.min(end, bytes.length);
         return parseDataLines(bytes, start, charset, columns, columnTypes,
                 delimiter, quoteChar, fileName, columnMapping);
     }
