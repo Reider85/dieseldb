@@ -142,7 +142,7 @@ public final class AuditLogger {
      * Enqueues an audit record. Never blocks: when the bounded queue is full
      * the record is dropped and the drop metric incremented.
      */
-    public void record(String userName, String sourceIp, String query,
+    public void auditRecord(String userName, String sourceIp, String query,
                        String status, long durationMs) {
         if (!enabled || !running) {
             return;
@@ -270,8 +270,8 @@ public final class AuditLogger {
 
     private void appendBatchLocked(List<AuditRecord> records) {
         List<Map<String, Object>> rows = new ArrayList<>(records.size());
-        for (AuditRecord record : records) {
-            rows.add(record.toRow());
+        for (AuditRecord auditRecord : records) {
+            rows.add(auditRecord.toRow());
         }
         backend.appendBatch(rows);
         recordedCount.addAndGet(records.size());
@@ -308,9 +308,9 @@ public final class AuditLogger {
         List<AuditRecord> expired = new ArrayList<>();
         for (Map<String, Object> row : all) {
             try {
-                AuditRecord record = AuditRecord.fromRow(row);
-                if (record.getEventTime().isBefore(cutoff)) {
-                    expired.add(record);
+                AuditRecord auditRecord = AuditRecord.fromRow(row);
+                if (auditRecord.getEventTime().isBefore(cutoff)) {
+                    expired.add(auditRecord);
                 }
             } catch (RuntimeException e) {
                 LOGGER.warn("Audit row unreadable, skipping: {}", row);
@@ -321,8 +321,8 @@ public final class AuditLogger {
         }
         writeArchive(expired);
         List<String> ids = new ArrayList<>(expired.size());
-        for (AuditRecord record : expired) {
-            ids.add(record.getId().toString());
+        for (AuditRecord auditRecord : expired) {
+            ids.add(auditRecord.getId().toString());
         }
         backend.deleteRows(ids);
         LOGGER.info("Audit retention archived {} row(s) older than {} day(s)",
@@ -337,8 +337,8 @@ public final class AuditLogger {
             Path target = archiveDir.resolve(ARCHIVE_FILE_PREFIX + timestamp + ARCHIVE_FILE_SUFFIX);
             try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(target));
                  GZIPOutputStream gz = new GZIPOutputStream(out)) {
-                for (AuditRecord record : records) {
-                    gz.write(encodeArchiveLine(record));
+                for (AuditRecord auditRecord : records) {
+                    gz.write(encodeArchiveLine(auditRecord));
                 }
             }
         } catch (IOException e) {
@@ -351,13 +351,13 @@ public final class AuditLogger {
      * are escaped so the archive stays line-oriented (same sanitization rule
      * as the AVRO AuditEntry format).
      */
-    static byte[] encodeArchiveLine(AuditRecord record) {
-        String line = record.getEventTime() + "|"
-                + sanitize(record.getUserName()) + "|"
-                + sanitize(record.getSourceIp()) + "|"
-                + sanitize(record.getQuery()) + "|"
-                + record.getStatus() + "|"
-                + record.getDurationMs() + "\n";
+    static byte[] encodeArchiveLine(AuditRecord auditRecord) {
+        String line = auditRecord.getEventTime() + "|"
+                + sanitize(auditRecord.getUserName()) + "|"
+                + sanitize(auditRecord.getSourceIp()) + "|"
+                + sanitize(auditRecord.getQuery()) + "|"
+                + auditRecord.getStatus() + "|"
+                + auditRecord.getDurationMs() + "\n";
         return line.getBytes(StandardCharsets.UTF_8);
     }
 

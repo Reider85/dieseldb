@@ -175,11 +175,11 @@ public final class PageCipher implements AutoCloseable {
     }
 
     /** Restores an IV/tag record during rotation-journal recovery. */
-    public void restoreMetadata(PageId pageId, byte[] record) throws IOException {
+    public void restoreMetadata(PageId pageId, byte[] metadataRecord) throws IOException {
         ReentrantReadWriteLock.WriteLock lock = lockFor(pageId).writeLock();
         lock.lock();
         try {
-            writeMetadata(pageId, record);
+            writeMetadata(pageId, metadataRecord);
         } finally {
             lock.unlock();
         }
@@ -217,38 +217,38 @@ public final class PageCipher implements AutoCloseable {
         plaintext.duplicate().get(plain);
 
         byte[] iv = cipher.newIv();
-        byte[] sealed;
+        byte[] sealedPage;
         try {
-            sealed = cipher.encrypt(plain, iv);
+            sealedPage = cipher.encrypt(plain, iv);
         } catch (GeneralSecurityException e) {
             throw new IOException("AES-GCM encryption failed for page " + pageId, e);
         }
-        if (sealed.length != pageSize + TdeCipher.TAG_LENGTH) {
-            throw new IOException("Unexpected encrypted page length: " + sealed.length);
+        if (sealedPage.length != pageSize + TdeCipher.TAG_LENGTH) {
+            throw new IOException("Unexpected encrypted page length: " + sealedPage.length);
         }
 
-        byte[] record = new byte[METADATA_LENGTH];
-        System.arraycopy(iv, 0, record, 0, TdeCipher.IV_LENGTH);
-        System.arraycopy(sealed, pageSize, record, TdeCipher.IV_LENGTH, TdeCipher.TAG_LENGTH);
-        writeMetadata(pageId, record, forceMetadata);
+        byte[] metadataRecord = new byte[METADATA_LENGTH];
+        System.arraycopy(iv, 0, metadataRecord, 0, TdeCipher.IV_LENGTH);
+        System.arraycopy(sealedPage, pageSize, metadataRecord, TdeCipher.IV_LENGTH, TdeCipher.TAG_LENGTH);
+        writeMetadata(pageId, metadataRecord, forceMetadata);
 
-        return ByteBuffer.wrap(sealed, 0, pageSize);
+        return ByteBuffer.wrap(sealedPage, 0, pageSize);
     }
 
     private ByteBuffer decryptLocked(PageId pageId, ByteBuffer ciphertext) throws IOException {
         ensureOpen();
         int pageSize = ciphertext.remaining();
-        byte[] record = readMetadata(pageId);
-        byte[] iv = Arrays.copyOfRange(record, 0, TdeCipher.IV_LENGTH);
-        byte[] tag = Arrays.copyOfRange(record, TdeCipher.IV_LENGTH, METADATA_LENGTH);
+        byte[] metadataRecord = readMetadata(pageId);
+        byte[] iv = Arrays.copyOfRange(metadataRecord, 0, TdeCipher.IV_LENGTH);
+        byte[] tag = Arrays.copyOfRange(metadataRecord, TdeCipher.IV_LENGTH, METADATA_LENGTH);
 
-        byte[] sealed = new byte[pageSize + TdeCipher.TAG_LENGTH];
-        ciphertext.duplicate().get(sealed, 0, pageSize);
-        System.arraycopy(tag, 0, sealed, pageSize, TdeCipher.TAG_LENGTH);
+        byte[] sealedPage = new byte[pageSize + TdeCipher.TAG_LENGTH];
+        ciphertext.duplicate().get(sealedPage, 0, pageSize);
+        System.arraycopy(tag, 0, sealedPage, pageSize, TdeCipher.TAG_LENGTH);
 
         byte[] plain;
         try {
-            plain = cipher.decrypt(sealed, iv);
+            plain = cipher.decrypt(sealedPage, iv);
         } catch (GeneralSecurityException e) {
             throw new IOException("AES-GCM authentication failed for page " + pageId
                     + " (wrong master key or corrupted page)", e);
@@ -263,13 +263,13 @@ public final class PageCipher implements AutoCloseable {
         return locks[(int) Math.floorMod(pageId.pageNum(), LOCK_STRIPES)];
     }
 
-    private void writeMetadata(PageId pageId, byte[] record) throws IOException {
-        writeMetadata(pageId, record, true);
+    private void writeMetadata(PageId pageId, byte[] metadataRecord) throws IOException {
+        writeMetadata(pageId, metadataRecord, true);
     }
 
-    private void writeMetadata(PageId pageId, byte[] record, boolean force) throws IOException {
+    private void writeMetadata(PageId pageId, byte[] metadataRecord, boolean force) throws IOException {
         long offset = pageId.pageNum() * (long) METADATA_LENGTH;
-        writeFully(offset, record);
+        writeFully(offset, metadataRecord);
         if (force) {
             metadata.force(true);
         }
@@ -289,17 +289,17 @@ public final class PageCipher implements AutoCloseable {
         if (total != METADATA_LENGTH) {
             throw new IOException("Missing TDE metadata for page " + pageId + " in " + metadataPath);
         }
-        byte[] record = buffer.array();
-        for (byte b : record) {
+        byte[] metadataRecord = buffer.array();
+        for (byte b : metadataRecord) {
             if (b != 0) {
-                return record;
+                return metadataRecord;
             }
         }
         throw new IOException("Empty TDE metadata for page " + pageId + " in " + metadataPath);
     }
 
-    private void writeFully(long offset, byte[] record) throws IOException {
-        ByteBuffer buffer = ByteBuffer.wrap(record);
+    private void writeFully(long offset, byte[] metadataRecord) throws IOException {
+        ByteBuffer buffer = ByteBuffer.wrap(metadataRecord);
         int total = 0;
         while (buffer.hasRemaining()) {
             int n = metadata.write(buffer, offset + total);

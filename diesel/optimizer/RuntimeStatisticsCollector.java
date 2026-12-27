@@ -44,7 +44,7 @@ public final class RuntimeStatisticsCollector {
         return ACTIVE.get();
     }
 
-    public static void record(Table table, String operator, long estimatedRows,
+    public static void recordQuery(Table table, String operator, long estimatedRows,
                               long actualRows, long elapsedNanos) {
         if (!isActive() || table == null) {
             return;

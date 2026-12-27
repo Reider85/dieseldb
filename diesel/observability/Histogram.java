@@ -83,7 +83,7 @@ public final class Histogram {
      *
      * @param seconds the sample value in seconds; negatives are clamped to zero
      */
-    public void record(double seconds) {
+    public void recordLatency(double seconds) {
         double value = seconds < 0.0 ? 0.0 : seconds;
         buckets[bucketIndex(value)].increment();
         count.increment();
@@ -98,7 +98,7 @@ public final class Histogram {
      * @param nanos the sample value in nanoseconds; negatives are clamped to zero
      */
     public void recordNanos(long nanos) {
-        record(nanos / 1_000_000_000.0);
+        recordLatency(nanos / 1_000_000_000.0);
     }
 
     /** Returns the bucket index for a non-negative value (binary search). */

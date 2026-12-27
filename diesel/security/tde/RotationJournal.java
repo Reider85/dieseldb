@@ -75,7 +75,7 @@ public final class RotationJournal implements AutoCloseable {
         return journal;
     }
 
-    public void record(long pageNum, byte[] ciphertext, byte[] metadata) throws IOException {
+    public void recordRotation(long pageNum, byte[] ciphertext, byte[] metadata) throws IOException {
         if (channel.size() == 0) {
             writeFully(ByteBuffer.wrap(MAGIC), 0);
         }

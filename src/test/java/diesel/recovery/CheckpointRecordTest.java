@@ -13,31 +13,31 @@ import java.util.Arrays;
 class CheckpointRecordTest {
     @Test
     void testEmptyTxids() {
-        CheckpointRecord record = new CheckpointRecord(100L, new long[0], 123456789L);
-        assertEquals(100L, record.getLastLSN());
-        assertEquals(0, record.getActiveTxidCount());
-        assertArrayEquals(new long[0], record.getActiveTxids());
-        assertEquals(123456789L, record.getTimestampEpochMs());
+        CheckpointRecord checkpointRecord = new CheckpointRecord(100L, new long[0], 123456789L);
+        assertEquals(100L, checkpointRecord.getLastLSN());
+        assertEquals(0, checkpointRecord.getActiveTxidCount());
+        assertArrayEquals(new long[0], checkpointRecord.getActiveTxids());
+        assertEquals(123456789L, checkpointRecord.getTimestampEpochMs());
     }
 
     @Test
     void testSingleTxid() {
         long[] txids = {42L};
-        CheckpointRecord record = new CheckpointRecord(200L, txids, 123456790L);
-        assertEquals(200L, record.getLastLSN());
-        assertEquals(1, record.getActiveTxidCount());
-        assertArrayEquals(txids, record.getActiveTxids());
-        assertEquals(123456790L, record.getTimestampEpochMs());
+        CheckpointRecord checkpointRecord = new CheckpointRecord(200L, txids, 123456790L);
+        assertEquals(200L, checkpointRecord.getLastLSN());
+        assertEquals(1, checkpointRecord.getActiveTxidCount());
+        assertArrayEquals(txids, checkpointRecord.getActiveTxids());
+        assertEquals(123456790L, checkpointRecord.getTimestampEpochMs());
     }
 
     @Test
     void testMultipleTxids() {
         long[] txids = {10L, 20L, 30L};
-        CheckpointRecord record = new CheckpointRecord(300L, txids, 123456791L);
-        assertEquals(300L, record.getLastLSN());
-        assertEquals(3, record.getActiveTxidCount());
-        assertArrayEquals(txids, record.getActiveTxids());
-        assertEquals(123456791L, record.getTimestampEpochMs());
+        CheckpointRecord checkpointRecord = new CheckpointRecord(300L, txids, 123456791L);
+        assertEquals(300L, checkpointRecord.getLastLSN());
+        assertEquals(3, checkpointRecord.getActiveTxidCount());
+        assertArrayEquals(txids, checkpointRecord.getActiveTxids());
+        assertEquals(123456791L, checkpointRecord.getTimestampEpochMs());
     }
 
     @Test
@@ -198,8 +198,8 @@ class CheckpointRecordTest {
 
     @Test
     void testToString() {
-        CheckpointRecord record = new CheckpointRecord(100L, new long[]{10L, 20L}, 123456789L);
-        String s = record.toString();
+        CheckpointRecord checkpointRecord = new CheckpointRecord(100L, new long[]{10L, 20L}, 123456789L);
+        String s = checkpointRecord.toString();
         assertTrue(s.contains("lastLSN=100"));
         assertTrue(s.contains("activeTxids=[10, 20]"));
         assertTrue(s.contains("timestampEpochMs=123456789"));

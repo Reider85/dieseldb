@@ -23,7 +23,7 @@ public class HistogramTest {
         Histogram histogram = new Histogram("diesel_test_hist_uniform", "");
         int samples = 10_000;
         for (int i = 0; i < samples; i++) {
-            histogram.record(i / (double) samples * 10.0);
+            histogram.recordLatency(i / (double) samples * 10.0);
         }
 
         assertEquals(samples, histogram.count());
@@ -44,7 +44,7 @@ public class HistogramTest {
         Random random = new Random(42);
         for (int i = 0; i < 10_000; i++) {
             double latency = Math.abs(random.nextGaussian()) * 0.01 + 0.001; // ~1-80ms
-            histogram.record(latency);
+            histogram.recordLatency(latency);
         }
         assertTrue(histogram.p99() > histogram.p50(),
                 "p99 must exceed p50 on a skewed distribution (" + histogram.p99() + " vs " + histogram.p50() + ")");
@@ -56,7 +56,7 @@ public class HistogramTest {
     void singleBucketClusterStaysWithinBucketBounds() {
         Histogram histogram = new Histogram("diesel_test_hist_cluster", "");
         for (int i = 0; i < 1_000; i++) {
-            histogram.record(0.005); // 5ms
+            histogram.recordLatency(0.005); // 5ms
         }
         // 5ms sits in the bucket [~4.38ms, ~5.85ms]; with a uniform cluster
         // the interpolated percentile must stay inside a ±25% band.
@@ -81,7 +81,7 @@ public class HistogramTest {
     @Test
     void negativeSamplesAreClampedToZero() {
         Histogram histogram = new Histogram("diesel_test_hist_negative", "");
-        histogram.record(-1.5);
+        histogram.recordLatency(-1.5);
         assertEquals(1, histogram.count());
         assertEquals(0.0, histogram.min(), 0.0, "negatives clamp to zero");
         assertEquals(0.0, histogram.max(), 0.0);
@@ -108,7 +108,7 @@ public class HistogramTest {
         Random random = new Random(7);
         int samples = 500;
         for (int i = 0; i < samples; i++) {
-            histogram.record(random.nextDouble() * 200.0); // spans the full layout incl. overflow
+            histogram.recordLatency(random.nextDouble() * 200.0); // spans the full layout incl. overflow
         }
         long[] counts = histogram.bucketCounts();
         long sum = 0;
@@ -123,7 +123,7 @@ public class HistogramTest {
     @Test
     void overflowValuesLandInLastBucket() {
         Histogram histogram = new Histogram("diesel_test_hist_overflow", "");
-        histogram.record(10_000.0); // far above the ~100s last boundary
+        histogram.recordLatency(10_000.0); // far above the ~100s last boundary
         long[] counts = histogram.bucketCounts();
         assertEquals(1, counts[counts.length - 1], "overflow sample must land in the last bucket");
         assertRelativeError(10_000.0, histogram.max(), 1e-12, "max stays exact for overflow");

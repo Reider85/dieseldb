@@ -245,7 +245,7 @@ public final class AdminUiSupport implements AdminApi {
         JsonObject body = runQuery(sql, session);
         double durationMs = (System.nanoTime() - start) / 1_000_000.0;
         body.addProperty(KEY_DURATION_MS, durationMs);
-        record("query", sql, body.has(KEY_ERROR) ? KEY_ERROR : body.get(KEY_STATUS).getAsString(),
+        recordAuditEvent("query", sql, body.has(KEY_ERROR) ? KEY_ERROR : body.get(KEY_STATUS).getAsString(),
                 body.has(KEY_ROW_COUNT) ? body.get(KEY_ROW_COUNT).getAsInt() : 0, durationMs);
         return body;
     }
@@ -292,7 +292,7 @@ public final class AdminUiSupport implements AdminApi {
         body.addProperty("text", text);
         body.addProperty("nodeCount", tree.nodeCount());
         body.addProperty(KEY_DURATION_MS, durationMs);
-        record("explain", sql, KEY_OK, tree.nodeCount(), durationMs);
+        recordAuditEvent("explain", sql, KEY_OK, tree.nodeCount(), durationMs);
         return body;
     }
 
@@ -557,7 +557,7 @@ public final class AdminUiSupport implements AdminApi {
         return authenticator.findSession(tokenId).orElse(null);
     }
 
-    private void record(String type, String sql, String status, int rows, double durationMs) {
+    private void recordAuditEvent(String type, String sql, String status, int rows, double durationMs) {
         JsonObject entry = new JsonObject();
         entry.addProperty("type", type);
         entry.addProperty("sql", sql);

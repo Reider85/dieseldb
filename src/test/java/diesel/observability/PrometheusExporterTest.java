@@ -66,9 +66,9 @@ public class PrometheusExporterTest {
         String name = NAME + "_hist_buckets";
         MetricsRegistry registry = MetricsRegistry.getInstance();
         Histogram histogram = registry.histogram(name, "type", "TEST");
-        histogram.record(0.001);
-        histogram.record(0.002);
-        histogram.record(0.5);
+        histogram.recordLatency(0.001);
+        histogram.recordLatency(0.002);
+        histogram.recordLatency(0.5);
 
         String out = PrometheusExporter.render(registry);
 
@@ -102,7 +102,7 @@ public class PrometheusExporterTest {
         String name = NAME + "_hist_unlabeled";
         MetricsRegistry registry = MetricsRegistry.getInstance();
         Histogram histogram = registry.histogram(name);
-        histogram.record(0.01);
+        histogram.recordLatency(0.01);
 
         String out = PrometheusExporter.render(registry);
 

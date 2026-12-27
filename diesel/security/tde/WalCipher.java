@@ -74,22 +74,22 @@ public final class WalCipher implements AutoCloseable {
             System.arraycopy(data, (int) (chunkStart + from - offset), plain, from, to - from);
 
             byte[] iv = cipher.newIv();
-            byte[] sealed;
+            byte[] sealedChunk;
             try {
-                sealed = cipher.encrypt(plain, iv);
+                sealedChunk = cipher.encrypt(plain, iv);
             } catch (GeneralSecurityException e) {
                 throw new IOException("AES-GCM encryption failed for WAL chunk " + chunk, e);
             }
-            if (sealed.length != newLength + TdeCipher.TAG_LENGTH) {
-                throw new IOException("Unexpected encrypted WAL chunk length: " + sealed.length);
+            if (sealedChunk.length != newLength + TdeCipher.TAG_LENGTH) {
+                throw new IOException("Unexpected encrypted WAL chunk length: " + sealedChunk.length);
             }
-            writeFully(channel, Arrays.copyOf(sealed, newLength), chunkStart);
+            writeFully(channel, Arrays.copyOf(sealedChunk, newLength), chunkStart);
 
-            byte[] record = new byte[METADATA_LENGTH];
-            System.arraycopy(iv, 0, record, 0, TdeCipher.IV_LENGTH);
-            System.arraycopy(sealed, newLength, record, TdeCipher.IV_LENGTH, TdeCipher.TAG_LENGTH);
-            ByteBuffer.wrap(record, TdeCipher.IV_LENGTH + TdeCipher.TAG_LENGTH, 4).putInt(newLength);
-            writeMetadata(chunk, record);
+            byte[] metadataRecord = new byte[METADATA_LENGTH];
+            System.arraycopy(iv, 0, metadataRecord, 0, TdeCipher.IV_LENGTH);
+            System.arraycopy(sealedChunk, newLength, metadataRecord, TdeCipher.IV_LENGTH, TdeCipher.TAG_LENGTH);
+            ByteBuffer.wrap(metadataRecord, TdeCipher.IV_LENGTH + TdeCipher.TAG_LENGTH, 4).putInt(newLength);
+            writeMetadata(chunk, metadataRecord);
         }
     }
 
@@ -107,11 +107,11 @@ public final class WalCipher implements AutoCloseable {
     }
 
     private byte[] readChunk(long chunk) throws IOException {
-        byte[] record = readMetadata(chunk);
-        if (record.length == 0) {
+        byte[] metadataRecord = readMetadata(chunk);
+        if (metadataRecord.length == 0) {
             return new byte[0];
         }
-        int length = ByteBuffer.wrap(record, TdeCipher.IV_LENGTH + TdeCipher.TAG_LENGTH, 4).getInt();
+        int length = ByteBuffer.wrap(metadataRecord, TdeCipher.IV_LENGTH + TdeCipher.TAG_LENGTH, 4).getInt();
         if (length <= 0 || length > CHUNK_SIZE) {
             return new byte[0];
         }
@@ -121,13 +121,13 @@ public final class WalCipher implements AutoCloseable {
         }
         byte[] body = new byte[length];
         readFully(channel, body, chunkStart);
-        byte[] iv = Arrays.copyOfRange(record, 0, TdeCipher.IV_LENGTH);
-        byte[] tag = Arrays.copyOfRange(record, TdeCipher.IV_LENGTH, TdeCipher.IV_LENGTH + TdeCipher.TAG_LENGTH);
-        byte[] sealed = new byte[length + TdeCipher.TAG_LENGTH];
-        System.arraycopy(body, 0, sealed, 0, length);
-        System.arraycopy(tag, 0, sealed, length, TdeCipher.TAG_LENGTH);
+        byte[] iv = Arrays.copyOfRange(metadataRecord, 0, TdeCipher.IV_LENGTH);
+        byte[] tag = Arrays.copyOfRange(metadataRecord, TdeCipher.IV_LENGTH, TdeCipher.IV_LENGTH + TdeCipher.TAG_LENGTH);
+        byte[] sealedChunk = new byte[length + TdeCipher.TAG_LENGTH];
+        System.arraycopy(body, 0, sealedChunk, 0, length);
+        System.arraycopy(tag, 0, sealedChunk, length, TdeCipher.TAG_LENGTH);
         try {
-            return cipher.decrypt(sealed, iv);
+            return cipher.decrypt(sealedChunk, iv);
         } catch (GeneralSecurityException e) {
             return new byte[0];
         }
@@ -147,18 +147,18 @@ public final class WalCipher implements AutoCloseable {
         if (total != METADATA_LENGTH) {
             return new byte[0];
         }
-        byte[] record = buffer.array();
-        for (byte b : record) {
+        byte[] metadataRecord = buffer.array();
+        for (byte b : metadataRecord) {
             if (b != 0) {
-                return record;
+                return metadataRecord;
             }
         }
         return new byte[0];
     }
 
-    private void writeMetadata(long chunk, byte[] record) throws IOException {
+    private void writeMetadata(long chunk, byte[] metadataRecord) throws IOException {
         long offset = chunk * (long) METADATA_LENGTH;
-        ByteBuffer buffer = ByteBuffer.wrap(record);
+        ByteBuffer buffer = ByteBuffer.wrap(metadataRecord);
         int total = 0;
         while (buffer.hasRemaining()) {
             int n = metadata.write(buffer, offset + total);

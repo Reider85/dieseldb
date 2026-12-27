@@ -1373,7 +1373,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             SpillState spill = createSpillState(useStreaming);
             if (RuntimeStatisticsCollector.isActive()) {
                 int scannedRows = parallelAggregate ? table.rowCount() : mainRows.size();
-                RuntimeStatisticsCollector.record(table, RuntimeStats.SCAN,
+                RuntimeStatisticsCollector.recordQuery(table, RuntimeStats.SCAN,
                         RuntimeStatisticsCollector.estimatedRows(table, RuntimeStats.SCAN), scannedRows,
                         System.nanoTime() - execStart);
             }
@@ -1621,7 +1621,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                 }
             }
             Table statsTable = tables.get(joins.get(0).tableName);
-            RuntimeStatisticsCollector.record(statsTable != null ? statsTable : table,
+            RuntimeStatisticsCollector.recordQuery(statsTable != null ? statsTable : table,
                     RuntimeStats.JOIN, joinEstimate, joinedRowCount, joinNanos);
         }
     }
@@ -1648,7 +1648,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             boolean feedbackStarted, List<Map<String, Object>> result) {
         QUERY_MEMORY.get().sample(result.size());
         if (RuntimeStatisticsCollector.isActive()) {
-            RuntimeStatisticsCollector.record(table, RuntimeStats.SELECT,
+            RuntimeStatisticsCollector.recordQuery(table, RuntimeStats.SELECT,
                     RuntimeStatisticsCollector.estimatedRows(table, RuntimeStats.SELECT), result.size(),
                     lastExecuteNanos);
         }
@@ -1909,7 +1909,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             count = AdaptiveJoinExecutor.countVisibleRows(joinTable);
         }
         if (RuntimeStatisticsCollector.isActive()) {
-            RuntimeStatisticsCollector.record(joinTable, RuntimeStats.JOIN_BUILD,
+            RuntimeStatisticsCollector.recordQuery(joinTable, RuntimeStats.JOIN_BUILD,
                     RuntimeStatisticsCollector.rawEstimatedRows(joinTable), count,
                     System.nanoTime() - start);
         }

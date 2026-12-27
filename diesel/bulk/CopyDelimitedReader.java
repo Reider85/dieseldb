@@ -77,13 +77,13 @@ public final class CopyDelimitedReader implements BulkFileReader {
         if (eof) {
             return false;
         }
-        String record = readLogicalRecord();
-        if (record == null) {
+        String logicalRecord = readLogicalRecord();
+        if (logicalRecord == null) {
             eof = true;
             return false;
         }
         int startLine = lineNumber;
-        List<Field> fields = parseFields(record, startLine);
+        List<Field> fields = parseFields(logicalRecord, startLine);
         if (fields.size() != columns.size()) {
             throw new IOException(location() + ": expected " + columns.size()
                     + " values but found " + fields.size());
@@ -134,17 +134,17 @@ public final class CopyDelimitedReader implements BulkFileReader {
         if (line == null) {
             return null;
         }
-        StringBuilder record = new StringBuilder(line);
+        StringBuilder logicalRecord = new StringBuilder(line);
         if (options.isCsv()) {
-            while (quoteToggles(record.toString()) % 2 != 0) {
+            while (quoteToggles(logicalRecord.toString()) % 2 != 0) {
                 String continuation = readPhysicalLine();
                 if (continuation == null) {
                     break;
                 }
-                record.append('\n').append(continuation);
+                logicalRecord.append('\n').append(continuation);
             }
         }
-        return record.toString();
+        return logicalRecord.toString();
     }
 
     private String readPhysicalLine() throws IOException {
@@ -181,26 +181,26 @@ public final class CopyDelimitedReader implements BulkFileReader {
         return toggles;
     }
 
-    private List<Field> parseFields(String record, int line) throws IOException {
-        return new FieldParser(record, line).parse();
+    private List<Field> parseFields(String logicalRecord, int line) throws IOException {
+        return new FieldParser(logicalRecord, line).parse();
     }
 
     private final class FieldParser {
-        private final String record;
+        private final String logicalRecord;
         private final int line;
         private final List<Field> fields = new ArrayList<>();
         private final StringBuilder value = new StringBuilder();
         private boolean inQuotes;
         private boolean quoted;
 
-        FieldParser(String record, int line) {
-            this.record = record;
+        FieldParser(String logicalRecord, int line) {
+            this.logicalRecord = logicalRecord;
             this.line = line;
         }
 
         List<Field> parse() throws IOException {
             int i = 0;
-            while (i < record.length()) {
+            while (i < logicalRecord.length()) {
                 if (!options.isCsv()) {
                     i = consumeText(i);
                 } else if (inQuotes) {
@@ -218,9 +218,9 @@ public final class CopyDelimitedReader implements BulkFileReader {
         }
 
         private int consumeText(int i) {
-            char c = record.charAt(i);
-            if (c == options.escape() && i + 1 < record.length()) {
-                char next = record.charAt(++i);
+            char c = logicalRecord.charAt(i);
+            if (c == options.escape() && i + 1 < logicalRecord.length()) {
+                char next = logicalRecord.charAt(++i);
                 String nullString = options.nullString();
                 if (nullString.length() >= 2 && nullString.charAt(0) == options.escape()
                         && nullString.charAt(1) == next) {
@@ -238,12 +238,12 @@ public final class CopyDelimitedReader implements BulkFileReader {
         }
 
         private int consumeQuoted(int i) {
-            char c = record.charAt(i);
+            char c = logicalRecord.charAt(i);
             if (c == options.escape() && options.escape() != options.quote()
-                    && i + 1 < record.length()) {
-                value.append(record.charAt(++i));
+                    && i + 1 < logicalRecord.length()) {
+                value.append(logicalRecord.charAt(++i));
             } else if (c == options.quote()) {
-                if (i + 1 < record.length() && record.charAt(i + 1) == options.quote()) {
+                if (i + 1 < logicalRecord.length() && logicalRecord.charAt(i + 1) == options.quote()) {
                     value.append(options.quote());
                     i++;
                 } else {
@@ -256,13 +256,13 @@ public final class CopyDelimitedReader implements BulkFileReader {
         }
 
         private int consumeUnquoted(int i) {
-            char c = record.charAt(i);
+            char c = logicalRecord.charAt(i);
             if (c == options.quote() && value.length() == 0) {
                 inQuotes = true;
                 quoted = true;
             } else if (c == options.escape() && options.escape() != options.quote()
-                    && i + 1 < record.length()) {
-                value.append(record.charAt(++i));
+                    && i + 1 < logicalRecord.length()) {
+                value.append(logicalRecord.charAt(++i));
             } else if (c == options.delimiter()) {
                 fields.add(new Field(value.toString(), quoted));
                 value.setLength(0);

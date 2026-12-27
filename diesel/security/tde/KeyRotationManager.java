@@ -149,7 +149,7 @@ public final class KeyRotationManager implements AutoCloseable {
                     try {
                         pageCipher.reencryptPage(pageId, channel, offset, pageSize,
                                 (oldCiphertext, oldMetadata) ->
-                                        activeJournal.record(journalPage, oldCiphertext, oldMetadata));
+                                        activeJournal.recordRotation(journalPage, oldCiphertext, oldMetadata));
                     } catch (IOException pageFailure) {
                         String message = pageFailure.getMessage();
                         if (message != null && (message.startsWith("Missing TDE metadata")

@@ -105,19 +105,19 @@ public class LogicalDecoder {
             return;
         }
         
-        LogicalChangeRecord record = decodeWALEntry(entry);
-        if (record == null) {
+        LogicalChangeRecord logicalChangeRecord = decodeWALEntry(entry);
+        if (logicalChangeRecord == null) {
             LOGGER.debug("DEBUG: decodeWALEntry returned null for entry with LSN: {}", entry.getLsn());
             return;
         }
-        if (!decodeOnlyPublishedTables || publication.containsTable(record.getTableName())) {
-            LOGGER.debug("DEBUG: Table {} is in publication, adding record", record.getTableName());
-            records.add(record);
+        if (!decodeOnlyPublishedTables || publication.containsTable(logicalChangeRecord.getTableName())) {
+            LOGGER.debug("DEBUG: Table {} is in publication, adding record", logicalChangeRecord.getTableName());
+            records.add(logicalChangeRecord);
             
             // Update table LSN tracking
-            tableLsnMap.put(record.getTableName(), entry.getLsn());
+            tableLsnMap.put(logicalChangeRecord.getTableName(), entry.getLsn());
         } else {
-            LOGGER.debug("DEBUG: Table {} is NOT in publication, skipping", record.getTableName());
+            LOGGER.debug("DEBUG: Table {} is NOT in publication, skipping", logicalChangeRecord.getTableName());
         }
     }
     

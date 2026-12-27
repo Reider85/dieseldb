@@ -70,7 +70,7 @@ public class AuditLoggerTest {
         AuditLogger logger = new AuditLogger(backend, false, 90, 100, 1000,
                 Path.of("target", "audit-test"), Clock.systemUTC());
         assertFalse(logger.isEnabled());
-        logger.record("admin", "127.0.0.1", "SELECT 1", "OK", 1);
+        logger.auditRecord("admin", "127.0.0.1", "SELECT 1", "OK", 1);
         logger.flushForTest();
         assertTrue(backend.rows.isEmpty(), "disabled logger must not write rows");
         assertEquals(0, logger.getRecordedCount());
@@ -83,7 +83,7 @@ public class AuditLoggerTest {
         AuditLogger logger = new AuditLogger(backend, true, 90, 100, 1000,
                 Path.of("target", "audit-test"), Clock.systemUTC());
         try {
-            logger.record("admin", "10.0.0.1", "SELECT * FROM USERS", "OK", 5);
+            logger.auditRecord("admin", "10.0.0.1", "SELECT * FROM USERS", "OK", 5);
             logger.flushForTest();
             assertEquals(1, backend.rows.size());
             AuditRecord decoded = AuditRecord.fromRow(backend.rows.get(0));
@@ -110,7 +110,7 @@ public class AuditLoggerTest {
                 Path.of("target", "audit-test"), Clock.systemUTC());
         try {
             for (int i = 0; i < 50; i++) {
-                logger.record("u" + i, "ip", "SELECT " + i, "OK", 1);
+                logger.auditRecord("u" + i, "ip", "SELECT " + i, "OK", 1);
             }
             assertTrue(logger.getDroppedCount() > 0,
                     "overflow must drop records, dropped=" + logger.getDroppedCount());
@@ -132,7 +132,7 @@ public class AuditLoggerTest {
         try {
             long start = System.nanoTime();
             for (int i = 0; i < 200; i++) {
-                logger.record("u", "ip", "SELECT " + i, "OK", 1);
+                logger.auditRecord("u", "ip", "SELECT " + i, "OK", 1);
             }
             long elapsedMs = (System.nanoTime() - start) / 1_000_000;
             assertTrue(elapsedMs < 500, "producer must never block, took " + elapsedMs + "ms");
@@ -148,7 +148,7 @@ public class AuditLoggerTest {
         AuditLogger logger = new AuditLogger(backend, true, 90, 1000, 60_000,
                 Path.of("target", "audit-test"), Clock.systemUTC());
         for (int i = 0; i < 10; i++) {
-            logger.record("u", "ip", "SELECT " + i, "OK", 1);
+            logger.auditRecord("u", "ip", "SELECT " + i, "OK", 1);
         }
         logger.close();
         // close() performs a final synchronous drain on the caller thread
@@ -176,11 +176,11 @@ public class AuditLoggerTest {
 
     @Test
     void archiveLineEscapesPipesAndNewlines() {
-        AuditRecord record = new AuditRecord(
+        AuditRecord auditRecord = new AuditRecord(
                 java.util.UUID.randomUUID(),
                 java.time.LocalDateTime.of(2026, 1, 2, 3, 4, 5),
                 "u", "ip", "SELECT a|b\nc", "OK", 7);
-        String line = new String(AuditLogger.encodeArchiveLine(record),
+        String line = new String(AuditLogger.encodeArchiveLine(auditRecord),
                 java.nio.charset.StandardCharsets.UTF_8);
         assertFalse(line.contains("a|b"), "raw pipe must be escaped");
         assertFalse(line.contains("\nc"), "raw newline must be escaped");

@@ -121,7 +121,7 @@ class RotationTest {
         byte[] originalPage = Files.readAllBytes(pageFile);
         byte[] originalMeta = pageCipher.readMetadataRecord(PAGE_ID);
         RotationJournal journal = RotationJournal.open(journalPath);
-        journal.record(0, originalPage, originalMeta);
+        journal.recordRotation(0, originalPage, originalMeta);
         journal.close();
 
         byte[] corrupted = originalPage.clone();

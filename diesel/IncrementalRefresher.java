@@ -65,7 +65,7 @@ final class IncrementalRefresher {
         List<Map<String, Object>> added = evaluate(select, source, rows.after(), viewTable);
 
         boolean insertsOnly = pending.stream().allMatch(
-                record -> "INSERT".equals(record.getOperation()));
+                deltaRecord -> "INSERT".equals(deltaRecord.getOperation()));
         List<String> viewColumns = viewTable.getColumns();
         Map<String, Integer> indexByKey = insertsOnly ? Map.of() : keyIndex(viewTable, viewColumns);
         Set<String> deleteKeys = new HashSet<>();
@@ -93,12 +93,12 @@ final class IncrementalRefresher {
     private PendingRows splitPendingRows(List<MaterializedViewDeltaJournal.Record> pending) {
         Map<String, List<Map<String, Object>>> afterRows = new HashMap<>();
         Map<String, List<Map<String, Object>>> beforeRows = new HashMap<>();
-        for (MaterializedViewDeltaJournal.Record record : pending) {
-            if (record.getAfter() != null) {
-                afterRows.computeIfAbsent(record.getTable(), k -> new ArrayList<>()).add(record.getAfter());
+        for (MaterializedViewDeltaJournal.Record deltaRecord : pending) {
+            if (deltaRecord.getAfter() != null) {
+                afterRows.computeIfAbsent(deltaRecord.getTable(), k -> new ArrayList<>()).add(deltaRecord.getAfter());
             }
-            if (record.getBefore() != null) {
-                beforeRows.computeIfAbsent(record.getTable(), k -> new ArrayList<>()).add(record.getBefore());
+            if (deltaRecord.getBefore() != null) {
+                beforeRows.computeIfAbsent(deltaRecord.getTable(), k -> new ArrayList<>()).add(deltaRecord.getBefore());
             }
         }
         return new PendingRows(afterRows, beforeRows);

@@ -93,10 +93,10 @@ public class CheckpointRecoveryStartsAtLastCheckpointTest {
             assertTrue(checkpointLsn > 0, "Checkpoint should have positive LSN");
             
             // Verify checkpoint record can be loaded
-            var record = walManager.loadCheckpointRecord();
-            assertNotNull(record, "Checkpoint record should be loadable");
-            assertEquals(checkpointLsn, record.getLastLSN() + 1, "Checkpoint LSN should be one more than record LSN");
-            assertEquals(0, record.getActiveTxidCount(), "No active txids expected");
+            var checkpointRecord = walManager.loadCheckpointRecord();
+            assertNotNull(checkpointRecord, "Checkpoint record should be loadable");
+            assertEquals(checkpointLsn, checkpointRecord.getLastLSN() + 1, "Checkpoint LSN should be one more than record LSN");
+            assertEquals(0, checkpointRecord.getActiveTxidCount(), "No active txids expected");
             
         } finally {
             enabledManager.stopWithoutCheckpoint();
@@ -149,10 +149,10 @@ public class CheckpointRecoveryStartsAtLastCheckpointTest {
             assertTrue(checkpointLsn > 0, "Checkpoint should create record even without writes");
             
             // Verify checkpoint record exists
-            var record = walManager.loadCheckpointRecord();
-            assertNotNull(record, "Checkpoint record should exist");
-            assertEquals(checkpointLsn, record.getLastLSN() + 1, "Checkpoint LSN should be one more than record LSN");
-            assertEquals(0, record.getActiveTxidCount(), "No active txids expected");
+            var checkpointRecord = walManager.loadCheckpointRecord();
+            assertNotNull(checkpointRecord, "Checkpoint record should exist");
+            assertEquals(checkpointLsn, checkpointRecord.getLastLSN() + 1, "Checkpoint LSN should be one more than record LSN");
+            assertEquals(0, checkpointRecord.getActiveTxidCount(), "No active txids expected");
             
         } finally {
             enabledManager.stopWithoutCheckpoint();
@@ -178,21 +178,21 @@ public class CheckpointRecoveryStartsAtLastCheckpointTest {
             assertTrue(checkpointLsn > 0, "Checkpoint should have positive LSN");
             
             // Verify checkpoint record contains active transaction
-            var record = walManager.loadCheckpointRecord();
-            assertNotNull(record, "Checkpoint record should exist");
-            assertEquals(1, record.getActiveTxidCount(), "Should have 1 active transaction");
-            assertTrue(containsTxid(record.getActiveTxids(), tx1), "Should contain tx1");
+            var checkpointRecord = walManager.loadCheckpointRecord();
+            assertNotNull(checkpointRecord, "Checkpoint record should exist");
+            assertEquals(1, checkpointRecord.getActiveTxidCount(), "Should have 1 active transaction");
+            assertTrue(containsTxid(checkpointRecord.getActiveTxids(), tx1), "Should contain tx1");
             
             // Register another transaction and checkpoint again
             long tx2 = tracker.registerTransaction();
             enabledManager.checkpointNow();
             
             // Verify new checkpoint record contains both transactions
-            record = walManager.loadCheckpointRecord();
-            assertNotNull(record, "Checkpoint record should exist");
-            assertEquals(2, record.getActiveTxidCount(), "Should have 2 active transactions");
-            assertTrue(containsTxid(record.getActiveTxids(), tx1), "Should contain tx1");
-            assertTrue(containsTxid(record.getActiveTxids(), tx2), "Should contain tx2");
+            checkpointRecord = walManager.loadCheckpointRecord();
+            assertNotNull(checkpointRecord, "Checkpoint record should exist");
+            assertEquals(2, checkpointRecord.getActiveTxidCount(), "Should have 2 active transactions");
+            assertTrue(containsTxid(checkpointRecord.getActiveTxids(), tx1), "Should contain tx1");
+            assertTrue(containsTxid(checkpointRecord.getActiveTxids(), tx2), "Should contain tx2");
             
         } finally {
             enabledManager.stopWithoutCheckpoint();

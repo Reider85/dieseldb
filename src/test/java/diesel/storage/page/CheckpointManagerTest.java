@@ -100,12 +100,12 @@ public class CheckpointManagerTest {
             assertTrue(lsn > 0, "Checkpoint LSN should be positive");
             
             // Verify checkpoint record can be loaded
-            var record = walManager.loadCheckpointRecord();
-            assertNotNull(record, "Checkpoint record should be loadable");
+            var checkpointRecord = walManager.loadCheckpointRecord();
+            assertNotNull(checkpointRecord, "Checkpoint record should be loadable");
             // Checkpoint record should contain the LSN of the last entry before checkpoint
             // The checkpoint LSN should be one more than the last LSN in the record
-            assertEquals(lsn, record.getLastLSN() + 1, "Checkpoint LSN should be one more than record LSN");
-            assertEquals(0, record.getActiveTxidCount(), "No active txids expected");
+            assertEquals(lsn, checkpointRecord.getLastLSN() + 1, "Checkpoint LSN should be one more than record LSN");
+            assertEquals(0, checkpointRecord.getActiveTxidCount(), "No active txids expected");
         } finally {
             enabledManager.stopWithoutCheckpoint();
         }
@@ -154,11 +154,11 @@ public class CheckpointManagerTest {
             enabledManager.checkpointNow();
             
             // Verify checkpoint record contains txids
-            var record = walManager.loadCheckpointRecord();
-            assertNotNull(record, "Checkpoint record should be loadable");
-            assertEquals(2, record.getActiveTxidCount(), "Should have 2 active txids");
-            assertTrue(containsTxid(record.getActiveTxids(), tx1), "Should contain tx1");
-            assertTrue(containsTxid(record.getActiveTxids(), tx2), "Should contain tx2");
+            var checkpointRecord = walManager.loadCheckpointRecord();
+            assertNotNull(checkpointRecord, "Checkpoint record should be loadable");
+            assertEquals(2, checkpointRecord.getActiveTxidCount(), "Should have 2 active txids");
+            assertTrue(containsTxid(checkpointRecord.getActiveTxids(), tx1), "Should contain tx1");
+            assertTrue(containsTxid(checkpointRecord.getActiveTxids(), tx2), "Should contain tx2");
         } finally {
             enabledManager.stopWithoutCheckpoint();
         }
@@ -318,8 +318,8 @@ public class CheckpointManagerTest {
         assertEquals(0, lsn, "Disabled manager should return 0 for manual checkpoint");
         
         // WAL should not have checkpoint record when disabled
-        var record = walManager.loadCheckpointRecord();
-        assertNull(record, "No checkpoint record should be written when disabled");
+        var checkpointRecord = walManager.loadCheckpointRecord();
+        assertNull(checkpointRecord, "No checkpoint record should be written when disabled");
     }
 
     @Test

@@ -332,7 +332,7 @@ class AdaptiveCompressionManagerTest {
     @Test
     void codecMetricsReset() {
         CodecMetrics m = new CodecMetrics("test");
-        m.record(1000, 400, 5000);
+        m.compressionRecord(1000, 400, 5000);
         m.recordDecompression(2000);
         assertEquals(1, m.operationCount());
         m.reset();

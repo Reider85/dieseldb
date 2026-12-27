@@ -141,7 +141,7 @@ public final class AdaptiveCompressionManager {
         }
 
         /** Records a compression event. */
-        public void record(long uncompressed, long compressed, long compressTimeNs) {
+        public void compressionRecord(long uncompressed, long compressed, long compressTimeNs) {
             uncompressedSize.addAndGet(uncompressed);
             compressedSize.addAndGet(compressed);
             compressionTimeNs.addAndGet(compressTimeNs);
@@ -272,7 +272,7 @@ public final class AdaptiveCompressionManager {
                     codec, uncompressedSize, compressedSize, compressionTimeNs);
             return;
         }
-        getOrCreateMetrics(codec).record(uncompressedSize, compressedSize, compressionTimeNs);
+        getOrCreateMetrics(codec).compressionRecord(uncompressedSize, compressedSize, compressionTimeNs);
         addToWindow(new CompressionRecord(codec, uncompressedSize, compressedSize, compressionTimeNs));
         LOGGER.debug("Recorded compression: codec={}, ratio={}, time={} ns",
                 codec, (double) compressedSize / Math.max(uncompressedSize, 1), compressionTimeNs);
@@ -565,8 +565,8 @@ public final class AdaptiveCompressionManager {
         return METRICS_MAP.computeIfAbsent(codec, CodecMetrics::new);
     }
 
-    private static void addToWindow(CompressionRecord record) {
-        WINDOW.add(record);
+    private static void addToWindow(CompressionRecord compressionRecord) {
+        WINDOW.add(compressionRecord);
         while (WINDOW.size() > windowSize()) {
             WINDOW.poll();
         }

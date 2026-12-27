@@ -57,7 +57,7 @@ public final class BackupJob {
 
     private void run() {
         try {
-            new PhysicalBackup(databaseDir, targetDir).backup(this::record);
+            new PhysicalBackup(databaseDir, targetDir).backup(this::recordStep);
             status = Status.SUCCESS;
             progress = "Backup completed successfully!";
         } catch (Exception e) {
@@ -69,7 +69,7 @@ public final class BackupJob {
         }
     }
 
-    private void record(String step) {
+    private void recordStep(String step) {
         steps.add(step);
         progress = step;
     }

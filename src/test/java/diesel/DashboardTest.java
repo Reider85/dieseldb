@@ -42,8 +42,8 @@ class DashboardTest {
                 "type", "SELECT", "status", "ok");
         counter.add(20);
         Histogram histogram = registry.histogram(MetricsRegistry.QUERY_DURATION_SECONDS, "type", "SELECT");
-        histogram.record(0.004);
-        histogram.record(0.006);
+        histogram.recordLatency(0.004);
+        histogram.recordLatency(0.006);
         registry.registerGauge(MetricsRegistry.CONNECTIONS_ACTIVE, () -> 7.0);
 
         AdminHttp.Response response = request("GET", AdminApiHandler.METRICS_PATH, null, null);

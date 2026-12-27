@@ -477,8 +477,8 @@ public class UndoLog {
         }
     }
 
-    public void addUndoRecord(UndoRecord record) {
-        inMemoryRecords.addLast(record);
+    public void addUndoRecord(UndoRecord undoRecord) {
+        inMemoryRecords.addLast(undoRecord);
         inMemoryBytes.addAndGet(estimateRecordSize());
         
         // Check if we need to spill to disk
@@ -503,8 +503,8 @@ public class UndoLog {
                 new BufferedOutputStream(Files.newOutputStream(spillFile, StandardOpenOption.CREATE, StandardOpenOption.APPEND)))) {
             
             while (!inMemoryRecords.isEmpty() && inMemoryBytes.get() > 0) {
-                UndoRecord record = inMemoryRecords.removeFirst();
-                byte[] data = record.serialize();
+                UndoRecord undoRecord = inMemoryRecords.removeFirst();
+                byte[] data = undoRecord.serialize();
                 // Trailer framing: data followed by its 4-byte length, so
                 // applySpilledRecordsReverse can walk the file backwards.
                 dos.write(data);
@@ -517,11 +517,11 @@ public class UndoLog {
     /**
      * Adds an undo record to the log.
      */
-    public void log(UndoRecord record) throws IOException {
+    public void log(UndoRecord undoRecord) throws IOException {
         checkAndSpill();
         
-        byte[] serialized = record.serialize();
-        inMemoryRecords.addLast(record);
+        byte[] serialized = undoRecord.serialize();
+        inMemoryRecords.addLast(undoRecord);
         inMemoryBytes.addAndGet(serialized.length);
     }
     
@@ -561,8 +561,8 @@ public class UndoLog {
         }
         
         // Write all in-memory records to disk
-        for (UndoRecord record : inMemoryRecords) {
-            byte[] data = record.serialize();
+        for (UndoRecord undoRecord : inMemoryRecords) {
+            byte[] data = undoRecord.serialize();
             spillOut.write(data);
             spillOut.writeInt(data.length);
         }
@@ -585,9 +585,9 @@ public class UndoLog {
     public void rollback(Database database) throws IOException {
         // Apply in-memory records in reverse order (newest first)
         while (!inMemoryRecords.isEmpty()) {
-            UndoRecord record = inMemoryRecords.removeLast();
+            UndoRecord undoRecord = inMemoryRecords.removeLast();
             inMemoryBytes.addAndGet(-estimateRecordSize());
-            applyRecord(record, database);
+            applyRecord(undoRecord, database);
         }
         
         // Then apply spilled records in reverse order (older ones, newest first)
@@ -615,16 +615,16 @@ public class UndoLog {
         
         // First check in-memory records (newest first)
         while (!inMemoryRecords.isEmpty()) {
-            UndoRecord record = inMemoryRecords.getLast();
-            if (record instanceof SavepointMarkerUndo marker && marker.getName().equals(name)) {
+            UndoRecord undoRecord = inMemoryRecords.getLast();
+            if (undoRecord instanceof SavepointMarkerUndo marker && marker.getName().equals(name)) {
                 // Found marker in memory - stop, leave marker in place
                 break;
             }
             
             // Apply and remove the record
-            record = inMemoryRecords.removeLast();
+            undoRecord = inMemoryRecords.removeLast();
             inMemoryBytes.addAndGet(-estimateRecordSize());
-            applyRecord(record, database);
+            applyRecord(undoRecord, database);
             appliedCount++;
         }
         
@@ -674,14 +674,14 @@ public class UndoLog {
                 raf.readFully(data);
                 
                 try {
-                    UndoRecord record = UndoRecord.deserialize(data);
-                    if (record instanceof SavepointMarkerUndo marker && marker.getName().equals(name)) {
+                    UndoRecord undoRecord = UndoRecord.deserialize(data);
+                    if (undoRecord instanceof SavepointMarkerUndo marker && marker.getName().equals(name)) {
                         markerPosition = position;
                         break;
                     }
                     
                     // Apply the record (it's newer than the target marker)
-                    applyRecord(record, database);
+                    applyRecord(undoRecord, database);
                     appliedCount++;
                 } catch (ClassNotFoundException e) {
                     LOGGER.error("Failed to deserialize undo record: {}", e.getMessage());
@@ -710,18 +710,18 @@ public class UndoLog {
     }
     
     /** Resolves the record's table and applies the record, when table context is known. */
-    private void applyRecord(UndoRecord record, Database database) {
-        if (record instanceof DropSequenceUndo dropSequence && database != null) {
+    private void applyRecord(UndoRecord undoRecord, Database database) {
+        if (undoRecord instanceof DropSequenceUndo dropSequence && database != null) {
             dropSequence.apply(database);
             return;
         }
-        String tableName = record.getTableName();
+        String tableName = undoRecord.getTableName();
         if (tableName == null || database == null) {
             return;
         }
         Table table = database.getTable(tableName);
         if (table != null) {
-            record.apply(table);
+            undoRecord.apply(table);
         }
     }
     
@@ -758,8 +758,8 @@ public class UndoLog {
                 
                 // Deserialize and apply
                 try {
-                    UndoRecord record = UndoRecord.deserialize(data);
-                    applyRecord(record, database);
+                    UndoRecord undoRecord = UndoRecord.deserialize(data);
+                    applyRecord(undoRecord, database);
                 } catch (ClassNotFoundException e) {
                     // Log error but continue processing other records
                     LOGGER.error("Failed to deserialize undo record: {}", e.getMessage());

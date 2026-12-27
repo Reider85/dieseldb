@@ -88,9 +88,9 @@ public final class MaterializedViewDeltaJournal {
                 }
                 byte[] bytes = Base64.getDecoder().decode(line.trim());
                 try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
-                    Record record = (Record) in.readObject();
-                    records.add(record);
-                    sequence.accumulateAndGet(record.getSeq(), Math::max);
+                    Record journalRecord = (Record) in.readObject();
+                    records.add(journalRecord);
+                    sequence.accumulateAndGet(journalRecord.getSeq(), Math::max);
                 }
             }
         } catch (IOException | ClassNotFoundException | IllegalArgumentException e) {
@@ -102,14 +102,14 @@ public final class MaterializedViewDeltaJournal {
     public synchronized void append(long csn, String table, String operation,
                                     String rowKey, Map<String, Object> before, Map<String, Object> after) {
         ensureLoaded();
-        Record record = new Record(sequence.incrementAndGet(), csn, table, operation, rowKey,
+        Record journalRecord = new Record(sequence.incrementAndGet(), csn, table, operation, rowKey,
                 Record.serializableMap(before == null ? null : new java.util.LinkedHashMap<>(before)),
                 Record.serializableMap(after == null ? null : new java.util.LinkedHashMap<>(after)));
-        records.add(record);
+        records.add(journalRecord);
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
-                out.writeObject(record);
+                out.writeObject(journalRecord);
             }
             Files.writeString(path(), Base64.getEncoder().encodeToString(bytes.toByteArray()) + "\n",
                     StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
@@ -127,9 +127,9 @@ public final class MaterializedViewDeltaJournal {
     public synchronized List<Record> pending(Set<String> sourceTables, long afterSeq) {
         ensureLoaded();
         List<Record> result = new ArrayList<>();
-        for (Record record : records) {
-            if (record.getSeq() > afterSeq && sourceTables.contains(record.getTable().toUpperCase(java.util.Locale.ROOT))) {
-                result.add(record);
+        for (Record journalRecord : records) {
+            if (journalRecord.getSeq() > afterSeq && sourceTables.contains(journalRecord.getTable().toUpperCase(java.util.Locale.ROOT))) {
+                result.add(journalRecord);
             }
         }
         return result;
@@ -144,9 +144,9 @@ public final class MaterializedViewDeltaJournal {
     public synchronized long latestSeq(Set<String> sourceTables) {
         ensureLoaded();
         long latest = 0L;
-        for (Record record : records) {
-            if (sourceTables.contains(record.getTable().toUpperCase(java.util.Locale.ROOT))) {
-                latest = Math.max(latest, record.getSeq());
+        for (Record journalRecord : records) {
+            if (sourceTables.contains(journalRecord.getTable().toUpperCase(java.util.Locale.ROOT))) {
+                latest = Math.max(latest, journalRecord.getSeq());
             }
         }
         return latest;
@@ -156,16 +156,16 @@ public final class MaterializedViewDeltaJournal {
     public synchronized void prune(long safeSeq) {
         ensureLoaded();
         int before = records.size();
-        records.removeIf(record -> record.getSeq() <= safeSeq);
+        records.removeIf(journalRecord -> journalRecord.getSeq() <= safeSeq);
         if (records.size() == before) {
             return;
         }
         try {
             StringBuilder rebuilt = new StringBuilder();
-            for (Record record : records) {
+            for (Record journalRecord : records) {
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                 try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
-                    out.writeObject(record);
+                    out.writeObject(journalRecord);
                 }
                 rebuilt.append(Base64.getEncoder().encodeToString(bytes.toByteArray())).append('\n');
             }
@@ -180,8 +180,8 @@ public final class MaterializedViewDeltaJournal {
     public synchronized Set<String> trackedTables() {
         ensureLoaded();
         Set<String> tables = new LinkedHashSet<>();
-        for (Record record : records) {
-            tables.add(record.getTable().toUpperCase(java.util.Locale.ROOT));
+        for (Record journalRecord : records) {
+            tables.add(journalRecord.getTable().toUpperCase(java.util.Locale.ROOT));
         }
         return tables;
     }

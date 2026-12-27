@@ -1969,7 +1969,7 @@ public class Database {
             List<Map<String, Object>> cachedRows = cached.get();
             cacheHit = true;
             recordQueryMetrics(QUERY_TYPE_SELECT, true, 0L);
-            QueryProfiler.getInstance().record(cleanQuery, 0L, 0L, 0L, 0L, 0, 0);
+            QueryProfiler.getInstance().recordQuery(cleanQuery, 0L, 0L, 0L, 0L, 0, 0);
             return MaskingApplier.apply(cleanQuery, cachedRows, maskingPolicyRegistry,
                     CurrentUserContext.currentUser());
         }
@@ -2197,11 +2197,11 @@ public class Database {
         long start = System.nanoTime();
         try {
             T result = body.get();
-            audit.record(userName, sourceIp, query, auditStatus(result),
+            audit.auditRecord(userName, sourceIp, query, auditStatus(result),
                     (System.nanoTime() - start) / 1_000_000L);
             return result;
         } catch (RuntimeException e) {
-            audit.record(userName, sourceIp, query, AuditRecord.STATUS_ERROR,
+            audit.auditRecord(userName, sourceIp, query, AuditRecord.STATUS_ERROR,
                     (System.nanoTime() - start) / 1_000_000L);
             throw e;
         } finally {
@@ -3103,7 +3103,7 @@ public class Database {
             indexOnlyScans = sq.getLastIndexOnlyScanCount();
         }
         long executeNanos = Math.max(0, execTotalNanos - planNanos - sortNanos);
-        QueryProfiler.getInstance().record(sql, parseNanos, planNanos, executeNanos, sortNanos,
+        QueryProfiler.getInstance().recordQuery(sql, parseNanos, planNanos, executeNanos, sortNanos,
                 indexLookups, indexOnlyScans);
     }
 
@@ -5510,8 +5510,8 @@ public class Database {
 
     private Map<String, Map<Integer, Map<String, Object>>> collectBeforeRowsByTable(Transaction transaction) {
         Map<String, Map<Integer, Map<String, Object>>> beforeByTable = new HashMap<>();
-        for (UndoLog.UndoRecord record : transaction.getUndoLog().snapshotRecords()) {
-            if (record instanceof UndoLog.UpdateUndo update && update.getTableName() != null) {
+        for (UndoLog.UndoRecord undoRecord : transaction.getUndoLog().snapshotRecords()) {
+            if (undoRecord instanceof UndoLog.UpdateUndo update && update.getTableName() != null) {
                 beforeByTable.computeIfAbsent(update.getTableName().toUpperCase(Locale.ROOT), k -> new HashMap<>())
                         .put(update.getRowIndex(), update.getOldValues());
             }

@@ -62,13 +62,13 @@ public final class CsvBulkReader implements BulkFileReader {
         if (eof) {
             return false;
         }
-        String record = readLogicalRecord();
-        if (record == null) {
+        String logicalRecord = readLogicalRecord();
+        if (logicalRecord == null) {
             eof = true;
             return false;
         }
         rowLine = recordStartLine;
-        List<Field> fields = parseFields(record, rowLine);
+        List<Field> fields = parseFields(logicalRecord, rowLine);
         if (fields.size() != columns.length) {
             throw new IOException(location() + ": expected " + columns.length + " values but found "
                     + fields.size());
@@ -116,15 +116,15 @@ public final class CsvBulkReader implements BulkFileReader {
             return null;
         }
         recordStartLine = physicalLine;
-        StringBuilder record = new StringBuilder(line);
-        while (quoteToggles(record.toString()) % 2 != 0) {
+        StringBuilder logicalRecord = new StringBuilder(line);
+        while (quoteToggles(logicalRecord.toString()) % 2 != 0) {
             String continuation = physicalLine();
             if (continuation == null) {
                 break;
             }
-            record.append('\n').append(continuation);
+            logicalRecord.append('\n').append(continuation);
         }
-        return record.toString();
+        return logicalRecord.toString();
     }
 
     private String physicalLine() throws IOException {
@@ -160,26 +160,26 @@ public final class CsvBulkReader implements BulkFileReader {
         return toggles;
     }
 
-    private List<Field> parseFields(String record, int line) throws IOException {
-        return new FieldParser(record, line).parse();
+    private List<Field> parseFields(String logicalRecord, int line) throws IOException {
+        return new FieldParser(logicalRecord, line).parse();
     }
 
     private final class FieldParser {
-        private final String record;
+        private final String logicalRecord;
         private final int line;
         private final List<Field> fields = new ArrayList<>();
         private final StringBuilder value = new StringBuilder();
         private boolean inQuotes;
         private boolean quoted;
 
-        FieldParser(String record, int line) {
-            this.record = record;
+        FieldParser(String logicalRecord, int line) {
+            this.logicalRecord = logicalRecord;
             this.line = line;
         }
 
         List<Field> parse() throws IOException {
             int i = 0;
-            while (i < record.length()) {
+            while (i < logicalRecord.length()) {
                 i = inQuotes ? consumeQuoted(i) : consumeUnquoted(i);
                 i++;
             }
@@ -191,9 +191,9 @@ public final class CsvBulkReader implements BulkFileReader {
         }
 
         private int consumeQuoted(int i) {
-            char c = record.charAt(i);
+            char c = logicalRecord.charAt(i);
             if (c == '"') {
-                if (i + 1 < record.length() && record.charAt(i + 1) == '"') {
+                if (i + 1 < logicalRecord.length() && logicalRecord.charAt(i + 1) == '"') {
                     value.append('"');
                     return i + 1;
                 }
@@ -205,7 +205,7 @@ public final class CsvBulkReader implements BulkFileReader {
         }
 
         private int consumeUnquoted(int i) {
-            char c = record.charAt(i);
+            char c = logicalRecord.charAt(i);
             if (c == '"' && value.length() == 0) {
                 inQuotes = true;
                 quoted = true;

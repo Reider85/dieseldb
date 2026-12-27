@@ -20,7 +20,7 @@ public final class TraceStore {
 
     private final Deque<JsonObject> traces = new ArrayDeque<>();
 
-    public synchronized void record(String traceId, String method, String path,
+    public synchronized void recordTrace(String traceId, String method, String path,
                                     int status, double durationMs) {
         JsonObject entry = new JsonObject();
         entry.addProperty("traceId", traceId);

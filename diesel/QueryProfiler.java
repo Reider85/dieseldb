@@ -118,7 +118,7 @@ class QueryProfiler implements DynamicMBean {
      * @param indexLookups     number of index lookups in this execution (Prompt 83)
      * @param indexOnlyScans   number of index-only scans in this execution (Prompt 83)
      */
-    void record(String sql, long parseNanos, long planNanos, long executeNanos, long sortNanos,
+    void recordQuery(String sql, long parseNanos, long planNanos, long executeNanos, long sortNanos,
                 long indexLookups, long indexOnlyScans) {
         long parseMs = toChargedMs(parseNanos);
         long planMs = toChargedMs(planNanos);

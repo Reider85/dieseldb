@@ -49,8 +49,8 @@ public class AnalysisCheckpointIsLinearTest {
             for (int j = 0; j < txidsPerCheckpoint; j++) {
                 activeTxids[j] = (long) i * txidsPerCheckpoint + j + 1;
             }
-            CheckpointRecord record = new CheckpointRecord(0L, activeTxids, 0L);
-            wal.append(0L, WALOpcode.CHECKPOINT, null, record.toBytes());
+            CheckpointRecord checkpointRecord = new CheckpointRecord(0L, activeTxids, 0L);
+            wal.append(0L, WALOpcode.CHECKPOINT, null, checkpointRecord.toBytes());
         }
 
         // Analyze the full WAL
@@ -78,8 +78,8 @@ public class AnalysisCheckpointIsLinearTest {
             for (int j = 0; j < txidsPerCheckpoint; j++) {
                 activeTxids[j] = (long) i * txidsPerCheckpoint + j + 1;
             }
-            CheckpointRecord record = new CheckpointRecord(0L, activeTxids, 0L);
-            wal.append(0L, WALOpcode.CHECKPOINT, null, record.toBytes());
+            CheckpointRecord checkpointRecord = new CheckpointRecord(0L, activeTxids, 0L);
+            wal.append(0L, WALOpcode.CHECKPOINT, null, checkpointRecord.toBytes());
         }
         
         // Final checkpoint with only 5 txids

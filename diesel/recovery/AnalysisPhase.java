@@ -146,9 +146,9 @@ public final class AnalysisPhase {
             // Fuzzy-checkpoint semantics: the checkpoint's embedded active list
             // replaces the active set; the committed set keeps accumulating.
             try {
-                CheckpointRecord record = CheckpointRecord.fromBytes(entry.getAfterImage());
-                Set<Long> reseeded = new LinkedHashSet<>(record.getActiveTxidCount());
-                for (long checkpointTxid : record.getActiveTxids()) {
+                CheckpointRecord checkpointRecord = CheckpointRecord.fromBytes(entry.getAfterImage());
+                Set<Long> reseeded = new LinkedHashSet<>(checkpointRecord.getActiveTxidCount());
+                for (long checkpointTxid : checkpointRecord.getActiveTxids()) {
                     reseeded.add(checkpointTxid);
                 }
                 return reseeded;

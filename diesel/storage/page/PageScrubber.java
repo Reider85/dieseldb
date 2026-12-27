@@ -209,7 +209,7 @@ public final class PageScrubber implements AutoCloseable {
         MetricsRegistry.getInstance().counter("diesel_scrubber_pages_scanned_total")
                 .add(pageCount);
         MetricsRegistry.getInstance().histogram("diesel_scrubber_duration_seconds")
-                .record(durationMs / 1000.0);
+                .recordLatency(durationMs / 1000.0);
         MetricsRegistry.getInstance().counter("diesel_page_checksum_failures_total")
                 .add(corruptedPages.size());
     }

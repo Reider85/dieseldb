@@ -30,11 +30,11 @@ public final class AvroBulkReader implements BulkFileReader {
 
     @Override
     public Map<String, Object> next() throws IOException {
-        GenericRecord record = reader.nextRecord();
+        GenericRecord avroRecord = reader.nextRecord();
         rowNumber++;
         Map<String, Object> row = new LinkedHashMap<>();
-        for (Schema.Field field : record.getSchema().getFields()) {
-            Object value = record.get(field.name());
+        for (Schema.Field field : avroRecord.getSchema().getFields()) {
+            Object value = avroRecord.get(field.name());
             if (value instanceof Utf8 utf8) {
                 value = utf8.toString();
             }

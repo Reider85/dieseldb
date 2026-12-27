@@ -85,7 +85,7 @@ public final class AdminApiHandler implements HttpHandler {
         } finally {
             Integer status = LAST_STATUS.get();
             double durationMs = (System.nanoTime() - startNanos) / 1_000_000.0;
-            traceStore.record(traceId, method, path, status == null ? 0 : status, durationMs);
+            traceStore.recordTrace(traceId, method, path, status == null ? 0 : status, durationMs);
             LAST_STATUS.remove();
             DieselTraceContext.clear();
             exchange.close();
