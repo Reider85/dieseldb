@@ -42,8 +42,22 @@ public final class NestedSavepointStack {
         Objects.requireNonNull(modifiedSnapshot, "modifiedSnapshot");
         Objects.requireNonNull(deletedSnapshot, "deletedSnapshot");
 
-        // Remove existing savepoint with same name (standard SQL)
-        nameToSavepoint.entrySet().removeIf(entry -> entry.getKey().equalsIgnoreCase(name));
+        // Replace the old node without losing its descendants.
+        Savepoint previous = findByName(name).orElse(null);
+        if (previous != null) {
+            nameToSavepoint.remove(previous.getName());
+            sequenceToSavepoint.remove(previous.getSequence());
+            // Children stay live and retain their position under the old parent.
+            sequenceToSavepoint.replaceAll((sequence, child) -> {
+                if (child.getParentSequence() != previous.getSequence()) {
+                    return child;
+                }
+                Savepoint reparented = new Savepoint(child.getName(), sequence, previous.getParentSequence(),
+                        child.getModifiedSnapshot(), child.getDeletedSnapshot());
+                nameToSavepoint.put(reparented.getName(), reparented);
+                return reparented;
+            });
+        }
 
         long parentSequence = sequenceToSavepoint.isEmpty() ? -1L : 
                 sequenceToSavepoint.values().stream()
