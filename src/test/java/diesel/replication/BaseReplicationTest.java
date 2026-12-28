@@ -95,9 +95,9 @@ public abstract class BaseReplicationTest {
      * WAL config for a test database: enabled, own directory, group commit.
      */
     protected static WALConfig enabledWalConfig(Path walDir) {
-        return WALConfig.of(walDir, WALConfig.MIN_SEGMENT_SIZE_BYTES, 100_000,
+        return WALConfig.of(new WALConfig.Spec(walDir, WALConfig.MIN_SEGMENT_SIZE_BYTES, 100_000,
                 WALConfig.DISABLED, walDir.resolve("archive"), 0, WALConfig.DISABLED,
-                true, FsyncPolicy.GROUP, 5, 64);
+                true, FsyncPolicy.GROUP, 5, 64, WALConfig.DEFAULT_RECOVERY_CACHE_SIZE_BYTES));
     }
 
     /**

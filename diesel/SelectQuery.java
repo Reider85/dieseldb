@@ -545,104 +545,27 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     }
 
     /**
-     * Creates a SELECT query over the given table, without subqueries in the
-     * GROUP BY clause.
-     *
-     * @param tableName         the main table name
-     * @param tableAlias        the main table alias, or null
-     * @param columns           the selected columns (or aggregates/subqueries)
-     * @param aggregates        the parsed aggregate functions
-     * @param joins             the parsed join clauses
-     * @param conditions        the WHERE conditions
-     * @param groupBy           the GROUP BY columns
-     * @param havingConditions  the HAVING conditions
-     * @param orderBy           the ORDER BY list
-     * @param limit             the LIMIT, or null
-     * @param offset            the OFFSET, or null
-     * @param tableAliases      the alias to table name mapping
-     * @param extraTableAliases extra aliases from joins
-     * @param columnTypes       the combined column types
-     */
-    /**
-     * Creates a SELECT query over the given table, without subqueries in the
-     * GROUP BY clause.
-     *
-     * @param tableName         the main table name
-     * @param tableAlias        the main table alias, or null
-     * @param columns           the selected columns (or aggregates/subqueries)
-     * @param aggregates        the parsed aggregate functions
-     * @param joins             the parsed join clauses
-     * @param conditions        the WHERE conditions
-     * @param groupBy           the GROUP BY columns
-     * @param havingConditions  the HAVING conditions
-     * @param orderBy           the ORDER BY list
-     * @param limit             the LIMIT, or null
-     * @param offset            the OFFSET, or null
-     * @param tableAliases      the alias to table name mapping
-     * @param extraTableAliases extra aliases from joins
-     * @param columnTypes       the combined column types
-     */
-    private SelectQuery(String tableName, String tableAlias, List<String> columns,
-                        List<QueryParser.AggregateFunction> aggregates, List<QueryParser.JoinInfo> joins,
-                        List<QueryParser.Condition> conditions, List<String> groupBy,
-                        List<QueryParser.HavingCondition> havingConditions, List<QueryParser.OrderByInfo> orderBy,
-                         Integer limit, Integer offset,
-                         Map<String, String> tableAliases, Map<String, String> extraTableAliases,
-                         Map<String, Class<?>> columnTypes, diesel.storage.json.JsonParserConfig jsonConfig,
-                         List<QueryParser.WindowFunctionCall> windowFunctions) {
-        SelectQueryCore core = new SelectQueryCore(tableName, tableAlias, columns, aggregates);
-        SelectQueryJoins joinsObj = new SelectQueryJoins(joins);
-        SelectQueryWhere where = new SelectQueryWhere(conditions);
-        SelectQueryGroupBy groupByObj = new SelectQueryGroupBy(groupBy, havingConditions, new HashMap<>());
-        SelectQueryOrderBy orderByObj = new SelectQueryOrderBy(orderBy);
-        SelectQueryLimitOffset limitOffset = new SelectQueryLimitOffset(limit, offset);
-        SelectQueryMetadata metadata = new SelectQueryMetadata(tableAliases, extraTableAliases, columnTypes);
-        
-        this.columns = core.getColumns();
-        this.aggregates = core.getAggregates();
-        this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
-        this.conditions = where.getConditions();
-        this.ftsPredicates = List.of();
-        this.jsonbPredicates = List.of();
-        this.jsonbProjections = List.of();
-        this.functionCalls = List.of();
-        this.snippetFunctions = List.of();
-        this.joins = joinsObj.getJoins();
-        this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
-        this.limit = limitOffset.getLimit();
-        this.offset = limitOffset.getOffset();
-        this.orderBy = orderByObj.getOrderBy();
-        this.groupBy = groupByObj.getGroupBy();
-        this.havingConditions = groupByObj.getHavingConditions();
-        this.tableAliases = metadata.getTableAliases();
-        this.groupBySubQueries = groupByObj.getGroupBySubQueries();
-        this.transactionId = UUID.randomUUID(); // Генерируем UUID, если он не передан
-        // Добавляем tableAlias в tableAliases, если он не null
-        String aliasFromCore = core.getTableAlias();
-        if (aliasFromCore != null && !aliasFromCore.isEmpty()) {
-            this.tableAliases.put(aliasFromCore, this.mainTableName);
-        }
-        // Добавляем mainTableName в tableAliases
-        this.tableAliases.putIfAbsent(this.mainTableName, this.mainTableName);
-        // Обрабатываем extraTableAliases
-        Map<String, String> extra = metadata.getExtraTableAliases();
-        if (!extra.isEmpty()) {
-            this.tableAliases.putAll(extra);
-        }
-        // Use provided JSON configuration or default
-        this.jsonConfig = jsonConfig != null ? jsonConfig : diesel.storage.json.JsonParserConfig.defaults();
-    }
-
-    /**
      * Creates a SELECT query over the given table, including any subqueries in
      * the GROUP BY clause. Use {@link #builder()} to construct an instance
      * (java:S107, Prompt 32).
      */
-    private SelectQuery(SelectQueryCore core, SelectQueryJoins joins,
-                        SelectQueryWhere where, SelectQueryGroupBy groupBy,
-                        SelectQueryOrderBy orderBy, SelectQueryLimitOffset limitOffset,
-                        SelectQueryMetadata metadata, diesel.storage.json.JsonParserConfig jsonConfig,
-                        List<QueryParser.WindowFunctionCall> windowFunctions) {
+    private record QueryState(SelectQueryCore core, SelectQueryJoins joins,
+                              SelectQueryWhere where, SelectQueryGroupBy groupBy,
+                              SelectQueryOrderBy orderBy, SelectQueryLimitOffset limitOffset,
+                              SelectQueryMetadata metadata,
+                              diesel.storage.json.JsonParserConfig jsonConfig,
+                              List<QueryParser.WindowFunctionCall> windowFunctions) {
+    }
+
+    private SelectQuery(QueryState state) {
+        SelectQueryCore core = state.core();
+        SelectQueryJoins joins = state.joins();
+        SelectQueryWhere where = state.where();
+        SelectQueryGroupBy groupBy = state.groupBy();
+        SelectQueryOrderBy orderBy = state.orderBy();
+        SelectQueryLimitOffset limitOffset = state.limitOffset();
+        SelectQueryMetadata metadata = state.metadata();
+        List<QueryParser.WindowFunctionCall> windowFunctions = state.windowFunctions();
         this.columns = core.getColumns();
         this.aggregates = core.getAggregates();
         this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
@@ -676,7 +599,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             this.tableAliases.putAll(extra);
         }
         // Use provided JSON configuration or default
-        this.jsonConfig = jsonConfig != null ? jsonConfig : diesel.storage.json.JsonParserConfig.defaults();
+        this.jsonConfig = state.jsonConfig() != null
+                ? state.jsonConfig() : diesel.storage.json.JsonParserConfig.defaults();
     }
 
     /**
@@ -795,17 +719,31 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         private final List<QueryParser.SnippetFunction> snippetFunctions;
         private final List<SqlMarker> sqlMarkers;
 
+        /** Parameter object grouping all SELECT query metadata fields. */
+        public record MetadataSpec(Map<String, String> tableAliases,
+                                   Map<String, String> extraTableAliases,
+                                   Map<String, Class<?>> columnTypes,
+                                   List<FtsPredicate> ftsPredicates,
+                                   List<QueryParser.SnippetFunction> snippetFunctions,
+                                   List<JsonbPredicate> jsonbPredicates,
+                                   List<JsonbProjection> jsonbProjections,
+                                   List<FunctionCall> functionCalls,
+                                   List<SqlMarker> sqlMarkers) {
+        }
+
         public SelectQueryMetadata(Map<String, String> tableAliases,
                                    Map<String, String> extraTableAliases,
                                    Map<String, Class<?>> columnTypes) {
-            this(tableAliases, extraTableAliases, columnTypes, List.of(), List.of(), List.of(), List.of());
+            this(new MetadataSpec(tableAliases, extraTableAliases, columnTypes, List.of(), List.of(),
+                    List.of(), List.of(), List.of(), List.of()));
         }
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
                                    Map<String, String> extraTableAliases,
                                    Map<String, Class<?>> columnTypes,
                                    List<FtsPredicate> ftsPredicates) {
-            this(tableAliases, extraTableAliases, columnTypes, ftsPredicates, List.of(), List.of(), List.of());
+            this(new MetadataSpec(tableAliases, extraTableAliases, columnTypes, ftsPredicates, List.of(),
+                    List.of(), List.of(), List.of(), List.of()));
         }
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
@@ -813,8 +751,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                                    Map<String, Class<?>> columnTypes,
                                    List<FtsPredicate> ftsPredicates,
                                    List<QueryParser.SnippetFunction> snippetFunctions) {
-            this(tableAliases, extraTableAliases, columnTypes, ftsPredicates, snippetFunctions,
-                    List.of(), List.of());
+            this(new MetadataSpec(tableAliases, extraTableAliases, columnTypes, ftsPredicates,
+                    snippetFunctions, List.of(), List.of(), List.of(), List.of()));
         }
 
         public SelectQueryMetadata(Map<String, String> tableAliases,
@@ -824,40 +762,24 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
                                    List<QueryParser.SnippetFunction> snippetFunctions,
                                    List<JsonbPredicate> jsonbPredicates,
                                    List<JsonbProjection> jsonbProjections) {
-            this(tableAliases, extraTableAliases, columnTypes, ftsPredicates, snippetFunctions,
-                    jsonbPredicates, jsonbProjections, List.of());
+            this(new MetadataSpec(tableAliases, extraTableAliases, columnTypes, ftsPredicates,
+                    snippetFunctions, jsonbPredicates, jsonbProjections, List.of(), List.of()));
         }
 
-        public SelectQueryMetadata(Map<String, String> tableAliases,
-                                   Map<String, String> extraTableAliases,
-                                   Map<String, Class<?>> columnTypes,
-                                   List<FtsPredicate> ftsPredicates,
-                                   List<QueryParser.SnippetFunction> snippetFunctions,
-                                   List<JsonbPredicate> jsonbPredicates,
-                                   List<JsonbProjection> jsonbProjections,
-                                   List<FunctionCall> functionCalls) {
-            this(tableAliases, extraTableAliases, columnTypes, ftsPredicates, snippetFunctions,
-                    jsonbPredicates, jsonbProjections, functionCalls, List.of());
-        }
-
-        public SelectQueryMetadata(Map<String, String> tableAliases,
-                                   Map<String, String> extraTableAliases,
-                                   Map<String, Class<?>> columnTypes,
-                                   List<FtsPredicate> ftsPredicates,
-                                   List<QueryParser.SnippetFunction> snippetFunctions,
-                                   List<JsonbPredicate> jsonbPredicates,
-                                   List<JsonbProjection> jsonbProjections,
-                                   List<FunctionCall> functionCalls,
-                                   List<SqlMarker> sqlMarkers) {
-            this.tableAliases = tableAliases != null ? new HashMap<>(tableAliases) : new HashMap<>();
-            this.extraTableAliases = extraTableAliases != null ? new HashMap<>(extraTableAliases) : new HashMap<>();
-            this.columnTypes = columnTypes != null ? new HashMap<>(columnTypes) : new HashMap<>();
-            this.ftsPredicates = ftsPredicates != null ? List.copyOf(ftsPredicates) : List.of();
-            this.snippetFunctions = snippetFunctions != null ? List.copyOf(snippetFunctions) : List.of();
-            this.jsonbPredicates = jsonbPredicates != null ? List.copyOf(jsonbPredicates) : List.of();
-            this.jsonbProjections = jsonbProjections != null ? List.copyOf(jsonbProjections) : List.of();
-            this.functionCalls = functionCalls != null ? List.copyOf(functionCalls) : List.of();
-            this.sqlMarkers = sqlMarkers != null ? List.copyOf(sqlMarkers) : List.of();
+        public SelectQueryMetadata(MetadataSpec spec) {
+            this.tableAliases = spec.tableAliases() != null ? new HashMap<>(spec.tableAliases()) : new HashMap<>();
+            this.extraTableAliases = spec.extraTableAliases() != null
+                    ? new HashMap<>(spec.extraTableAliases()) : new HashMap<>();
+            this.columnTypes = spec.columnTypes() != null ? new HashMap<>(spec.columnTypes()) : new HashMap<>();
+            this.ftsPredicates = spec.ftsPredicates() != null ? List.copyOf(spec.ftsPredicates()) : List.of();
+            this.snippetFunctions = spec.snippetFunctions() != null
+                    ? List.copyOf(spec.snippetFunctions()) : List.of();
+            this.jsonbPredicates = spec.jsonbPredicates() != null
+                    ? List.copyOf(spec.jsonbPredicates()) : List.of();
+            this.jsonbProjections = spec.jsonbProjections() != null
+                    ? List.copyOf(spec.jsonbProjections()) : List.of();
+            this.functionCalls = spec.functionCalls() != null ? List.copyOf(spec.functionCalls()) : List.of();
+            this.sqlMarkers = spec.sqlMarkers() != null ? List.copyOf(spec.sqlMarkers()) : List.of();
         }
 
         public List<SqlMarker> getSqlMarkers() {
@@ -1052,11 +974,12 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             SelectQueryGroupBy groupByObj = new SelectQueryGroupBy(groupBy, havingConditions, groupBySubQueries);
             SelectQueryOrderBy orderByObj = new SelectQueryOrderBy(orderBy);
             SelectQueryLimitOffset limitOffset = new SelectQueryLimitOffset(limit, offset);
-            SelectQueryMetadata metadata = new SelectQueryMetadata(tableAliases, extraTableAliases, columnTypes,
-                    ftsPredicates, snippetFunctions, jsonbPredicates, jsonbProjections, functionCalls, sqlMarkers);
-            
-            return new SelectQuery(core, joinsObj, where, groupByObj, orderByObj, limitOffset, metadata, jsonConfig,
-                    windowFunctions);
+            SelectQueryMetadata metadata = new SelectQueryMetadata(new SelectQueryMetadata.MetadataSpec(
+                    tableAliases, extraTableAliases, columnTypes, ftsPredicates, snippetFunctions,
+                    jsonbPredicates, jsonbProjections, functionCalls, sqlMarkers));
+
+            return new SelectQuery(new QueryState(core, joinsObj, where, groupByObj, orderByObj,
+                    limitOffset, metadata, jsonConfig, windowFunctions));
         }
     }
 
@@ -2049,18 +1972,24 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         }
     }
 
-    private void emitUnmatchedOuterRows(FullOuterJoinExecutor.OuterMode mode,
+    private record UnmatchedOuterRowsContext(FullOuterJoinExecutor.OuterMode mode,
             List<Map<String, Object>> unmatchedMain, List<Map<String, Object>> unmatchedJoin,
             Table mainTable, QueryParser.JoinInfo join, Table joinTable,
             List<Map<String, Map<String, Object>>> newJoinedRows, JoinContext ctx) {
+    }
+
+    private void emitUnmatchedOuterRows(UnmatchedOuterRowsContext args) {
+        FullOuterJoinExecutor.OuterMode mode = args.mode();
         if (mode == FullOuterJoinExecutor.OuterMode.LEFT || mode == FullOuterJoinExecutor.OuterMode.FULL) {
-            for (Map<String, Object> row : unmatchedMain) {
-                emitOuterJoinUnmatched(mainTableName, row, join.tableName, joinTable, newJoinedRows, ctx);
+            for (Map<String, Object> row : args.unmatchedMain()) {
+                emitOuterJoinUnmatched(mainTableName, row, args.join().tableName, args.joinTable(),
+                        args.newJoinedRows(), args.ctx());
             }
         }
         if (mode == FullOuterJoinExecutor.OuterMode.RIGHT || mode == FullOuterJoinExecutor.OuterMode.FULL) {
-            for (Map<String, Object> row : unmatchedJoin) {
-                emitOuterJoinUnmatched(join.tableName, row, mainTableName, mainTable, newJoinedRows, ctx);
+            for (Map<String, Object> row : args.unmatchedJoin()) {
+                emitOuterJoinUnmatched(args.join().tableName, row, mainTableName, args.mainTable(),
+                        args.newJoinedRows(), args.ctx());
             }
         }
     }
@@ -2099,7 +2028,8 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         boolean probeIsMain = probeTableName.equals(mainTableName);
         List<Map<String, Object>> unmatchedMain = probeIsMain ? result.unmatchedProbe() : result.unmatchedBuild();
         List<Map<String, Object>> unmatchedJoin = probeIsMain ? result.unmatchedBuild() : result.unmatchedProbe();
-        emitUnmatchedOuterRows(mode, unmatchedMain, unmatchedJoin, mainTable, join, joinTable, newJoinedRows, ctx);
+        emitUnmatchedOuterRows(new UnmatchedOuterRowsContext(mode, unmatchedMain, unmatchedJoin,
+                mainTable, join, joinTable, newJoinedRows, ctx));
         LOGGER.debug("Outer join on {}: mode={}, matched={}, unmatchedMain={}, unmatchedJoin={}",
                 join.tableName, mode, result.matched().size(), unmatchedMain.size(), unmatchedJoin.size());
         return newJoinedRows;
@@ -6683,8 +6613,8 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         if (conditions != null) {
             ExpressionIndexMatch expressionMatch = findExpressionIndexMatch(conditions, table, tableName);
             if (expressionMatch != null) {
-                return new IndexScanPath(tableName, expressionMatch.canonicalKey(), false,
-                        Math.max(1, table.rowCount() / 100), 1, 4, 1, 0.01);
+                return new IndexScanPath(new IndexScanPath.Spec(tableName, expressionMatch.canonicalKey(),
+                        false, Math.max(1, table.rowCount() / 100), 1, 4, 1, 0.01));
             }
         }
         AccessPath path = COST_ESTIMATOR.choosePath(table, costFilters(tableName),

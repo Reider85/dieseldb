@@ -431,8 +431,9 @@ public class SubqueryParser {
         combinedColumnTypes.putAll(joinTable.getColumnTypes());
         tableAliases.put(joinTableName, joinTableName);
 
-        List<QueryParser.Condition> onConditions = parseOnConditions(joinType, onClause, currentTableName,
-                joinTableName, database, combinedColumnTypes, tableAliases, joinPart);
+        List<QueryParser.Condition> onConditions = parseOnConditions(new OnConditionsSpec(joinType,
+                onClause, currentTableName, joinTableName, database, combinedColumnTypes,
+                tableAliases, joinPart));
 
         joins.add(new QueryParser.JoinInfo(currentTableName, joinTableName, joinTableAlias, null, null, joinType, onConditions));
         return joinTableName;
@@ -455,8 +456,8 @@ public class SubqueryParser {
         }
         tableAliases.put(alias, alias);
         registerLateralColumns(subQuery, alias, combinedColumnTypes);
-        joins.add(new QueryParser.JoinInfo(currentTableName, alias, alias, null, null,
-                joinType, new ArrayList<>(), subQuery));
+        joins.add(new QueryParser.JoinInfo(new QueryParser.JoinInfo.JoinInfoSpec(currentTableName,
+                alias, alias, null, null, joinType, new ArrayList<>(), subQuery)));
         return alias;
     }
 
@@ -475,17 +476,21 @@ public class SubqueryParser {
         }
     }
 
-    private List<QueryParser.Condition> parseOnConditions(QueryParser.JoinType joinType, String onClause,
-                                                         String tableName, String joinTableName,
-                                                         Database database, Map<String, Class<?>> combinedColumnTypes,
-                                                         Map<String, String> tableAliases, String joinPart) {
-        if (joinType == QueryParser.JoinType.CROSS || onClause.isEmpty()) {
+    private record OnConditionsSpec(QueryParser.JoinType joinType, String onClause,
+                                    String tableName, String joinTableName,
+                                    Database database, Map<String, Class<?>> combinedColumnTypes,
+                                    Map<String, String> tableAliases, String joinPart) {
+    }
+
+    private List<QueryParser.Condition> parseOnConditions(OnConditionsSpec args) {
+        if (args.joinType() == QueryParser.JoinType.CROSS || args.onClause().isEmpty()) {
             return new ArrayList<>();
         }
-        List<QueryParser.Condition> onConditions = parseConditions(onClause, new ParseContext(tableName, database, joinPart, true,
-                combinedColumnTypes, tableAliases, new HashMap<>()));
+        List<QueryParser.Condition> onConditions = parseConditions(args.onClause(),
+                new ParseContext(args.tableName(), args.database(), args.joinPart(), true,
+                        args.combinedColumnTypes(), args.tableAliases(), new HashMap<>()));
         for (QueryParser.Condition cond : onConditions) {
-            validateJoinCondition(cond, tableName, joinTableName, tableAliases);
+            validateJoinCondition(cond, args.tableName(), args.joinTableName(), args.tableAliases());
         }
         return onConditions;
     }
@@ -818,14 +823,20 @@ public class SubqueryParser {
         return parseConditions(conditionStr, ctx);
     }
 
-    private void processGroupByAndHaving(String tableAndJoins, int groupByIndex, int orderByIndex,
-                                              int limitIndex, ParseContext ctx,
-                                              List<QueryParser.AggregateFunction> aggregates,
-                                              Map<String, String> groupBySubQueries,
-                                              List<String> groupBy,
-                                              List<QueryParser.HavingCondition> havingConditions) {
+    private record GroupByContext(String tableAndJoins, int groupByIndex, int orderByIndex,
+                                  int limitIndex, ParseContext ctx,
+                                  List<QueryParser.AggregateFunction> aggregates,
+                                  Map<String, String> groupBySubQueries,
+                                  List<String> groupBy,
+                                  List<QueryParser.HavingCondition> havingConditions) {
+    }
+
+    private void processGroupByAndHaving(GroupByContext args) {
+        String tableAndJoins = args.tableAndJoins();
+        int groupByIndex = args.groupByIndex();
+        ParseContext ctx = args.ctx();
         int groupByEndIndex = tableAndJoins.length();
-        int[] clauseIndices = {orderByIndex, limitIndex};
+        int[] clauseIndices = {args.orderByIndex(), args.limitIndex()};
         for (int idx : clauseIndices) {
             if (idx != -1 && idx > groupByIndex && idx < groupByEndIndex) {
                 groupByEndIndex = idx;
@@ -838,10 +849,10 @@ public class SubqueryParser {
             havingClause = groupByClause.substring(havingIndex + 6).trim();
             groupByClause = groupByClause.substring(0, havingIndex).trim();
         }
-        groupBy.addAll(parseGroupByClause(groupByClause, ctx.defaultTableName, ctx.database, ctx.combinedColumnTypes,
-                ctx.tableAliases, groupBySubQueries));
+        args.groupBy().addAll(parseGroupByClause(groupByClause, ctx.defaultTableName, ctx.database,
+                ctx.combinedColumnTypes, ctx.tableAliases, args.groupBySubQueries()));
         if (havingClause != null) {
-            havingConditions.addAll(parseHavingConditions(havingClause, ctx, aggregates));
+            args.havingConditions().addAll(parseHavingConditions(havingClause, ctx, args.aggregates()));
         }
     }
 
@@ -895,8 +906,8 @@ public class SubqueryParser {
         }
 
         if (groupByIndex != -1 && groupByIndex > whereIndex) {
-            processGroupByAndHaving(tableAndJoins, groupByIndex, orderByIndex, limitIndex, ctx, aggregates,
-                    groupBySubQueries, groupBy, havingConditions);
+            processGroupByAndHaving(new GroupByContext(tableAndJoins, groupByIndex, orderByIndex,
+                    limitIndex, ctx, aggregates, groupBySubQueries, groupBy, havingConditions));
         }
 
         if (orderByIndex != -1 && orderByIndex > whereIndex && orderByIndex > groupByIndex) {

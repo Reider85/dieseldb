@@ -80,9 +80,9 @@ public class LibpqProtocolTest {
     @Test
     void testEncodeRowDescription() {
         LibpqMessage.FieldDescription[] fields = {
-            new LibpqMessage.FieldDescription(0, "id", (short)0, (short)0, 0, (short)23, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "name", (short)0, (short)0, 0, (short)25, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "email", (short)0, (short)0, 0, (short)25, (short)0, (short)0)
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "id", (short)0, (short)0, 0, (short)23, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "name", (short)0, (short)0, 0, (short)25, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "email", (short)0, (short)0, 0, (short)25, (short)0, (short)0))
         };
         
         byte[] encoded = LibpqProtocol.encodeRowDescription(fields);

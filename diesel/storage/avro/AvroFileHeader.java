@@ -89,19 +89,23 @@ public final class AvroFileHeader {
     private final int compressionLevel;
     private final boolean metadataKeysPresent;
 
-    private AvroFileHeader(String engine, String database, String tableName,
-                           String formatVersion, int schemaVersion,
-                           Instant creationTimestamp, String compressionCodec,
-                           int compressionLevel, boolean metadataKeysPresent) {
-        this.engine = engine;
-        this.database = database;
-        this.tableName = tableName;
-        this.formatVersion = formatVersion;
-        this.schemaVersion = schemaVersion;
-        this.creationTimestamp = creationTimestamp;
-        this.compressionCodec = compressionCodec;
-        this.compressionLevel = compressionLevel;
-        this.metadataKeysPresent = metadataKeysPresent;
+    /** Parameter object grouping all header fields. */
+    private record Spec(String engine, String database, String tableName,
+                        String formatVersion, int schemaVersion,
+                        Instant creationTimestamp, String compressionCodec,
+                        int compressionLevel, boolean metadataKeysPresent) {
+    }
+
+    private AvroFileHeader(Spec spec) {
+        this.engine = spec.engine();
+        this.database = spec.database();
+        this.tableName = spec.tableName();
+        this.formatVersion = spec.formatVersion();
+        this.schemaVersion = spec.schemaVersion();
+        this.creationTimestamp = spec.creationTimestamp();
+        this.compressionCodec = spec.compressionCodec();
+        this.compressionLevel = spec.compressionLevel();
+        this.metadataKeysPresent = spec.metadataKeysPresent();
     }
 
     // ─── Accessors ──────────────────────────────────────────────────
@@ -236,8 +240,8 @@ public final class AvroFileHeader {
         int level = levelRaw == null
                 ? DEFAULT_COMPRESSION_LEVEL
                 : parseInt(KEY_COMPRESSION_LEVEL, levelRaw);
-        return new AvroFileHeader(engine, database, tableName, formatVersion,
-                schemaVersion, timestamp, codec, level, present);
+        return new AvroFileHeader(new Spec(engine, database, tableName, formatVersion,
+                schemaVersion, timestamp, codec, level, present));
     }
 
     private static String decode(Map<String, byte[]> meta, String key) {
@@ -372,8 +376,8 @@ public final class AvroFileHeader {
         }
 
         public AvroFileHeader build() {
-            return new AvroFileHeader(engine, database, tableName, formatVersion,
-                    schemaVersion, creationTimestamp, compressionCodec, compressionLevel, false);
+            return new AvroFileHeader(new Spec(engine, database, tableName, formatVersion,
+                    schemaVersion, creationTimestamp, compressionCodec, compressionLevel, false));
         }
     }
 

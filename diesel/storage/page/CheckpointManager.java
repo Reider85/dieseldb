@@ -60,48 +60,43 @@ public final class CheckpointManager implements AutoCloseable, CheckpointManager
     private Thread checkpointThread;
     private volatile long bytesAtLastCheckpoint;
 
+    /** Parameter object grouping checkpoint manager dependencies and options. */
+    public record Spec(WALManager walManager,
+                       BufferPoolFlusher bufferPoolFlusher,
+                       BufferPool bufferPool,
+                       TxStatusTracker txStatusTracker,
+                       long intervalMs,
+                       long maxWalBytes,
+                       boolean enabled,
+                       CheckpointStrategy strategy) {
+    }
+
     /**
      * Creates a checkpoint manager with the given dependencies and strategy.
-     *
-     * @param walManager the WAL manager (must not be null)
-     * @param bufferPoolFlusher the background flusher (nullable, direct pool flush used if null)
-     * @param bufferPool the buffer pool (must not be null)
-     * @param txStatusTracker transaction status tracker (nullable, empty list used if null)
-     * @param intervalMs checkpoint interval in milliseconds (must be positive)
-     * @param maxWalBytes maximum WAL bytes before triggering checkpoint (must be positive)
-     * @param enabled whether checkpointing is enabled
-     * @param strategy the checkpoint strategy (nullable, defaults to sharp for backward compatibility)
      */
-    public CheckpointManager(WALManager walManager,
-                             BufferPoolFlusher bufferPoolFlusher,
-                             BufferPool bufferPool,
-                             TxStatusTracker txStatusTracker,
-                             long intervalMs,
-                             long maxWalBytes,
-                             boolean enabled,
-                             CheckpointStrategy strategy) {
-        if (walManager == null) {
+    public CheckpointManager(Spec spec) {
+        if (spec.walManager() == null) {
             throw new IllegalArgumentException("WAL manager must not be null");
         }
-        if (bufferPool == null) {
+        if (spec.bufferPool() == null) {
             throw new IllegalArgumentException("Buffer pool must not be null");
         }
-        if (intervalMs <= 0) {
-            throw new IllegalArgumentException("Interval must be positive, got " + intervalMs);
+        if (spec.intervalMs() <= 0) {
+            throw new IllegalArgumentException("Interval must be positive, got " + spec.intervalMs());
         }
-        if (maxWalBytes <= 0) {
-            throw new IllegalArgumentException("Max WAL bytes must be positive, got " + maxWalBytes);
+        if (spec.maxWalBytes() <= 0) {
+            throw new IllegalArgumentException("Max WAL bytes must be positive, got " + spec.maxWalBytes());
         }
-        
-        this.walManager = walManager;
-        this.bufferPoolFlusher = bufferPoolFlusher;
-        this.bufferPool = bufferPool;
-        this.txStatusTracker = txStatusTracker;
-        this.intervalMs = intervalMs;
-        this.maxWalBytes = maxWalBytes;
-        this.enabled = enabled;
-        this.strategy = strategy != null ? strategy : createDefaultStrategy();
-        this.bytesAtLastCheckpoint = walManager.getTotalAppendedBytes();
+
+        this.walManager = spec.walManager();
+        this.bufferPoolFlusher = spec.bufferPoolFlusher();
+        this.bufferPool = spec.bufferPool();
+        this.txStatusTracker = spec.txStatusTracker();
+        this.intervalMs = spec.intervalMs();
+        this.maxWalBytes = spec.maxWalBytes();
+        this.enabled = spec.enabled();
+        this.strategy = spec.strategy() != null ? spec.strategy() : createDefaultStrategy();
+        this.bytesAtLastCheckpoint = spec.walManager().getTotalAppendedBytes();
     }
     
     /**
@@ -123,8 +118,8 @@ public final class CheckpointManager implements AutoCloseable, CheckpointManager
                              long intervalMs,
                              long maxWalBytes,
                              boolean enabled) {
-        this(walManager, bufferPoolFlusher, bufferPool, txStatusTracker, 
-             intervalMs, maxWalBytes, enabled, null); // null = default sharp strategy
+        this(new Spec(walManager, bufferPoolFlusher, bufferPool, txStatusTracker,
+                intervalMs, maxWalBytes, enabled, null)); // null = default sharp strategy
     }
     
     /**

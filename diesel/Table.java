@@ -3934,7 +3934,8 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
             RowVersionMeta meta = getRowVersionMeta(rowIndex);
             if (meta == null) {
                 // Bootstrap row being updated
-                meta = new RowVersionMeta(0, 0, 0, oldValues, false, false, false, txid, 0);
+                meta = new RowVersionMeta(new RowVersionMeta.Spec(0, 0, 0, oldValues,
+                    false, false, false, txid, 0));
                 setRowVersionMeta(rowIndex, meta);
             } else if (!(meta.isUncommittedInsert()
                     || (meta.hasUncommittedChanges() && meta.getOwnerTxid() == txid))) {

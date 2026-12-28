@@ -6,13 +6,20 @@ public final class IndexScanPath extends AccessPath {
     private final String indexColumn;
     private final boolean indexOnly;
 
-    public IndexScanPath(String table, String indexColumn, boolean indexOnly, long matchingRows,
-                         double indexPages, double randomPageCost, double seqPageCost, double cpuTupleCost) {
-        super(indexOnly ? Type.INDEX_ONLY_SCAN : Type.INDEX_SCAN, table, List.of(indexColumn), matchingRows,
-                indexOnly ? indexPages * seqPageCost : matchingRows * randomPageCost,
-                matchingRows * cpuTupleCost);
-        this.indexColumn = indexColumn;
-        this.indexOnly = indexOnly;
+    /** Parameter object grouping index scan cost inputs. */
+    public record Spec(String table, String indexColumn, boolean indexOnly, long matchingRows,
+                       double indexPages, double randomPageCost, double seqPageCost,
+                       double cpuTupleCost) {
+    }
+
+    public IndexScanPath(Spec spec) {
+        super(spec.indexOnly() ? Type.INDEX_ONLY_SCAN : Type.INDEX_SCAN, spec.table(),
+                List.of(spec.indexColumn()), spec.matchingRows(),
+                spec.indexOnly() ? spec.indexPages() * spec.seqPageCost()
+                        : spec.matchingRows() * spec.randomPageCost(),
+                spec.matchingRows() * spec.cpuTupleCost());
+        this.indexColumn = spec.indexColumn();
+        this.indexOnly = spec.indexOnly();
     }
 
     public String getIndexColumn() {

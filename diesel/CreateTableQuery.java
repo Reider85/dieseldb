@@ -29,6 +29,16 @@ class CreateTableQuery implements Query<Void> {
     private final Map<String, String> defaultConstraintNames;
     private final String tablespaceName;
 
+    /** Parameter object grouping all CREATE TABLE query fields. */
+    public record Spec(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
+                       String primaryKeyColumn, Map<String, Sequence> sequences,
+                       Map<String, String> columnCollations, PartitionInfo partitionInfo,
+                       List<ForeignKeyConstraint> foreignKeys, List<CheckConstraint> checkConstraints,
+                       Set<String> notNullColumns, Map<String, String> defaultExpressions,
+                       Map<String, String> notNullConstraintNames,
+                       Map<String, String> defaultConstraintNames, String tablespaceName) {
+    }
+
     /**
      * Creates a CREATE TABLE query with the given schema (no collations).
      *
@@ -39,7 +49,10 @@ class CreateTableQuery implements Query<Void> {
      * @param sequences        the sequences declared in the CREATE TABLE
      */
     public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes, String primaryKeyColumn, Map<String, Sequence> sequences) {
-        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, Collections.emptyMap(), null);
+        this(new Spec(tableName, columns, columnTypes, primaryKeyColumn, sequences,
+                Collections.emptyMap(), null, Collections.emptyList(), Collections.emptyList(),
+                Collections.emptySet(), Collections.emptyMap(), Collections.emptyMap(),
+                Collections.emptyMap(), null));
     }
 
     /**
@@ -56,7 +69,10 @@ class CreateTableQuery implements Query<Void> {
     public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
                             String primaryKeyColumn, Map<String, Sequence> sequences,
                             Map<String, String> columnCollations) {
-        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations, null);
+        this(new Spec(tableName, columns, columnTypes, primaryKeyColumn, sequences,
+                columnCollations, null, Collections.emptyList(), Collections.emptyList(),
+                Collections.emptySet(), Collections.emptyMap(), Collections.emptyMap(),
+                Collections.emptyMap(), null));
     }
 
     /**
@@ -74,74 +90,34 @@ class CreateTableQuery implements Query<Void> {
     public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
                             String primaryKeyColumn, Map<String, Sequence> sequences,
                             Map<String, String> columnCollations, PartitionInfo partitionInfo) {
-        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations,
-                partitionInfo, Collections.emptyList());
+        this(new Spec(tableName, columns, columnTypes, primaryKeyColumn, sequences,
+                columnCollations, partitionInfo, Collections.emptyList(), Collections.emptyList(),
+                Collections.emptySet(), Collections.emptyMap(), Collections.emptyMap(),
+                Collections.emptyMap(), null));
     }
 
-    public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, Sequence> sequences,
-                            Map<String, String> columnCollations, PartitionInfo partitionInfo,
-                            List<ForeignKeyConstraint> foreignKeys) {
-        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations,
-                partitionInfo, foreignKeys, Collections.emptyList());
-    }
-
-    public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, Sequence> sequences,
-                            Map<String, String> columnCollations, PartitionInfo partitionInfo,
-                            List<ForeignKeyConstraint> foreignKeys, List<CheckConstraint> checkConstraints) {
-        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations,
-                partitionInfo, foreignKeys, checkConstraints, Collections.emptySet(), Collections.emptyMap());
-    }
-
-    public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, Sequence> sequences,
-                            Map<String, String> columnCollations, PartitionInfo partitionInfo,
-                            List<ForeignKeyConstraint> foreignKeys, List<CheckConstraint> checkConstraints,
-                            Set<String> notNullColumns, Map<String, String> defaultExpressions) {
-        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations,
-                partitionInfo, foreignKeys, checkConstraints, notNullColumns, defaultExpressions,
-                Collections.emptyMap(), Collections.emptyMap());
-    }
-
-    public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, Sequence> sequences,
-                            Map<String, String> columnCollations, PartitionInfo partitionInfo,
-                            List<ForeignKeyConstraint> foreignKeys, List<CheckConstraint> checkConstraints,
-                            Set<String> notNullColumns, Map<String, String> defaultExpressions,
-                             Map<String, String> notNullConstraintNames,
-                             Map<String, String> defaultConstraintNames) {
-        this(tableName, columns, columnTypes, primaryKeyColumn, sequences, columnCollations,
-                partitionInfo, foreignKeys, checkConstraints, notNullColumns, defaultExpressions,
-                notNullConstraintNames, defaultConstraintNames, null);
-    }
-
-    public CreateTableQuery(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, Sequence> sequences,
-                            Map<String, String> columnCollations, PartitionInfo partitionInfo,
-                            List<ForeignKeyConstraint> foreignKeys, List<CheckConstraint> checkConstraints,
-                            Set<String> notNullColumns, Map<String, String> defaultExpressions,
-                            Map<String, String> notNullConstraintNames,
-                            Map<String, String> defaultConstraintNames, String tablespaceName) {
-        this.tableName = tableName;
-        this.columns = columns;
-        this.columnTypes = columnTypes;
-        this.primaryKeyColumn = primaryKeyColumn;
-        this.sequences = sequences;
-        this.columnCollations = columnCollations != null ? columnCollations : Collections.emptyMap();
-        this.partitionInfo = partitionInfo;
-        this.foreignKeys = foreignKeys == null ? Collections.emptyList() : List.copyOf(foreignKeys);
-        this.checkConstraints = checkConstraints == null
-                ? Collections.emptyList() : List.copyOf(checkConstraints);
-        this.notNullColumns = notNullColumns == null
-                ? Collections.emptySet() : Set.copyOf(notNullColumns);
-        this.defaultExpressions = defaultExpressions == null
-                ? Collections.emptyMap() : Map.copyOf(defaultExpressions);
-        this.notNullConstraintNames = notNullConstraintNames == null
-                ? Collections.emptyMap() : Map.copyOf(notNullConstraintNames);
-        this.defaultConstraintNames = defaultConstraintNames == null
-                ? Collections.emptyMap() : Map.copyOf(defaultConstraintNames);
-        this.tablespaceName = tablespaceName;
+    public CreateTableQuery(Spec spec) {
+        this.tableName = spec.tableName();
+        this.columns = spec.columns();
+        this.columnTypes = spec.columnTypes();
+        this.primaryKeyColumn = spec.primaryKeyColumn();
+        this.sequences = spec.sequences();
+        this.columnCollations = spec.columnCollations() != null
+                ? spec.columnCollations() : Collections.emptyMap();
+        this.partitionInfo = spec.partitionInfo();
+        this.foreignKeys = spec.foreignKeys() == null
+                ? Collections.emptyList() : List.copyOf(spec.foreignKeys());
+        this.checkConstraints = spec.checkConstraints() == null
+                ? Collections.emptyList() : List.copyOf(spec.checkConstraints());
+        this.notNullColumns = spec.notNullColumns() == null
+                ? Collections.emptySet() : Set.copyOf(spec.notNullColumns());
+        this.defaultExpressions = spec.defaultExpressions() == null
+                ? Collections.emptyMap() : Map.copyOf(spec.defaultExpressions());
+        this.notNullConstraintNames = spec.notNullConstraintNames() == null
+                ? Collections.emptyMap() : Map.copyOf(spec.notNullConstraintNames());
+        this.defaultConstraintNames = spec.defaultConstraintNames() == null
+                ? Collections.emptyMap() : Map.copyOf(spec.defaultConstraintNames());
+        this.tablespaceName = spec.tablespaceName();
     }
 
     public String getTablespaceName() {
@@ -254,10 +230,10 @@ class CreateTableQuery implements Query<Void> {
     @Override
     public Void execute(Table table) {
         Database database = table.getDatabase(); // Assuming Table has a method to get the Database
-        database.createTable(tableName, columns, columnTypes, primaryKeyColumn,
-                columnCollations, partitionInfo, foreignKeys, checkConstraints,
+        database.createTable(new Database.CreateTableSpec(tableName, columns, columnTypes,
+                primaryKeyColumn, columnCollations, partitionInfo, foreignKeys, checkConstraints,
                 notNullColumns, defaultExpressions, notNullConstraintNames, defaultConstraintNames,
-                tablespaceName);
+                tablespaceName));
         for (Map.Entry<String, Sequence> entry : sequences.entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());
         }

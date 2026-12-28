@@ -177,28 +177,32 @@ public final class WALConfig {
         }
         
         WALConfig build() {
-            return new WALConfig(walDir, maxSegmentSizeBytes, queueMaxSize, maxSegmentAgeMs,
-                               archiveDir, archiveRetentionDays, archiveIntervalMs,
-                               enabled, fsyncPolicy, groupWindowMs, groupMaxSize, recoveryCacheSizeBytes);
+            return new WALConfig(new Spec(walDir, maxSegmentSizeBytes, queueMaxSize, maxSegmentAgeMs,
+                    archiveDir, archiveRetentionDays, archiveIntervalMs,
+                    enabled, fsyncPolicy, groupWindowMs, groupMaxSize, recoveryCacheSizeBytes));
         }
     }
 
-    private WALConfig(Path walDir, long maxSegmentSizeBytes, long queueMaxSize, 
-                     long maxSegmentAgeMs, Path archiveDir, int archiveRetentionDays, long archiveIntervalMs,
-                     boolean enabled, FsyncPolicy fsyncPolicy, long groupWindowMs, int groupMaxSize,
-                     long recoveryCacheSizeBytes) {
-        this.walDir = walDir;
-        this.maxSegmentSizeBytes = maxSegmentSizeBytes;
-        this.queueMaxSize = queueMaxSize;
-        this.maxSegmentAgeMs = maxSegmentAgeMs;
-        this.archiveDir = archiveDir;
-        this.archiveRetentionDays = archiveRetentionDays;
-        this.archiveIntervalMs = archiveIntervalMs;
-        this.enabled = enabled;
-        this.fsyncPolicy = fsyncPolicy;
-        this.groupWindowMs = groupWindowMs;
-        this.groupMaxSize = groupMaxSize;
-        this.recoveryCacheSizeBytes = recoveryCacheSizeBytes;
+    /** Parameter object grouping all WAL configuration fields. */
+    public record Spec(Path walDir, long maxSegmentSizeBytes, long queueMaxSize,
+                       long maxSegmentAgeMs, Path archiveDir, int archiveRetentionDays,
+                       long archiveIntervalMs, boolean enabled, FsyncPolicy fsyncPolicy,
+                       long groupWindowMs, int groupMaxSize, long recoveryCacheSizeBytes) {
+    }
+
+    private WALConfig(Spec spec) {
+        this.walDir = spec.walDir();
+        this.maxSegmentSizeBytes = spec.maxSegmentSizeBytes();
+        this.queueMaxSize = spec.queueMaxSize();
+        this.maxSegmentAgeMs = spec.maxSegmentAgeMs();
+        this.archiveDir = spec.archiveDir();
+        this.archiveRetentionDays = spec.archiveRetentionDays();
+        this.archiveIntervalMs = spec.archiveIntervalMs();
+        this.enabled = spec.enabled();
+        this.fsyncPolicy = spec.fsyncPolicy();
+        this.groupWindowMs = spec.groupWindowMs();
+        this.groupMaxSize = spec.groupMaxSize();
+        this.recoveryCacheSizeBytes = spec.recoveryCacheSizeBytes();
     }
 
     /**
@@ -469,114 +473,30 @@ return new Builder()
      * @return the configuration
      */
     public static WALConfig of(Path walDir, long maxSegmentSizeBytes, long queueMaxSize,
-                               long maxSegmentAgeMs, Path archiveDir, int archiveRetentionDays, long archiveIntervalMs) {
-        if (maxSegmentSizeBytes < MIN_SEGMENT_SIZE_BYTES) {
-            throw new IllegalArgumentException(INVALID_MAX_SEGMENT_SIZE_MSG + MIN_SEGMENT_SIZE_BYTES);
-        }
-        if (queueMaxSize < MIN_QUEUE_MAX_SIZE) {
-            throw new IllegalArgumentException(INVALID_QUEUE_MAX_SIZE_MSG + MIN_QUEUE_MAX_SIZE);
-        }
-return new Builder()
-                .walDir(walDir)
-                .maxSegmentSizeBytes(maxSegmentSizeBytes)
-                .queueMaxSize(queueMaxSize)
-                .maxSegmentAgeMs(maxSegmentAgeMs)
-                .archiveDir(archiveDir)
-                .archiveRetentionDays(archiveRetentionDays)
-                .archiveIntervalMs(archiveIntervalMs)
-                .enabled(DEFAULT_ENABLED)
-                .fsyncPolicy(DEFAULT_FSYNC_POLICY)
-                .groupWindowMs(DEFAULT_GROUP_WINDOW_MS)
-                .groupMaxSize(DEFAULT_GROUP_MAX_SIZE)
-                .recoveryCacheSizeBytes(DEFAULT_RECOVERY_CACHE_SIZE_BYTES)
-                .build();
+                               long maxSegmentAgeMs, Path archiveDir, int archiveRetentionDays,
+                               long archiveIntervalMs) {
+        return of(new Spec(walDir, maxSegmentSizeBytes, queueMaxSize, maxSegmentAgeMs, archiveDir,
+                archiveRetentionDays, archiveIntervalMs, DEFAULT_ENABLED, DEFAULT_FSYNC_POLICY,
+                DEFAULT_GROUP_WINDOW_MS, DEFAULT_GROUP_MAX_SIZE, DEFAULT_RECOVERY_CACHE_SIZE_BYTES));
     }
 
     /**
-     * Creates a WALConfig with explicit values (for tests).
+     * Creates a WALConfig from a parameter object (for tests and explicit wiring).
      *
-     * @param walDir WAL directory
-     * @param maxSegmentSizeBytes max segment size in bytes
-     * @param queueMaxSize max queue size
-     * @param maxSegmentAgeMs max segment age in milliseconds (DISABLED to disable)
-     * @param archiveDir archive directory
-     * @param archiveRetentionDays archive retention in days (DISABLED to disable)
-     * @param archiveIntervalMs archive interval in milliseconds (DISABLED to disable daemon)
-     * @param enabled whether WAL is enabled
-     * @param fsyncPolicy the fsync policy
-     * @param groupWindowMs group commit window in milliseconds
-     * @param groupMaxSize maximum group size
+     * @param spec the full configuration values
      * @return the configuration
      */
-    public static WALConfig of(Path walDir, long maxSegmentSizeBytes, long queueMaxSize,
-                               long maxSegmentAgeMs, Path archiveDir, int archiveRetentionDays, long archiveIntervalMs,
-                               boolean enabled, FsyncPolicy fsyncPolicy, long groupWindowMs, int groupMaxSize) {
-        if (maxSegmentSizeBytes < MIN_SEGMENT_SIZE_BYTES) {
+    public static WALConfig of(Spec spec) {
+        if (spec.maxSegmentSizeBytes() < MIN_SEGMENT_SIZE_BYTES) {
             throw new IllegalArgumentException(INVALID_MAX_SEGMENT_SIZE_MSG + MIN_SEGMENT_SIZE_BYTES);
         }
-        if (queueMaxSize < MIN_QUEUE_MAX_SIZE) {
+        if (spec.queueMaxSize() < MIN_QUEUE_MAX_SIZE) {
             throw new IllegalArgumentException(INVALID_QUEUE_MAX_SIZE_MSG + MIN_QUEUE_MAX_SIZE);
         }
-return new Builder()
-                .walDir(walDir)
-                .maxSegmentSizeBytes(maxSegmentSizeBytes)
-                .queueMaxSize(queueMaxSize)
-                .maxSegmentAgeMs(maxSegmentAgeMs)
-                .archiveDir(archiveDir)
-                .archiveRetentionDays(archiveRetentionDays)
-                .archiveIntervalMs(archiveIntervalMs)
-                .enabled(enabled)
-                .fsyncPolicy(fsyncPolicy)
-                .groupWindowMs(groupWindowMs)
-                .groupMaxSize(groupMaxSize)
-                .recoveryCacheSizeBytes(DEFAULT_RECOVERY_CACHE_SIZE_BYTES)
-                .build();
-    }
-
-    /**
-     * Creates a WALConfig with explicit values (for tests).
-     *
-     * @param walDir WAL directory
-     * @param maxSegmentSizeBytes max segment size in bytes
-     * @param queueMaxSize max queue size
-     * @param maxSegmentAgeMs max segment age in milliseconds (DISABLED to disable)
-     * @param archiveDir archive directory
-     * @param archiveRetentionDays archive retention in days (DISABLED to disable)
-     * @param archiveIntervalMs archive interval in milliseconds (DISABLED to disable daemon)
-     * @param enabled whether WAL is enabled
-     * @param fsyncPolicy the fsync policy
-     * @param groupWindowMs group commit window in milliseconds
-     * @param groupMaxSize maximum group size
-     * @param recoveryCacheSizeBytes recovery cache size in bytes (0 to disable)
-     * @return the configuration
-     */
-    public static WALConfig of(Path walDir, long maxSegmentSizeBytes, long queueMaxSize,
-                               long maxSegmentAgeMs, Path archiveDir, int archiveRetentionDays, long archiveIntervalMs,
-                               boolean enabled, FsyncPolicy fsyncPolicy, long groupWindowMs, int groupMaxSize,
-                               long recoveryCacheSizeBytes) {
-        if (maxSegmentSizeBytes < MIN_SEGMENT_SIZE_BYTES) {
-            throw new IllegalArgumentException(INVALID_MAX_SEGMENT_SIZE_MSG + MIN_SEGMENT_SIZE_BYTES);
-        }
-        if (queueMaxSize < MIN_QUEUE_MAX_SIZE) {
-            throw new IllegalArgumentException(INVALID_QUEUE_MAX_SIZE_MSG + MIN_QUEUE_MAX_SIZE);
-        }
-        if (recoveryCacheSizeBytes < 0) {
+        if (spec.recoveryCacheSizeBytes() < 0) {
             throw new IllegalArgumentException("recoveryCacheSizeBytes must be >= 0");
         }
-return new Builder()
-                .walDir(walDir)
-                .maxSegmentSizeBytes(maxSegmentSizeBytes)
-                .queueMaxSize(queueMaxSize)
-                .maxSegmentAgeMs(maxSegmentAgeMs)
-                .archiveDir(archiveDir)
-                .archiveRetentionDays(archiveRetentionDays)
-                .archiveIntervalMs(archiveIntervalMs)
-                .enabled(enabled)
-                .fsyncPolicy(fsyncPolicy)
-                .groupWindowMs(groupWindowMs)
-                .groupMaxSize(groupMaxSize)
-                .recoveryCacheSizeBytes(recoveryCacheSizeBytes)
-                .build();
+        return new WALConfig(spec);
     }
 
     /**

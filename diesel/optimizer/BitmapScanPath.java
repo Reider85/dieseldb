@@ -12,12 +12,17 @@ public final class BitmapScanPath extends AccessPath {
 
     private final List<String> lookupColumns;
 
-    public BitmapScanPath(String table, List<String> columns, long matchingRows, long totalRows,
-                          double pages, double indexPages, double seqPageCost, double randomPageCost,
-                          double cpuTupleCost) {
-        this(table, columns, List.of(), matchingRows,
-                STARTUP_COST + indexPages * seqPageCost + bitmapPages(matchingRows, totalRows, pages) * randomPageCost,
-                matchingRows * cpuTupleCost);
+    /** Parameter object for the page-based cost constructor. */
+    public record CostSpec(String table, List<String> columns, long matchingRows, long totalRows,
+                           double pages, double indexPages, double seqPageCost,
+                           double randomPageCost, double cpuTupleCost) {
+    }
+
+    public BitmapScanPath(CostSpec spec) {
+        this(spec.table(), spec.columns(), List.of(), spec.matchingRows(),
+                STARTUP_COST + spec.indexPages() * spec.seqPageCost()
+                        + bitmapPages(spec.matchingRows(), spec.totalRows(), spec.pages()) * spec.randomPageCost(),
+                spec.matchingRows() * spec.cpuTupleCost());
     }
 
     /**

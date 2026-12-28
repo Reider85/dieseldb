@@ -22,24 +22,29 @@ public final class ForeignKeyConstraint implements Serializable, NamedConstraint
     private final ReferentialAction onUpdate;
     private final Boolean validated;
 
-    public ForeignKeyConstraint(String name, String childTable, String childColumn,
-                                String parentTable, String parentColumn,
-                                ReferentialAction onDelete, ReferentialAction onUpdate) {
-        this(name, childTable, childColumn, parentTable, parentColumn, onDelete, onUpdate, true);
+    /** Parameter object grouping all foreign key definition fields. */
+    public record Spec(String name, String childTable, String childColumn,
+                       String parentTable, String parentColumn,
+                       ReferentialAction onDelete, ReferentialAction onUpdate,
+                       boolean validated) {
     }
 
     public ForeignKeyConstraint(String name, String childTable, String childColumn,
                                 String parentTable, String parentColumn,
-                                ReferentialAction onDelete, ReferentialAction onUpdate,
-                                boolean validated) {
-        this.name = normalizeName(name);
-        this.childTable = normalizeIdentifier(childTable, "child table");
-        this.childColumn = normalizeIdentifier(childColumn, "child column");
-        this.parentTable = normalizeIdentifier(parentTable, "parent table");
-        this.parentColumn = normalizeIdentifier(parentColumn, "parent column");
-        this.onDelete = onDelete == null ? ReferentialAction.RESTRICT : onDelete;
-        this.onUpdate = onUpdate == null ? ReferentialAction.NO_ACTION : onUpdate;
-        this.validated = validated;
+                                ReferentialAction onDelete, ReferentialAction onUpdate) {
+        this(new Spec(name, childTable, childColumn, parentTable, parentColumn,
+                onDelete, onUpdate, true));
+    }
+
+    public ForeignKeyConstraint(Spec spec) {
+        this.name = normalizeName(spec.name());
+        this.childTable = normalizeIdentifier(spec.childTable(), "child table");
+        this.childColumn = normalizeIdentifier(spec.childColumn(), "child column");
+        this.parentTable = normalizeIdentifier(spec.parentTable(), "parent table");
+        this.parentColumn = normalizeIdentifier(spec.parentColumn(), "parent column");
+        this.onDelete = spec.onDelete() == null ? ReferentialAction.RESTRICT : spec.onDelete();
+        this.onUpdate = spec.onUpdate() == null ? ReferentialAction.NO_ACTION : spec.onUpdate();
+        this.validated = spec.validated();
     }
 
     private static String normalizeName(String name) {
@@ -102,8 +107,8 @@ public final class ForeignKeyConstraint implements Serializable, NamedConstraint
         if (isValidated() == newValidated && validated != null) {
             return this;
         }
-        return new ForeignKeyConstraint(name, childTable, childColumn, parentTable, parentColumn,
-                onDelete, onUpdate, newValidated);
+        return new ForeignKeyConstraint(new Spec(name, childTable, childColumn, parentTable,
+                parentColumn, onDelete, onUpdate, newValidated));
     }
 
     public String describe() {

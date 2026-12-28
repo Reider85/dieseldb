@@ -28,33 +28,38 @@ public final class Sequence {
     private final int cacheSize;
     private long highWater;
 
-    public Sequence(String name, long startValue, long increment, long minValue,
-                    long maxValue, boolean cycle, int cacheSize) {
-        this(name, startValue, increment, minValue, maxValue, cycle, cacheSize, startValue - increment);
+    /** Parameter object grouping all sequence definition fields. */
+    public record Spec(String name, long startValue, long increment, long minValue,
+                       long maxValue, boolean cycle, int cacheSize, long highWater) {
     }
 
     public Sequence(String name, long startValue, long increment, long minValue,
-                    long maxValue, boolean cycle, int cacheSize, long highWater) {
-        if (name == null || name.isBlank()) {
+                    long maxValue, boolean cycle, int cacheSize) {
+        this(new Spec(name, startValue, increment, minValue, maxValue, cycle, cacheSize,
+                startValue - increment));
+    }
+
+    public Sequence(Spec spec) {
+        if (spec.name() == null || spec.name().isBlank()) {
             throw new IllegalArgumentException("Sequence name is required");
         }
-        if (increment == 0) {
+        if (spec.increment() == 0) {
             throw new IllegalArgumentException("Sequence INCREMENT BY must not be zero");
         }
-        if (minValue > startValue || startValue > maxValue) {
+        if (spec.minValue() > spec.startValue() || spec.startValue() > spec.maxValue()) {
             throw new IllegalArgumentException("Sequence START WITH must be between MINVALUE and MAXVALUE");
         }
-        if (cacheSize < 1) {
+        if (spec.cacheSize() < 1) {
             throw new IllegalArgumentException("Sequence CACHE must be at least 1");
         }
-        this.name = name;
-        this.startValue = startValue;
-        this.increment = increment;
-        this.minValue = minValue;
-        this.maxValue = maxValue;
-        this.cycle = cycle;
-        this.cacheSize = cacheSize;
-        this.highWater = highWater;
+        this.name = spec.name();
+        this.startValue = spec.startValue();
+        this.increment = spec.increment();
+        this.minValue = spec.minValue();
+        this.maxValue = spec.maxValue();
+        this.cycle = spec.cycle();
+        this.cacheSize = spec.cacheSize();
+        this.highWater = spec.highWater();
     }
 
     public record Block(long first, long last) {
@@ -143,7 +148,7 @@ public final class Sequence {
             int cache = Integer.parseInt(String.valueOf(row.get(COL_CACHE)));
             String current = String.valueOf(row.get(COL_CURRENT));
             long high = current == null || current.isBlank() ? start - increment : Long.parseLong(current);
-            return new Sequence(name, start, increment, min, max, cycle, cache, high);
+            return new Sequence(new Spec(name, start, increment, min, max, cycle, cache, high));
         } catch (RuntimeException e) {
             return null;
         }

@@ -28,6 +28,17 @@ public final class SetOperationExecutor {
     private final String operationLabel;
     private final Set<List<Object>> seen = new HashSet<>();
 
+    /** Parameter object grouping all set-operation execution inputs. */
+    public record Spec(List<Supplier<Iterator<Map<String, Object>>>> branches,
+                       List<Boolean> distinct,
+                       List<SetOperator> operators,
+                       SetOperationSchema schema,
+                       List<SetOperationParser.SortKey> orderBy,
+                       Integer limit,
+                       Integer offset,
+                       long maxRows) {
+    }
+
     public SetOperationExecutor(List<Supplier<Iterator<Map<String, Object>>>> branches,
                                 List<Boolean> distinct,
                                 List<String> declaredColumns,
@@ -35,39 +46,22 @@ public final class SetOperationExecutor {
                                 Integer limit,
                                 Integer offset,
                                 long maxRows) {
-        this(branches, distinct, unionOperators(distinct.size()), declaredColumns, orderBy, limit, offset, maxRows);
+        this(new Spec(branches, distinct, unionOperators(distinct.size()),
+                new SetOperationSchema(declaredColumns), orderBy, limit, offset, maxRows));
     }
 
-    public SetOperationExecutor(List<Supplier<Iterator<Map<String, Object>>>> branches,
-                                List<Boolean> distinct,
-                                List<SetOperator> operators,
-                                List<String> declaredColumns,
-                                List<SetOperationParser.SortKey> orderBy,
-                                Integer limit,
-                                Integer offset,
-                                long maxRows) {
-        this(branches, distinct, operators, new SetOperationSchema(declaredColumns), orderBy, limit, offset, maxRows);
-    }
-
-    public SetOperationExecutor(List<Supplier<Iterator<Map<String, Object>>>> branches,
-                                List<Boolean> distinct,
-                                List<SetOperator> operators,
-                                SetOperationSchema schema,
-                                List<SetOperationParser.SortKey> orderBy,
-                                Integer limit,
-                                Integer offset,
-                                long maxRows) {
-        this.branches = List.copyOf(branches);
-        this.distinct = List.copyOf(distinct);
-        this.operators = Collections.unmodifiableList(new ArrayList<>(operators));
-        this.orderBy = List.copyOf(orderBy);
-        this.limit = limit;
-        this.offset = offset;
-        this.maxRows = maxRows;
-        this.schema = schema;
-        this.anyDistinct = distinct.contains(true);
+    public SetOperationExecutor(Spec spec) {
+        this.branches = List.copyOf(spec.branches());
+        this.distinct = List.copyOf(spec.distinct());
+        this.operators = Collections.unmodifiableList(new ArrayList<>(spec.operators()));
+        this.orderBy = List.copyOf(spec.orderBy());
+        this.limit = spec.limit();
+        this.offset = spec.offset();
+        this.maxRows = spec.maxRows();
+        this.schema = spec.schema();
+        this.anyDistinct = spec.distinct().contains(true);
         SetOperator firstOperator = null;
-        for (SetOperator operator : operators) {
+        for (SetOperator operator : spec.operators()) {
             if (operator != null) {
                 firstOperator = operator;
                 break;

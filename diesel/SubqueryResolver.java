@@ -68,8 +68,9 @@ public class SubqueryResolver {
             }
         }
 
-        return new QueryParser.SelectItems(columns, aggregates, subQueries, windowFunctions,
-                List.of(), List.of(), List.of(), columnAliases, diesel.expression.sql.SqlMarkerContext.current());
+        return new QueryParser.SelectItems(new QueryParser.SelectItems.SelectItemsSpec(columns, aggregates,
+                subQueries, windowFunctions, List.of(), List.of(), List.of(), columnAliases,
+                diesel.expression.sql.SqlMarkerContext.current()));
     }
 
     /**

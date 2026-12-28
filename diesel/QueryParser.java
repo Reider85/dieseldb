@@ -714,26 +714,34 @@ class QueryParser {
         List<Condition> onConditions;
         String lateralSubQuery;
 
+        /** Parameter object grouping all join descriptor fields. */
+        record JoinInfoSpec(String originalTable, String tableName, String alias,
+                            String leftColumn, String rightColumn, JoinType joinType,
+                            List<Condition> onConditions, String lateralSubQuery) {
+        }
+
         JoinInfo(String originalTable, String tableName, String alias, String leftColumn, String rightColumn, JoinType joinType) {
-            this(originalTable, tableName, alias, leftColumn, rightColumn, joinType, new ArrayList<>(), null);
+            this(new JoinInfoSpec(originalTable, tableName, alias, leftColumn, rightColumn,
+                    joinType, new ArrayList<>(), null));
         }
 
         JoinInfo(String originalTable, String tableName, String alias, String leftColumn, String rightColumn, JoinType joinType, List<Condition> onConditions) {
-            this(originalTable, tableName, alias, leftColumn, rightColumn, joinType, onConditions, null);
+            this(new JoinInfoSpec(originalTable, tableName, alias, leftColumn, rightColumn,
+                    joinType, onConditions, null));
         }
 
-        JoinInfo(String originalTable, String tableName, String alias, String leftColumn, String rightColumn, JoinType joinType, List<Condition> onConditions, String lateralSubQuery) {
-            Objects.requireNonNull(tableName, "JoinInfo tableName must not be null");
-            Objects.requireNonNull(joinType, "JoinInfo joinType must not be null");
-            Objects.requireNonNull(onConditions, "JoinInfo onConditions must not be null");
-            this.originalTable = originalTable;
-            this.tableName = tableName;
-            this.alias = alias;
-            this.leftColumn = leftColumn;
-            this.rightColumn = rightColumn;
-            this.joinType = joinType;
-            this.onConditions = onConditions;
-            this.lateralSubQuery = lateralSubQuery;
+        JoinInfo(JoinInfoSpec spec) {
+            Objects.requireNonNull(spec.tableName(), "JoinInfo tableName must not be null");
+            Objects.requireNonNull(spec.joinType(), "JoinInfo joinType must not be null");
+            Objects.requireNonNull(spec.onConditions(), "JoinInfo onConditions must not be null");
+            this.originalTable = spec.originalTable();
+            this.tableName = spec.tableName();
+            this.alias = spec.alias();
+            this.leftColumn = spec.leftColumn();
+            this.rightColumn = spec.rightColumn();
+            this.joinType = spec.joinType();
+            this.onConditions = spec.onConditions();
+            this.lateralSubQuery = spec.lateralSubQuery();
         }
 
         @Override
@@ -823,19 +831,24 @@ class QueryParser {
         final String alias;
         final String canonicalKey;
 
-        WindowFunctionCall(String functionName, int argument, String valueColumn, int offset,
-                           Object defaultValue, List<String> partitionColumns, List<OrderByInfo> orderBy,
-                           WindowFrameSpec frame, String alias, String canonicalKey) {
-            this.functionName = Objects.requireNonNull(functionName, "WindowFunctionCall name must not be null");
-            this.argument = argument;
-            this.valueColumn = valueColumn;
-            this.offset = offset;
-            this.defaultValue = defaultValue;
-            this.partitionColumns = List.copyOf(partitionColumns);
-            this.orderBy = List.copyOf(orderBy);
-            this.frame = Objects.requireNonNull(frame, "WindowFunctionCall frame must not be null");
-            this.alias = alias;
-            this.canonicalKey = Objects.requireNonNull(canonicalKey, "WindowFunctionCall key must not be null");
+        /** Parameter object grouping all window function call fields. */
+        record WindowCallSpec(String functionName, int argument, String valueColumn, int offset,
+                              Object defaultValue, List<String> partitionColumns,
+                              List<OrderByInfo> orderBy, WindowFrameSpec frame,
+                              String alias, String canonicalKey) {
+        }
+
+        WindowFunctionCall(WindowCallSpec spec) {
+            this.functionName = Objects.requireNonNull(spec.functionName(), "WindowFunctionCall name must not be null");
+            this.argument = spec.argument();
+            this.valueColumn = spec.valueColumn();
+            this.offset = spec.offset();
+            this.defaultValue = spec.defaultValue();
+            this.partitionColumns = List.copyOf(spec.partitionColumns());
+            this.orderBy = List.copyOf(spec.orderBy());
+            this.frame = Objects.requireNonNull(spec.frame(), "WindowFunctionCall frame must not be null");
+            this.alias = spec.alias();
+            this.canonicalKey = Objects.requireNonNull(spec.canonicalKey(), "WindowFunctionCall key must not be null");
         }
 
         String outputKey() {
@@ -920,28 +933,33 @@ class QueryParser {
         Map<String, String> columnAliases;
         List<SqlMarker> sqlMarkers;
 
-        SelectItems(List<String> columns, List<AggregateFunction> aggregates, List<SubQuery> subQueries,
-                    List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
-                    List<JsonbProjection> jsonbProjections, List<FunctionCall> functionCalls,
-                    Map<String, String> columnAliases, List<SqlMarker> sqlMarkers) {
-            Objects.requireNonNull(columns, "SelectItems columns must not be null");
-            Objects.requireNonNull(aggregates, "SelectItems aggregates must not be null");
-            Objects.requireNonNull(subQueries, "SelectItems subQueries must not be null");
-            Objects.requireNonNull(windowFunctions, "SelectItems windowFunctions must not be null");
-            Objects.requireNonNull(snippets, "SelectItems snippets must not be null");
-            Objects.requireNonNull(jsonbProjections, "SelectItems jsonbProjections must not be null");
-            Objects.requireNonNull(functionCalls, "SelectItems functionCalls must not be null");
-            Objects.requireNonNull(columnAliases, "SelectItems columnAliases must not be null");
-            Objects.requireNonNull(sqlMarkers, "SelectItems sqlMarkers must not be null");
-            this.sqlMarkers = sqlMarkers;
-            this.columns = columns;
-            this.aggregates = aggregates;
-            this.subQueries = subQueries;
-            this.windowFunctions = windowFunctions;
-            this.snippets = snippets;
-            this.jsonbProjections = jsonbProjections;
-            this.functionCalls = functionCalls;
-            this.columnAliases = columnAliases;
+        /** Parameter object grouping all SELECT item collections. */
+        record SelectItemsSpec(List<String> columns, List<AggregateFunction> aggregates,
+                               List<SubQuery> subQueries, List<WindowFunctionCall> windowFunctions,
+                               List<SnippetFunction> snippets, List<JsonbProjection> jsonbProjections,
+                               List<FunctionCall> functionCalls, Map<String, String> columnAliases,
+                               List<SqlMarker> sqlMarkers) {
+        }
+
+        SelectItems(SelectItemsSpec spec) {
+            Objects.requireNonNull(spec.columns(), "SelectItems columns must not be null");
+            Objects.requireNonNull(spec.aggregates(), "SelectItems aggregates must not be null");
+            Objects.requireNonNull(spec.subQueries(), "SelectItems subQueries must not be null");
+            Objects.requireNonNull(spec.windowFunctions(), "SelectItems windowFunctions must not be null");
+            Objects.requireNonNull(spec.snippets(), "SelectItems snippets must not be null");
+            Objects.requireNonNull(spec.jsonbProjections(), "SelectItems jsonbProjections must not be null");
+            Objects.requireNonNull(spec.functionCalls(), "SelectItems functionCalls must not be null");
+            Objects.requireNonNull(spec.columnAliases(), "SelectItems columnAliases must not be null");
+            Objects.requireNonNull(spec.sqlMarkers(), "SelectItems sqlMarkers must not be null");
+            this.sqlMarkers = spec.sqlMarkers();
+            this.columns = spec.columns();
+            this.aggregates = spec.aggregates();
+            this.subQueries = spec.subQueries();
+            this.windowFunctions = spec.windowFunctions();
+            this.snippets = spec.snippets();
+            this.jsonbProjections = spec.jsonbProjections();
+            this.functionCalls = spec.functionCalls();
+            this.columnAliases = spec.columnAliases();
         }
     }
 
@@ -2746,9 +2764,9 @@ class QueryParser {
         String actionText = matcher.group("actions");
         ForeignKeyConstraint.ReferentialAction[] actions = parseReferentialActions(actionText);
         boolean notValid = actionText != null && NOT_VALID_PATTERN.matcher(actionText).find();
-        return new ForeignKeyConstraint(
+        return new ForeignKeyConstraint(new ForeignKeyConstraint.Spec(
                 name, table, column, unquoteIdentifier(matcher.group("parent")), parentColumn,
-                actions[0], actions[1], !notValid);
+                actions[0], actions[1], !notValid));
     }
 
     /** One {@code KEY=VALUE} ALTER option token. */
@@ -3566,8 +3584,8 @@ class QueryParser {
         Matcher volatility = FUNCTION_VOLATILITY.matcher(original.substring(0, matcher.start(4)));
         FunctionVolatility kind = volatility.find()
                 ? FunctionVolatility.parse(volatility.group(1)) : FunctionVolatility.VOLATILE;
-        return new CreateFunctionQuery(name, args.names(), args.types(), result.type(), result.typeName(),
-                "SQL", kind, body, result.columns(), args.defaults());
+        return new CreateFunctionQuery(new CreateFunctionQuery.Spec(name, args.names(), args.types(),
+                result.type(), result.typeName(), "SQL", kind, body, result.columns(), args.defaults()));
     }
 
     private record FunctionArguments(List<String> names, List<Class<?>> types,
@@ -3863,9 +3881,10 @@ class QueryParser {
                 tableName, acc.columns, acc.columnTypes, acc.primaryKeyColumn, acc.sequences.keySet());
 
         String tablespaceName = readTablespaceName(original, lastParen);
-        return new CreateTableQuery(tableName, acc.columns, acc.columnTypes, acc.primaryKeyColumn,
-                acc.sequences, acc.columnCollations, null, foreignKeys, checkConstraints,
-                acc.notNullColumns, acc.defaultExpressions, acc.notNullNames, acc.defaultNames, tablespaceName);
+        return new CreateTableQuery(new CreateTableQuery.Spec(tableName, acc.columns, acc.columnTypes,
+                acc.primaryKeyColumn, acc.sequences, acc.columnCollations, null, foreignKeys,
+                checkConstraints, acc.notNullColumns, acc.defaultExpressions, acc.notNullNames,
+                acc.defaultNames, tablespaceName));
     }
 
     private static String readTablespaceName(String original, int lastParen) {
@@ -3914,9 +3933,10 @@ class QueryParser {
         LOGGER.info("Parsed CREATE PARTITIONED TABLE query: table={}, columns={}, types={}, primaryKey={}, partitionType={}, partitionColumn={}",
                 tableName, acc.columns, acc.columnTypes, acc.primaryKeyColumn, partitionInfo.type, partitionInfo.column);
 
-        return new CreateTableQuery(tableName, acc.columns, acc.columnTypes, acc.primaryKeyColumn, acc.sequences,
-                acc.columnCollations, partitionInfo, List.of(), checkConstraints,
-                acc.notNullColumns, acc.defaultExpressions, acc.notNullNames, acc.defaultNames);
+        return new CreateTableQuery(new CreateTableQuery.Spec(tableName, acc.columns, acc.columnTypes,
+                acc.primaryKeyColumn, acc.sequences, acc.columnCollations, partitionInfo, List.of(),
+                checkConstraints, acc.notNullColumns, acc.defaultExpressions, acc.notNullNames,
+                acc.defaultNames, null));
     }
 
     private static String requirePartitionByClause(String tableDef) {
@@ -4175,9 +4195,9 @@ class QueryParser {
         if (defaultName == null && defaultExpression != null) {
             defaultName = ConstraintNames.implicitDefault(tableName, colName);
         }
-        return new ColumnParseResult(colName, baseType, constraints, colParts,
-                isPrimaryKey, hasSequence, collation, notNull, defaultExpression,
-                notNullName, defaultName);
+        return new ColumnParseResult(new ColumnParseResult.ColumnParseSpec(colName, baseType,
+                constraints, colParts, isPrimaryKey, hasSequence, collation, notNull,
+                defaultExpression, notNullName, defaultName));
     }
 
     private String extractNamedOptionName(String tail, Pattern pattern) {
@@ -4294,21 +4314,25 @@ class QueryParser {
         final String notNullName;
         final String defaultName;
 
-        ColumnParseResult(String colName, String type, String constraints, String[] colParts,
-                          boolean isPrimaryKey, boolean hasSequence, String collation,
-                          boolean notNull, String defaultExpression,
-                          String notNullName, String defaultName) {
-            this.colName = colName;
-            this.type = type;
-            this.constraints = constraints;
-            this.colParts = colParts;
-            this.isPrimaryKey = isPrimaryKey;
-            this.hasSequence = hasSequence;
-            this.collation = collation;
-            this.notNull = notNull;
-            this.defaultExpression = defaultExpression;
-            this.notNullName = notNullName;
-            this.defaultName = defaultName;
+        /** Parameter object grouping all parsed column fields. */
+        record ColumnParseSpec(String colName, String type, String constraints, String[] colParts,
+                               boolean isPrimaryKey, boolean hasSequence, String collation,
+                               boolean notNull, String defaultExpression,
+                               String notNullName, String defaultName) {
+        }
+
+        ColumnParseResult(ColumnParseSpec spec) {
+            this.colName = spec.colName();
+            this.type = spec.type();
+            this.constraints = spec.constraints();
+            this.colParts = spec.colParts();
+            this.isPrimaryKey = spec.isPrimaryKey();
+            this.hasSequence = spec.hasSequence();
+            this.collation = spec.collation();
+            this.notNull = spec.notNull();
+            this.defaultExpression = spec.defaultExpression();
+            this.notNullName = spec.notNullName();
+            this.defaultName = spec.defaultName();
         }
     }
 
@@ -5551,16 +5575,17 @@ LOGGER.error("Несбалансированные скобки в запрос�
 
         for (String item : selectItems) {
             String trimmedItem = item.trim();
-            parseSingleSelectItem(trimmedItem, aggPattern, columnPattern, subQueryPattern,
-                    columns, aggregates, subQueries, windowFunctions, snippets, jsonbProjections,
-                    functionCalls, columnAliases, database);
+            parseSingleSelectItem(new SelectItemContext(trimmedItem, aggPattern, columnPattern,
+                    subQueryPattern, columns, aggregates, subQueries, windowFunctions, snippets,
+                    jsonbProjections, functionCalls, columnAliases, database));
         }
         for (SqlMarker sqlMarker : SqlMarkerContext.current()) {
             columnAliases.putIfAbsent(sqlMarker.key(), sqlMarker.key());
         }
 
-        return new SelectItems(columns, aggregates, subQueries, windowFunctions, snippets,
-                jsonbProjections, functionCalls, columnAliases, SqlMarkerContext.current());
+        return new SelectItems(new SelectItems.SelectItemsSpec(columns, aggregates, subQueries,
+                windowFunctions, snippets, jsonbProjections, functionCalls, columnAliases,
+                SqlMarkerContext.current()));
     }
 
     private static boolean isTypeProjectionColumn(Database database, String column, boolean bit) {
@@ -5580,15 +5605,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         return false;
     }
 
-    private void parseSingleSelectItem(String trimmedItem, Pattern aggPattern, Pattern columnPattern,
-                                       Pattern subQueryPattern, List<String> columns,
-                                       List<AggregateFunction> aggregates, List<SubQuery> subQueries,
-                                       List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
-                                       List<JsonbProjection> jsonbProjections, List<FunctionCall> functionCalls,
-                                       Map<String, String> columnAliases, Database database) {
-        SelectItemContext ctx = new SelectItemContext(trimmedItem, aggPattern, columnPattern, subQueryPattern,
-                columns, aggregates, subQueries, windowFunctions, snippets, jsonbProjections,
-                functionCalls, columnAliases, database);
+    private void parseSingleSelectItem(SelectItemContext ctx) {
         if (tryParseSpecialFunctionItems(ctx)) {
             return;
         }
@@ -5598,42 +5615,12 @@ LOGGER.error("Несбалансированные скобки в запрос�
         tryParseStandardSelectItem(ctx);
     }
 
-    private final class SelectItemContext {
-        final String trimmedItem;
-        final Pattern aggPattern;
-        final Pattern columnPattern;
-        final Pattern subQueryPattern;
-        final List<String> columns;
-        final List<AggregateFunction> aggregates;
-        final List<SubQuery> subQueries;
-        final List<WindowFunctionCall> windowFunctions;
-        final List<SnippetFunction> snippets;
-        final List<JsonbProjection> jsonbProjections;
-        final List<FunctionCall> functionCalls;
-        final Map<String, String> columnAliases;
-        final Database database;
-
-        SelectItemContext(String trimmedItem, Pattern aggPattern, Pattern columnPattern,
-                          Pattern subQueryPattern, List<String> columns,
-                          List<AggregateFunction> aggregates, List<SubQuery> subQueries,
-                          List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
-                          List<JsonbProjection> jsonbProjections, List<FunctionCall> functionCalls,
-                          Map<String, String> columnAliases, Database database) {
-            this.trimmedItem = trimmedItem;
-            this.aggPattern = aggPattern;
-            this.columnPattern = columnPattern;
-            this.subQueryPattern = subQueryPattern;
-            this.columns = columns;
-            this.aggregates = aggregates;
-            this.subQueries = subQueries;
-            this.windowFunctions = windowFunctions;
-            this.snippets = snippets;
-            this.jsonbProjections = jsonbProjections;
-            this.functionCalls = functionCalls;
-            this.columnAliases = columnAliases;
-            this.database = database;
-        }
-
+    private record SelectItemContext(String trimmedItem, Pattern aggPattern, Pattern columnPattern,
+                                     Pattern subQueryPattern, List<String> columns,
+                                     List<AggregateFunction> aggregates, List<SubQuery> subQueries,
+                                     List<WindowFunctionCall> windowFunctions, List<SnippetFunction> snippets,
+                                     List<JsonbProjection> jsonbProjections, List<FunctionCall> functionCalls,
+                                     Map<String, String> columnAliases, Database database) {
         void addProjectedColumn(String resultKey, String alias) {
             columns.add(resultKey + " AS " + alias);
             columnAliases.put(resultKey, alias);
@@ -5663,24 +5650,24 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private void tryParseStandardSelectItem(SelectItemContext ctx) {
-        WindowFunctionCall windowCall = parseWindowFunctionItem(ctx.trimmedItem);
+        WindowFunctionCall windowCall = parseWindowFunctionItem(ctx.trimmedItem());
         if (windowCall != null) {
-            ctx.windowFunctions.add(windowCall);
+            ctx.windowFunctions().add(windowCall);
             return;
         }
         if (tryParseAggregateItem(ctx)) {
             return;
         }
-        Matcher subQueryMatcher = ctx.subQueryPattern.matcher(ctx.trimmedItem);
+        Matcher subQueryMatcher = ctx.subQueryPattern().matcher(ctx.trimmedItem());
         if (subQueryMatcher.matches()) {
-            parseSelectSubQuery(ctx.trimmedItem, subQueryMatcher, ctx.subQueries, ctx.columnAliases, ctx.database);
+            parseSelectSubQuery(ctx.trimmedItem(), subQueryMatcher, ctx.subQueries(), ctx.columnAliases(), ctx.database());
             return;
         }
-        Matcher columnMatcher = ctx.columnPattern.matcher(ctx.trimmedItem);
+        Matcher columnMatcher = ctx.columnPattern().matcher(ctx.trimmedItem());
         if (columnMatcher.matches()) {
-            parseSelectColumn(columnMatcher, ctx.columns, ctx.columnAliases);
-        } else if (ctx.trimmedItem.equals("*")) {
-            ctx.columns.add("*");
+            parseSelectColumn(columnMatcher, ctx.columns(), ctx.columnAliases());
+        } else if (ctx.trimmedItem().equals("*")) {
+            ctx.columns().add("*");
             LOGGER.debug("\u0420азобран столбец: *");
         } else {
             addSqlMarkerColumn(ctx);
@@ -5689,37 +5676,37 @@ LOGGER.error("Несбалансированные скобки в запрос�
 
     private static void addSqlMarkerColumn(SelectItemContext ctx) {
         SqlMarker sqlMarker = SqlMarkerContext.current().stream()
-                .filter(m -> m.expressionText().equals(ctx.trimmedItem))
+                .filter(m -> m.expressionText().equals(ctx.trimmedItem()))
                 .findFirst().orElse(null);
         if (sqlMarker == null) {
-            throw new IllegalArgumentException("Недопустимый элемент SELECT: " + ctx.trimmedItem);
+            throw new IllegalArgumentException("Недопустимый элемент SELECT: " + ctx.trimmedItem());
         }
-        ctx.columns.add(sqlMarker.key());
-        ctx.columnAliases.putIfAbsent(sqlMarker.key(), sqlMarker.key());
+        ctx.columns().add(sqlMarker.key());
+        ctx.columnAliases().putIfAbsent(sqlMarker.key(), sqlMarker.key());
     }
 
     private boolean tryParseStoredFunctionItem(SelectItemContext ctx) {
-        Matcher functionItem = SELECT_FUNCTION_CALL_PATTERN.matcher(ctx.trimmedItem);
+        Matcher functionItem = SELECT_FUNCTION_CALL_PATTERN.matcher(ctx.trimmedItem());
         if (!functionItem.matches()) {
             return false;
         }
         String name = functionItem.group(1);
-        if (ctx.database == null || !ctx.database.getFunctionRegistry().hasFunction(name)) {
+        if (ctx.database() == null || !ctx.database().getFunctionRegistry().hasFunction(name)) {
             return false;
         }
         ResolvedFunctionCall resolved = resolveStoredFunctionCall(name, functionItem.group(2),
-                null, ctx.database, true);
+                null, ctx.database(), true);
         SqlFunction function = resolved.function();
-        String resultKey = "__FUNC_" + ctx.functionCalls.size();
+        String resultKey = "__FUNC_" + ctx.functionCalls().size();
         String alias = functionItem.group(3) == null
                 ? name : unquoteIdentifier(functionItem.group(3));
-        ctx.functionCalls.add(new FunctionCall(resultKey, alias, function, resolved.arguments()));
+        ctx.functionCalls().add(new FunctionCall(resultKey, alias, function, resolved.arguments()));
         ctx.addProjectedColumn(resultKey, alias);
         return true;
     }
 
     private boolean tryParseArrayConcatItem(SelectItemContext ctx) {
-        Matcher arrayConcatMatcher = ArraySql.CONCAT_ITEM.matcher(ctx.trimmedItem);
+        Matcher arrayConcatMatcher = ArraySql.CONCAT_ITEM.matcher(ctx.trimmedItem());
         if (!arrayConcatMatcher.matches()) {
             return false;
         }
@@ -5732,7 +5719,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private boolean tryParseTypeOperatorItems(SelectItemContext ctx) {
-        if (!hasTypeOperator(ctx.trimmedItem)) {
+        if (!hasTypeOperator(ctx.trimmedItem())) {
             return false;
         }
         return tryParseInetProjectionItem(ctx)
@@ -5741,12 +5728,12 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private boolean tryParseInetProjectionItem(SelectItemContext ctx) {
-        Matcher inetProjection = TypeOperatorSql.INET_PROJECTION_ITEM.matcher(ctx.trimmedItem);
+        Matcher inetProjection = TypeOperatorSql.INET_PROJECTION_ITEM.matcher(ctx.trimmedItem());
         if (!inetProjection.matches()) {
             return false;
         }
         String column = TypeOperatorSql.normalizeColumn(inetProjection.group(KIND_COLUMN));
-        if (!isTypeProjectionColumn(ctx.database, column, false)) {
+        if (!isTypeProjectionColumn(ctx.database(), column, false)) {
             return false;
         }
         String op = inetProjection.group("op");
@@ -5763,12 +5750,12 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private boolean tryParseBitNotProjectionItem(SelectItemContext ctx) {
-        Matcher bitNotProjection = TypeOperatorSql.BIT_NOT_PROJECTION_ITEM.matcher(ctx.trimmedItem);
+        Matcher bitNotProjection = TypeOperatorSql.BIT_NOT_PROJECTION_ITEM.matcher(ctx.trimmedItem());
         if (!bitNotProjection.matches()) {
             return false;
         }
         String column = TypeOperatorSql.normalizeColumn(bitNotProjection.group(KIND_COLUMN));
-        if (!isTypeProjectionColumn(ctx.database, column, true)) {
+        if (!isTypeProjectionColumn(ctx.database(), column, true)) {
             return false;
         }
         String alias = bitNotProjection.group(GROUP_ALIAS_KEY) == null
@@ -5778,12 +5765,12 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private boolean tryParseBitProjectionItem(SelectItemContext ctx) {
-        Matcher bitProjection = TypeOperatorSql.BIT_PROJECTION_ITEM.matcher(ctx.trimmedItem);
+        Matcher bitProjection = TypeOperatorSql.BIT_PROJECTION_ITEM.matcher(ctx.trimmedItem());
         if (!bitProjection.matches()) {
             return false;
         }
         String column = TypeOperatorSql.normalizeColumn(bitProjection.group(KIND_COLUMN));
-        if (!isTypeProjectionColumn(ctx.database, column, true)) {
+        if (!isTypeProjectionColumn(ctx.database(), column, true)) {
             return false;
         }
         String op = bitProjection.group("op");
@@ -5800,7 +5787,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private boolean tryParseUuidFunctionItem(SelectItemContext ctx) {
-        Matcher uuidFunctionMatcher = JsonbSql.UUID_FUNCTION_ITEM.matcher(ctx.trimmedItem);
+        Matcher uuidFunctionMatcher = JsonbSql.UUID_FUNCTION_ITEM.matcher(ctx.trimmedItem());
         if (!uuidFunctionMatcher.matches()) {
             return false;
         }
@@ -5814,7 +5801,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private boolean tryParseJsonbSetItem(SelectItemContext ctx) {
-        Matcher jsonbSetMatcher = JsonbSql.JSONB_SET_ITEM.matcher(ctx.trimmedItem);
+        Matcher jsonbSetMatcher = JsonbSql.JSONB_SET_ITEM.matcher(ctx.trimmedItem());
         if (!jsonbSetMatcher.matches()) {
             return false;
         }
@@ -5828,7 +5815,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private boolean tryParseHasKeyItem(SelectItemContext ctx) {
-        Matcher hasKeyMatcher = JsonbSql.HAS_KEY_ITEM.matcher(ctx.trimmedItem);
+        Matcher hasKeyMatcher = JsonbSql.HAS_KEY_ITEM.matcher(ctx.trimmedItem());
         if (!hasKeyMatcher.matches()) {
             return false;
         }
@@ -5841,7 +5828,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private boolean tryParseExtractItem(SelectItemContext ctx) {
-        Matcher extractMatcher = JsonbSql.EXTRACT_ITEM.matcher(ctx.trimmedItem);
+        Matcher extractMatcher = JsonbSql.EXTRACT_ITEM.matcher(ctx.trimmedItem());
         if (!extractMatcher.matches()) {
             return false;
         }
@@ -5856,7 +5843,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private boolean tryParseSnippetItem(SelectItemContext ctx) {
-        Matcher snippetMatcher = SELECT_SNIPPET_PATTERN.matcher(ctx.trimmedItem);
+        Matcher snippetMatcher = SELECT_SNIPPET_PATTERN.matcher(ctx.trimmedItem());
         if (!snippetMatcher.matches()) {
             return false;
         }
@@ -5864,28 +5851,28 @@ LOGGER.error("Несбалансированные скобки в запрос�
         String terms = snippetMatcher.group(2).replace("''", "'");
         int maxLength = snippetMatcher.group(3) == null
                 ? Highlighter.DEFAULT_MAX_LENGTH : Integer.parseInt(snippetMatcher.group(3));
-        String resultKey = SelectQuery.FTS_SNIPPET_PREFIX + ctx.snippets.size();
+        String resultKey = SelectQuery.FTS_SNIPPET_PREFIX + ctx.snippets().size();
         String alias = snippetMatcher.group(4) == null
                 ? "snippet" : unquoteIdentifier(snippetMatcher.group(4));
-        ctx.snippets.add(new SnippetFunction(column, terms, maxLength, resultKey));
+        ctx.snippets().add(new SnippetFunction(column, terms, maxLength, resultKey));
         ctx.addProjectedColumn(resultKey, alias);
         return true;
     }
 
     private boolean tryParseRelevanceItem(SelectItemContext ctx) {
-        Matcher relevanceMatcher = SELECT_RELEVANCE_PATTERN.matcher(ctx.trimmedItem);
+        Matcher relevanceMatcher = SELECT_RELEVANCE_PATTERN.matcher(ctx.trimmedItem());
         if (!relevanceMatcher.matches()) {
             return false;
         }
         String alias = relevanceMatcher.group(1) == null
                 ? "relevance" : unquoteIdentifier(relevanceMatcher.group(1));
-        ctx.columns.add(SelectQuery.FTS_RELEVANCE_KEY + " AS " + alias);
-        ctx.columnAliases.put(SelectQuery.FTS_RELEVANCE_KEY, alias);
+        ctx.columns().add(SelectQuery.FTS_RELEVANCE_KEY + " AS " + alias);
+        ctx.columnAliases().put(SelectQuery.FTS_RELEVANCE_KEY, alias);
         return true;
     }
 
     private boolean tryParseAggregateItem(SelectItemContext ctx) {
-        Matcher aggMatcher = ctx.aggPattern.matcher(ctx.trimmedItem);
+        Matcher aggMatcher = ctx.aggPattern().matcher(ctx.trimmedItem());
         if (!aggMatcher.matches()) {
             return false;
         }
@@ -5895,11 +5882,11 @@ LOGGER.error("Несбалансированные скобки в запрос�
             arg = arg.substring(9).trim();
         }
         String alias = unquoteIdentifier(aggMatcher.group(3));
-        QueryParser.AggregateFunction aggregate = parseAggregateArg(aggMatcher.group(1), arg, alias, ctx.database);
+        QueryParser.AggregateFunction aggregate = parseAggregateArg(aggMatcher.group(1), arg, alias, ctx.database());
         aggregate.distinct = distinct;
-        ctx.aggregates.add(aggregate);
+        ctx.aggregates().add(aggregate);
         if (alias != null) {
-            ctx.columnAliases.putIfAbsent(aggregate.toString().replace(MessageConstants.SQL_AS_SPACED + alias, ""), alias);
+            ctx.columnAliases().putIfAbsent(aggregate.toString().replace(MessageConstants.SQL_AS_SPACED + alias, ""), alias);
         }
         return true;
     }
@@ -5924,9 +5911,9 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<String> partitionColumns = parseWindowPartitionColumns(over.clauseText());
 
         String canonicalKey = functionName + "(" + String.join(",", args) + ") OVER (" + overBody + ")";
-        return new WindowFunctionCall(functionName, windowArguments.argument, windowArguments.valueColumn,
-                windowArguments.offset, windowArguments.defaultValue, partitionColumns, orderBy, over.frame(),
-                alias, canonicalKey);
+        return new WindowFunctionCall(new WindowFunctionCall.WindowCallSpec(functionName,
+                windowArguments.argument, windowArguments.valueColumn, windowArguments.offset,
+                windowArguments.defaultValue, partitionColumns, orderBy, over.frame(), alias, canonicalKey));
     }
 
     private record WindowOverClause(WindowFrameSpec frame, String clauseText) {}
@@ -6263,12 +6250,13 @@ LOGGER.error("Несбалансированные скобки в запрос�
             }
 
             if (joinType == JoinType.CROSS) {
-                processCrossJoin(joinTableName, joinTableAlias, joinPart, joinTableTokens, database,
-                        combinedColumnTypes, tableAliases, joins, tableName, joinType, onConditions);
+                processCrossJoin(new CrossJoinSpec(joinTableName, joinTableAlias, joinPart,
+                        joinTableTokens, database, combinedColumnTypes, tableAliases, joins,
+                        tableName, joinType, onConditions));
             } else {
-                processStandardJoin(joinTableName, joinTableAlias, joinTypeStr, joinTableTokens,
-                        tableName, tableAndJoinsOriginal, database, combinedColumnTypes, tableAliases,
-                        joins, joinType);
+                processStandardJoin(new StandardJoinSpec(joinTableName, joinTableAlias, joinTypeStr,
+                        joinTableTokens, tableName, tableAndJoinsOriginal, database,
+                        combinedColumnTypes, tableAliases, joins, joinType));
             }
             tableName = joinTableName;
         }
@@ -6295,7 +6283,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
             throw new IllegalArgumentException(joinTypeStr + " subquery requires an alias: " + joinPart);
         }
         tableAliases.put(alias, alias);
-        joins.add(new JoinInfo(tableName, alias, alias, null, null, joinType, new ArrayList<>(), subQuery));
+        joins.add(new JoinInfo(new JoinInfo.JoinInfoSpec(tableName, alias, alias, null, null,
+                joinType, new ArrayList<>(), subQuery)));
         return alias;
     }
 
@@ -6323,52 +6312,69 @@ LOGGER.error("Несбалансированные скобки в запрос�
         return null;
     }
 
-    private void processCrossJoin(String joinTableName, String joinTableAlias, String joinPart,
-                                  String[] joinTableTokens, Database database,
-                                  Map<String, Class<?>> combinedColumnTypes, Map<String, String> tableAliases,
-                                  List<JoinInfo> joins, String tableName, JoinType joinType,
-                                  List<Condition> onConditions) {
-        Table joinTable = database.getTable(joinTableName);
+    private record CrossJoinSpec(String joinTableName, String joinTableAlias, String joinPart,
+                                 String[] joinTableTokens, Database database,
+                                 Map<String, Class<?>> combinedColumnTypes, Map<String, String> tableAliases,
+                                 List<JoinInfo> joins, String tableName, JoinType joinType,
+                                 List<Condition> onConditions) {
+    }
+
+    private void processCrossJoin(CrossJoinSpec args) {
+        String joinTableName = args.joinTableName();
+        String joinTableAlias = args.joinTableAlias();
+        String[] joinTableTokens = args.joinTableTokens();
+        Table joinTable = args.database().getTable(joinTableName);
         if (joinTable == null) {
             throw new IllegalArgumentException("Таблица соединения не найдена: " + joinTableName);
         }
-        combinedColumnTypes.putAll(joinTable.getColumnTypes());
-        tableAliases.put(joinTableName, joinTableName);
+        args.combinedColumnTypes().putAll(joinTable.getColumnTypes());
+        args.tableAliases().put(joinTableName, joinTableName);
         if (joinTableTokens.length > 1 && !joinTableTokens[1].trim().isEmpty()) {
             String remaining = joinTableTokens[1].trim();
             if (remaining.toUpperCase().contains(MessageConstants.SQL_ON_SPACED)) {
-                throw new IllegalArgumentException("CROSS JOIN не поддерживает ON: " + joinPart);
+                throw new IllegalArgumentException("CROSS JOIN не поддерживает ON: " + args.joinPart());
             }
         }
         LOGGER.debug("\u0420азобран CROSS JOIN: таблица={}, алиас={}", joinTableName, joinTableAlias);
-        joins.add(new JoinInfo(tableName, joinTableName, joinTableAlias, null, null, joinType, onConditions));
+        args.joins().add(new JoinInfo(args.tableName(), joinTableName, joinTableAlias, null, null,
+                args.joinType(), args.onConditions()));
     }
 
-    private void processStandardJoin(String joinTableName, String joinTableAlias, String joinTypeStr,
-                                     String[] joinTableTokens, String tableName, String tableAndJoinsOriginal,
-                                     Database database, Map<String, Class<?>> combinedColumnTypes,
-                                     Map<String, String> tableAliases, List<JoinInfo> joins, JoinType joinType) {
+    private record StandardJoinSpec(String joinTableName, String joinTableAlias, String joinTypeStr,
+                                    String[] joinTableTokens, String tableName,
+                                    String tableAndJoinsOriginal, Database database,
+                                    Map<String, Class<?>> combinedColumnTypes,
+                                    Map<String, String> tableAliases, List<JoinInfo> joins,
+                                    JoinType joinType) {
+    }
+
+    private void processStandardJoin(StandardJoinSpec args) {
+        String joinTableName = args.joinTableName();
+        String[] joinTableTokens = args.joinTableTokens();
+        String tableName = args.tableName();
         if (joinTableTokens.length != 2) {
-            throw new IllegalArgumentException("Недопустимый формат " + joinTypeStr + ": неверный ON");
+            throw new IllegalArgumentException("Недопустимый формат " + args.joinTypeStr() + ": неверный ON");
         }
         String onClause = joinTableTokens[1].trim();
 
-        Table joinTable = database.getTable(joinTableName);
+        Table joinTable = args.database().getTable(joinTableName);
         if (joinTable == null) {
             throw new IllegalArgumentException("Таблица соединения не найдена: " + joinTableName);
         }
-        combinedColumnTypes.putAll(joinTable.getColumnTypes());
-        tableAliases.put(joinTableName, joinTableName);
+        args.combinedColumnTypes().putAll(joinTable.getColumnTypes());
+        args.tableAliases().put(joinTableName, joinTableName);
 
-        List<Condition> onConditions = parseConditions(onClause, new ParseContext(tableName, database, tableAndJoinsOriginal, true,
-                combinedColumnTypes, tableAliases, new HashMap<>()));
+        List<Condition> onConditions = parseConditions(onClause,
+                new ParseContext(tableName, args.database(), args.tableAndJoinsOriginal(), true,
+                        args.combinedColumnTypes(), args.tableAliases(), new HashMap<>()));
 
         for (Condition cond : onConditions) {
-            validateJoinCondition(cond, tableName, joinTableName, tableAliases);
+            validateJoinCondition(cond, tableName, joinTableName, args.tableAliases());
         }
 
-        LOGGER.debug( "\u0420азобранные условия ON для {0}: {1}", new Object[]{joinTypeStr, onConditions});
-        joins.add(new JoinInfo(tableName, joinTableName, joinTableAlias, null, null, joinType, onConditions));
+        LOGGER.debug( "\u0420азобранные условия ON для {0}: {1}", new Object[]{args.joinTypeStr(), onConditions});
+        args.joins().add(new JoinInfo(tableName, joinTableName, args.joinTableAlias(), null, null,
+                args.joinType(), onConditions));
     }
 
     // Парсит тип соединения
@@ -6479,9 +6485,9 @@ LOGGER.error("Несбалансированные скобки в запрос�
         int groupByIndex = findClauseOutsideSubquery(tableAndJoinsOriginal, SqlKeywords.GROUP_BY);
         if (groupByIndex != -1) {
             Map<String, String> groupBySubQueries = new HashMap<>();
-            ParsedGroupBy parsedGroupBy = extractGroupBy(tableAndJoinsOriginal, groupByIndex,
-                    ctx.defaultTableName, ctx.database, ctx.combinedColumnTypes, ctx.tableAliases,
-                    ctx.columnAliases, groupBySubQueries, aggregates, ctx);
+            ParsedGroupBy parsedGroupBy = extractGroupBy(new GroupByExtractionSpec(tableAndJoinsOriginal,
+                    groupByIndex, ctx.defaultTableName, ctx.database, ctx.combinedColumnTypes,
+                    ctx.tableAliases, ctx.columnAliases, groupBySubQueries, aggregates, ctx));
             builder.setGroupBy(parsedGroupBy.groupBy, parsedGroupBy.havingConditions, groupBySubQueries);
         }
     }
@@ -6838,10 +6844,17 @@ LOGGER.error("Несбалансированные скобки в запрос�
     private record ParsedOrderBy(List<OrderByInfo> orderBy) {}
     private record ParsedLimitOffset(Integer limit, Integer offset) {}
 
-    private ParsedGroupBy extractGroupBy(String text, int groupByIndex, String tableName, Database database,
-            Map<String, Class<?>> combinedColumnTypes, Map<String, String> tableAliases,
-            Map<String, String> columnAliases, Map<String, String> groupBySubQueries,
-            List<AggregateFunction> aggregates, ParseContext ctx) {
+    private record GroupByExtractionSpec(String text, int groupByIndex, String tableName,
+                                         Database database, Map<String, Class<?>> combinedColumnTypes,
+                                         Map<String, String> tableAliases,
+                                         Map<String, String> columnAliases,
+                                         Map<String, String> groupBySubQueries,
+                                         List<AggregateFunction> aggregates, ParseContext ctx) {
+    }
+
+    private ParsedGroupBy extractGroupBy(GroupByExtractionSpec args) {
+        String text = args.text();
+        int groupByIndex = args.groupByIndex();
         int orderByIndex = findClauseOutsideSubquery(text, SqlKeywords.ORDER_BY);
         int limitIndex = findClauseOutsideSubquery(text, SqlKeywords.LIMIT);
         int endIndex = text.length();
@@ -6857,10 +6870,10 @@ LOGGER.error("Несбалансированные скобки в запрос�
             havingClause = groupByClause.substring(havingIndex + 6).trim();
             groupByClause = groupByClause.substring(0, havingIndex).trim();
         }
-        List<String> groupBy = parseGroupByClause(groupByClause, tableName, database,
-                combinedColumnTypes, tableAliases, columnAliases, groupBySubQueries);
+        List<String> groupBy = parseGroupByClause(groupByClause, args.tableName(), args.database(),
+                args.combinedColumnTypes(), args.tableAliases(), args.columnAliases(), args.groupBySubQueries());
         List<HavingCondition> havingConditions = havingClause != null
-                ? parseHavingConditions(havingClause, ctx, aggregates) : new ArrayList<>();
+                ? parseHavingConditions(havingClause, args.ctx(), args.aggregates()) : new ArrayList<>();
         return new ParsedGroupBy(groupBy, havingConditions, endIndex);
     }
 
@@ -7223,24 +7236,28 @@ LOGGER.error("Несбалансированные скобки в запрос�
         Pattern columnPattern = GROUP_BY_COLUMN_PATTERN;
 
         for (String item : items) {
-            addGroupByItem(item.trim(), groupBy, database, defaultTableName, combinedColumnTypes,
-                    tableAliases, columnAliases, groupBySubQueries, columnPattern);
+            addGroupByItem(new GroupByItemSpec(item.trim(), groupBy, database, defaultTableName,
+                    combinedColumnTypes, tableAliases, columnAliases, groupBySubQueries, columnPattern));
         }
         return groupBy;
     }
 
-    private void addGroupByItem(String trimmedItem, List<String> groupBy, Database database,
-                                String defaultTableName, Map<String, Class<?>> combinedColumnTypes,
-                                Map<String, String> tableAliases, Map<String, String> columnAliases,
-                                Map<String, String> groupBySubQueries, Pattern columnPattern) {
-        Matcher columnMatcher = columnPattern.matcher(trimmedItem);
+    private record GroupByItemSpec(String trimmedItem, List<String> groupBy, Database database,
+                                   String defaultTableName, Map<String, Class<?>> combinedColumnTypes,
+                                   Map<String, String> tableAliases, Map<String, String> columnAliases,
+                                   Map<String, String> groupBySubQueries, Pattern columnPattern) {
+    }
+
+    private void addGroupByItem(GroupByItemSpec args) {
+        String trimmedItem = args.trimmedItem();
+        Matcher columnMatcher = args.columnPattern().matcher(trimmedItem);
         if (!columnMatcher.matches()) {
             LOGGER.error("Недопустимый элемент GROUP BY: {}", trimmedItem);
             throw new IllegalArgumentException("Недопустимый элемент GROUP BY: " + trimmedItem);
         }
         String columnOrSubQuery = columnMatcher.group(1);
         if (isGroupBySubQuery(columnOrSubQuery)) {
-            addGroupBySubQuery(columnOrSubQuery, groupBy, database, groupBySubQueries);
+            addGroupBySubQuery(columnOrSubQuery, args.groupBy(), args.database(), args.groupBySubQueries());
             return;
         }
         String column = unquoteQualifiedIdentifier(columnOrSubQuery);
@@ -7249,10 +7266,10 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (column == null) {
             throw new IllegalArgumentException("Invalid GROUP BY column: " + trimmedItem);
         }
-        column = resolveGroupByAlias(column, columnAliases);
-        String normalizedColumn = normalizeColumnName(column, defaultTableName, tableAliases);
-        validateColumn(normalizedColumn, combinedColumnTypes);
-        groupBy.add(normalizedColumn);
+        column = resolveGroupByAlias(column, args.columnAliases());
+        String normalizedColumn = normalizeColumnName(column, args.defaultTableName(), args.tableAliases());
+        validateColumn(normalizedColumn, args.combinedColumnTypes());
+        args.groupBy().add(normalizedColumn);
     }
 
     private static boolean isGroupBySubQuery(String expression) {

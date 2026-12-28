@@ -46,12 +46,12 @@ public abstract class AbstractSetOperationQuery implements SetOperationQuery {
         long rowLimit = maxResultRowsOverridden ? maxResultRows : defaultMaxRows;
         SetOperationSchema schema = new SetOperationSchema(parsed.getColumnNames());
         List<Map<String, Object>> rows = evaluate(parsed.getExpression(), branchExecutor, schema);
-        return new SetOperationExecutor(
+        return new SetOperationExecutor(new SetOperationExecutor.Spec(
                 List.<Supplier<Iterator<Map<String, Object>>>>of(rows::iterator),
                 List.of(false),
                 Collections.singletonList(null),
                 schema,
-                parsed.getOrderBy(), parsed.getLimit(), parsed.getOffset(), rowLimit).execute();
+                parsed.getOrderBy(), parsed.getLimit(), parsed.getOffset(), rowLimit)).execute();
     }
 
     private static List<Map<String, Object>> evaluate(SetOperationPrecedence.Expression expression,
@@ -77,8 +77,8 @@ public abstract class AbstractSetOperationQuery implements SetOperationQuery {
                     };
                     suppliers.add(supplier);
                 }
-                yield new SetOperationExecutor(suppliers, distinct, operators, schema,
-                        List.of(), null, null, Long.MAX_VALUE).execute();
+                yield new SetOperationExecutor(new SetOperationExecutor.Spec(suppliers, distinct,
+                        operators, schema, List.of(), null, null, Long.MAX_VALUE)).execute();
             }
         };
     }

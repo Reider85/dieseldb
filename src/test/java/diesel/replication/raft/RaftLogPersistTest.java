@@ -36,11 +36,11 @@ public class RaftLogPersistTest extends BaseRaftTest {
         Path tempDir = createTempDirectory();
         tempDirs.add(tempDir);
         
-        RaftConfig config = new RaftConfig(
+        RaftConfig config = new RaftConfig(new RaftConfig.Spec(
             true, "node-1", List.of("node-1"),
             DEFAULT_ELECTION_TIMEOUT, DEFAULT_HEARTBEAT_INTERVAL, tempDir,
             5, 1024 * 1024, 10, false
-        );
+        ));
         
         raftConfigs.add(config);
         
@@ -101,11 +101,11 @@ public class RaftLogPersistTest extends BaseRaftTest {
             Path tempDir = createTempDirectory();
             tempDirs.add(tempDir);
             
-            RaftConfig config = new RaftConfig(
+            RaftConfig config = new RaftConfig(new RaftConfig.Spec(
                 true, "node-" + (i + 1), List.of("node-1", "node-2", "node-3"),
                 DEFAULT_ELECTION_TIMEOUT, DEFAULT_HEARTBEAT_INTERVAL, tempDir,
                 5, 1024 * 1024, 10, true
-            );
+            ));
             
             raftConfigs.add(config);
         }
@@ -377,11 +377,11 @@ public class RaftLogPersistTest extends BaseRaftTest {
             Path tempDir = createTempDirectory();
             tempDirs.add(tempDir);
             
-            RaftConfig config = new RaftConfig(
+            RaftConfig config = new RaftConfig(new RaftConfig.Spec(
                 true, "node-" + (i + 1), List.of("node-1", "node-2", "node-3"),
                 DEFAULT_ELECTION_TIMEOUT, DEFAULT_HEARTBEAT_INTERVAL, tempDir,
                 5, 1024 * 1024, 10, true
-            );
+            ));
             
             raftConfigs.add(config);
         }

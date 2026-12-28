@@ -36,43 +36,40 @@ public final class SqlFunction implements Serializable {
     private final List<ReturnColumn> returnColumns;
     private final Map<String, DefaultArgument> defaults;
 
-    public SqlFunction(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
-                       Class<?> returnType, String returnTypeName, String language, String bodySql) {
-        this(name, parameterNames, parameterTypes, returnType, returnTypeName, language,
-                FunctionVolatility.VOLATILE, bodySql);
-    }
-
-    public SqlFunction(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
-                       Class<?> returnType, String returnTypeName, String language,
-                       FunctionVolatility volatility, String bodySql) {
-        this(name, parameterNames, parameterTypes, returnType, returnTypeName, language, volatility,
-                bodySql, List.of(), Map.of());
-    }
-
-    public SqlFunction(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
+    /** Parameter object grouping all SQL function definition fields. */
+    public record Spec(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
                        Class<?> returnType, String returnTypeName, String language,
                        FunctionVolatility volatility, String bodySql,
                        List<ReturnColumn> returnColumns, Map<String, DefaultArgument> defaults) {
-        if (parameterNames.size() != parameterTypes.size()) {
+    }
+
+    public SqlFunction(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
+                       Class<?> returnType, String returnTypeName, String language, String bodySql) {
+        this(new Spec(name, parameterNames, parameterTypes, returnType, returnTypeName, language,
+                FunctionVolatility.VOLATILE, bodySql, List.of(), Map.of()));
+    }
+
+    public SqlFunction(Spec spec) {
+        if (spec.parameterNames().size() != spec.parameterTypes().size()) {
             throw new IllegalArgumentException("Function parameter names and types do not match");
         }
-        this.name = name;
-        this.parameterTypes = List.copyOf(parameterTypes);
+        this.name = spec.name();
+        this.parameterTypes = List.copyOf(spec.parameterTypes());
         Map<String, Class<?>> ordered = new LinkedHashMap<>();
-        for (int i = 0; i < parameterNames.size(); i++) {
-            ordered.put(parameterNames.get(i).toUpperCase(Locale.ROOT), parameterTypes.get(i));
+        for (int i = 0; i < spec.parameterNames().size(); i++) {
+            ordered.put(spec.parameterNames().get(i).toUpperCase(Locale.ROOT), spec.parameterTypes().get(i));
         }
         this.parameters = Collections.unmodifiableMap(ordered);
-        this.returnType = returnType;
-        this.returnTypeName = returnTypeName.toUpperCase(Locale.ROOT);
-        this.language = language;
-        this.volatility = volatility == null ? FunctionVolatility.VOLATILE : volatility;
-        this.bodySql = bodySql;
-        this.key = key(name, parameterTypes);
-        this.returnColumns = returnColumns == null ? List.of() : List.copyOf(returnColumns);
+        this.returnType = spec.returnType();
+        this.returnTypeName = spec.returnTypeName().toUpperCase(Locale.ROOT);
+        this.language = spec.language();
+        this.volatility = spec.volatility() == null ? FunctionVolatility.VOLATILE : spec.volatility();
+        this.bodySql = spec.bodySql();
+        this.key = key(spec.name(), spec.parameterTypes());
+        this.returnColumns = spec.returnColumns() == null ? List.of() : List.copyOf(spec.returnColumns());
         Map<String, DefaultArgument> orderedDefaults = new LinkedHashMap<>();
-        if (defaults != null) {
-            defaults.forEach((parameter, argument) ->
+        if (spec.defaults() != null) {
+            spec.defaults().forEach((parameter, argument) ->
                     orderedDefaults.put(parameter.toUpperCase(Locale.ROOT), argument));
         }
         this.defaults = Collections.unmodifiableMap(orderedDefaults);
@@ -165,11 +162,11 @@ public final class SqlFunction implements Serializable {
         java.util.regex.Matcher table = java.util.regex.Pattern.compile("(?is)^TABLE\\s*\\((.*)\\)\\s*$")
                 .matcher(returnTypeName == null ? "" : returnTypeName.trim());
         if (table.matches()) {
-            return new SqlFunction(name, names, types, Object.class, returnTypeName, language,
-                    volatility, bodySql, parseTableColumns(table.group(1)), defaults);
+            return new SqlFunction(new Spec(name, names, types, Object.class, returnTypeName, language,
+                    volatility, bodySql, parseTableColumns(table.group(1)), defaults));
         }
-        return new SqlFunction(name, names, types, FunctionTypes.javaType(returnTypeName),
-                returnTypeName, language, volatility, bodySql, List.of(), defaults);
+        return new SqlFunction(new Spec(name, names, types, FunctionTypes.javaType(returnTypeName),
+                returnTypeName, language, volatility, bodySql, List.of(), defaults));
     }
 
     private static void parseParameters(String params, List<String> names, List<Class<?>> types,

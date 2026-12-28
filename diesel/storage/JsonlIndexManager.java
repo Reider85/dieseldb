@@ -953,10 +953,10 @@ public final class JsonlIndexManager {
         List<String> indexedColumns = new ArrayList<>();
         indexedColumns.addAll(secondaryIndexes.keySet());
         indexedColumns.addAll(nestedIndexes.keySet());
-        return new IndexSidecar(IndexSidecar.FORMAT_VERSION, dataFile.getAbsolutePath(),
-                dataFile.lastModified(), dataFile.length(), new ArrayList<>(columns),
-                primaryKeyColumn, indexedColumns, primaryIterable, secondaryMaps, nestedMaps,
-                new LinkedHashMap<>(rowIdToPosition), nextRowId);
+        return new IndexSidecar(new IndexSidecar.Spec(IndexSidecar.FORMAT_VERSION,
+                dataFile.getAbsolutePath(), dataFile.lastModified(), dataFile.length(),
+                new ArrayList<>(columns), primaryKeyColumn, indexedColumns, primaryIterable,
+                secondaryMaps, nestedMaps, new LinkedHashMap<>(rowIdToPosition), nextRowId));
     }
 
     private IndexSidecar readSidecar(File idxFile) {
@@ -1063,24 +1063,27 @@ public final class JsonlIndexManager {
         private final Map<Long, Integer> rowIdToPosition;
         private final long nextRowId;
 
-        IndexSidecar(int formatVersion, String dataPath, long dataMtime, long dataSize, List<String> columns,
-                     String primaryKeyColumn, List<String> indexedColumns,
-                     Map<Object, Long> primaryKeyRowIds,
-                     Map<String, Map<Object, List<Long>>> secondaryRowIds,
-                     Map<String, Map<Object, List<Long>>> nestedRowIds,
-                     Map<Long, Integer> rowIdToPosition, long nextRowId) {
-            this.formatVersion = formatVersion;
-            this.dataPath = dataPath;
-            this.dataMtime = dataMtime;
-            this.dataSize = dataSize;
-            this.columns = columns;
-            this.primaryKeyColumn = primaryKeyColumn;
-            this.indexedColumns = indexedColumns;
-            this.primaryKeyRowIds = serializableKeys(primaryKeyRowIds);
-            this.secondaryRowIds = serializablePostings(secondaryRowIds);
-            this.nestedRowIds = serializablePostings(nestedRowIds);
-            this.rowIdToPosition = rowIdToPosition;
-            this.nextRowId = nextRowId;
+        private record Spec(int formatVersion, String dataPath, long dataMtime, long dataSize,
+                            List<String> columns, String primaryKeyColumn, List<String> indexedColumns,
+                            Map<Object, Long> primaryKeyRowIds,
+                            Map<String, Map<Object, List<Long>>> secondaryRowIds,
+                            Map<String, Map<Object, List<Long>>> nestedRowIds,
+                            Map<Long, Integer> rowIdToPosition, long nextRowId) {
+        }
+
+        IndexSidecar(Spec spec) {
+            this.formatVersion = spec.formatVersion();
+            this.dataPath = spec.dataPath();
+            this.dataMtime = spec.dataMtime();
+            this.dataSize = spec.dataSize();
+            this.columns = spec.columns();
+            this.primaryKeyColumn = spec.primaryKeyColumn();
+            this.indexedColumns = spec.indexedColumns();
+            this.primaryKeyRowIds = serializableKeys(spec.primaryKeyRowIds());
+            this.secondaryRowIds = serializablePostings(spec.secondaryRowIds());
+            this.nestedRowIds = serializablePostings(spec.nestedRowIds());
+            this.rowIdToPosition = spec.rowIdToPosition();
+            this.nextRowId = spec.nextRowId();
         }
 
         @SuppressWarnings("unchecked")

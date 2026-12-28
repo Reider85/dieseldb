@@ -30,8 +30,8 @@ public final class FullOuterJoinExecutor {
 
         Set<Map<String, Object>> matchedBuild = Collections.newSetFromMap(new IdentityHashMap<>());
         Set<Map<String, Object>> matchedProbe = Collections.newSetFromMap(new IdentityHashMap<>());
-        List<MatchedPair> matched = collectMatches(buildRows, probeRows, probeColumnKey,
-                exhaustive, buildBuckets, matches, matchedBuild, matchedProbe);
+        List<MatchedPair> matched = collectMatches(new MatchCollectorSpec(buildRows, probeRows,
+                probeColumnKey, exhaustive, buildBuckets, matches, matchedBuild, matchedProbe));
 
         List<Map<String, Object>> unmatchedProbe = (mode == OuterMode.LEFT || mode == OuterMode.FULL)
                 ? unmatchedRows(probeRows, matchedProbe) : new ArrayList<>();
@@ -52,21 +52,23 @@ public final class FullOuterJoinExecutor {
         return buckets;
     }
 
-    private static List<MatchedPair> collectMatches(
-            List<Map<String, Object>> buildRows, List<Map<String, Object>> probeRows,
-            String probeColumnKey, boolean exhaustive,
+    private record MatchCollectorSpec(List<Map<String, Object>> buildRows,
+            List<Map<String, Object>> probeRows, String probeColumnKey, boolean exhaustive,
             Map<Object, List<Map<String, Object>>> buildBuckets,
             BiPredicate<Map<String, Object>, Map<String, Object>> matches,
             Set<Map<String, Object>> matchedBuild, Set<Map<String, Object>> matchedProbe) {
+    }
+
+    private static List<MatchedPair> collectMatches(MatchCollectorSpec args) {
         List<MatchedPair> matched = new ArrayList<>();
-        for (Map<String, Object> probeRow : probeRows) {
-            Iterable<Map<String, Object>> candidates = candidatesFor(probeRow, buildRows,
-                    probeColumnKey, exhaustive, buildBuckets);
+        for (Map<String, Object> probeRow : args.probeRows()) {
+            Iterable<Map<String, Object>> candidates = candidatesFor(probeRow, args.buildRows(),
+                    args.probeColumnKey(), args.exhaustive(), args.buildBuckets());
             for (Map<String, Object> buildRow : candidates) {
-                if (matches.test(probeRow, buildRow)) {
+                if (args.matches().test(probeRow, buildRow)) {
                     matched.add(new MatchedPair(probeRow, buildRow));
-                    matchedProbe.add(probeRow);
-                    matchedBuild.add(buildRow);
+                    args.matchedProbe().add(probeRow);
+                    args.matchedBuild().add(buildRow);
                 }
             }
         }

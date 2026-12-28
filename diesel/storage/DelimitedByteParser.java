@@ -44,6 +44,13 @@ public final class DelimitedByteParser {
         throw new AssertionError("No instances");
     }
 
+    /** Parameter object grouping the byte-array parser's shared inputs. */
+    public record ParseContext(byte[] bytes, Charset charset,
+                               List<String> columns, Map<String, Class<?>> columnTypes,
+                               int[] columnMapping, byte delimiter, byte quoteChar,
+                               String fileName) {
+    }
+
     /**
      * Parse a whole delimited file directly from its raw bytes into Object[] rows.
      *
@@ -93,8 +100,8 @@ public final class DelimitedByteParser {
         int[] columnMapping = parseHeaderAndBuildMapping(bytes, 0, headerEnd, charset, delimiter, columns, fileName);
 
         // 3. Parse data lines
-        return parseDataLines(bytes, dataStart, charset, columns, columnTypes,
-                delimiter, quoteChar, fileName, columnMapping);
+        return parseDataLines(new ParseContext(bytes, charset, columns, columnTypes,
+                columnMapping, delimiter, quoteChar, fileName), dataStart);
     }
 
     /**
@@ -150,15 +157,11 @@ public final class DelimitedByteParser {
      * @param fileName       for error diagnostics
      * @return list of Object[] rows
      */
-    public static List<Object[]> parseRange(byte[] bytes, int start, int end, Charset charset,
-                                            List<String> columns, Map<String, Class<?>> columnTypes,
-                                            int[] columnMapping,
-                                            byte delimiter, byte quoteChar, String fileName) {
-        if (start >= end || start >= bytes.length) {
+    public static List<Object[]> parseRange(ParseContext ctx, int start, int end) {
+        if (start >= end || start >= ctx.bytes().length) {
             return List.of();
         }
-        return parseDataLines(bytes, start, charset, columns, columnTypes,
-                delimiter, quoteChar, fileName, columnMapping);
+        return parseDataLines(ctx, start);
     }
 
     // ─── ASCII fast-path parsers (zero allocation) ─────────────────
@@ -534,10 +537,11 @@ public final class DelimitedByteParser {
         }
     }
 
-    private static List<Object[]> parseDataLines(byte[] bytes, int dataStart, Charset charset,
-                                                  List<String> columns, Map<String, Class<?>> columnTypes,
-                                                  byte delimiter, byte quoteChar, String fileName,
-                                                  int[] columnMapping) {
+    private static List<Object[]> parseDataLines(ParseContext ctx, int dataStart) {
+        byte[] bytes = ctx.bytes();
+        byte quoteChar = ctx.quoteChar();
+        Charset charset = ctx.charset();
+        int[] columnMapping = ctx.columnMapping();
         int[] reverseMapping = buildReverseMapping(columnMapping);
         List<Object[]> rows = new ArrayList<>(Math.max(16, (bytes.length - dataStart) / 80));
         int lineStart = dataStart;
@@ -549,11 +553,10 @@ public final class DelimitedByteParser {
             int lastLineEnd;
             if (scan.hasQuote) {
                 QuotedRow quoted = collectQuotedRow(bytes, lineStart, scan, charset);
-                row = parseLineViaLegacy(quoted.text, columns, columnTypes, columnMapping);
+                row = parseLineViaLegacy(quoted.text, ctx.columns(), ctx.columnTypes(), columnMapping);
                 lastLineEnd = quoted.lineEnd;
             } else {
-                row = parseUnquotedLine(bytes, lineStart, scan.lineLen, reverseMapping,
-                        columns, columnTypes, delimiter, charset, fileName, lineNumber);
+                row = parseUnquotedLine(ctx, lineStart, scan.lineLen, reverseMapping, lineNumber);
                 lastLineEnd = scan.lineEnd;
             }
             if (row != null) {
@@ -630,10 +633,10 @@ public final class DelimitedByteParser {
      * and parses typed columns directly from byte ranges without creating
      * intermediate Strings.
      */
-    private static Object[] parseUnquotedLine(byte[] bytes, int lineStart, int lineLen,
-                                               int[] reverseMapping, List<String> columns,
-                                               Map<String, Class<?>> columnTypes, byte delimiter,
-                                               Charset charset, String fileName, long lineNumber) {
+    private static Object[] parseUnquotedLine(ParseContext ctx, int lineStart, int lineLen,
+                                              int[] reverseMapping, long lineNumber) {
+        byte[] bytes = ctx.bytes();
+        List<String> columns = ctx.columns();
         int lineEnd = lineStart + lineLen;
         Object[] values = new Object[columns.size()];
         int fieldStart = lineStart;
@@ -641,7 +644,7 @@ public final class DelimitedByteParser {
 
         // Scan fields separated by delimiter
         while (fieldStart <= lineEnd) {
-            int commaPos = findByte(bytes, fieldStart, lineEnd, delimiter);
+            int commaPos = findByte(bytes, fieldStart, lineEnd, ctx.delimiter());
             int fieldEnd = (commaPos < 0) ? lineEnd : commaPos;
 
             // O(1) lookup via reverse mapping
@@ -649,8 +652,8 @@ public final class DelimitedByteParser {
                 int schemaIdx = reverseMapping[fileColIdx];
                 if (schemaIdx >= 0) {
                     String colName = columns.get(schemaIdx);
-                    values[schemaIdx] = parseField(bytes, fieldStart, fieldEnd - fieldStart,
-                            columnTypes.get(colName), charset, fileName, lineNumber, colName);
+                    values[schemaIdx] = parseField(ctx, fieldStart, fieldEnd - fieldStart,
+                            ctx.columnTypes().get(colName), lineNumber, colName);
                 }
             }
 
@@ -659,7 +662,7 @@ public final class DelimitedByteParser {
             fieldStart = commaPos + 1;
         }
 
-        warnOnExtraFields(fileName, lineNumber, fileColIdx, columns.size());
+        warnOnExtraFields(ctx.fileName(), lineNumber, fileColIdx, columns.size());
         return values;
     }
 
@@ -675,8 +678,11 @@ public final class DelimitedByteParser {
      * Parse a single field from byte range into the appropriate type.
      * Throws DieselIOException if the value can't be parsed and error mode is "fail".
      */
-    private static Object parseField(byte[] b, int off, int len, Class<?> type, Charset charset,
-                                      String fileName, long lineNumber, String colName) {
+    private static Object parseField(ParseContext ctx, int off, int len, Class<?> type,
+                                     long lineNumber, String colName) {
+        byte[] b = ctx.bytes();
+        Charset charset = ctx.charset();
+        String fileName = ctx.fileName();
         if (len == 0) {
             return null; // empty field → null
         }

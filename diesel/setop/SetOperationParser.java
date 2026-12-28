@@ -51,9 +51,9 @@ public final class SetOperationParser {
         }
         SetOperationToken lastToken = tokens.isEmpty() ? null : tokens.get(tokens.size() - 1);
         addBranch(lastBranch, lastToken, branches, expressions, distinct, operators);
-        return new ParsedSetOperation(branches, distinct, operators,
+        return new ParsedSetOperation(new ParsedSetOperation.Spec(branches, distinct, operators,
                 SetOperationPrecedence.build(expressions, operators, distinct),
-                extractColumnNames(branches.get(0)), clauses.orderBy(), clauses.limit(), clauses.offset());
+                extractColumnNames(branches.get(0)), clauses.orderBy(), clauses.limit(), clauses.offset()));
     }
 
     private record TailClauses(List<SortKey> orderBy, Integer limit, Integer offset, int peelFrom) {
@@ -502,17 +502,20 @@ public final class SetOperationParser {
         private final Integer limit;
         private final Integer offset;
 
-        private ParsedSetOperation(List<String> branches, List<Boolean> distinct, List<SetOperator> operators,
-                                   SetOperationPrecedence.Expression expression, List<String> columnNames,
-                                   List<SortKey> orderBy, Integer limit, Integer offset) {
-            this.branches = List.copyOf(branches);
-            this.distinct = List.copyOf(distinct);
-            this.operators = Collections.unmodifiableList(new ArrayList<>(operators));
-            this.expression = expression;
-            this.columnNames = List.copyOf(columnNames);
-            this.orderBy = List.copyOf(orderBy);
-            this.limit = limit;
-            this.offset = offset;
+        private record Spec(List<String> branches, List<Boolean> distinct, List<SetOperator> operators,
+                            SetOperationPrecedence.Expression expression, List<String> columnNames,
+                            List<SortKey> orderBy, Integer limit, Integer offset) {
+        }
+
+        private ParsedSetOperation(Spec spec) {
+            this.branches = List.copyOf(spec.branches());
+            this.distinct = List.copyOf(spec.distinct());
+            this.operators = Collections.unmodifiableList(new ArrayList<>(spec.operators()));
+            this.expression = spec.expression();
+            this.columnNames = List.copyOf(spec.columnNames());
+            this.orderBy = List.copyOf(spec.orderBy());
+            this.limit = spec.limit();
+            this.offset = spec.offset();
         }
 
         public List<String> getBranches() {

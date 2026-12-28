@@ -274,8 +274,9 @@ try {
 
     private diesel.wal.WALConfig createWALConfig() {
         // Create WAL config enabled for testing with unique WAL directory per test method
-        return diesel.wal.WALConfig.of(java.nio.file.Paths.get(walDir), 64 * 1024 * 1024, 1024, 
+        return diesel.wal.WALConfig.of(new diesel.wal.WALConfig.Spec(java.nio.file.Paths.get(walDir), 64 * 1024 * 1024, 1024,
                                       3600000, java.nio.file.Paths.get(walDir + "_archive"), 7, 3600000,
-                                      true, diesel.wal.FsyncPolicy.GROUP, 5, 64);
+                                      true, diesel.wal.FsyncPolicy.GROUP, 5, 64,
+                                       diesel.wal.WALConfig.DEFAULT_RECOVERY_CACHE_SIZE_BYTES));
     }
 }

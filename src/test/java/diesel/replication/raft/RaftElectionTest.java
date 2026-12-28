@@ -142,17 +142,17 @@ public class RaftElectionTest extends BaseRaftTest {
         tempDirs.add(tempDir2);
         
         // Create 2-node configurations
-        RaftConfig config1 = new RaftConfig(
+        RaftConfig config1 = new RaftConfig(new RaftConfig.Spec(
             true, "node-1", List.of("node-1", "node-2"), 
             DEFAULT_ELECTION_TIMEOUT, DEFAULT_HEARTBEAT_INTERVAL, tempDir1,
             5, 1024 * 1024, 10, false // No quorum required for 2 nodes
-        );
+        ));
         
-        RaftConfig config2 = new RaftConfig(
+        RaftConfig config2 = new RaftConfig(new RaftConfig.Spec(
             true, "node-2", List.of("node-1", "node-2"), 
             DEFAULT_ELECTION_TIMEOUT, DEFAULT_HEARTBEAT_INTERVAL, tempDir2,
             5, 1024 * 1024, 10, false // No quorum required for 2 nodes
-        );
+        ));
         
         raftConfigs.add(config1);
         raftConfigs.add(config2);

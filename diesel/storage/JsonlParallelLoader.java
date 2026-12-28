@@ -274,8 +274,8 @@ public final class JsonlParallelLoader {
         long totalRows = index.dataOffsets.length;
         int partitions = Math.min(READ_POOL.getParallelism(),
                 (int) Math.min((totalRows + PARTITION_BLOCK_ROWS - 1) / PARTITION_BLOCK_ROWS, Integer.MAX_VALUE));
-        List<Callable<PartitionRows>> tasks = buildTasks(file, index, totalRows, partitions,
-                columns, columnTypes, config, charset);
+        List<Callable<PartitionRows>> tasks = buildTasks(new ParallelLoadContext(file, index,
+                totalRows, partitions, columns, columnTypes, config, charset));
         List<Object[]> rows = new ArrayList<>((int) Math.min(totalRows, Integer.MAX_VALUE));
         List<boolean[]> presence = new ArrayList<>();
         Set<Integer> nestedColumns = new TreeSet<>();
@@ -307,23 +307,26 @@ public final class JsonlParallelLoader {
         return new JsonlLoadResult(rows, presence, nestedColumns);
     }
 
-    private static List<Callable<PartitionRows>> buildTasks(File file, LineIndex index, long totalRows,
-                                                            int partitions, List<String> columns,
-                                                            Map<String, Class<?>> columnTypes,
-                                                            JsonParserConfig config, Charset charset) {
-        List<Callable<PartitionRows>> tasks = new ArrayList<>(partitions);
-        for (int p = 0; p < partitions; p++) {
-            long startDataLine = (totalRows * p) / partitions;
-            long endDataLine = (totalRows * (p + 1)) / partitions;
+    private record ParallelLoadContext(File file, LineIndex index, long totalRows, int partitions,
+                                       List<String> columns, Map<String, Class<?>> columnTypes,
+                                       JsonParserConfig config, Charset charset) {
+    }
+
+    private static List<Callable<PartitionRows>> buildTasks(ParallelLoadContext ctx) {
+        List<Callable<PartitionRows>> tasks = new ArrayList<>(ctx.partitions());
+        for (int p = 0; p < ctx.partitions(); p++) {
+            long startDataLine = (ctx.totalRows() * p) / ctx.partitions();
+            long endDataLine = (ctx.totalRows() * (p + 1)) / ctx.partitions();
             if (endDataLine <= startDataLine) {
                 continue;
             }
-            long byteStart = p == 0 ? 0 : index.dataOffsets[(int) startDataLine];
-            long byteEnd = endDataLine < totalRows ? index.dataOffsets[(int) endDataLine] : file.length();
-            long firstLine = p == 0 ? 1 : index.dataLineNumbers[(int) startDataLine];
+            long byteStart = p == 0 ? 0 : ctx.index().dataOffsets[(int) startDataLine];
+            long byteEnd = endDataLine < ctx.totalRows()
+                    ? ctx.index().dataOffsets[(int) endDataLine] : ctx.file().length();
+            long firstLine = p == 0 ? 1 : ctx.index().dataLineNumbers[(int) startDataLine];
             boolean atFileStart = p == 0;
-            tasks.add(new ByteRangeTask(file, byteStart, byteEnd, firstLine, atFileStart,
-                    columns, columnTypes, config, charset));
+            tasks.add(new ByteRangeTask(new ByteRangeTask.Spec(ctx.file(), byteStart, byteEnd,
+                    firstLine, atFileStart, ctx.columns(), ctx.columnTypes(), ctx.config(), ctx.charset())));
         }
         return tasks;
     }
@@ -369,18 +372,22 @@ public final class JsonlParallelLoader {
         private final JsonParserConfig config;
         private final Charset charset;
 
-        ByteRangeTask(File file, long byteStart, long byteEnd, long firstDataLine, boolean atFileStart,
-                      List<String> columns, Map<String, Class<?>> columnTypes,
-                      JsonParserConfig config, Charset charset) {
-            this.file = file;
-            this.byteStart = byteStart;
-            this.byteEnd = byteEnd;
-            this.firstDataLine = firstDataLine;
-            this.atFileStart = atFileStart;
-            this.columns = columns;
-            this.columnTypes = columnTypes;
-            this.config = config;
-            this.charset = charset;
+        private record Spec(File file, long byteStart, long byteEnd, long firstDataLine,
+                            boolean atFileStart, List<String> columns,
+                            Map<String, Class<?>> columnTypes, JsonParserConfig config,
+                            Charset charset) {
+        }
+
+        ByteRangeTask(Spec spec) {
+            this.file = spec.file();
+            this.byteStart = spec.byteStart();
+            this.byteEnd = spec.byteEnd();
+            this.firstDataLine = spec.firstDataLine();
+            this.atFileStart = spec.atFileStart();
+            this.columns = spec.columns();
+            this.columnTypes = spec.columnTypes();
+            this.config = spec.config();
+            this.charset = spec.charset();
         }
 
         @Override

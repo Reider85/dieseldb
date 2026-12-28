@@ -47,7 +47,7 @@ public abstract class BaseRaftTest {
             tempDirs.add(tempDir);
             
             // Create Raft configuration
-            RaftConfig config = new RaftConfig(
+            RaftConfig config = new RaftConfig(new RaftConfig.Spec(
                 true,
                 "node-" + (i + 1),
                 List.of("node-1", "node-2", "node-3"),
@@ -58,7 +58,7 @@ public abstract class BaseRaftTest {
                 1024 * 1024, // 1MB segments for testing
                 10,
                 true
-            );
+            ));
             
             raftConfigs.add(config);
         }

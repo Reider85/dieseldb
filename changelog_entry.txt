@@ -1,1 +1,1 @@
-3.7.18 Fix SonarQube S6213: rename restricted identifiers
+3.7.19 Fix SonarQube S107: replace long parameter lists with parameter objects

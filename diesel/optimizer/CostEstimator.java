@@ -173,12 +173,12 @@ public final class CostEstimator {
             if (stats == null || !stats.containsKey(column)) {
                 // Legacy rule-based fallback: without statistics the index path
                 // is forced for an indexed predicate (prompt4 #67 behaviour).
-                forced = new IndexScanPath(table.getName(), column, indexOnly, matchingRows,
-                        indexPages, randomPageCost, seqPageCost, cpuTupleCost);
+                forced = new IndexScanPath(new IndexScanPath.Spec(table.getName(), column, indexOnly,
+                        matchingRows, indexPages, randomPageCost, seqPageCost, cpuTupleCost));
                 return false;
             }
-            IndexScanPath indexScan = new IndexScanPath(table.getName(), column, indexOnly, filterRows,
-                    indexPages, randomPageCost, seqPageCost, cpuTupleCost);
+            IndexScanPath indexScan = new IndexScanPath(new IndexScanPath.Spec(table.getName(), column,
+                    indexOnly, filterRows, indexPages, randomPageCost, seqPageCost, cpuTupleCost));
             btreeCandidates.add(new Candidate(column, filterRows, indexScan.getIoCost(), indexScan.getCpuCost()));
             if (indexScan.getTotalCost() < best.getTotalCost()) {
                 best = indexScan;

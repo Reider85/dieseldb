@@ -43,7 +43,8 @@ public final class JoinOrderEnumerator {
         java.util.Arrays.fill(previous, -1);
         best[0] = 0;
 
-        relaxTransitions(tables, distinctCounts, edges, firstTable, counts, limit, best, last, previous);
+        relaxTransitions(new RelaxContext(tables, distinctCounts, edges, firstTable, counts,
+                best, last, previous), limit);
 
         int full = limit - 1;
         if (best[full] == Double.POSITIVE_INFINITY) {
@@ -61,42 +62,43 @@ public final class JoinOrderEnumerator {
         return new RowCounts(firstRows, rows);
     }
 
-    private void relaxTransitions(List<String> tables, Map<String, Long> distinctCounts,
-                                  List<JoinEdge> edges, String firstTable, RowCounts counts,
-                                  int limit, double[] best, int[] last, int[] previous) {
+    private record RelaxContext(List<String> tables, Map<String, Long> distinctCounts,
+                                List<JoinEdge> edges, String firstTable, RowCounts counts,
+                                double[] best, int[] last, int[] previous) {
+    }
+
+    private void relaxTransitions(RelaxContext ctx, int limit) {
         for (int mask = 0; mask < limit; mask++) {
-            if (best[mask] == Double.POSITIVE_INFINITY) {
+            if (ctx.best()[mask] == Double.POSITIVE_INFINITY) {
                 continue;
             }
-            int lastIndex = last[mask];
-            String currentTable = lastIndex < 0 ? firstTable : tables.get(lastIndex);
-            long currentRows = lastIndex < 0 ? counts.firstRows() : counts.rows()[lastIndex];
-            relaxCandidates(mask, tables, distinctCounts, edges, firstTable, counts,
-                    currentTable, currentRows, best, last, previous);
+            int lastIndex = ctx.last()[mask];
+            String currentTable = lastIndex < 0 ? ctx.firstTable() : ctx.tables().get(lastIndex);
+            long currentRows = lastIndex < 0 ? ctx.counts().firstRows() : ctx.counts().rows()[lastIndex];
+            relaxCandidates(ctx, mask, currentTable, currentRows);
         }
     }
 
-    private void relaxCandidates(int mask, List<String> tables, Map<String, Long> distinctCounts,
-                                 List<JoinEdge> edges, String firstTable, RowCounts counts,
-                                 String currentTable, long currentRows,
-                                 double[] best, int[] last, int[] previous) {
-        for (int candidate = 0; candidate < tables.size(); candidate++) {
+    private void relaxCandidates(RelaxContext ctx, int mask, String currentTable, long currentRows) {
+        for (int candidate = 0; candidate < ctx.tables().size(); candidate++) {
             int bit = 1 << candidate;
             if ((mask & bit) != 0
-                    || !connected(edges, currentTable, tables.get(candidate), mask, tables, firstTable)) {
+                    || !connected(ctx.edges(), currentTable, ctx.tables().get(candidate), mask,
+                            ctx.tables(), ctx.firstTable())) {
                 continue;
             }
-            long distinct = Math.max(distinctCounts.getOrDefault(currentTable, 0L),
-                    distinctCounts.getOrDefault(tables.get(candidate), 0L));
-            long joinRows = costModel.estimateJoinRows(currentRows, counts.rows()[candidate], distinct, distinct);
-            double stepCost = costModel.hashJoinCost(currentRows, counts.rows()[candidate])
+            long distinct = Math.max(ctx.distinctCounts().getOrDefault(currentTable, 0L),
+                    ctx.distinctCounts().getOrDefault(ctx.tables().get(candidate), 0L));
+            long joinRows = costModel.estimateJoinRows(currentRows, ctx.counts().rows()[candidate],
+                    distinct, distinct);
+            double stepCost = costModel.hashJoinCost(currentRows, ctx.counts().rows()[candidate])
                     + joinRows * costModel.estimator().getCpuTupleCost();
             int nextMask = mask | bit;
-            double nextCost = best[mask] + stepCost;
-            if (nextCost < best[nextMask]) {
-                best[nextMask] = nextCost;
-                last[nextMask] = candidate;
-                previous[nextMask] = mask;
+            double nextCost = ctx.best()[mask] + stepCost;
+            if (nextCost < ctx.best()[nextMask]) {
+                ctx.best()[nextMask] = nextCost;
+                ctx.last()[nextMask] = candidate;
+                ctx.previous()[nextMask] = mask;
             }
         }
     }

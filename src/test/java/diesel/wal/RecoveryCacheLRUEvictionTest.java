@@ -82,9 +82,9 @@ public class RecoveryCacheLRUEvictionTest {
     }
 
     private WALManager newManager(long recoveryCacheSizeBytes) throws IOException {
-        return new WALManager(WALConfig.of(walDir, 1024 * 1024, 1000, 0,
+        return new WALManager(WALConfig.of(new WALConfig.Spec(walDir, 1024 * 1024, 1000, 0,
                 walDir.resolve("archive"), 1, 0, true, FsyncPolicy.GROUP, 5, 64,
-                recoveryCacheSizeBytes));
+                recoveryCacheSizeBytes)));
     }
 
     private void writeSegments(int numSegments, int entriesPerSegment) throws IOException {

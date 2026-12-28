@@ -55,9 +55,9 @@ public class RecoverySinglePassIOTest {
         // Cache (2 MB) far exceeds the WAL written by these tests, so every
         // segment stays cached: analysis does one disk pass, redo is served
         // entirely from cache.
-        walManager = new WALManager(WALConfig.of(walDir, 1024 * 1024, 1000, 0,
+        walManager = new WALManager(WALConfig.of(new WALConfig.Spec(walDir, 1024 * 1024, 1000, 0,
                 walDir.resolve("archive"), 1, 0, true, FsyncPolicy.GROUP, 5, 64,
-                2 * 1024 * 1024));
+                2 * 1024 * 1024)));
         Path pageFile = dataDir.resolve("test-pages.bin");
         pageManager = PageManager.open(pageFile, 10, 8192);
     }

@@ -36,9 +36,9 @@ class TruncateRecoveryTest {
         walDir = tempDir.resolve("wal");
         Files.createDirectories(dataDir);
         Files.createDirectories(walDir);
-        walConfig = WALConfig.of(walDir, WALConfig.MIN_SEGMENT_SIZE_BYTES, 100_000,
+        walConfig = WALConfig.of(new WALConfig.Spec(walDir, WALConfig.MIN_SEGMENT_SIZE_BYTES, 100_000,
                 WALConfig.DISABLED, walDir.resolve("archive"), 0, WALConfig.DISABLED,
-                true, FsyncPolicy.NONE, 5, 64);
+                true, FsyncPolicy.NONE, 5, 64, WALConfig.DEFAULT_RECOVERY_CACHE_SIZE_BYTES));
         database = new Database(dataDir.toString(), walConfig);
         database.executeQuery("CREATE TABLE TR_REC (ID LONG PRIMARY KEY, NAME STRING)", null);
         database.executeQuery("INSERT INTO TR_REC (ID, NAME) VALUES (1, 'a')", null);

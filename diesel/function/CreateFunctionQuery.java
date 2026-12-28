@@ -18,39 +18,36 @@ public final class CreateFunctionQuery implements Query<Void> {
     private final List<SqlFunction.ReturnColumn> returnColumns;
     private final Map<String, DefaultArgument> defaults;
 
+    /** Parameter object grouping all CREATE FUNCTION definition fields. */
+    public record Spec(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
+                       Class<?> returnType, String returnTypeName, String language,
+                       FunctionVolatility volatility, String bodySql,
+                       List<SqlFunction.ReturnColumn> returnColumns,
+                       Map<String, DefaultArgument> defaults) {
+    }
+
     public CreateFunctionQuery(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
                                Class<?> returnType, String returnTypeName, String language, String bodySql) {
-        this(name, parameterNames, parameterTypes, returnType, returnTypeName, language,
-                FunctionVolatility.VOLATILE, bodySql);
+        this(new Spec(name, parameterNames, parameterTypes, returnType, returnTypeName, language,
+                FunctionVolatility.VOLATILE, bodySql, List.of(), Map.of()));
     }
 
-    public CreateFunctionQuery(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
-                               Class<?> returnType, String returnTypeName, String language,
-                               FunctionVolatility volatility, String bodySql) {
-        this(name, parameterNames, parameterTypes, returnType, returnTypeName, language, volatility,
-                bodySql, List.of(), Map.of());
-    }
-
-    public CreateFunctionQuery(String name, List<String> parameterNames, List<Class<?>> parameterTypes,
-                               Class<?> returnType, String returnTypeName, String language,
-                               FunctionVolatility volatility, String bodySql,
-                               List<SqlFunction.ReturnColumn> returnColumns,
-                               Map<String, DefaultArgument> defaults) {
-        this.name = name;
-        this.parameterNames = List.copyOf(parameterNames);
-        this.parameterTypes = List.copyOf(parameterTypes);
-        this.returnType = returnType;
-        this.returnTypeName = returnTypeName;
-        this.language = language;
-        this.volatility = volatility == null ? FunctionVolatility.VOLATILE : volatility;
-        this.bodySql = bodySql;
-        this.returnColumns = List.copyOf(returnColumns);
-        this.defaults = Map.copyOf(defaults);
+    public CreateFunctionQuery(Spec spec) {
+        this.name = spec.name();
+        this.parameterNames = List.copyOf(spec.parameterNames());
+        this.parameterTypes = List.copyOf(spec.parameterTypes());
+        this.returnType = spec.returnType();
+        this.returnTypeName = spec.returnTypeName();
+        this.language = spec.language();
+        this.volatility = spec.volatility() == null ? FunctionVolatility.VOLATILE : spec.volatility();
+        this.bodySql = spec.bodySql();
+        this.returnColumns = List.copyOf(spec.returnColumns());
+        this.defaults = Map.copyOf(spec.defaults());
     }
 
     public SqlFunction toFunction() {
-        return new SqlFunction(name, parameterNames, parameterTypes, returnType, returnTypeName,
-                language, volatility, bodySql, returnColumns, defaults);
+        return new SqlFunction(new SqlFunction.Spec(name, parameterNames, parameterTypes, returnType,
+                returnTypeName, language, volatility, bodySql, returnColumns, defaults));
     }
 
     public FunctionVolatility getVolatility() {

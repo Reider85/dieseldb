@@ -47,10 +47,10 @@ public class CheckpointManagerTest {
         pageFile = createTempFile("pages");
         
         // Create WAL manager
-        WALConfig walConfig = WALConfig.of(walDir, 1024 * 1024, 10000, 300000, walDir.resolve("archive"),
+        WALConfig walConfig = WALConfig.of(new WALConfig.Spec(walDir, 1024 * 1024, 10000, 300000, walDir.resolve("archive"),
                                             7, 60000, true, FsyncPolicy.GROUP,
                                             WALConfig.DEFAULT_GROUP_WINDOW_MS, WALConfig.DEFAULT_GROUP_MAX_SIZE,
-                                            64L * 1024 * 1024);
+                                            64L * 1024 * 1024));
         walManager = new WALManager(walConfig);
         
         // Create page manager and buffer pool

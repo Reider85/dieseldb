@@ -82,7 +82,8 @@ public class RowVersionMeta implements Serializable {
     public RowVersionMeta(long xmin, long xmax, long commandId, 
                          Map<String, Object> committedValues,
                          boolean uncommittedInsert, boolean uncommittedDelete) {
-        this(xmin, xmax, commandId, committedValues, uncommittedInsert, uncommittedDelete, false, 0, 0);
+        this(new Spec(xmin, xmax, commandId, committedValues,
+                uncommittedInsert, uncommittedDelete, false, 0, 0));
     }
 
     /**
@@ -145,28 +146,32 @@ public class RowVersionMeta implements Serializable {
         }
         
         RowVersionMeta build() {
-            return new RowVersionMeta(xmin, xmax, commandId, committedValues,
+            return new RowVersionMeta(new Spec(xmin, xmax, commandId, committedValues,
                     uncommittedInsert, uncommittedDelete, uncommittedUpdate,
-                    ownerTxid, lastCommittedCsn);
+                    ownerTxid, lastCommittedCsn));
         }
+    }
+
+    /** Parameter object grouping full row version metadata. */
+    public record Spec(long xmin, long xmax, long commandId,
+                       Map<String, Object> committedValues,
+                       boolean uncommittedInsert, boolean uncommittedDelete,
+                       boolean uncommittedUpdate, long ownerTxid, long lastCommittedCsn) {
     }
 
     /**
      * Creates metadata for a row with the full version info.
      */
-    public RowVersionMeta(long xmin, long xmax, long commandId,
-                         Map<String, Object> committedValues,
-                         boolean uncommittedInsert, boolean uncommittedDelete,
-                         boolean uncommittedUpdate, long ownerTxid, long lastCommittedCsn) {
-        this.xmin = xmin;
-        this.xmax = xmax;
-        this.commandId = commandId;
-        this.committedValues = serializableValues(committedValues);
-        this.uncommittedInsert = uncommittedInsert;
-        this.uncommittedDelete = uncommittedDelete;
-        this.uncommittedUpdate = uncommittedUpdate;
-        this.ownerTxid = ownerTxid;
-        this.lastCommittedCsn = lastCommittedCsn;
+    public RowVersionMeta(Spec spec) {
+        this.xmin = spec.xmin();
+        this.xmax = spec.xmax();
+        this.commandId = spec.commandId();
+        this.committedValues = serializableValues(spec.committedValues());
+        this.uncommittedInsert = spec.uncommittedInsert();
+        this.uncommittedDelete = spec.uncommittedDelete();
+        this.uncommittedUpdate = spec.uncommittedUpdate();
+        this.ownerTxid = spec.ownerTxid();
+        this.lastCommittedCsn = spec.lastCommittedCsn();
     }
 
     /**
@@ -179,8 +184,8 @@ public class RowVersionMeta implements Serializable {
     public RowVersionMeta copy() {
         Map<String, Serializable> copiedValues =
                 committedValues == null ? null : new HashMap<>(committedValues);
-        return new RowVersionMeta(xmin, xmax, commandId, objectValues(copiedValues),
-                uncommittedInsert, uncommittedDelete, uncommittedUpdate, ownerTxid, lastCommittedCsn);
+        return new RowVersionMeta(new Spec(xmin, xmax, commandId, objectValues(copiedValues),
+                uncommittedInsert, uncommittedDelete, uncommittedUpdate, ownerTxid, lastCommittedCsn));
     }
 
     // Getters and setters

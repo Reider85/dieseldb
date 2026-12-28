@@ -838,14 +838,15 @@ public class Database {
 
                 // Create checkpoint manager with strategy
                 checkpointManager = new diesel.storage.page.CheckpointManager(
-                    walWriter.getManager(),
-                    bufferPoolFlusher,
-                    pageManager.getBufferPool(),
-                    txStatusTracker,
-                    intervalMs,
-                    maxWalBytes,
-                    enabled,
-                    strategy);
+                    new diesel.storage.page.CheckpointManager.Spec(
+                        walWriter.getManager(),
+                        bufferPoolFlusher,
+                        pageManager.getBufferPool(),
+                        txStatusTracker,
+                        intervalMs,
+                        maxWalBytes,
+                        enabled,
+                        strategy));
 
                 // Set write gate in page manager (always set, even for fuzzy strategy)
                 pageManager.setWriteGate(checkpointManager.getWriteGate());
@@ -1128,8 +1129,22 @@ public class Database {
      * @throws IllegalArgumentException if the table already exists or the
      *                                  primary key column is not part of the schema
      */
+    /** Parameter object grouping all CREATE TABLE options. */
+    public record CreateTableSpec(String tableName, List<String> columns,
+                                  Map<String, Class<?>> columnTypes, String primaryKeyColumn,
+                                  Map<String, String> columnCollations, PartitionInfo partitionInfo,
+                                  List<ForeignKeyConstraint> foreignKeys,
+                                  List<CheckConstraint> checkConstraints,
+                                  Set<String> notNullColumns, Map<String, String> defaultExpressions,
+                                  Map<String, String> notNullConstraintNames,
+                                  Map<String, String> defaultConstraintNames, String tablespaceName) {
+    }
+
     public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes, String primaryKeyColumn) {
-        createTable(tableName, columns, columnTypes, primaryKeyColumn, java.util.Collections.emptyMap());
+        createTable(new CreateTableSpec(tableName, columns, columnTypes, primaryKeyColumn,
+                java.util.Collections.emptyMap(), null, Collections.emptyList(), Collections.emptyList(),
+                Collections.emptySet(), Collections.emptyMap(), Collections.emptyMap(),
+                Collections.emptyMap(), null));
     }
 
     /**
@@ -1146,57 +1161,10 @@ public class Database {
      */
     public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
                             String primaryKeyColumn, Map<String, String> columnCollations) {
-        if (tables.containsKey(tableName)) {
-            throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + ALREADY_EXISTS_SUFFIX);
-        }
-        
-        // Create table
-        Table newTable = new Table(this, tableName, columns, columnTypes, primaryKeyColumn, new HashMap<String, Sequence>());
-        // Prompt 4 #49: collations are installed after construction (the Table
-        // ctor has no collation parameter - many call sites use the 6-arg form).
-        newTable.setColumnCollations(columnCollations);
-        tables.put(tableName, newTable);
-        invalidateCaches();
-        for (Transaction transaction : activeTransactions.values()) {
-            if (transaction.isActive()) {
-                transaction.updateTable(tableName, newTable);
-            }
-        }
-        
-        // Update catalog
-        try {
-            List<CatalogSchema.ColumnSchema> columnSchemas = new ArrayList<>();
-            for (String column : columns) {
-                Class<?> type = columnTypes.get(column);
-                columnSchemas.add(new CatalogSchema.ColumnSchema(
-                    column, 
-                    type.getSimpleName(), 
-                    true, // nullable by default
-                    column.equals(primaryKeyColumn) // unique if primary key
-                ));
-            }
-            
-            List<String> sequences = new ArrayList<>();
-            for (Map.Entry<String, Sequence> entry : newTable.getSequences().entrySet()) {
-                sequences.add(entry.getKey());
-            }
-            
-            List<CatalogSchema.IndexSchema> indexSchemas = new ArrayList<>();
-            // TODO: Add index information when we have index metadata
-            
-            catalog.createTableSchema(
-                tableName, 
-                columnSchemas, 
-                primaryKeyColumn, 
-                newTable.getStorageType(), 
-                sequences, 
-                indexSchemas
-);
-        } catch (IllegalStateException e) {
-            LOGGER.warn("Failed to update catalog for table " + tableName, e);
-}
-          
-        LOGGER.info("Created table {} with primary key {}", tableName, primaryKeyColumn);
+        createTable(new CreateTableSpec(tableName, columns, columnTypes, primaryKeyColumn,
+                columnCollations, null, Collections.emptyList(), Collections.emptyList(),
+                Collections.emptySet(), Collections.emptyMap(), Collections.emptyMap(),
+                Collections.emptyMap(), null));
     }
 
     /**
@@ -1215,54 +1183,26 @@ public class Database {
     public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
                             String primaryKeyColumn, Map<String, String> columnCollations,
                             PartitionInfo partitionInfo) {
-        createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations,
-                partitionInfo, Collections.emptyList());
+        createTable(new CreateTableSpec(tableName, columns, columnTypes, primaryKeyColumn,
+                columnCollations, partitionInfo, Collections.emptyList(), Collections.emptyList(),
+                Collections.emptySet(), Collections.emptyMap(), Collections.emptyMap(),
+                Collections.emptyMap(), null));
     }
 
-    public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, String> columnCollations,
-                            PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys) {
-        createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations,
-                partitionInfo, foreignKeys, Collections.emptyList());
-    }
-
-    public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, String> columnCollations,
-                            PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
-                            List<CheckConstraint> checkConstraints) {
-        createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations,
-                partitionInfo, foreignKeys, checkConstraints, Set.of(), Map.of());
-    }
-
-    public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, String> columnCollations,
-                            PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
-                            List<CheckConstraint> checkConstraints, Set<String> notNullColumns,
-                            Map<String, String> defaultExpressions) {
-        createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations,
-                partitionInfo, foreignKeys, checkConstraints, notNullColumns, defaultExpressions,
-                Map.of(), Map.of());
-    }
-
-    public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, String> columnCollations,
-                            PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
-                            List<CheckConstraint> checkConstraints, Set<String> notNullColumns,
-                            Map<String, String> defaultExpressions,
-                             Map<String, String> notNullConstraintNames,
-                             Map<String, String> defaultConstraintNames) {
-        createTable(tableName, columns, columnTypes, primaryKeyColumn, columnCollations,
-                partitionInfo, foreignKeys, checkConstraints, notNullColumns, defaultExpressions,
-                notNullConstraintNames, defaultConstraintNames, null);
-    }
-
-    public void createTable(String tableName, List<String> columns, Map<String, Class<?>> columnTypes,
-                            String primaryKeyColumn, Map<String, String> columnCollations,
-                            PartitionInfo partitionInfo, List<ForeignKeyConstraint> foreignKeys,
-                            List<CheckConstraint> checkConstraints, Set<String> notNullColumns,
-                            Map<String, String> defaultExpressions,
-                            Map<String, String> notNullConstraintNames,
-                            Map<String, String> defaultConstraintNames, String tablespaceName) {
+    public void createTable(CreateTableSpec spec) {
+        String tableName = spec.tableName();
+        List<String> columns = spec.columns();
+        Map<String, Class<?>> columnTypes = spec.columnTypes();
+        String primaryKeyColumn = spec.primaryKeyColumn();
+        Map<String, String> columnCollations = spec.columnCollations();
+        PartitionInfo partitionInfo = spec.partitionInfo();
+        List<ForeignKeyConstraint> foreignKeys = spec.foreignKeys();
+        List<CheckConstraint> checkConstraints = spec.checkConstraints();
+        Set<String> notNullColumns = spec.notNullColumns();
+        Map<String, String> defaultExpressions = spec.defaultExpressions();
+        Map<String, String> notNullConstraintNames = spec.notNullConstraintNames();
+        Map<String, String> defaultConstraintNames = spec.defaultConstraintNames();
+        String tablespaceName = spec.tablespaceName();
         if (tables.containsKey(tableName)) {
             throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + tableName + ALREADY_EXISTS_SUFFIX);
         }
@@ -1550,8 +1490,8 @@ public class Database {
         String partitionName = (String) partitionDef.get("name");
         String type = (String) partitionDef.get("type");
         if (partitionInfo.type == PartitionInfo.PartitionType.RANGE) {
-            return createRangePartition(table, partitionManager, partitionName, type,
-                    partitionDef, previousMaxValue, columnType, comparator);
+            return createRangePartition(new RangePartitionSpec(table, partitionManager,
+                    partitionName, type, partitionDef, previousMaxValue, columnType, comparator));
         }
         if (partitionInfo.type == PartitionInfo.PartitionType.LIST) {
             createListPartition(table, partitionManager, partitionName, partitionDef);
@@ -1561,9 +1501,21 @@ public class Database {
         return previousMaxValue;
     }
 
-    private Object createRangePartition(Table table, PartitionManager partitionManager, String partitionName,
-                                        String type, Map<String, Object> partitionDef, Object previousMaxValue,
-                                        Class<?> columnType, Comparable<Object> comparator) {
+    private record RangePartitionSpec(Table table, PartitionManager partitionManager,
+                                      String partitionName, String type,
+                                      Map<String, Object> partitionDef, Object previousMaxValue,
+                                      Class<?> columnType, Comparable<Object> comparator) {
+    }
+
+    private Object createRangePartition(RangePartitionSpec spec) {
+        Table table = spec.table();
+        PartitionManager partitionManager = spec.partitionManager();
+        String partitionName = spec.partitionName();
+        String type = spec.type();
+        Map<String, Object> partitionDef = spec.partitionDef();
+        Object previousMaxValue = spec.previousMaxValue();
+        Class<?> columnType = spec.columnType();
+        Comparable<Object> comparator = spec.comparator();
         if ("LESS_THAN".equals(type)) {
             Object value = parsePartitionValue((String) partitionDef.get("value"), columnType);
             RangePartition partition = new RangePartition(
@@ -4420,12 +4372,13 @@ public class Database {
     }
 
     private Object executeCreateTable(CreateTableQuery createQuery) {
-        createTable(createQuery.getTableName(), createQuery.getColumns(), createQuery.getColumnTypes(),
-                createQuery.getPrimaryKeyColumn(), createQuery.getColumnCollations(),
-                createQuery.getPartitionInfo(), createQuery.getForeignKeys(),
-                createQuery.getCheckConstraints(), createQuery.getNotNullColumns(),
-                createQuery.getDefaultExpressions(), createQuery.getNotNullConstraintNames(),
-                createQuery.getDefaultConstraintNames(), createQuery.getTablespaceName());
+        createTable(new CreateTableSpec(createQuery.getTableName(), createQuery.getColumns(),
+                createQuery.getColumnTypes(), createQuery.getPrimaryKeyColumn(),
+                createQuery.getColumnCollations(), createQuery.getPartitionInfo(),
+                createQuery.getForeignKeys(), createQuery.getCheckConstraints(),
+                createQuery.getNotNullColumns(), createQuery.getDefaultExpressions(),
+                createQuery.getNotNullConstraintNames(), createQuery.getDefaultConstraintNames(),
+                createQuery.getTablespaceName()));
         Table table = getTable(createQuery.getTableName());
         for (Map.Entry<String, Sequence> entry : createQuery.getSequences().entrySet()) {
             table.getSequences().put(entry.getKey(), entry.getValue());
@@ -4485,8 +4438,8 @@ public class Database {
         List<Map<String, Object>> rows = refresher.collectRows(query.getSelectSql());
         List<String> columns = refresher.inferColumns(query.getSelectSql(), rows);
         Map<String, Class<?>> types = MaterializedViewRefresher.inferTypes(rows, columns);
-        createTable(viewName, columns, types, null, Map.of(), null,
-                List.of(), List.of(), Set.of(), Map.of(), Map.of(), Map.of());
+        createTable(new CreateTableSpec(viewName, columns, types, null, Map.of(), null,
+                List.of(), List.of(), Set.of(), Map.of(), Map.of(), Map.of(), null));
         CatalogSchema schema = catalog.getTableSchema(viewName);
         if (schema != null) {
             schema.setMaterializedView(true);
@@ -4984,10 +4937,10 @@ public class Database {
             throw new IllegalArgumentException(ErrorMessages.TABLE_PREFIX + name + ALREADY_EXISTS_SUFFIX);
         }
         CreateTableQuery base = query.getBase();
-        createTable(name, base.getColumns(), base.getColumnTypes(), base.getPrimaryKeyColumn(),
-                base.getColumnCollations(), null, base.getForeignKeys(), base.getCheckConstraints(),
-                base.getNotNullColumns(), base.getDefaultExpressions(), base.getNotNullConstraintNames(),
-                base.getDefaultConstraintNames());
+        createTable(new CreateTableSpec(name, base.getColumns(), base.getColumnTypes(),
+                base.getPrimaryKeyColumn(), base.getColumnCollations(), null, base.getForeignKeys(),
+                base.getCheckConstraints(), base.getNotNullColumns(), base.getDefaultExpressions(),
+                base.getNotNullConstraintNames(), base.getDefaultConstraintNames(), null));
         List<ShardPlacement> createdPlacements;
         try {
             getShardManager().createShardedTable(query);
@@ -5008,10 +4961,10 @@ public class Database {
         if (tables.containsKey(placement.getPhysicalTable())) {
             return;
         }
-        createTable(placement.getPhysicalTable(), base.getColumns(), base.getColumnTypes(),
-                base.getPrimaryKeyColumn(), base.getColumnCollations(), null,
+        createTable(new CreateTableSpec(placement.getPhysicalTable(), base.getColumns(),
+                base.getColumnTypes(), base.getPrimaryKeyColumn(), base.getColumnCollations(), null,
                 List.of(), List.of(), base.getNotNullColumns(), base.getDefaultExpressions(),
-                base.getNotNullConstraintNames(), base.getDefaultConstraintNames());
+                base.getNotNullConstraintNames(), base.getDefaultConstraintNames(), null));
     }
 
     public Object dropShardedTable(String tableName) {
@@ -9547,14 +9500,23 @@ public class Database {
 
         PartitionManager.PartitionType partitionType =
             PartitionManager.PartitionType.valueOf(parentTable.getPartitionType().toUpperCase());
-        PartitionCreationSpec spec = new PartitionCreationSpec(parentTable, partitionName,
-                partitionTableName, partitionType, columnTypes, partitionValues,
-                minValue, maxValue, partitionNumber, isDefault);
+        PartitionCreationSpec spec = new PartitionCreationSpec(new PartitionCreationParams(parentTable,
+                partitionName, partitionTableName, partitionType, columnTypes, partitionValues,
+                minValue, maxValue, partitionNumber, isDefault));
         PartitionManager.Partition partition = buildRequestedPartition(spec);
         registerRequestedPartition(parentTable, parentTableName, partitionType, partition, isDefault);
 
         LOGGER.info("Created partition {} for table {} with values {}", partitionName, parentTableName,
                    partitionValues != null ? partitionValues : (minValue + " - " + maxValue));
+    }
+
+    private record PartitionCreationParams(Table parentTable, String partitionName,
+                                           String partitionTableName,
+                                           PartitionManager.PartitionType partitionType,
+                                           Map<String, Class<?>> columnTypes,
+                                           List<Object> partitionValues, Object minValue,
+                                           Object maxValue, Integer partitionNumber,
+                                           boolean isDefault) {
     }
 
     private static final class PartitionCreationSpec {
@@ -9569,21 +9531,17 @@ public class Database {
         final Integer partitionNumber;
         final boolean isDefault;
 
-        PartitionCreationSpec(Table parentTable, String partitionName, String partitionTableName,
-                              PartitionManager.PartitionType partitionType,
-                              Map<String, Class<?>> columnTypes, List<Object> partitionValues,
-                              Object minValue, Object maxValue, Integer partitionNumber,
-                              boolean isDefault) {
-            this.parentTable = parentTable;
-            this.partitionName = partitionName;
-            this.partitionTableName = partitionTableName;
-            this.partitionType = partitionType;
-            this.columnTypes = columnTypes;
-            this.partitionValues = partitionValues;
-            this.minValue = minValue;
-            this.maxValue = maxValue;
-            this.partitionNumber = partitionNumber;
-            this.isDefault = isDefault;
+        PartitionCreationSpec(PartitionCreationParams params) {
+            this.parentTable = params.parentTable();
+            this.partitionName = params.partitionName();
+            this.partitionTableName = params.partitionTableName();
+            this.partitionType = params.partitionType();
+            this.columnTypes = params.columnTypes();
+            this.partitionValues = params.partitionValues();
+            this.minValue = params.minValue();
+            this.maxValue = params.maxValue();
+            this.partitionNumber = params.partitionNumber();
+            this.isDefault = params.isDefault();
         }
     }
 

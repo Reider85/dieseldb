@@ -448,8 +448,8 @@ public record AvroSyncMarkerManager(boolean validateStrict, boolean createBackup
         // ── payload + trailing sync marker ──
         long payloadStart = pos;
         long syncPos = payloadStart + size;
-        BlockScanResult syncProblem = verifyBlockSyncMarker(ch, headerPos, syncPos, fileLen,
-                sync, avroFile, pos, strict);
+        BlockScanResult syncProblem = verifyBlockSyncMarker(new SyncMarkerCheckSpec(ch, headerPos,
+                syncPos, fileLen, sync, avroFile, pos, strict));
         if (syncProblem != null) {
             return syncProblem;
         }
@@ -518,9 +518,19 @@ public record AvroSyncMarkerManager(boolean validateStrict, boolean createBackup
         return null;
     }
 
-    private BlockScanResult verifyBlockSyncMarker(FileChannel ch, long headerPos, long syncPos,
-                                                  long fileLen, byte[] sync, File avroFile,
-                                                  long pos, boolean strict) throws IOException {
+    private record SyncMarkerCheckSpec(FileChannel ch, long headerPos, long syncPos,
+                                       long fileLen, byte[] sync, File avroFile,
+                                       long pos, boolean strict) {
+    }
+
+    private BlockScanResult verifyBlockSyncMarker(SyncMarkerCheckSpec args) throws IOException {
+        FileChannel ch = args.ch();
+        long headerPos = args.headerPos();
+        long syncPos = args.syncPos();
+        long fileLen = args.fileLen();
+        File avroFile = args.avroFile();
+        long pos = args.pos();
+        boolean strict = args.strict();
         if (syncPos + SYNC_SIZE > fileLen) {
             IOException truncated = new IOException(AvroFileConstants.MSG_TRUNCATED_BLOCK + headerPos
                     + " in " + avroFile + AvroFileConstants.MSG_EXPECTED_SYNC_MARKER + syncPos
@@ -544,7 +554,7 @@ public record AvroSyncMarkerManager(boolean validateStrict, boolean createBackup
             return BlockScanResult.problem(
                     "Truncated Avro block sync marker at " + syncPos + ": " + e.getMessage(), pos);
         }
-        if (!Arrays.equals(actual, sync)) {
+        if (!Arrays.equals(actual, args.sync())) {
             return BlockScanResult.problem(
                     AvroFileConstants.MSG_SYNC_MARKER_MISMATCH + syncPos
                             + " in " + avroFile + " (corrupt file or interrupted write)", pos);

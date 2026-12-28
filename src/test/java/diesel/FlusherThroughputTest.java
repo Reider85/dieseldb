@@ -188,8 +188,9 @@ public class FlusherThroughputTest {
 
     private diesel.wal.WALConfig createWALConfig() {
         // Create WAL config enabled for testing
-        return diesel.wal.WALConfig.of(java.nio.file.Paths.get("data/wal_throughput_test"), 64 * 1024 * 1024, 1024,
+        return diesel.wal.WALConfig.of(new diesel.wal.WALConfig.Spec(java.nio.file.Paths.get("data/wal_throughput_test"), 64 * 1024 * 1024, 1024,
                                       3600000, java.nio.file.Paths.get("data/wal_archive"), 7, 3600000,
-                                      true, diesel.wal.FsyncPolicy.GROUP, 5, 64);
+                                      true, diesel.wal.FsyncPolicy.GROUP, 5, 64,
+                                       diesel.wal.WALConfig.DEFAULT_RECOVERY_CACHE_SIZE_BYTES));
     }
 }

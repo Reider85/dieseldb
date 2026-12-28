@@ -63,9 +63,9 @@ public class RecoveryIntegrationTest {
     }
 
     static WALConfig enabledWalConfig(Path walDir) {
-        return WALConfig.of(walDir, WALConfig.MIN_SEGMENT_SIZE_BYTES, 100_000,
+        return WALConfig.of(new WALConfig.Spec(walDir, WALConfig.MIN_SEGMENT_SIZE_BYTES, 100_000,
                 WALConfig.DISABLED, walDir.resolve("archive"), 0, WALConfig.DISABLED,
-                true, FsyncPolicy.NONE, 5, 64);
+                true, FsyncPolicy.NONE, 5, 64, WALConfig.DEFAULT_RECOVERY_CACHE_SIZE_BYTES));
     }
 
     private static void deleteTree(Path dir) throws IOException {

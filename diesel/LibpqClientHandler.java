@@ -613,11 +613,11 @@ public class LibpqClientHandler implements Runnable {
     private void handleListDatabases() throws IOException {
         // Send row description
         LibpqMessage.FieldDescription[] fields = {
-            new LibpqMessage.FieldDescription(0, "Database", (short)0, (short)0, 0, (short)255, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "Owner", (short)0, (short)0, 0, (short)255, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "Encoding", (short)0, (short)0, 0, (short)255, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "Collate", (short)0, (short)0, 0, (short)255, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "Ctype", (short)0, (short)0, 0, (short)255, (short)0, (short)0)
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Database", (short)0, (short)0, 0, (short)255, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Owner", (short)0, (short)0, 0, (short)255, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Encoding", (short)0, (short)0, 0, (short)255, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Collate", (short)0, (short)0, 0, (short)255, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Ctype", (short)0, (short)0, 0, (short)255, (short)0, (short)0))
         };
         
         byte[] rowDesc = LibpqProtocol.encodeRowDescription(fields);
@@ -636,9 +636,9 @@ public class LibpqClientHandler implements Runnable {
     private void handleListTables() throws IOException {
         // Send row description
         LibpqMessage.FieldDescription[] fields = {
-            new LibpqMessage.FieldDescription(0, "Schema", (short)0, (short)0, 0, (short)255, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "Name", (short)0, (short)0, 0, (short)255, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "Type", (short)0, (short)0, 0, (short)255, (short)0, (short)0)
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Schema", (short)0, (short)0, 0, (short)255, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Name", (short)0, (short)0, 0, (short)255, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Type", (short)0, (short)0, 0, (short)255, (short)0, (short)0))
         };
         
         byte[] rowDesc = LibpqProtocol.encodeRowDescription(fields);
@@ -664,11 +664,11 @@ public class LibpqClientHandler implements Runnable {
         
         // Send row description
         LibpqMessage.FieldDescription[] fields = {
-            new LibpqMessage.FieldDescription(0, "Column", (short)0, (short)0, 0, (short)255, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "Type", (short)0, (short)0, 0, (short)255, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "Collation", (short)0, (short)0, 0, (short)255, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "Nullable", (short)0, (short)0, 0, (short)255, (short)0, (short)0),
-            new LibpqMessage.FieldDescription(0, "Default", (short)0, (short)0, 0, (short)255, (short)0, (short)0)
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Column", (short)0, (short)0, 0, (short)255, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Type", (short)0, (short)0, 0, (short)255, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Collation", (short)0, (short)0, 0, (short)255, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Nullable", (short)0, (short)0, 0, (short)255, (short)0, (short)0)),
+            new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "Default", (short)0, (short)0, 0, (short)255, (short)0, (short)0))
         };
         
         byte[] rowDesc = LibpqProtocol.encodeRowDescription(fields);
@@ -722,7 +722,7 @@ public class LibpqClientHandler implements Runnable {
                 || !(rows.get(0) instanceof java.util.Map)) {
             // Non-Map results (legacy Object[] rows): keep a single placeholder.
             return new LibpqMessage.FieldDescription[]{
-                new LibpqMessage.FieldDescription(0, "column1", (short)0, (short)0, 0, (short)255, (short)0, (short)0)
+                new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, "column1", (short)0, (short)0, 0, (short)255, (short)0, (short)0))
             };
         }
         @SuppressWarnings("unchecked")
@@ -735,8 +735,8 @@ public class LibpqClientHandler implements Runnable {
         for (int i = 0; i < columnNames.size(); i++) {
             String name = columnNames.get(i);
             int typeOid = typeOidFor(firstRow.get(name));
-            fields[i] = new LibpqMessage.FieldDescription(0, name, (short)0, (short) i,
-                    typeOid, (short) -1, (short)0, (short)0);
+            fields[i] = new LibpqMessage.FieldDescription(new LibpqMessage.FieldDescription.Spec(0, name, (short)0, (short) i,
+                    typeOid, (short) -1, (short)0, (short)0));
         }
         return fields;
     }

@@ -280,16 +280,20 @@ public class LibpqMessage {
         public final short typeModifier;
         public final short formatCode;
         
-        public FieldDescription(int objectId, String name, short tableId, short columnId, 
-                               int fieldType, short typeSize, short typeModifier, short formatCode) {
-            this.objectId = objectId;
-            this.name = name;
-            this.tableId = tableId;
-            this.columnId = columnId;
-            this.fieldType = fieldType;
-            this.typeSize = typeSize;
-            this.typeModifier = typeModifier;
-            this.formatCode = formatCode;
+        /** Parameter object grouping all field description columns. */
+        public record Spec(int objectId, String name, short tableId, short columnId,
+                           int fieldType, short typeSize, short typeModifier, short formatCode) {
+        }
+
+        public FieldDescription(Spec spec) {
+            this.objectId = spec.objectId();
+            this.name = spec.name();
+            this.tableId = spec.tableId();
+            this.columnId = spec.columnId();
+            this.fieldType = spec.fieldType();
+            this.typeSize = spec.typeSize();
+            this.typeModifier = spec.typeModifier();
+            this.formatCode = spec.formatCode();
         }
         
         /**
@@ -346,8 +350,8 @@ public class LibpqMessage {
             }
             
             FieldDescription build() {
-                return new FieldDescription(objectId, name, tableId, columnId, fieldType, 
-                                         typeSize, typeModifier, formatCode);
+                return new FieldDescription(new Spec(objectId, name, tableId, columnId, fieldType,
+                        typeSize, typeModifier, formatCode));
             }
         }
     }

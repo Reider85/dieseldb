@@ -42,10 +42,10 @@ public class CheckpointArchivesSegmentsTest {
         pageFile = createTempFile("pages");
         
         // Create WAL manager with small segment size to trigger archiving
-        WALConfig walConfig = WALConfig.of(walDir, 1024 * 1024, 10000, 300000, archiveDir,
+        WALConfig walConfig = WALConfig.of(new WALConfig.Spec(walDir, 1024 * 1024, 10000, 300000, archiveDir,
                                             7, 60000, true, FsyncPolicy.GROUP,
                                             WALConfig.DEFAULT_GROUP_WINDOW_MS, WALConfig.DEFAULT_GROUP_MAX_SIZE,
-                                            1024 * 1024); // 1MB segment size for testing
+                                            1024 * 1024)); // 1MB segment size for testing
         walManager = new WALManager(walConfig);
         
         // Create page manager and buffer pool

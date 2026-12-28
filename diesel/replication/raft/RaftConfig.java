@@ -58,7 +58,7 @@ public class RaftConfig {
     public static RaftConfig fromConfig() {
         // This would normally load from a configuration system
         // For now, use defaults with some overrides for testing
-        return new RaftConfig(
+        return new RaftConfig(new RaftConfig.Spec(
             true, // enabled
             DEFAULT_RAFT_NODE_ID, // nodeId
             List.of(DEFAULT_RAFT_NODE_ID, NODE_2, NODE_3), // clusterNodes
@@ -69,64 +69,67 @@ public class RaftConfig {
             64 * 1024 * 1024, // maxSegmentSize
             100, // maxBatchSize
             true // quorumRequired
-        );
+        ));
     }
     
+    /** Parameter object grouping all Raft configuration fields. */
+    public record Spec(boolean enabled, String nodeId, List<String> clusterNodes,
+                       int electionTimeoutMs, int heartbeatIntervalMs, Path raftDir,
+                       int maxLogSegments, int maxSegmentSize, int maxBatchSize,
+                       boolean quorumRequired) {
+    }
+
     /**
      * Create Raft configuration with custom values.
      */
-    public RaftConfig(boolean enabled, String nodeId, List<String> clusterNodes, 
-                     int electionTimeoutMs, int heartbeatIntervalMs, Path raftDir,
-                     int maxLogSegments, int maxSegmentSize, int maxBatchSize,
-                     boolean quorumRequired) {
-        
+    public RaftConfig(Spec spec) {
         // Validate parameters
-        if (nodeId == null || nodeId.trim().isEmpty()) {
+        if (spec.nodeId() == null || spec.nodeId().trim().isEmpty()) {
             throw new IllegalArgumentException("Node ID cannot be null or empty");
         }
-        
-        if (clusterNodes == null || clusterNodes.isEmpty()) {
+
+        if (spec.clusterNodes() == null || spec.clusterNodes().isEmpty()) {
             throw new IllegalArgumentException("Cluster nodes cannot be null or empty");
         }
-        
-        if (!clusterNodes.contains(nodeId)) {
+
+        if (!spec.clusterNodes().contains(spec.nodeId())) {
             throw new IllegalArgumentException("Node ID must be in cluster nodes list");
         }
-        
-        if (electionTimeoutMs <= 0) {
+
+        if (spec.electionTimeoutMs() <= 0) {
             throw new IllegalArgumentException("Election timeout must be positive");
         }
-        
-        if (heartbeatIntervalMs <= 0) {
+
+        if (spec.heartbeatIntervalMs() <= 0) {
             throw new IllegalArgumentException("Heartbeat interval must be positive");
         }
-        
-        if (raftDir == null) {
+
+        if (spec.raftDir() == null) {
             throw new IllegalArgumentException("Raft directory cannot be null");
         }
-        
-        if (maxLogSegments <= 0) {
+
+        if (spec.maxLogSegments() <= 0) {
             throw new IllegalArgumentException("Max log segments must be positive");
         }
-        
-        if (maxSegmentSize <= 0) {
+
+        if (spec.maxSegmentSize() <= 0) {
             throw new IllegalArgumentException("Max segment size must be positive");
         }
-        
-        if (maxBatchSize <= 0) {
+
+        if (spec.maxBatchSize() <= 0) {
             throw new IllegalArgumentException("Max batch size must be positive");
         }
-        
-        this.enabled = enabled;
-        this.nodeId = nodeId;
-        this.clusterNodes = new ArrayList<>(clusterNodes);
-        this.electionTimeoutMs = electionTimeoutMs;
-        this.heartbeatIntervalMs = heartbeatIntervalMs;
-        this.raftDir = raftDir;
-        this.maxLogSegments = maxLogSegments;
-        this.maxSegmentSize = maxSegmentSize;
-        this.maxBatchSize = maxBatchSize;
-        this.quorumRequired = quorumRequired;
+
+        this.enabled = spec.enabled();
+        this.nodeId = spec.nodeId();
+        this.clusterNodes = new ArrayList<>(spec.clusterNodes());
+        this.electionTimeoutMs = spec.electionTimeoutMs();
+        this.heartbeatIntervalMs = spec.heartbeatIntervalMs();
+        this.raftDir = spec.raftDir();
+        this.maxLogSegments = spec.maxLogSegments();
+        this.maxSegmentSize = spec.maxSegmentSize();
+        this.maxBatchSize = spec.maxBatchSize();
+        this.quorumRequired = spec.quorumRequired();
     }
     
     /**
@@ -217,7 +220,7 @@ public class RaftConfig {
      * Create a test configuration for a single node.
      */
     public static RaftConfig createSingleNodeConfig() {
-        return new RaftConfig(
+        return new RaftConfig(new RaftConfig.Spec(
             true,
             DEFAULT_RAFT_NODE_ID,
             List.of(DEFAULT_RAFT_NODE_ID),
@@ -228,14 +231,14 @@ public class RaftConfig {
             32 * 1024 * 1024, // 32MB
             50,
             false // Single node doesn't need quorum
-        );
+        ));
     }
     
     /**
      * Create a test configuration for a 3-node cluster.
      */
     public static RaftConfig createThreeNodeConfig() {
-        return new RaftConfig(
+        return new RaftConfig(new RaftConfig.Spec(
             true,
             DEFAULT_RAFT_NODE_ID,
             List.of(DEFAULT_RAFT_NODE_ID, NODE_2, NODE_3),
@@ -246,14 +249,14 @@ public class RaftConfig {
             64 * 1024 * 1024, // 64MB
             100,
             true // 3-node cluster needs quorum
-        );
+        ));
     }
     
     /**
      * Create a test configuration for a 5-node cluster.
      */
     public static RaftConfig createFiveNodeConfig() {
-        return new RaftConfig(
+        return new RaftConfig(new RaftConfig.Spec(
             true,
             DEFAULT_RAFT_NODE_ID,
             List.of(DEFAULT_RAFT_NODE_ID, NODE_2, NODE_3, "node-4", "node-5"),
@@ -264,7 +267,7 @@ public class RaftConfig {
             64 * 1024 * 1024, // 64MB
             100,
             true // 5-node cluster needs quorum
-        );
+        ));
     }
     
     /**
