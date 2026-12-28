@@ -1553,3 +1553,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.7.19 Fix SonarQube S107: replace long parameter lists with parameter objects
 
 3.7.20 Fix SonarQube S1141: flatten nested try-catch blocks
+
+Unreleased: Fix replacement of same-name savepoints retaining stale snapshots and preserve descendant savepoints (#40).
