@@ -211,9 +211,14 @@ public class PrometheusExporterTest {
         Matcher matcher = pattern.matcher(out);
         while (matcher.find()) {
             String le = matcher.group(1);
-            double bound = "+Inf".equals(le) ? Double.POSITIVE_INFINITY
-                    : "-Inf".equals(le) ? Double.NEGATIVE_INFINITY
-                    : Double.parseDouble(le);
+            double bound;
+            if ("+Inf".equals(le)) {
+                bound = Double.POSITIVE_INFINITY;
+            } else if ("-Inf".equals(le)) {
+                bound = Double.NEGATIVE_INFINITY;
+            } else {
+                bound = Double.parseDouble(le);
+            }
             result.add(new double[]{bound, Long.parseLong(matcher.group(2))});
         }
         return result;

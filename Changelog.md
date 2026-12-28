@@ -1555,3 +1555,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 3.7.20 Fix SonarQube S1141: flatten nested try-catch blocks
 
 Unreleased: Fix replacement of same-name savepoints retaining stale snapshots and preserve descendant savepoints (#40).
+
+3.7.21 Fix SonarQube S3358: flatten nested ternaries

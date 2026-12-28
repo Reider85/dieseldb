@@ -121,8 +121,11 @@ public final class InetType {
         } else {
             text = renderIpv6(address.value());
         }
-        return address.hasPrefix()
-                ? text + "/" + (address.ipv4() ? address.prefix() - 96 : address.prefix()) : text;
+        if (!address.hasPrefix()) {
+            return text;
+        }
+        int prefix = address.ipv4() ? address.prefix() - 96 : address.prefix();
+        return text + "/" + prefix;
     }
 
     private record ZeroRun(int start, int length) {

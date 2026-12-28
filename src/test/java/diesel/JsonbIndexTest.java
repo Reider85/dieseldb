@@ -57,7 +57,15 @@ class JsonbIndexTest {
         JsonbValue rare = JsonbValue.parse("{\"rare\":1}");
         JsonbGinIndex index = new JsonbGinIndex("DOC");
         for (int i = 0; i < 1_000_000; i++) {
-            index.insert(i == 999_999 ? rare : (i % 10 == 0 ? needle : hay), i);
+            JsonbValue value;
+            if (i == 999_999) {
+                value = rare;
+            } else if (i % 10 == 0) {
+                value = needle;
+            } else {
+                value = hay;
+            }
+            index.insert(value, i);
         }
         assertEquals(1_000_000, index.indexedRowCount());
 

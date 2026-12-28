@@ -2005,8 +2005,14 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
 
     private Object resolveHavingValue(String rightPart, QueryParser.AggregateFunction aggregate, ParseContext ctx) {
         if (!isSubQueryExpression(rightPart)) {
-            Class<?> valueType = aggregate.functionName.equals(SqlKeywords.COUNT) ? Long.class :
-                    (aggregate.column != null ? getColumnType(aggregate.column, ctx.combinedColumnTypes) : Double.class);
+            Class<?> valueType;
+            if (aggregate.functionName.equals(SqlKeywords.COUNT)) {
+                valueType = Long.class;
+            } else if (aggregate.column != null) {
+                valueType = getColumnType(aggregate.column, ctx.combinedColumnTypes);
+            } else {
+                valueType = Double.class;
+            }
             return parseConditionValue(aggregate.toString(), rightPart, valueType);
         }
         return resolveHavingSubQueryValue(rightPart, ctx);

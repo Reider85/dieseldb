@@ -617,7 +617,10 @@ public final class AvroTransactionManager {
             case READ_COMMITTED   -> committedRows != null ? committedRows : List.of();
             case REPEATABLE_READ, SERIALIZABLE -> {
                 List<Object[]> snapshot = tx.getSnapshots().get(tableName);
-                yield snapshot != null ? snapshot : (currentRows != null ? currentRows : List.of());
+                if (snapshot != null) {
+                    yield snapshot;
+                }
+                yield currentRows != null ? currentRows : List.of();
             }
         };
     }

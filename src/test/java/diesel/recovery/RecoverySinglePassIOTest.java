@@ -135,8 +135,11 @@ public class RecoverySinglePassIOTest {
         for (int seg = 1; seg <= numSegments; seg++) {
             for (int i = 0; i < entriesPerSegment; i++) {
                 long txid = (long) (seg - 1) * entriesPerSegment + i + 1;
-                WALOpcode op = (i % 3 == 0) ? WALOpcode.COMMIT :
-                               (i % 3 == 1) ? WALOpcode.ABORT : WALOpcode.INSERT;
+                WALOpcode op = switch (i % 3) {
+                    case 0 -> WALOpcode.COMMIT;
+                    case 1 -> WALOpcode.ABORT;
+                    default -> WALOpcode.INSERT;
+                };
 
                 if (op == WALOpcode.COMMIT) {
                     committedTxids.add(txid);

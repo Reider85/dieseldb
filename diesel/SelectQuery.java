@@ -1557,10 +1557,14 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         if (parallelGroups == null && vectorizedAggregateEligible(table)) {
             vectorizedGroups = vectorizedAggregateRows(table, filteredRows, combinedColumnTypes);
         }
-        List<Map<String, Object>> finalRows = parallelGroups != null
-                ? parallelGroups
-                : vectorizedGroups != null ? vectorizedGroups
-                : applyGroupBy(filteredRows, database, combinedColumnTypes);
+        List<Map<String, Object>> finalRows;
+        if (parallelGroups != null) {
+            finalRows = parallelGroups;
+        } else if (vectorizedGroups != null) {
+            finalRows = vectorizedGroups;
+        } else {
+            finalRows = applyGroupBy(filteredRows, database, combinedColumnTypes);
+        }
         for (Map<String, Object> finalRow : finalRows) {
             attachSqlMarkers(finalRow, true, database);
         }
@@ -6260,15 +6264,22 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     private int applySortDirection(int c, boolean ascending) {
-        return c != 0 ? (ascending ? c : -c) : 0;
+        if (c == 0) {
+            return 0;
+        }
+        return ascending ? c : -c;
     }
 
     private ThreeValuedLogic evaluateNestedCondition(boolean notFlag, boolean value) {
-        return (notFlag ? !value : value) ? TRUE : FALSE;
+        boolean effective = notFlag ? !value : value;
+        return effective ? TRUE : FALSE;
     }
 
     private int evaluateNestedCondition(boolean isEqual, int equalValue, boolean isNull, int nullValue, int nonNullValue) {
-        return isEqual ? equalValue : (isNull ? nullValue : nonNullValue);
+        if (isEqual) {
+            return equalValue;
+        }
+        return isNull ? nullValue : nonNullValue;
     }
 
     private static boolean isIntegral(Object value) {

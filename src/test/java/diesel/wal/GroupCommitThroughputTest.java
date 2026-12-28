@@ -311,7 +311,14 @@ public class GroupCommitThroughputTest {
         boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         boolean sharedCi = System.getenv("CI") != null;
         long minThroughput = windows ? 2_000 : 5_000;
-        long maxP99Ms = windows ? 100 : (sharedCi ? 50 : 20);
+        long maxP99Ms;
+        if (windows) {
+            maxP99Ms = 100;
+        } else if (sharedCi) {
+            maxP99Ms = 50;
+        } else {
+            maxP99Ms = 20;
+        }
         long maxP99Ns = TimeUnit.MILLISECONDS.toNanos(maxP99Ms);
 
         assertTrue(throughput > minThroughput,

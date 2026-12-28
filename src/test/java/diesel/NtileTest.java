@@ -55,7 +55,14 @@ class NtileTest {
 
         assertEquals(100, buckets.size());
         for (int id = 1; id <= 100; id++) {
-            long expected = id <= 34 ? 1L : id <= 67 ? 2L : 3L;
+            long expected;
+            if (id <= 34) {
+                expected = 1L;
+            } else if (id <= 67) {
+                expected = 2L;
+            } else {
+                expected = 3L;
+            }
             assertEquals(expected, buckets.get((long) id), "id=" + id);
         }
     }

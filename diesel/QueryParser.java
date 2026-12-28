@@ -664,9 +664,19 @@ class QueryParser {
                 return notPrefix() + column + MessageConstants.SQL_IN_SPACED + subQuery.toString() + conjunctionSuffix();
             }
             String valuesStr = inValues.stream()
-                    .map(v -> v == null ? SqlKeywords.NULL : v instanceof String ? "'" + v + "'" : v.toString())
+                    .map(Condition::formatInValue)
                     .collect(Collectors.joining(", "));
             return notPrefix() + column + MessageConstants.SQL_IN_SPACED + "(" + valuesStr + ")" + conjunctionSuffix();
+        }
+
+        private static String formatInValue(Object value) {
+            if (value == null) {
+                return SqlKeywords.NULL;
+            }
+            if (value instanceof String s) {
+                return "'" + s + "'";
+            }
+            return value.toString();
         }
 
         private String formatColumnComparisonString() {
@@ -4861,9 +4871,13 @@ LOGGER.error("Несбалансированные скобки в запрос�
     private static ConstantSelectQuery constantUuidSelect(Matcher uuidFunction) {
         boolean v7 = !SqlKeywords.GEN_RANDOM_UUID.equalsIgnoreCase(uuidFunction.group(1));
         String alias = uuidFunction.group(2) == null
-                ? (v7 ? "uuidv7" : "gen_random_uuid") : unquoteIdentifier(uuidFunction.group(2));
+                ? defaultUuidAlias(v7) : unquoteIdentifier(uuidFunction.group(2));
         Object value = v7 ? UuidType.timeOrderedV7() : UuidType.randomV4();
         return new ConstantSelectQuery(alias, value);
+    }
+
+    private static String defaultUuidAlias(boolean v7) {
+        return v7 ? "uuidv7" : "gen_random_uuid";
     }
 
     private Query<List<Map<String, Object>>> tryParseLexerConstantSelect(String sql) {
@@ -4901,8 +4915,11 @@ LOGGER.error("Несбалансированные скобки в запрос�
                                                                              String alias) {
         if (expr.size() == 1) {
             Object value = parseConstantLiteral(expr.get(0));
-            return value == MISSING_LITERAL
-                    ? null : new ConstantSelectQuery(alias != null ? alias : expr.get(0).value, value);
+            if (value == MISSING_LITERAL) {
+                return null;
+            }
+            String resolvedAlias = alias != null ? alias : expr.get(0).value;
+            return new ConstantSelectQuery(resolvedAlias, value);
         }
         if (expr.size() == 3 && isComparisonOperatorToken(expr.get(1))) {
             return evaluateConstantComparisonSelect(expr, alias);
@@ -5268,9 +5285,17 @@ LOGGER.error("Несбалансированные скобки в запрос�
             default -> throw new IllegalArgumentException(UNSUPPORTED_INET_OPERATOR_PREFIX + op);
         };
         String alias = inet.group(GROUP_ALIAS_KEY) == null
-                ? ("<<".equals(op) ? "subnet" : ">>".equals(op) ? "supernet" : "overlap")
+                ? defaultInetAlias(op)
                 : unquoteIdentifier(inet.group(GROUP_ALIAS_KEY));
         return new ConstantSelectQuery(alias, value);
+    }
+
+    private static String defaultInetAlias(String op) {
+        return switch (op) {
+            case "<<" -> "subnet";
+            case ">>" -> "supernet";
+            default -> "overlap";
+        };
     }
 
     private ConstantSelectQuery bitOperationSelect(Matcher bit) {
@@ -5284,9 +5309,17 @@ LOGGER.error("Несбалансированные скобки в запрос�
             default -> throw new IllegalArgumentException("Unsupported BIT operator: " + op);
         };
         String alias = bit.group(GROUP_ALIAS_KEY) == null
-                ? ("&".equals(op) ? "bit_and" : "|".equals(op) ? "bit_or" : "bit_xor")
+                ? defaultBitAlias(op)
                 : unquoteIdentifier(bit.group(GROUP_ALIAS_KEY));
         return new ConstantSelectQuery(alias, value);
+    }
+
+    private static String defaultBitAlias(String op) {
+        return switch (op) {
+            case "&" -> "bit_and";
+            case "|" -> "bit_or";
+            default -> "bit_xor";
+        };
     }
 
     private ConstantSelectQuery bitNotSelect(Matcher not) {
@@ -5794,7 +5827,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         boolean v7 = !SqlKeywords.GEN_RANDOM_UUID.equalsIgnoreCase(uuidFunctionMatcher.group(1));
         JsonbProjection.Kind kind = v7 ? JsonbProjection.Kind.UUID_V7 : JsonbProjection.Kind.UUID_V4;
         String alias = uuidFunctionMatcher.group(2) == null
-                ? (v7 ? "uuidv7" : "gen_random_uuid")
+                ? defaultUuidAlias(v7)
                 : unquoteIdentifier(uuidFunctionMatcher.group(2));
         ctx.addJsonbProjection(kind, "", List.of(), null, alias, alias);
         return true;
@@ -5921,12 +5954,22 @@ LOGGER.error("Несбалансированные скобки в запрос�
     private WindowOverClause parseWindowOverClause(String overBody, String trimmedItem) {
         int rowsIndex = findClauseOutsideSubquery(overBody, SqlKeywords.ROWS);
         int rangeIndex = findClauseOutsideSubquery(overBody, SqlKeywords.RANGE);
-        int frameIndex = rowsIndex < 0 ? rangeIndex : rangeIndex < 0 ? rowsIndex : Math.min(rowsIndex, rangeIndex);
+        int frameIndex = resolveFrameIndex(rowsIndex, rangeIndex);
         if (frameIndex < 0) {
             return new WindowOverClause(WindowFrameSpec.defaultFrame(), overBody);
         }
         WindowFrameSpec frame = WindowFrameSpec.parse(overBody.substring(frameIndex).trim());
         return new WindowOverClause(frame, overBody.substring(0, frameIndex).trim());
+    }
+
+    private static int resolveFrameIndex(int rowsIndex, int rangeIndex) {
+        if (rowsIndex < 0) {
+            return rangeIndex;
+        }
+        if (rangeIndex < 0) {
+            return rowsIndex;
+        }
+        return Math.min(rowsIndex, rangeIndex);
     }
 
     private List<OrderByInfo> parseWindowOrderByClause(String clauseText, String trimmedItem) {
@@ -6117,8 +6160,10 @@ LOGGER.error("Несбалансированные скобки в запрос�
     private AggregateFunction parseAggregateArg(String funcName, String arg, String alias, Database database) {
         boolean isSubQuery = arg.startsWith("(") && arg.endsWith(")");
         String subQueryStr = isSubQuery ? arg.substring(1, arg.length() - 1).trim() : null;
-        String column = isSubQuery ? null
-                : (arg.equals("*") ? null : unquoteQualifiedIdentifier(arg));
+        String column = null;
+        if (!isSubQuery && !arg.equals("*")) {
+            column = unquoteQualifiedIdentifier(arg);
+        }
 
         if (isSubQuery) {
             Query<?> subQuery = parse(subQueryStr, database);
@@ -7090,8 +7135,12 @@ LOGGER.error("Несбалансированные скобки в запрос�
         if (column == null) {
             throw new IllegalArgumentException("Invalid ORDER BY column: " + itemText);
         }
-        String direction = explicitDirection != null ? explicitDirection.toUpperCase()
-                : orderMatcher.group(2) != null ? orderMatcher.group(2).toUpperCase() : SqlKeywords.ASC;
+        String direction = SqlKeywords.ASC;
+        if (explicitDirection != null) {
+            direction = explicitDirection.toUpperCase();
+        } else if (orderMatcher.group(2) != null) {
+            direction = orderMatcher.group(2).toUpperCase();
+        }
         boolean ascending = direction.equals(SqlKeywords.ASC);
         String unqualifiedColumn = column.contains(".") ? column.split("\\.")[1].trim() : column;
         OrderColumnContext orderContext = new OrderColumnContext(column, unqualifiedColumn,
@@ -9100,9 +9149,15 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
 
         AggregateFunction aggregate = resolveHavingAggregate(leftPart, aggregates, ctx);
 
-        Class<?> valueType = aggregate.functionName.equals(SqlKeywords.COUNT) ? Long.class :
-                (aggregate.column != null ? getColumnType(aggregate.column, ctx.combinedColumnTypes, ctx.defaultTableName,
-                        ctx.tableAliases, ctx.columnAliases) : Double.class);
+        Class<?> valueType;
+        if (aggregate.functionName.equals(SqlKeywords.COUNT)) {
+            valueType = Long.class;
+        } else if (aggregate.column != null) {
+            valueType = getColumnType(aggregate.column, ctx.combinedColumnTypes, ctx.defaultTableName,
+                    ctx.tableAliases, ctx.columnAliases);
+        } else {
+            valueType = Double.class;
+        }
         Object value = parseConditionValue(rightPart, valueType);
 
         Operator operator = parseHavingOperator(operatorMatch.selectedOperator);

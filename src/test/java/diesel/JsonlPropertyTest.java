@@ -174,7 +174,13 @@ class JsonlPropertyTest {
                 long raw = rnd.nextLong();
                 BigDecimal score = BigDecimal.valueOf(raw, rnd.nextInt(6));
                 Boolean active = rnd.nextBoolean();
-                sb.append(jsonl(i, name, score, active ? Boolean.TRUE : (rnd.nextBoolean() ? Boolean.FALSE : null)));
+                Boolean activeValue;
+                if (active) {
+                    activeValue = Boolean.TRUE;
+                } else {
+                    activeValue = rnd.nextBoolean() ? Boolean.FALSE : null;
+                }
+                sb.append(jsonl(i, name, score, activeValue));
             }
             writeRandom("EXO", sb.toString());
 

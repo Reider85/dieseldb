@@ -30,9 +30,14 @@ class CopyQuery implements Query<String> {
     }
 
     CopyQuery(String tableName, Direction direction, String filePath, CopyOptions options) {
-        this(tableName, direction, filePath == null
-                ? (direction == Direction.FROM ? Target.STDIN : Target.STDOUT)
-                : Target.FILE, filePath, options);
+        this(tableName, direction, resolveTarget(direction, filePath), filePath, options);
+    }
+
+    private static Target resolveTarget(Direction direction, String filePath) {
+        if (filePath != null) {
+            return Target.FILE;
+        }
+        return direction == Direction.FROM ? Target.STDIN : Target.STDOUT;
     }
 
     String getTableName() {

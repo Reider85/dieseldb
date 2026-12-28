@@ -46,6 +46,19 @@ class StatsTest {
         return database.getTable(name);
     }
 
+    private static String nameForStatsRow(int i) {
+        if (i <= 5) {
+            return "A";
+        }
+        if (i <= 8) {
+            return "B";
+        }
+        if (i <= 10) {
+            return "C";
+        }
+        return null;
+    }
+
     @Test
     void analyzeCollectsPerColumnStatistics() {
         Table table = createTable("STATS_BASIC");
@@ -53,7 +66,7 @@ class StatsTest {
         for (int i = 1; i <= 12; i++) {
             Map<String, Object> row = new HashMap<>();
             row.put("ID", (long) i);
-            row.put("NAME", i <= 5 ? "A" : i <= 8 ? "B" : i <= 10 ? "C" : null);
+            row.put("NAME", nameForStatsRow(i));
             row.put("SCORE", i <= 2 ? null : i % 5);
             rows.add(row);
         }

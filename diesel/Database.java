@@ -4794,9 +4794,14 @@ public class Database {
             throw new IllegalStateException("Tablespace registry is not initialized");
         }
         String name = query.getName();
-        String algorithm = query.isExplicitEncryption() ? query.getAlgorithm()
-                : ConfigLoader.getTablespaceDefaultEncryption()
-                    ? EncryptionPolicy.ALGORITHM_AES_GCM : EncryptionPolicy.ALGORITHM_NONE;
+        String algorithm;
+        if (query.isExplicitEncryption()) {
+            algorithm = query.getAlgorithm();
+        } else if (ConfigLoader.getTablespaceDefaultEncryption()) {
+            algorithm = EncryptionPolicy.ALGORITHM_AES_GCM;
+        } else {
+            algorithm = EncryptionPolicy.ALGORITHM_NONE;
+        }
         String location = query.getLocation() != null ? query.getLocation()
                 : Path.of(dataDir, "tablespaces", name).toString();
         tablespaceRegistry.createTablespace(name, Path.of(location),

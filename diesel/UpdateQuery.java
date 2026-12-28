@@ -528,11 +528,19 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
             List<Integer> deduped = rowsToUpdate.stream().distinct().sorted().collect(Collectors.toList());
             rowsToUpdate.clear();
             rowsToUpdate.addAll(deduped);
-            LOGGER.info("Using {} index for UPDATE WHERE {} IN (...)", 
-                    index instanceof HashIndex ? "hash"
-                            : index instanceof BTreeIndex ? "B-tree" : "unique",
-                    condition.column);
+            LOGGER.info("Using {} index for UPDATE WHERE {} IN (...)",
+                    indexTypeName(index), condition.column);
         }
+    }
+
+    private static String indexTypeName(Index index) {
+        if (index instanceof HashIndex) {
+            return "hash";
+        }
+        if (index instanceof BTreeIndex) {
+            return "B-tree";
+        }
+        return "unique";
     }
 
     private void identifyRangeRows(Table table, Map<String, Class<?>> columnTypes,

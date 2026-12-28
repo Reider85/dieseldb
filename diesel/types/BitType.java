@@ -24,8 +24,13 @@ public final class BitType {
         if (!matcher.matches()) {
             throw new IllegalArgumentException("Invalid BIT literal: " + text);
         }
-        String bits = matcher.group(1) != null ? matcher.group(1)
-                : matcher.group(2) != null ? matcher.group(2) : matcher.group(3);
+        String bits = matcher.group(1);
+        if (bits == null) {
+            bits = matcher.group(2);
+        }
+        if (bits == null) {
+            bits = matcher.group(3);
+        }
         return canonical(bits);
     }
 

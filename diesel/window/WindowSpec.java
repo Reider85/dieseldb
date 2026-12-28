@@ -20,7 +20,13 @@ public record WindowSpec(String functionName, int argument, String valueColumn, 
     }
 
     public String outputKey() {
-        return alias != null ? alias : canonicalKey != null ? canonicalKey : functionName + "() OVER ()";
+        if (alias != null) {
+            return alias;
+        }
+        if (canonicalKey != null) {
+            return canonicalKey;
+        }
+        return functionName + "() OVER ()";
     }
 
     public String sortSignature() {

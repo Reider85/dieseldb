@@ -31,7 +31,11 @@ public record VectorizedAggregate(List<Spec> specs) {
         public Spec(String function, String column, String alias) {
             this.function = Objects.requireNonNull(function, "function").toUpperCase(java.util.Locale.ROOT);
             this.column = column;
-            this.alias = alias != null ? alias : function + "(" + (column == null ? "*" : column) + ")";
+            this.alias = alias != null ? alias : defaultAlias(function, column);
+        }
+
+        private static String defaultAlias(String function, String column) {
+            return function + "(" + (column != null ? column : "*") + ")";
         }
     }public VectorizedAggregate {
         if (specs == null || specs.isEmpty()) {

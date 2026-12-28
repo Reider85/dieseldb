@@ -23,7 +23,15 @@ class ArrayGinIndexTest {
         List<Object> hay = List.of((Object) "hay", "common");
         List<Object> rare = List.of((Object) "rare", "common");
         for (int i = 0; i < rows; i++) {
-            index.insert(i == rows - 1 ? rare : (i % 10 == 0 ? needle : hay), i);
+            List<Object> value;
+            if (i == rows - 1) {
+                value = rare;
+            } else if (i % 10 == 0) {
+                value = needle;
+            } else {
+                value = hay;
+            }
+            index.insert(value, i);
         }
         assertEquals(rows, index.indexedRowCount());
 

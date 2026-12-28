@@ -900,12 +900,16 @@ static Object[] fromRecord(GenericRecord avroRecord, List<String> columns,
 
     private static Object fromIntegralAvroValue(Object avroValue, String typeName) {
         return switch (typeName) {
-            case "Integer" -> avroValue instanceof Integer i ? i
-                    : avroValue instanceof Number n ? n.intValue()
-                    : Integer.parseInt(avroValue.toString());
-            case "Long" -> avroValue instanceof Long l ? l
-                    : avroValue instanceof Number n ? n.longValue()
-                    : Long.parseLong(avroValue.toString());
+            case "Integer" -> {
+                if (avroValue instanceof Integer i) yield i;
+                if (avroValue instanceof Number n) yield n.intValue();
+                yield Integer.parseInt(avroValue.toString());
+            }
+            case "Long" -> {
+                if (avroValue instanceof Long l) yield l;
+                if (avroValue instanceof Number n) yield n.longValue();
+                yield Long.parseLong(avroValue.toString());
+            }
             case "Short" -> avroValue instanceof Number n ? n.shortValue()
                     : Short.parseShort(avroValue.toString());
             case "Byte" -> avroValue instanceof Number n ? n.byteValue()
@@ -916,12 +920,16 @@ static Object[] fromRecord(GenericRecord avroRecord, List<String> columns,
 
     private static Object fromFloatingAvroValue(Object avroValue, String typeName) {
         return switch (typeName) {
-            case "Float" -> avroValue instanceof Float f ? f
-                    : avroValue instanceof Number n ? n.floatValue()
-                    : Float.parseFloat(avroValue.toString());
-            case "Double" -> avroValue instanceof Double d ? d
-                    : avroValue instanceof Number n ? n.doubleValue()
-                    : Double.parseDouble(avroValue.toString());
+            case "Float" -> {
+                if (avroValue instanceof Float f) yield f;
+                if (avroValue instanceof Number n) yield n.floatValue();
+                yield Float.parseFloat(avroValue.toString());
+            }
+            case "Double" -> {
+                if (avroValue instanceof Double d) yield d;
+                if (avroValue instanceof Number n) yield n.doubleValue();
+                yield Double.parseDouble(avroValue.toString());
+            }
             default -> avroValue;
         };
     }
@@ -933,12 +941,16 @@ static Object[] fromRecord(GenericRecord avroRecord, List<String> columns,
                     : Boolean.parseBoolean(avroValue.toString());
             case "BigDecimal" -> avroValue instanceof BigDecimal bd ? bd
                     : new BigDecimal(avroValue.toString());
-            case "LocalDate" -> avroValue instanceof LocalDate ld ? ld
-                    : avroValue instanceof Integer i ? LocalDate.ofEpochDay(i)
-                    : LocalDate.parse(avroValue.toString());
-            case "LocalDateTime" -> avroValue instanceof LocalDateTime ldt ? ldt
-                    : avroValue instanceof Long l ? Instant.ofEpochMilli(l).atZone(ZoneOffset.UTC).toLocalDateTime()
-                    : LocalDateTime.parse(avroValue.toString());
+            case "LocalDate" -> {
+                if (avroValue instanceof LocalDate ld) yield ld;
+                if (avroValue instanceof Integer i) yield LocalDate.ofEpochDay(i);
+                yield LocalDate.parse(avroValue.toString());
+            }
+            case "LocalDateTime" -> {
+                if (avroValue instanceof LocalDateTime ldt) yield ldt;
+                if (avroValue instanceof Long l) yield Instant.ofEpochMilli(l).atZone(ZoneOffset.UTC).toLocalDateTime();
+                yield LocalDateTime.parse(avroValue.toString());
+            }
             case "UUID" -> avroValue instanceof UUID u ? u
                     : UUID.fromString(avroValue.toString());
             case "Character" -> firstCharOrNull(avroValue);
