@@ -128,41 +128,51 @@ final class LegacyProtocolAdapter {
      */
     private void serveSession() throws IOException {
         try {
-            // Read first message with SocketTimeoutException handling
-            Object pending;
-            try {
-                pending = in.readObject();
-            } catch (SocketTimeoutException e) {
-                LOGGER.warn("Legacy client {} timed out while reading first message: {}",
-                        clientSocket.getInetAddress(), e.getMessage());
+            ReadOutcome first = readObjectIgnoringTimeout(true);
+            if (first.timedOut()) {
                 return; // Exit the connection on timeout
             }
 
             boolean serving = true;
-            if (pending instanceof CompressionHandshakeMessage handshake) {
+            if (first.message() instanceof CompressionHandshakeMessage handshake) {
                 handleLegacyCompressionHandshake(handshake);
             } else {
                 // The first message can already be EXIT: its verdict must end
                 // the session here, not fall through into the read loop.
-                serving = dispatch(pending);
+                serving = dispatch(first.message());
             }
 
-            // Read subsequent messages with SocketTimeoutException handling
             while (serving) {
-                try {
-                    Object message = in.readObject();
-                    serving = dispatch(message);
-                } catch (SocketTimeoutException e) {
-                    LOGGER.warn("Legacy client {} timed out while reading message: {}",
-                            clientSocket.getInetAddress(), e.getMessage());
+                ReadOutcome outcome = readObjectIgnoringTimeout(false);
+                if (outcome.timedOut()) {
                     break; // Exit the loop on timeout
                 }
+                serving = dispatch(outcome.message());
             }
         } catch (EOFException e) {
             LOGGER.debug("Legacy client {} closed the connection", clientSocket.getInetAddress());
         } catch (ClassNotFoundException e) {
             LOGGER.error("Legacy client sent an unknown class", e);
             writeError("Error: Unknown message type");
+        }
+    }
+
+    private record ReadOutcome(Object message, boolean timedOut) {
+    }
+
+    private ReadOutcome readObjectIgnoringTimeout(boolean firstMessage)
+            throws IOException, ClassNotFoundException {
+        try {
+            return new ReadOutcome(in.readObject(), false);
+        } catch (SocketTimeoutException e) {
+            if (firstMessage) {
+                LOGGER.warn("Legacy client {} timed out while reading first message: {}",
+                        clientSocket.getInetAddress(), e.getMessage());
+            } else {
+                LOGGER.warn("Legacy client {} timed out while reading message: {}",
+                        clientSocket.getInetAddress(), e.getMessage());
+            }
+            return new ReadOutcome(null, true);
         }
     }
 
@@ -420,15 +430,19 @@ LOGGER.error(
             return data;
         }
         try {
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            try (GZIPOutputStream gzos = new GZIPOutputStream(baos)) {
-                gzos.write(data);
-            }
-            return baos.toByteArray();
+            return gzipCompress(data);
         } catch (IOException e) {
             LOGGER.warn("Compression failed, sending uncompressed: {}", e.getMessage());
             return data;
         }
+    }
+
+    private static byte[] gzipCompress(byte[] data) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzos = new GZIPOutputStream(baos)) {
+            gzos.write(data);
+        }
+        return baos.toByteArray();
     }
 
     /** Rolls back the session transaction and releases sockets / registries. */

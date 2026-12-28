@@ -415,17 +415,38 @@ public class Database {
             createPageManager();
             // Initialize catalog with page manager if available
             if (pageManager != null) {
-                try {
-                    setCatalogPageManager(pageManager);
-                } catch (Exception e) {
-                    LOGGER.warn("Failed to load catalog from pages, using heap-only catalog: " + e.getMessage(), e);
-                    // Keep heap-only catalog
-                }
+                loadCatalogFromPages(pageManager,
+                        "Failed to load catalog from pages, using heap-only catalog: ");
             }
         } catch (IOException e) {
             LOGGER.warn("Failed to create PageManager: " + e.getMessage(), e);
         }
         registerMetricsGauges();
+    }
+
+    private void loadCatalogFromPages(diesel.storage.page.PageManager pm, String warningPrefix) {
+        try {
+            setCatalogPageManager(pm);
+        } catch (Exception e) {
+            LOGGER.warn(warningPrefix + e.getMessage(), e);
+            // Keep heap-only catalog
+        }
+    }
+
+    private void loadInitialCheckpointRecord() {
+        try {
+            CheckpointRecord checkpointRecord = walWriter.getManager().loadCheckpointRecord();
+            if (checkpointRecord != null) {
+                LOGGER.info(String.format("Loaded checkpoint from LSN %d with %d active txids at %s",
+                    checkpointRecord.getLastLSN(), checkpointRecord.getActiveTxidCount(),
+                    new Date(checkpointRecord.getTimestampEpochMs())));
+            } else {
+                LOGGER.info("No checkpoint found, starting with clean state");
+            }
+        } catch (Exception e) {
+            LOGGER.warn("Failed to load checkpoint: " + e.getMessage());
+            // Continue without checkpoint - will recover from WAL entries
+        }
     }
 
     /**
@@ -563,19 +584,7 @@ public class Database {
             }
             
             // Load checkpoint record for ARIES recovery
-            try {
-                CheckpointRecord checkpointRecord = walWriter.getManager().loadCheckpointRecord();
-                if (checkpointRecord != null) {
-                    LOGGER.info(String.format("Loaded checkpoint from LSN %d with %d active txids at %s",
-                        checkpointRecord.getLastLSN(), checkpointRecord.getActiveTxidCount(), 
-                        new Date(checkpointRecord.getTimestampEpochMs())));
-                } else {
-                    LOGGER.info("No checkpoint found, starting with clean state");
-                }
-            } catch (Exception e) {
-                LOGGER.warn("Failed to load checkpoint: " + e.getMessage());
-                // Continue without checkpoint - will recover from WAL entries
-            }
+            loadInitialCheckpointRecord();
             
             // ARIES recovery orchestrator (prompt4 #19): applied by
             // DatabaseServer.start() via runRecovery() before clients connect.
@@ -1101,12 +1110,8 @@ public class Database {
                 diesel.storage.page.PageManager newPageManager = createPageManager();
                 
                 // Rebind catalog to new page manager
-                try {
-                    setCatalogPageManager(newPageManager);
-                } catch (Exception e) {
-                    LOGGER.warn("Failed to load catalog from new pages, keeping current catalog: " + e.getMessage(), e);
-                    // Keep current catalog
-                }
+                loadCatalogFromPages(newPageManager,
+                        "Failed to load catalog from new pages, keeping current catalog: ");
                 
                 // Note: RecoveryManager gets page manager from database when needed
                 
@@ -5605,17 +5610,23 @@ public class Database {
         diesel.schema.AlterLockMode mode = diesel.schema.AlterLockMode.EXCLUSIVE;
         table.beginAlterGate(mode);
         try {
-            table.getTableLock().writeLock().lock();
-            try {
+            underTableWriteLock(table, () -> {
                 table.replaceRowsAtomically(MaterializedViewRefresher.mapToTableColumns(rows, table));
                 table.markAlterPersistDirty();
-            } finally {
-                table.getTableLock().writeLock().unlock();
-            }
+            });
         } finally {
             table.endAlterGate(mode);
         }
         invalidateCaches();
+    }
+
+    private static void underTableWriteLock(Table table, Runnable action) {
+        table.getTableLock().writeLock().lock();
+        try {
+            action.run();
+        } finally {
+            table.getTableLock().writeLock().unlock();
+        }
     }
 
     private Object dispatchAlterAddForeignKey(AlterTableAddForeignKeyQuery query) {
@@ -5881,8 +5892,7 @@ public class Database {
         try {
             holdInplaceGateWindow();
             // Apply schema change under write lock
-            table.getTableLock().writeLock().lock();
-            try {
+            underTableWriteLock(table, () -> {
                 table.applySchemaChange(newColumns, newTypes,
                     "ADD COLUMN " + addedColumn + " " + alterQuery.getColumnType().getSimpleName());
 
@@ -5894,9 +5904,7 @@ public class Database {
                 }
                 publishAlterCatalog(tableName, table);
                 invalidateCaches();
-            } finally {
-                table.getTableLock().writeLock().unlock();
-            }
+            });
         } finally {
             table.endAlterGate(lockMode);
         }
@@ -6068,15 +6076,12 @@ public class Database {
         table.beginAlterGate(lockMode);
         try {
             holdInplaceGateWindow();
-            table.getTableLock().writeLock().lock();
-            try {
+            underTableWriteLock(table, () -> {
                 table.applySchemaChange(newColumns, newTypes, "DROP COLUMN " + column);
                 publishAlterCatalog(tableName, table);
                 invalidateCaches();
                 table.markAlterPersistDirty();
-            } finally {
-                table.getTableLock().writeLock().unlock();
-            }
+            });
         } finally {
             table.endAlterGate(lockMode);
         }
@@ -6288,18 +6293,20 @@ public class Database {
      */
     private void scheduleDropColumnStrip(Table table) {
         try {
-            getAlterCopyExecutor().submit(() -> {
-                try {
-                    table.compact();
-                } catch (RuntimeException e) {
-                    LOGGER.warn(
-                            "Background DROP COLUMN strip failed for table {}; vacuum will retry",
-                            table.getName(), e);
-                }
-            });
+            getAlterCopyExecutor().submit(() -> runDropColumnStrip(table));
         } catch (java.util.concurrent.RejectedExecutionException e) {
             LOGGER.debug(
                     "DROP COLUMN strip not scheduled (executor shut down): {}", table.getName());
+        }
+    }
+
+    private void runDropColumnStrip(Table table) {
+        try {
+            table.compact();
+        } catch (RuntimeException e) {
+            LOGGER.warn(
+                    "Background DROP COLUMN strip failed for table {}; vacuum will retry",
+                    table.getName(), e);
         }
     }
 

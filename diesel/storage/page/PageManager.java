@@ -288,23 +288,27 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
             ChecksummedPage.updateChecksum(page);
             
             // Ensure page is resident (insert returns pinned handle)
-            try (PinnedPage pinned = pool.insert(page)) {
-                // insert() keeps the existing frame instance when the PageId is
-                // already resident (e.g. after allocatePage) — copy the argument
-                // page's content (data + header) into the resident frame so the
-                // data is not lost.
-                Page resident = pinned.getPage();
-                if (resident != page) {
-                    resident.copyContentFrom(page);
-                } else {
-                    resident.setDirty(true);
-                }
-                // Unpin immediately - the page is now resident in the pool
-            }
+            insertResidentPage(page);
         } finally {
             if (writeGate != null) {
                 writeGate.readLock().unlock();
             }
+        }
+    }
+
+    private void insertResidentPage(Page page) throws IOException {
+        try (PinnedPage pinned = pool.insert(page)) {
+            // insert() keeps the existing frame instance when the PageId is
+            // already resident (e.g. after allocatePage) — copy the argument
+            // page's content (data + header) into the resident frame so the
+            // data is not lost.
+            Page resident = pinned.getPage();
+            if (resident != page) {
+                resident.copyContentFrom(page);
+            } else {
+                resident.setDirty(true);
+            }
+            // Unpin immediately - the page is now resident in the pool
         }
     }
 
@@ -335,15 +339,19 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
 
             // Create empty page and insert into pool (will be pinned)
             Page newPage = new Page(pageId, pageSize);
-            try (PinnedPage pinned = pool.insert(newPage)) {
-                // Mark dirty so it gets written on flush
-                newPage.setDirty(true);
-                return pageId;
-            }
+            insertEmptyPage(newPage);
+            return pageId;
         } finally {
             if (writeGate != null) {
                 writeGate.readLock().unlock();
             }
+        }
+    }
+
+    private void insertEmptyPage(Page newPage) throws IOException {
+        try (PinnedPage pinned = pool.insert(newPage)) {
+            // Mark dirty so it gets written on flush
+            newPage.setDirty(true);
         }
     }
 
@@ -491,13 +499,17 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
         try {
             pool.abandon();
         } finally {
-            try {
-                io.close();
-                closeExtraStores();
-            } finally {
-                if (cipher != null) {
-                    cipher.close();
-                }
+            closeIoAndCipher();
+        }
+    }
+
+    private void closeIoAndCipher() throws IOException {
+        try {
+            io.close();
+            closeExtraStores();
+        } finally {
+            if (cipher != null) {
+                cipher.close();
             }
         }
     }
@@ -564,31 +576,36 @@ public final class PageManager implements PageFlusher, PageLoader, AutoCloseable
             page.setDirty(false); // loaded from disk - content is clean
             
             // Verify checksum (Prompt4 #52)
-            try {
-                PageValidator.validate(page);
-            } catch (PageCorruptedException e) {
-                // Attempt recovery from WAL if available
-                long walLsn = page.getLsn();
-                if (walLsn > 0) {
-                    try {
-                        boolean recovered = recoverPageFromWal(page, pageId);
-                        if (recovered) {
-                            // Recovery succeeded, verify again
-                            PageValidator.validate(page);
-                        } else {
-                            throw new IOException(PAGE_PREFIX + pageId + " failed checksum verification and could not be recovered from WAL", e);
-                        }
-                    } catch (IOException recoveryException) {
-                        throw new IOException(PAGE_PREFIX + pageId + " failed checksum verification and recovery failed", e);
-                    }
-                } else {
-                    throw new IOException(PAGE_PREFIX + pageId + " failed checksum verification and no WAL available for recovery", e);
-                }
-            }
+            verifyOrRecoverPage(page, pageId);
             
             return page;
         } catch (PageFormatException e) {
             throw new IOException("corrupt page " + pageId + " at offset " + offset, e);
+        }
+    }
+
+    private void verifyOrRecoverPage(Page page, PageId pageId) throws IOException {
+        try {
+            PageValidator.validate(page);
+        } catch (PageCorruptedException e) {
+            // Attempt recovery from WAL if available
+            if (page.getLsn() <= 0) {
+                throw new IOException(PAGE_PREFIX + pageId + " failed checksum verification and no WAL available for recovery", e);
+            }
+            recoverPageOrThrow(page, pageId, e);
+        }
+    }
+
+    private void recoverPageOrThrow(Page page, PageId pageId, PageCorruptedException cause) throws IOException {
+        try {
+            boolean recovered = recoverPageFromWal(page, pageId);
+            if (!recovered) {
+                throw new IOException(PAGE_PREFIX + pageId + " failed checksum verification and could not be recovered from WAL", cause);
+            }
+            // Recovery succeeded, verify again
+            PageValidator.validate(page);
+        } catch (IOException recoveryException) {
+            throw new IOException(PAGE_PREFIX + pageId + " failed checksum verification and recovery failed", cause);
         }
     }
 

@@ -415,17 +415,21 @@ record CliArgs(NetworkConfig network, String dataDir, boolean local, boolean res
         try {
             java.nio.file.Path path = java.nio.file.Path.of(configPath);
             if (java.nio.file.Files.isRegularFile(path)) {
-                try (var in = java.nio.file.Files.newBufferedReader(path)) {
-                    String line;
-                    while ((line = in.readLine()) != null) {
-                        parseClientConfigLine(config, line.trim());
-                    }
-                }
+                readClientConfigFile(config, path);
             }
         } catch (IOException e) {
             LOGGER.warn("Could not read client config {}: {}", configPath, e.getMessage());
         }
         return config;
+    }
+
+    private static void readClientConfigFile(Properties config, java.nio.file.Path path) throws IOException {
+        try (var in = java.nio.file.Files.newBufferedReader(path)) {
+            String line;
+            while ((line = in.readLine()) != null) {
+                parseClientConfigLine(config, line.trim());
+            }
+        }
     }
 
     private static void parseClientConfigLine(Properties config, String line) {

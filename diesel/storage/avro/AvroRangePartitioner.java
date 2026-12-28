@@ -711,21 +711,20 @@ public class AvroRangePartitioner {
     }
 
     private boolean deleteTree(Path dir) {
-        try {
-            try (Stream<Path> walk = Files.walk(dir)) {
-                walk.sorted(java.util.Comparator.reverseOrder())
-                        .forEach(p -> {
-                            try {
-                                Files.deleteIfExists(p);
-                            } catch (IOException e) {
-                                logger.warn("Failed to delete {}: {}", p, e.getMessage());
-                            }
-                        });
-            }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            walk.sorted(java.util.Comparator.reverseOrder()).forEach(this::deletePath);
             return !Files.exists(dir);
         } catch (IOException e) {
             logger.warn("Failed to delete stale partition {}: {}", dir, e.getMessage());
             return false;
+        }
+    }
+
+    private void deletePath(Path p) {
+        try {
+            Files.deleteIfExists(p);
+        } catch (IOException e) {
+            logger.warn("Failed to delete {}: {}", p, e.getMessage());
         }
     }
 

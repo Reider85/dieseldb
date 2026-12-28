@@ -418,14 +418,9 @@ public final class CheckpointManager implements AutoCloseable, CheckpointManager
                 // Sleep for the remaining interval
                 long cycleDuration = System.currentTimeMillis() - cycleStart;
                 long remainingSleep = intervalMs - cycleDuration;
-                if (remainingSleep > 0 && running.get() && !shutdownRequested.get()) {
-                    try {
-                        Thread.sleep(remainingSleep);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        LOGGER.debug("CheckpointManager sleep interrupted");
-                        break;
-                    }
+                if (remainingSleep > 0 && running.get() && !shutdownRequested.get()
+                        && sleepInterrupted(remainingSleep)) {
+                    break;
                 }
             }
         } catch (Exception e) {
@@ -433,6 +428,18 @@ public final class CheckpointManager implements AutoCloseable, CheckpointManager
         } finally {
             running.set(false);
             LOGGER.debug("CheckpointManager loop ended");
+        }
+    }
+
+    /** @return true when interrupted, so the caller can break out of the loop */
+    private boolean sleepInterrupted(long remainingSleep) {
+        try {
+            Thread.sleep(remainingSleep);
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOGGER.debug("CheckpointManager sleep interrupted");
+            return true;
         }
     }
 

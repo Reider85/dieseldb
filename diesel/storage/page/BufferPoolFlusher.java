@@ -142,15 +142,7 @@ public final class BufferPoolFlusher implements AutoCloseable, BufferPoolFlusher
 
             // Wait for thread to finish (with timeout)
             if (flusherThread != null) {
-                try {
-                    flusherThread.join(5000); // 5s timeout
-                    if (flusherThread.isAlive()) {
-                        LOGGER.warn("BufferPoolFlusher thread did not stop cleanly");
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    LOGGER.warn("Interrupted while waiting for BufferPoolFlusher to stop");
-                }
+                joinFlusherThread();
                 flusherThread = null;
             }
 
@@ -165,6 +157,18 @@ public final class BufferPoolFlusher implements AutoCloseable, BufferPoolFlusher
             LOGGER.info("BufferPoolFlusher stopped (final flush: {})", doFinalFlush);
         } finally {
             lifecycleLock.unlock();
+        }
+    }
+
+    private void joinFlusherThread() {
+        try {
+            flusherThread.join(5000); // 5s timeout
+            if (flusherThread.isAlive()) {
+                LOGGER.warn("BufferPoolFlusher thread did not stop cleanly");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOGGER.warn("Interrupted while waiting for BufferPoolFlusher to stop");
         }
     }
 
@@ -288,14 +292,9 @@ public final class BufferPoolFlusher implements AutoCloseable, BufferPoolFlusher
 
                 // Sleep for the adaptive interval (with shutdown check)
                 long remainingSleep = currentIntervalMs - cycleDuration;
-                if (remainingSleep > 0 && running.get() && !shutdownRequested.get()) {
-                    try {
-                        Thread.sleep(remainingSleep);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        LOGGER.debug("BufferPoolFlusher sleep interrupted");
-                        break;
-                    }
+                if (remainingSleep > 0 && running.get() && !shutdownRequested.get()
+                        && sleepInterrupted(remainingSleep)) {
+                    break;
                 }
             }
         } catch (Exception e) {
@@ -303,6 +302,18 @@ public final class BufferPoolFlusher implements AutoCloseable, BufferPoolFlusher
         } finally {
             running.set(false);
             LOGGER.debug("BufferPoolFlusher loop ended");
+        }
+    }
+
+    /** @return true when interrupted, so the caller can break out of the loop */
+    private boolean sleepInterrupted(long remainingSleep) {
+        try {
+            Thread.sleep(remainingSleep);
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOGGER.debug("BufferPoolFlusher sleep interrupted");
+            return true;
         }
     }
 

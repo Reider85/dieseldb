@@ -185,25 +185,9 @@ public final class WALArchiver implements AutoCloseable {
         Path tempFile = archiveFile.resolveSibling(archiveFile.getFileName() + TEMP_EXTENSION);
 
         try {
-            // Create gzip compressed copy
-            try (var input = Files.newInputStream(walFile);
-                 var gzipOutput = new java.util.zip.GZIPOutputStream(Files.newOutputStream(tempFile))) {
-                input.transferTo(gzipOutput);
-            }
-
-            // Verify by decompressing and comparing size
-            try (var gzipInput = new GZIPInputStream(Files.newInputStream(tempFile));
-                 var verifyOutput = new java.io.ByteArrayOutputStream()) {
-                gzipInput.transferTo(verifyOutput);
-                
-                byte[] originalBytes = Files.readAllBytes(walFile);
-                byte[] decompressedBytes = verifyOutput.toByteArray();
-                
-                if (originalBytes.length != decompressedBytes.length) {
-                    throw new IOException("Size mismatch after gzip: original=" + originalBytes.length + 
-                            ", decompressed=" + decompressedBytes.length);
-                }
-            }
+            // Create gzip compressed copy and verify by decompressing and comparing size
+            writeGzipCopy(walFile, tempFile);
+            verifyGzipCopy(walFile, tempFile);
 
             // Atomic rename to final location
             Files.move(tempFile, archiveFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -222,6 +206,28 @@ public final class WALArchiver implements AutoCloseable {
             // Clean up temp file on failure
             Files.deleteIfExists(tempFile);
             throw e;
+        }
+    }
+
+    private static void writeGzipCopy(Path walFile, Path tempFile) throws IOException {
+        try (var input = Files.newInputStream(walFile);
+             var gzipOutput = new java.util.zip.GZIPOutputStream(Files.newOutputStream(tempFile))) {
+            input.transferTo(gzipOutput);
+        }
+    }
+
+    private static void verifyGzipCopy(Path walFile, Path tempFile) throws IOException {
+        try (var gzipInput = new GZIPInputStream(Files.newInputStream(tempFile));
+             var verifyOutput = new java.io.ByteArrayOutputStream()) {
+            gzipInput.transferTo(verifyOutput);
+
+            byte[] originalBytes = Files.readAllBytes(walFile);
+            byte[] decompressedBytes = verifyOutput.toByteArray();
+
+            if (originalBytes.length != decompressedBytes.length) {
+                throw new IOException("Size mismatch after gzip: original=" + originalBytes.length +
+                        ", decompressed=" + decompressedBytes.length);
+            }
         }
     }
 
@@ -324,16 +330,20 @@ public final class WALArchiver implements AutoCloseable {
         long cutoffTime = clock.instant().toEpochMilli() - retentionMs();
         try {
             List<Path> archivesToDelete = new ArrayList<>();
-            try (var dirStream = Files.list(config.getArchiveDir())) {
-                dirStream
-                    .filter(p -> p.getFileName().toString().endsWith(GZIP_EXTENSION))
-                    .forEach(archiveFile -> collectExpiredArchive(archiveFile, cutoffTime, archivesToDelete));
-            }
+            collectExpiredArchives(cutoffTime, archivesToDelete);
 
             deleteExpiredArchives(archivesToDelete);
             LOGGER.debug("Retention completed: deleted {} expired archives", archivesToDelete.size());
         } catch (IOException e) {
             LOGGER.warn("Retention failed: {}", e.getMessage());
+        }
+    }
+
+    private void collectExpiredArchives(long cutoffTime, List<Path> archivesToDelete) throws IOException {
+        try (var dirStream = Files.list(config.getArchiveDir())) {
+            dirStream
+                .filter(p -> p.getFileName().toString().endsWith(GZIP_EXTENSION))
+                .forEach(archiveFile -> collectExpiredArchive(archiveFile, cutoffTime, archivesToDelete));
         }
     }
 

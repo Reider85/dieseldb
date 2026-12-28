@@ -138,26 +138,28 @@ public final class PageScrubber implements AutoCloseable {
         
         scrubLock.lock();
         try {
-            long startTime = System.currentTimeMillis();
-            
-            // Open separate read-only channel to avoid interfering with writers
-            try (FileChannel channel = FileChannel.open(
-                    pageFile,
-                    StandardOpenOption.READ)) {
-                
-                long fileSize = channel.size();
-                if (fileSize == 0) {
-                    return new ScrubResult(0, List.of(), 0);
-                }
-                
-                long pageCount = fileSize / pageSize;
-                List<PageId> corruptedPages = scanPages(channel, pageCount);
-                long durationMs = System.currentTimeMillis() - startTime;
-                reportScrubResults(corruptedPages, pageCount, durationMs);
-                return new ScrubResult(pageCount, corruptedPages, durationMs);
-            }
+            return scrubWithFreshChannel(System.currentTimeMillis());
         } finally {
             scrubLock.unlock();
+        }
+    }
+
+    private ScrubResult scrubWithFreshChannel(long startTime) throws IOException {
+        // Open separate read-only channel to avoid interfering with writers
+        try (FileChannel channel = FileChannel.open(
+                pageFile,
+                StandardOpenOption.READ)) {
+
+            long fileSize = channel.size();
+            if (fileSize == 0) {
+                return new ScrubResult(0, List.of(), 0);
+            }
+
+            long pageCount = fileSize / pageSize;
+            List<PageId> corruptedPages = scanPages(channel, pageCount);
+            long durationMs = System.currentTimeMillis() - startTime;
+            reportScrubResults(corruptedPages, pageCount, durationMs);
+            return new ScrubResult(pageCount, corruptedPages, durationMs);
         }
     }
 
@@ -262,17 +264,21 @@ public final class PageScrubber implements AutoCloseable {
                 
                 // Perform scrub if still running
                 if (running.get()) {
-                    try {
-                        scrubNow();
-                    } catch (IOException e) {
-                        LOGGER.error("PageScrubber: scrub failed: {}", e.getMessage());
-                    }
+                    scrubQuietly();
                 }
                 
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;
             }
+        }
+    }
+
+    private void scrubQuietly() {
+        try {
+            scrubNow();
+        } catch (IOException e) {
+            LOGGER.error("PageScrubber: scrub failed: {}", e.getMessage());
         }
     }
     

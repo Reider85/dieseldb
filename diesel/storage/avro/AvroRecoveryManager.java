@@ -261,19 +261,8 @@ public final class AvroRecoveryManager {
         File tmpFile = tmp.file();
         File target = new File(tmpFile.getParentFile(), tmp.targetName());
         try {
-            AvroSyncMarkerManager.IntegrityResult integrity;
-            boolean complete = false;
-            try {
-                integrity = syncMarkerManager.validateIntegrity(tmpFile);
-                complete = integrity.valid()
-                        && integrity.truncationOffset() < 0
-                        && integrity.errors().isEmpty();
-            } catch (IOException e) {
-                LOGGER.warn("Avro recovery: temp {} is not a complete Avro file ({}); "
-                        + "the interrupted write will be rolled back", tmpFile.getName(), e.getMessage());
-                integrity = null;
-            }
-            if (complete) {
+            AvroSyncMarkerManager.IntegrityResult integrity = validateCompleteTemp(tmpFile);
+            if (integrity != null) {
                 moveTempOverTarget(tmpFile, target);
                 LOGGER.info("Avro recovery: rolled forward interrupted write — promoted {} to {} ({} block(s))",
                         tmpFile.getName(), target.getName(), integrity.totalBlocks());
@@ -293,6 +282,23 @@ public final class AvroRecoveryManager {
         } catch (IOException e) {
             LOGGER.error("Avro recovery failed for temp {}: {}", tmpFile.getPath(), e.getMessage());
             return failure(tmpFile, e.getMessage(), t0);
+        }
+    }
+
+    /** Returns the integrity result when the temp file is complete, or null otherwise. */
+    private AvroSyncMarkerManager.IntegrityResult validateCompleteTemp(File tmpFile) {
+        try {
+            AvroSyncMarkerManager.IntegrityResult integrity = syncMarkerManager.validateIntegrity(tmpFile);
+            if (integrity.valid()
+                    && integrity.truncationOffset() < 0
+                    && integrity.errors().isEmpty()) {
+                return integrity;
+            }
+            return null;
+        } catch (IOException e) {
+            LOGGER.warn("Avro recovery: temp {} is not a complete Avro file ({}); "
+                    + "the interrupted write will be rolled back", tmpFile.getName(), e.getMessage());
+            return null;
         }
     }
 

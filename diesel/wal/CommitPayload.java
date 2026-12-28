@@ -155,18 +155,21 @@ public final class CommitPayload {
             // PITR trailing field (prompt 4 #43): absent in legacy payloads.
             // EOF here means "pre-PITR payload", NOT truncation — the four
             // structural fields above are already complete.
-            long commitTimestampMs = 0L;
-            try {
-                commitTimestampMs = dis.readLong();
-            } catch (EOFException legacyNoTimestamp) {
-                commitTimestampMs = 0L;
-            }
+            long commitTimestampMs = readOptionalCommitTimestamp(dis);
             return new CommitPayload(txid, commitCsn, toCollections(modified),
                     toCollections(deleted), commitTimestampMs);
         } catch (EOFException e) {
             throw new IllegalArgumentException("Truncated commit payload (" + data.length + " bytes)", e);
         } catch (IOException e) {
             throw new IllegalArgumentException("Malformed commit payload: " + e.getMessage(), e);
+        }
+    }
+
+    private static long readOptionalCommitTimestamp(DataInputStream dis) throws IOException {
+        try {
+            return dis.readLong();
+        } catch (EOFException legacyNoTimestamp) {
+            return 0L;
         }
     }
 

@@ -86,19 +86,26 @@ public final class WALSegment implements AutoCloseable {
 
     public static WALSegment open(Path dir, int segmentNumber, boolean readOnly, RotatingTdeCipher cipher) throws IOException {
         Path filePath = dir.resolve("wal-" + String.format("%04d", segmentNumber) + ".log");
-        long createdAtEpochMs = System.currentTimeMillis(); // Fallback
+        long createdAtEpochMs = resolveCreationTime(filePath, System.currentTimeMillis());
+        return openInternal(filePath, segmentNumber, readOnly, createdAtEpochMs, cipher);
+    }
+
+    private static long resolveCreationTime(Path filePath, long fallbackEpochMs) {
         try {
             BasicFileAttributes attrs = Files.readAttributes(filePath, BasicFileAttributes.class);
-            createdAtEpochMs = attrs.creationTime().toMillis();
+            return attrs.creationTime().toMillis();
         } catch (IOException e) {
             // Fallback to last modified time if creation time is not available
-            try {
-                createdAtEpochMs = Files.getLastModifiedTime(filePath).toMillis();
-            } catch (IOException ignored) {
-                // Keep fallback to current time
-            }
+            return lastModifiedOrFallback(filePath, fallbackEpochMs);
         }
-        return openInternal(filePath, segmentNumber, readOnly, createdAtEpochMs, cipher);
+    }
+
+    private static long lastModifiedOrFallback(Path filePath, long fallbackEpochMs) {
+        try {
+            return Files.getLastModifiedTime(filePath).toMillis();
+        } catch (IOException ignored) {
+            return fallbackEpochMs;
+        }
     }
 
     private static WALSegment openInternal(Path filePath, int segmentNumber, boolean readOnly) throws IOException {
@@ -118,22 +125,36 @@ public final class WALSegment implements AutoCloseable {
             segment.readHeader();
             return segment;
         } catch (IOException | RuntimeException | Error e) {
-            try {
-                if (segment.walCipher != null) {
-                    segment.walCipher.close();
-                }
-            } catch (IOException closeEx) {
-                e.addSuppressed(closeEx);
-            } finally {
-                try {
-                    if (segment.channel != null) {
-                        segment.channel.close();
-                    }
-                } catch (IOException closeEx) {
-                    e.addSuppressed(closeEx);
-                }
-            }
+            closeSegmentQuietly(segment, e);
             throw e;
+        }
+    }
+
+    private static void closeSegmentQuietly(WALSegment segment, Throwable primary) {
+        try {
+            closeCipherQuietly(segment, primary);
+        } finally {
+            closeChannelQuietly(segment, primary);
+        }
+    }
+
+    private static void closeCipherQuietly(WALSegment segment, Throwable primary) {
+        try {
+            if (segment.walCipher != null) {
+                segment.walCipher.close();
+            }
+        } catch (IOException closeEx) {
+            primary.addSuppressed(closeEx);
+        }
+    }
+
+    private static void closeChannelQuietly(WALSegment segment, Throwable primary) {
+        try {
+            if (segment.channel != null) {
+                segment.channel.close();
+            }
+        } catch (IOException closeEx) {
+            primary.addSuppressed(closeEx);
         }
     }
 
@@ -803,13 +824,11 @@ public final class WALSegment implements AutoCloseable {
 
                 // Found a valid candidate - try to decode it
                 buffer.position(bufferPos);
-                try {
-                    return WALEntry.readFrom(buffer);
-                } catch (WALFormatException e) {
-                    // Entry corrupt - continue scanning backwards
-                    LOGGER.debug("Failed to decode entry at position {}: {}", p, e.getMessage());
-                    continue;
+                WALEntry entry = decodeTailEntry(buffer, p);
+                if (entry != null) {
+                    return entry;
                 }
+                // Entry corrupt - continue scanning backwards
             } catch (IllegalArgumentException e) {
                 // Invalid entry size - continue scanning
                 continue;
@@ -817,6 +836,15 @@ public final class WALSegment implements AutoCloseable {
         }
 
         return null; // No valid entry found in the tail
+    }
+
+    private static WALEntry decodeTailEntry(ByteBuffer buffer, long position) {
+        try {
+            return WALEntry.readFrom(buffer);
+        } catch (WALFormatException e) {
+            LOGGER.debug("Failed to decode entry at position {}: {}", position, e.getMessage());
+            return null;
+        }
     }
 
     /**

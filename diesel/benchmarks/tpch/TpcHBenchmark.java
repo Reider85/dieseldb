@@ -30,17 +30,7 @@ public final class TpcHBenchmark {
             TpcHDataGenerator.createSchema(db);
             TpcHDataGenerator.load(db, dataset);
 
-            List<Latency> results = new ArrayList<>();
-            for (int query = 1; query <= 22; query++) {
-                try {
-                    Latency latency = TpcHLatencyRunner.measure(db, query, 1, 3);
-                    results.add(latency);
-                    out("TPC-H Q" + query + ": OK " + latency.micros()
-                            + " us, " + latency.rows() + " rows");
-                } catch (RuntimeException e) {
-                    out("TPC-H Q" + query + ": FAILED " + e.getMessage());
-                }
-            }
+            List<Latency> results = measureAllQueries(db);
             Path report = Paths.get("analytics", "tpch-latency.md");
             TpcHLatencyRunner.writeReport(report, results);
             out("Report: " + report.toAbsolutePath());
@@ -67,15 +57,32 @@ public final class TpcHBenchmark {
         System.out.println(message);
     }
 
+    private static List<Latency> measureAllQueries(Database db) {
+        List<Latency> results = new ArrayList<>();
+        for (int query = 1; query <= 22; query++) {
+            try {
+                Latency latency = TpcHLatencyRunner.measure(db, query, 1, 3);
+                results.add(latency);
+                out("TPC-H Q" + query + ": OK " + latency.micros()
+                        + " us, " + latency.rows() + " rows");
+            } catch (RuntimeException e) {
+                out("TPC-H Q" + query + ": FAILED " + e.getMessage());
+            }
+        }
+        return results;
+    }
+
     private static void deleteTree(Path root) {
         try (Stream<Path> paths = Files.walk(root)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
-                try {
-                    Files.deleteIfExists(path);
-                } catch (IOException ignored) {
-                    // best-effort cleanup of the temporary database directory
-                }
-            });
+            paths.sorted(Comparator.reverseOrder()).forEach(TpcHBenchmark::deletePath);
+        } catch (IOException ignored) {
+            // best-effort cleanup of the temporary database directory
+        }
+    }
+
+    private static void deletePath(Path path) {
+        try {
+            Files.deleteIfExists(path);
         } catch (IOException ignored) {
             // best-effort cleanup of the temporary database directory
         }

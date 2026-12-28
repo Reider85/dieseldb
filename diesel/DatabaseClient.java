@@ -627,11 +627,7 @@ public class DatabaseClient {
             client.connect();
 
             // Try setting isolation level, but continue if unsupported
-            try {
-                client.executeQuery("SET TRANSACTION ISOLATION LEVEL READ_UNCOMMITTED");
-            } catch (RuntimeException e) {
-                LOGGER.warn("Failed to set isolation level: {}. Continuing with default.", e.getMessage());
-            }
+            trySetReadUncommitted(client);
 
             client.executeQuery("BEGIN TRANSACTION");
 
@@ -668,15 +664,27 @@ public class DatabaseClient {
             client.executeQuery(SqlKeywords.COMMIT_TRANSACTION);
         } catch (Exception e) {
             LOGGER.error("Client error: {}", e.getMessage(), e);
-            try {
-                if (client.transactionId != null) {
-                    client.executeQuery(SqlKeywords.ROLLBACK_TRANSACTION);
-                }
-            } catch (Exception rollbackEx) {
-                LOGGER.error("Rollback failed: {}", rollbackEx.getMessage());
-            }
+            rollbackQuietly(client);
         } finally {
             client.disconnect();
+        }
+    }
+
+    private static void trySetReadUncommitted(DatabaseClient client) {
+        try {
+            client.executeQuery("SET TRANSACTION ISOLATION LEVEL READ_UNCOMMITTED");
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to set isolation level: {}. Continuing with default.", e.getMessage());
+        }
+    }
+
+    private static void rollbackQuietly(DatabaseClient client) {
+        try {
+            if (client.transactionId != null) {
+                client.executeQuery(SqlKeywords.ROLLBACK_TRANSACTION);
+            }
+        } catch (Exception rollbackEx) {
+            LOGGER.error("Rollback failed: {}", rollbackEx.getMessage());
         }
     }
 }

@@ -109,14 +109,18 @@ public final class AtomicFileWriter implements Closeable {
             }
         } catch (IOException | RuntimeException e) {
             if (opened != null) {
-                try {
-                    opened.close();
-                } catch (IOException closeFailure) {
-                    e.addSuppressed(closeFailure);
-                }
+                closeWithSuppressed(opened, e);
             }
             targetLock.unlock();
             throw e;
+        }
+    }
+
+    private static void closeWithSuppressed(FileChannel channel, Exception primary) {
+        try {
+            channel.close();
+        } catch (IOException closeFailure) {
+            primary.addSuppressed(closeFailure);
         }
     }
 
@@ -214,11 +218,7 @@ public final class AtomicFileWriter implements Closeable {
         IOException lastError = null;
         for (int attempt = 1; attempt <= MAX_MOVE_ATTEMPTS; attempt++) {
             try {
-                try {
-                    Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-                }
+                moveAtomicallyOrFallback();
                 return;
             } catch (IOException e) {
                 if (!Files.exists(tmp)) {
@@ -235,6 +235,14 @@ public final class AtomicFileWriter implements Closeable {
             }
         }
         throw lastError;
+    }
+
+    private void moveAtomicallyOrFallback() throws IOException {
+        try {
+            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     private static void sleepQuietly(long millis) {

@@ -445,16 +445,18 @@ if (config.isEmpty()) {
     private void startLibpqServer(Database database, int libpqPort, String libpqAuthMethod) {
         try {
             libpqServer = new LibpqServer(database, libpqPort, libpqAuthMethod);
-            new Thread(() -> {
-                try {
-                    libpqServer.start();
-                } catch (IOException e) {
-                    LOGGER.warn("libpq server failed to start on port {}: {}", libpqPort, e.getMessage());
-                }
-            }, "libpq-server").start();
+            new Thread(() -> runLibpqStartup(libpqPort), "libpq-server").start();
             LOGGER.info("libpq server started on port {} with auth method {}", libpqPort, libpqAuthMethod);
         } catch (Exception e) {
             LOGGER.warn("Failed to start libpq server: {}", e.getMessage());
+        }
+    }
+
+    private void runLibpqStartup(int port) {
+        try {
+            libpqServer.start();
+        } catch (IOException e) {
+            LOGGER.warn("libpq server failed to start on port {}: {}", port, e.getMessage());
         }
     }
 
@@ -1430,15 +1432,17 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
 
     private static void registerSigtermHandler(Runnable gracefulStop) {
         try {
-            sun.misc.Signal.handle(new sun.misc.Signal("TERM"), sig -> {
-                try {
-                    gracefulStop.run();
-                } finally {
-                    System.exit(0);
-                }
-            });
+            sun.misc.Signal.handle(new sun.misc.Signal("TERM"), sig -> stopAndExit(gracefulStop));
         } catch (IllegalArgumentException | UnsupportedOperationException | LinkageError e) {
             LOGGER.debug("SIGTERM handler unavailable on this platform: {}", e.getMessage());
+        }
+    }
+
+    private static void stopAndExit(Runnable gracefulStop) {
+        try {
+            gracefulStop.run();
+        } finally {
+            System.exit(0);
         }
     }
 
@@ -1481,19 +1485,21 @@ LOGGER.debug("Fetched {} rows from cursor {}", batch.size(), fcm.getCursorId());
                     config, getAuthenticator());
             // prompt4 #44: decrement the gauge when the handler finishes,
             // whether it returned normally or threw.
-            executor.execute(() -> {
-                try {
-                    handler.run();
-                } finally {
-                    activeConnections.decrementAndGet();
-                }
-            });
+            executor.execute(() -> runClientHandler(handler));
         } catch (RejectedExecutionException e) {
             activeConnections.decrementAndGet();
             MetricsRegistry.getInstance()
                     .counter(MetricsRegistry.CONNECTIONS_REJECTED).increment();
             LOGGER.error("Rejected connection from {}: worker pool full ({})", clientSocket.getInetAddress(), e.getMessage());
             closeClientSocket(clientSocket);
+        }
+    }
+
+    private void runClientHandler(ClientHandler handler) {
+        try {
+            handler.run();
+        } finally {
+            activeConnections.decrementAndGet();
         }
     }
     
