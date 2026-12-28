@@ -1557,3 +1557,5 @@ Fix failing tests: AsyncWALWriter resource leak, FlusherTest WAL contamination, 
 Unreleased: Fix replacement of same-name savepoints retaining stale snapshots and preserve descendant savepoints (#40).
 
 3.7.21 Fix SonarQube S3358: flatten nested ternaries
+
+3.7.22 Fix flaky GroupCommitCoordinatorTest: deterministic group-commit flush timing

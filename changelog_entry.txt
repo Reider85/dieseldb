@@ -1,1 +1,1 @@
-3.7.21 Fix SonarQube S3358: flatten nested ternaries
+3.7.22 Fix flaky GroupCommitCoordinatorTest: deterministic group-commit flush timing

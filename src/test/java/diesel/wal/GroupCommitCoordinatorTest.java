@@ -1,6 +1,5 @@
 package diesel.wal;
 
-import diesel.TestWaitHelper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,11 +9,15 @@ import static org.awaitility.Awaitility.await;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -24,6 +27,12 @@ import java.util.stream.Stream;
 @Tag("smoke")
 @Tag("storage")
 public class GroupCommitCoordinatorTest {
+
+    /**
+     * Window large enough that no test relying on size/explicit flush can be
+     * overtaken by a background timeout flush under CI load.
+     */
+    private static final long LONG_GROUP_WINDOW_MS = 60_000;
 
     private Path walDir;
     private WALWriter writer;
@@ -36,7 +45,33 @@ public class GroupCommitCoordinatorTest {
         WALConfig config = WALConfig.of(walDir, 1024 * 1024, 1000);
         writer = WALWriter.open(config, null);
         scheduler = Executors.newSingleThreadScheduledExecutor();
-        coordinator = new GroupCommitCoordinator(writer, FsyncPolicy.GROUP, 10, 4, scheduler);
+        coordinator = new GroupCommitCoordinator(writer, FsyncPolicy.GROUP,
+                LONG_GROUP_WINDOW_MS, 4, scheduler);
+    }
+
+    /**
+     * Scheduler that captures timeout-flush tasks instead of running them on a
+     * wall-clock timer, so timeout tests are deterministic.
+     */
+    private static final class ManualScheduler extends ScheduledThreadPoolExecutor {
+        private final List<Runnable> scheduled = new ArrayList<>();
+
+        ManualScheduler() {
+            super(1);
+        }
+
+        @Override
+        public synchronized ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+            scheduled.add(command);
+            // Keep the returned future pending until the coordinator cancels it.
+            return super.schedule(() -> { }, 1, TimeUnit.DAYS);
+        }
+
+        synchronized void fireScheduled() {
+            List<Runnable> tasks = new ArrayList<>(scheduled);
+            scheduled.clear();
+            tasks.forEach(Runnable::run);
+        }
     }
 
     @AfterEach
@@ -66,6 +101,7 @@ public class GroupCommitCoordinatorTest {
     @Test
     void testSingleCommit() throws Exception {
         CompletableFuture<WALEntry> future = coordinator.submitCommit(1, WALOpcode.COMMIT, null, null);
+        coordinator.flush();
         WALEntry entry = future.get(1, TimeUnit.SECONDS);
         
         assertNotNull(entry);
@@ -94,15 +130,19 @@ public class GroupCommitCoordinatorTest {
 
     @Test
     void testGroupCommitByTimeout() throws Exception {
+        coordinator.close();
+        scheduler.shutdownNow();
+        ManualScheduler manualScheduler = new ManualScheduler();
+        scheduler = manualScheduler;
+        coordinator = new GroupCommitCoordinator(writer, FsyncPolicy.GROUP, 10, 4, manualScheduler);
+
         // Submit 2 commits (less than max size)
         CompletableFuture<WALEntry> f1 = coordinator.submitCommit(1, WALOpcode.COMMIT, null, null);
         CompletableFuture<WALEntry> f2 = coordinator.submitCommit(2, WALOpcode.COMMIT, null, null);
-        
-        // Wait for timeout flush (10ms window)
-        assertTrue(TestWaitHelper.waitForConditionWithin(
-                        () -> coordinator.getFsyncCount() >= 1,
-                        java.time.Duration.ofSeconds(1)),
-                "Timeout group commit should flush within 1s");
+        assertEquals(2, coordinator.getPendingCommits());
+
+        // Fire the scheduled timeout-flush task deterministically.
+        manualScheduler.fireScheduled();
         
         f1.get(1, TimeUnit.SECONDS);
         f2.get(1, TimeUnit.SECONDS);
@@ -117,6 +157,7 @@ public class GroupCommitCoordinatorTest {
         CompletableFuture<WALEntry> fRegular = coordinator.submitCommit(1, WALOpcode.INSERT, null, null);
         // Submit commit
         CompletableFuture<WALEntry> fCommit = coordinator.submitCommit(2, WALOpcode.COMMIT, null, null);
+        coordinator.flush();
         
         WALEntry regular = fRegular.get(1, TimeUnit.SECONDS);
         WALEntry commit = fCommit.get(1, TimeUnit.SECONDS);
@@ -129,7 +170,8 @@ public class GroupCommitCoordinatorTest {
     @Test
     void testAlwaysPolicy() throws Exception {
         coordinator.close();
-        coordinator = new GroupCommitCoordinator(writer, FsyncPolicy.ALWAYS, 10, 4, scheduler);
+        coordinator = new GroupCommitCoordinator(writer, FsyncPolicy.ALWAYS,
+                LONG_GROUP_WINDOW_MS, 4, scheduler);
         
         CompletableFuture<WALEntry> f1 = coordinator.submitCommit(1, WALOpcode.COMMIT, null, null);
         CompletableFuture<WALEntry> f2 = coordinator.submitCommit(2, WALOpcode.COMMIT, null, null);
@@ -143,7 +185,8 @@ public class GroupCommitCoordinatorTest {
     @Test
     void testNonePolicy() throws Exception {
         coordinator.close();
-        coordinator = new GroupCommitCoordinator(writer, FsyncPolicy.NONE, 10, 4, scheduler);
+        coordinator = new GroupCommitCoordinator(writer, FsyncPolicy.NONE,
+                LONG_GROUP_WINDOW_MS, 4, scheduler);
         
         CompletableFuture<WALEntry> f1 = coordinator.submitCommit(1, WALOpcode.COMMIT, null, null);
         f1.get(1, TimeUnit.SECONDS);
@@ -158,6 +201,7 @@ public class GroupCommitCoordinatorTest {
         writer.close();
         
         CompletableFuture<WALEntry> future = coordinator.submitCommit(1, WALOpcode.COMMIT, null, null);
+        coordinator.flush();
         
         assertThrows(ExecutionException.class, () -> future.get(1, TimeUnit.SECONDS));
     }
@@ -186,12 +230,11 @@ public class GroupCommitCoordinatorTest {
         assertEquals(2, coordinator.getPendingCommits());
         assertEquals(2, coordinator.getTotalCommits());
         
-        // Wait for flush — fixed sleep is not enough under parallel-class
-        // load (scheduler thread can be delayed past 50ms).
+        // Explicit flush is deterministic; throughput needs elapsed time > 0.
+        coordinator.flush();
+        assertEquals(0, coordinator.getPendingCommits());
         await().atMost(2, TimeUnit.SECONDS)
-               .until(() -> coordinator.getPendingCommits() == 0);
-        
-        assertTrue(coordinator.getGroupThroughput() > 0);
+               .until(() -> coordinator.getGroupThroughput() > 0);
     }
 
     @Test
