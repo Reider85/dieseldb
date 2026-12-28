@@ -180,8 +180,8 @@ public class LibpqClientHandler implements Runnable {
         // empty key (Prompt 55: the old cursor arithmetic skipped the first
         // byte of each value and could run past the buffer end, killing the
         // handshake with an uncaught RuntimeException).
-        String username = DEFAULT_DATABASE;
-        String database = DEFAULT_DATABASE;
+        String startupUser = DEFAULT_DATABASE;
+        String startupDatabase = DEFAULT_DATABASE;
         while (buffer.hasRemaining()) {
             String key = readNullTerminatedString(buffer);
             if (key.isEmpty()) {
@@ -189,12 +189,12 @@ public class LibpqClientHandler implements Runnable {
             }
             String value = buffer.hasRemaining() ? readNullTerminatedString(buffer) : "";
             if (key.equals("user")) {
-                username = value;
+                startupUser = value;
             } else if (key.equals("database")) {
-                database = value;
+                startupDatabase = value;
             }
         }
-        return new String[]{username, database};
+        return new String[]{startupUser, startupDatabase};
     }
     
     private boolean authenticateUser() throws IOException {

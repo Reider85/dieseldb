@@ -289,7 +289,7 @@ class RotationTest {
     }
 
     private long measureMaxWriterBlockDuringRotation(int pageSize) throws Exception {
-        AtomicBoolean rotating = new AtomicBoolean(true);
+        AtomicBoolean rotationActive = new AtomicBoolean(true);
         AtomicLong maxWriterMs = new AtomicLong();
         AtomicInteger iterations = new AtomicInteger();
         AtomicReference<Throwable> writerFailure = new AtomicReference<>();
@@ -304,7 +304,7 @@ class RotationTest {
                     long ms = (System.nanoTime() - t0) / 1_000_000L;
                     maxWriterMs.accumulateAndGet(ms, Math::max);
                     iterations.incrementAndGet();
-                } while (rotating.get());
+                } while (rotationActive.get());
             } catch (Throwable t) {
                 writerFailure.set(t);
             }
@@ -316,7 +316,7 @@ class RotationTest {
         try {
             rotation.rotate();
         } finally {
-            rotating.set(false);
+            rotationActive.set(false);
         }
         writer.join(10_000);
         assertFalse(writer.isAlive(), "writer probe must finish");

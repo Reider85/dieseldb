@@ -1559,3 +1559,5 @@ Unreleased: Fix replacement of same-name savepoints retaining stale snapshots an
 3.7.21 Fix SonarQube S3358: flatten nested ternaries
 
 3.7.22 Fix flaky GroupCommitCoordinatorTest: deterministic group-commit flush timing
+
+3.7.23 Fix SonarQube S1117: rename local variables shadowing class fields

@@ -90,9 +90,9 @@ public final class CommonTableExpression {
             workingTable = null;
             return;
         }
-        Table table = createTable(rows);
-        appendRows(table, rows);
-        workingTable = table;
+        Table createdTable = createTable(rows);
+        appendRows(createdTable, rows);
+        workingTable = createdTable;
     }
 
     public RecursiveCteIterator iterator() {

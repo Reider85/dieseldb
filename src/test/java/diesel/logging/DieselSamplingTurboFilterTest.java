@@ -128,8 +128,8 @@ public class DieselSamplingTurboFilterTest {
         filter.updateSampleRates(config);
         
         // Test a non-sampled logger (should pass through)
-        LoggerContext loggerContext = new LoggerContext();
-        Logger otherLogger = loggerContext.getLogger("diesel.DatabaseServer");
+        LoggerContext testLoggerContext = new LoggerContext();
+        Logger otherLogger = testLoggerContext.getLogger("diesel.DatabaseServer");
         for (int i = 0; i < 10; i++) {
             FilterReply reply = filter.decide(null, otherLogger, Level.INFO, "Test message", null, null);
             assertEquals(FilterReply.NEUTRAL, reply);

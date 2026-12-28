@@ -108,13 +108,13 @@ public class TsvRowReader implements DelimitedRowReader {
 
     @SuppressWarnings("unchecked")
     private Function<String, Object>[] buildConverters() {
-        Function<String, Object>[] converters = new Function[columns.size()];
+        Function<String, Object>[] localConverters = new Function[columns.size()];
         for (int i = 0; i < columns.size(); i++) {
             String colName = columns.get(i);
             Class<?> type = columnTypes.get(colName);
-            converters[i] = typeParser(type == null ? null : type.getSimpleName(), colName);
+            localConverters[i] = typeParser(type == null ? null : type.getSimpleName(), colName);
         }
-        return converters;
+        return localConverters;
     }
 
     /**

@@ -61,7 +61,7 @@ public final class AdminApiHandler implements HttpHandler {
         String method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
         String path = exchange.getRequestURI().getPath();
         String traceId = DieselTraceContext.ensureTraceId();
-        long startNanos = System.nanoTime();
+        long requestStartNanos = System.nanoTime();
         try {
             switch (path) {
                 case METRICS_PATH -> handleMetrics(exchange, method);
@@ -84,7 +84,7 @@ public final class AdminApiHandler implements HttpHandler {
             send(exchange, 500, error("Internal Server Error", null));
         } finally {
             Integer status = LAST_STATUS.get();
-            double durationMs = (System.nanoTime() - startNanos) / 1_000_000.0;
+            double durationMs = (System.nanoTime() - requestStartNanos) / 1_000_000.0;
             traceStore.recordTrace(traceId, method, path, status == null ? 0 : status, durationMs);
             LAST_STATUS.remove();
             DieselTraceContext.clear();

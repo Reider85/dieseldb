@@ -110,18 +110,18 @@ public class CsvRowReader implements DelimitedRowReader {
 
     @SuppressWarnings("unchecked")
     private Function<String, Object>[] buildConverters() {
-        Function<String, Object>[] converters = new Function[columns.size()];
+        Function<String, Object>[] localConverters = new Function[columns.size()];
         for (int i = 0; i < columns.size(); i++) {
             String colName = columns.get(i);
             Class<?> type = columnTypes.get(colName);
             if (type == null) {
-                converters[i] = raw -> raw;
+                localConverters[i] = raw -> raw;
                 continue;
             }
             String typeName = type.getSimpleName();
-            converters[i] = typeParser(typeName, colName);
+            localConverters[i] = typeParser(typeName, colName);
         }
-        return converters;
+        return localConverters;
     }
 
     /**

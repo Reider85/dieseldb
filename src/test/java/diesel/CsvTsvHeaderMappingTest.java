@@ -183,9 +183,9 @@ class CsvTsvHeaderMappingTest {
     @Test
     void csvEscapedHeaderRoundTrip() throws IOException {
         List<String> schemaWithComma = List.of("id", "price, rub");
-        Map<String, Class<?>> types = new LinkedHashMap<>();
-        types.put("id", Integer.class);
-        types.put("price, rub", Integer.class);
+        Map<String, Class<?>> columnTypes = new LinkedHashMap<>();
+        columnTypes.put("id", Integer.class);
+        columnTypes.put("price, rub", Integer.class);
 
         Path f = tempDir.resolve("escaped_header.csv");
         try (BufferedWriter bw = Files.newBufferedWriter(f, StandardCharsets.UTF_8);
@@ -198,7 +198,7 @@ class CsvTsvHeaderMappingTest {
         assertEquals("id,\"price, rub\"", headerLine);
 
         try (BufferedReader br = Files.newBufferedReader(f, StandardCharsets.UTF_8);
-             CsvRowReader reader = new CsvRowReader(br, schemaWithComma, types, f.toString())) {
+             CsvRowReader reader = new CsvRowReader(br, schemaWithComma, columnTypes, f.toString())) {
             assertEquals(List.of("id", "price, rub"), reader.readHeader());
             Map<String, Object> row = reader.next();
             assertEquals(1, row.get("id"));
@@ -327,9 +327,9 @@ class CsvTsvHeaderMappingTest {
     void tsvEscapedHeaderRoundTrip() throws IOException {
         String tabColumn = "a\tb";
         List<String> schemaWithTab = List.of("id", tabColumn);
-        Map<String, Class<?>> types = new LinkedHashMap<>();
-        types.put("id", Integer.class);
-        types.put(tabColumn, Integer.class);
+        Map<String, Class<?>> columnTypes = new LinkedHashMap<>();
+        columnTypes.put("id", Integer.class);
+        columnTypes.put(tabColumn, Integer.class);
 
         Path f = tempDir.resolve("escaped_header.tsv");
         try (BufferedWriter bw = Files.newBufferedWriter(f, StandardCharsets.UTF_8);
@@ -342,7 +342,7 @@ class CsvTsvHeaderMappingTest {
         assertEquals("id\ta\\tb", headerLine);
 
         try (BufferedReader br = Files.newBufferedReader(f, StandardCharsets.UTF_8);
-             TsvRowReader reader = new TsvRowReader(br, schemaWithTab, types, f.toString())) {
+             TsvRowReader reader = new TsvRowReader(br, schemaWithTab, columnTypes, f.toString())) {
             assertEquals(List.of("id", tabColumn), reader.readHeader());
             Map<String, Object> row = reader.next();
             assertEquals(1, row.get("id"));

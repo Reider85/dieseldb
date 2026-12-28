@@ -554,11 +554,11 @@ public class JsonlSchemaManager {
 
     /** Returns the current schema as a sidecar descriptor. */
     public SchemaDescriptor describe() {
-        List<SchemaColumn> columns = new ArrayList<>();
+        List<SchemaColumn> descriptorColumns = new ArrayList<>();
         for (int i = 0; i < this.columns.size(); i++) {
-            columns.add(new SchemaColumn(this.columns.get(i), typeName(effectiveType(i))));
+            descriptorColumns.add(new SchemaColumn(this.columns.get(i), typeName(effectiveType(i))));
         }
-        return new SchemaDescriptor(SCHEMA_FORMAT_VERSION, columns);
+        return new SchemaDescriptor(SCHEMA_FORMAT_VERSION, descriptorColumns);
     }
 
     /**

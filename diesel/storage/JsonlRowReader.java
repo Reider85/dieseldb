@@ -597,7 +597,7 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
             return;
         }
         List<JsonlSchemaManager.ProjectionSlot> slots = new ArrayList<>();
-        Map<Integer, List<Integer>> columnIndexToSlots = new HashMap<>();
+        Map<Integer, List<Integer>> projectionBuckets = new HashMap<>();
         boolean[] needed = new boolean[columns.size()];
         java.util.Set<String> prefixes = new java.util.HashSet<>();
         for (String item : items) {
@@ -611,12 +611,12 @@ public class JsonlRowReader implements Iterator<Map<String, Object>>, AutoClosea
             slots.add(slot);
             
             // Build bucket: map columnIndex to list of slot positions
-            columnIndexToSlots.computeIfAbsent(slot.columnIndex(), k -> new ArrayList<>()).add(slots.size() - 1);
+            projectionBuckets.computeIfAbsent(slot.columnIndex(), k -> new ArrayList<>()).add(slots.size() - 1);
         }
         projectionSlots = slots.isEmpty() ? null : slots;
         neededByColumn = slots.isEmpty() ? null : needed;
         neededPrefixes = (slots.isEmpty() || prefixes.isEmpty()) ? null : java.util.Set.copyOf(prefixes);
-        this.columnIndexToSlots = slots.isEmpty() ? null : columnIndexToSlots;
+        this.columnIndexToSlots = slots.isEmpty() ? null : projectionBuckets;
     }
 
     /**

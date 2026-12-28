@@ -740,11 +740,11 @@ class BTreeIndex implements Index, Serializable {
      * Executes parallel range search by dividing work among subtrees.
      */
     private List<Integer> executeParallelRangeSearch(Object low, Object high) {
-        Node root = this.root;
-        if (root == null || root.isLeaf) {
+        Node currentRoot = this.root;
+        if (currentRoot == null || currentRoot.isLeaf) {
             return rangeSearch(low, high);
         }
-        List<RangeSearchTask> tasks = buildRangeSearchTasks(root, low, high);
+        List<RangeSearchTask> tasks = buildRangeSearchTasks(currentRoot, low, high);
         if (tasks.size() <= 1) {
             return rangeSearch(low, high);
         }
@@ -755,11 +755,11 @@ class BTreeIndex implements Index, Serializable {
      * Executes parallel range search for keys >= low.
      */
     private List<Integer> executeParallelRangeSearchLow(Object low) {
-        Node root = this.root;
-        if (root == null || root.isLeaf) {
+        Node currentRoot = this.root;
+        if (currentRoot == null || currentRoot.isLeaf) {
             return rangeSearchLow(low);
         }
-        List<RangeSearchTask> tasks = buildRangeSearchTasks(root, low, null);
+        List<RangeSearchTask> tasks = buildRangeSearchTasks(currentRoot, low, null);
         if (tasks.size() <= 1) {
             return rangeSearchLow(low);
         }
@@ -770,11 +770,11 @@ class BTreeIndex implements Index, Serializable {
      * Executes parallel range search for keys <= high.
      */
     private List<Integer> executeParallelRangeSearchHigh(Object high) {
-        Node root = this.root;
-        if (root == null || root.isLeaf) {
+        Node currentRoot = this.root;
+        if (currentRoot == null || currentRoot.isLeaf) {
             return rangeSearchHigh(high);
         }
-        List<RangeSearchTask> tasks = buildRangeSearchTasks(root, null, high);
+        List<RangeSearchTask> tasks = buildRangeSearchTasks(currentRoot, null, high);
         if (tasks.size() <= 1) {
             return rangeSearchHigh(high);
         }

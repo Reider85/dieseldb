@@ -2210,16 +2210,16 @@ public class Database {
         }
 
         // Table-level checks
-        List<String> tables;
+        List<String> privilegedTables;
         try {
-            tables = extractTables(parsedQuery, cleanQuery);
+            privilegedTables = extractTables(parsedQuery, cleanQuery);
         } catch (IllegalArgumentException unsupported) {
             // Statements without a table model (BEGIN/COMMIT/ROLLBACK/
             // SAVEPOINT/EXPLAIN/SET/VACUUM/ANALYZE/BATCH ...) carry no
             // table-level privilege requirement.
             return;
         }
-        checkTableAccess(session, action, tables, parsedQuery);
+        checkTableAccess(session, action, privilegedTables, parsedQuery);
     }
 
     private void checkAlterUserAuthorization(Session session, AlterUserQuery aq) {
@@ -2343,59 +2343,59 @@ public class Database {
      * treats as "no table privileges required".
      */
     private List<String> extractTables(Query<?> parsedQuery, String cleanQuery) {
-        List<String> tables = new ArrayList<>();
+        List<String> extractedTables = new ArrayList<>();
 
         if (parsedQuery instanceof SetOperationQuery setOperation) {
             for (String branch : setOperation.getBranches()) {
-                tables.addAll(extractTables(parse(branch), branch));
+                extractedTables.addAll(extractTables(parse(branch), branch));
             }
-            return tables;
+            return extractedTables;
         }
 
         if (parsedQuery instanceof TruncateTableQuery truncate) {
-            tables.addAll(truncate.getTableNames());
-            return tables;
+            extractedTables.addAll(truncate.getTableNames());
+            return extractedTables;
         }
 
         if (parsedQuery instanceof BulkInsertQuery bulk) {
-            tables.add(bulk.getTableName());
-            return tables;
+            extractedTables.add(bulk.getTableName());
+            return extractedTables;
         }
 
         if (parsedQuery instanceof CopyQuery copy) {
-            tables.add(copy.getTableName());
-            return tables;
+            extractedTables.add(copy.getTableName());
+            return extractedTables;
         }
 
         if (parsedQuery instanceof SelectQuery sq) {
-            tables.addAll(extractSelectTables(sq));
+            extractedTables.addAll(extractSelectTables(sq));
         } else {
             String tableName = extractTableName(cleanQuery);
             if (tableName != null) {
-                tables.add(tableName);
+                extractedTables.add(tableName);
             }
         }
 
-        return tables;
+        return extractedTables;
     }
 
     private List<String> extractSelectTables(SelectQuery sq) {
-        List<String> tables = new ArrayList<>();
+        List<String> selectedTables = new ArrayList<>();
         if (sq.getDerivedMainTable() != null) {
-            tables.add(sq.getDerivedMainTable().getName());
-            return tables;
+            selectedTables.add(sq.getDerivedMainTable().getName());
+            return selectedTables;
         }
         // Plain SELECT: authorize the main table and every joined table
         if (sq.getTableName() != null && !sq.getTableName().isEmpty()) {
-            tables.add(sq.getTableName());
+            selectedTables.add(sq.getTableName());
         }
         for (QueryParser.JoinInfo join : sq.getJoins()) {
             if (join.tableName != null && !join.tableName.isEmpty()
                     && !join.tableName.equals(sq.getTableName())) {
-                tables.add(join.tableName);
+                selectedTables.add(join.tableName);
             }
         }
-        return tables;
+        return selectedTables;
     }
 
     /**
@@ -6696,11 +6696,11 @@ public class Database {
         Publication publication;
         if (tablesStr != null && !tablesStr.trim().isEmpty()) {
             String[] tableNames = tablesStr.split(",");
-            Set<String> tables = new HashSet<>();
+            Set<String> publicationTables = new HashSet<>();
             for (String tableName : tableNames) {
-                tables.add(tableName.trim());
+                publicationTables.add(tableName.trim());
             }
-            publication = new Publication(publicationName, tables, strategy);
+            publication = new Publication(publicationName, publicationTables, strategy);
         } else {
             publication = new Publication(publicationName, strategy);
         }
@@ -7170,11 +7170,11 @@ public class Database {
 
     private void finalizeDropIndex(String tableName, String indexName, String resolvedKey,
                                    Transaction currentTransaction, Table table) {
-        CatalogTable catalog = getCatalog();
-        if (catalog != null) {
-            catalog.dropIndex(tableName, indexName);
+        CatalogTable catalogTable = getCatalog();
+        if (catalogTable != null) {
+            catalogTable.dropIndex(tableName, indexName);
             if (!indexName.equalsIgnoreCase(resolvedKey)) {
-                catalog.dropIndex(tableName, resolvedKey);
+                catalogTable.dropIndex(tableName, resolvedKey);
             }
         }
         // Inside a transaction the commit path persists the modified table;
@@ -7261,20 +7261,20 @@ public class Database {
     }
 
     Object truncateTables(TruncateTableQuery query, Transaction currentTransaction) {
-        List<Table> tables = new ArrayList<>();
+        List<Table> truncatedTables = new ArrayList<>();
         for (String tableName : query.getTableNames()) {
             Table table = getTable(tableName);
             if (table == null) {
                 throw new TableNotFoundException(
                         ErrorMessages.TABLE_PREFIX + tableName + ErrorMessages.DOES_NOT_EXIST);
             }
-            tables.add(table);
+            truncatedTables.add(table);
         }
 
         boolean inTransaction = currentTransaction != null && currentTransaction.isActive();
         long txid = inTransaction ? currentTransaction.getTxid() : 0L;
         List<String> truncated = new ArrayList<>();
-        for (Table table : tables) {
+        for (Table table : truncatedTables) {
             Table.TruncateSnapshot snapshot = table.fastTruncate(inTransaction);
             if (inTransaction) {
                 currentTransaction.getUndoLog().addUndoRecord(
@@ -8019,34 +8019,34 @@ public class Database {
      * @return set of table names referenced in the query
      */
     private Set<String> extractAllTableNames(String query) {
-        Set<String> tables = new HashSet<>();
+        Set<String> referencedTables = new HashSet<>();
         // Prompt 38 (java:S2259): toUpperCasePreservingQuotedIdentifiers can
         // return null; wrap in Optional to avoid NPE.
         String normalized = Optional.ofNullable(
                 QueryParser.toUpperCasePreservingQuotedIdentifiers(query.trim())).orElse("");
         
         if (normalized.startsWith(SqlKeywords.SELECT)) {
-            extractSelectTables(normalized, tables);
+            extractSelectTables(normalized, referencedTables);
         } else if (normalized.startsWith(SqlKeywords.INSERT_INTO)) {
-            extractInsertTables(normalized, tables);
+            extractInsertTables(normalized, referencedTables);
         } else if (normalized.startsWith(SqlKeywords.UPDATE)) {
-            extractUpdateTables(normalized, tables);
+            extractUpdateTables(normalized, referencedTables);
         } else if (normalized.startsWith(SqlKeywords.DELETE_FROM)) {
-            extractDeleteTables(normalized, tables);
+            extractDeleteTables(normalized, referencedTables);
         } else if (normalized.startsWith(SqlKeywords.CREATE_TABLE)) {
-            extractCreateTableTables(normalized, tables);
+            extractCreateTableTables(normalized, referencedTables);
         } else if (normalized.startsWith(SqlKeywords.CREATE_INDEX) || 
                  normalized.startsWith(SqlKeywords.CREATE_HASH_INDEX) ||
                  normalized.startsWith(SqlKeywords.CREATE_UNIQUE_INDEX) ||
                   normalized.startsWith(SqlKeywords.CREATE_UNIQUE_CLUSTERED_INDEX) ||
                   normalized.startsWith(SqlKeywords.CREATE_FTS_INDEX) ||
                   normalized.startsWith(SqlKeywords.CREATE_GIN_INDEX)) {
-             extractCreateIndexTables(normalized, tables);
+             extractCreateIndexTables(normalized, referencedTables);
         } else {
-            fallbackSingleTableExtraction(query, tables);
+            fallbackSingleTableExtraction(query, referencedTables);
         }
         
-        return tables;
+        return referencedTables;
     }
 
     private void fallbackSingleTableExtraction(String query, Set<String> tables) {

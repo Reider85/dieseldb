@@ -485,19 +485,19 @@ public class AvroSecondaryIndexManager implements Serializable {
      * Build a key for a specific index from a row view.
      */
     private Object buildKeyForIndex(RowCiView row, AvroSecondaryIndex index) {
-        List<String> columns = index.getCoversColumns();
-        if (columns.size() > 1) {
+        List<String> coverColumns = index.getCoversColumns();
+        if (coverColumns.size() > 1) {
             // Composite index
-            Object[] components = new Object[columns.size()];
+            Object[] components = new Object[coverColumns.size()];
             
-            for (int i = 0; i < columns.size(); i++) {
-                components[i] = row.get(columns.get(i));
+            for (int i = 0; i < coverColumns.size(); i++) {
+                components[i] = row.get(coverColumns.get(i));
             }
             
             return new AvroSecondaryIndex.CompositeKey(components);
         } else {
             // Single column index
-            return row.get(columns.get(0));
+            return row.get(coverColumns.get(0));
         }
     }
 

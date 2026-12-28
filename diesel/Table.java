@@ -1375,10 +1375,10 @@ public class Table implements Serializable {
             index.insert(rows.get(i).get(columnName), i);
         }
         indexes.put(columnName, index);
-        String name = indexName == null || indexName.isBlank()
+        String indexLabel = indexName == null || indexName.isBlank()
                 ? columnName : indexName.toUpperCase(Locale.ROOT);
-        indexDefinitions.put(columnName, ErrorMessages.INDEX_BITMAP + ":" + name);
-        LOGGER.info("Created bitmap index {} on column {} for table {}", name, columnName, this.name);
+        indexDefinitions.put(columnName, ErrorMessages.INDEX_BITMAP + ":" + indexLabel);
+        LOGGER.info("Created bitmap index {} on column {} for table {}", indexLabel, columnName, this.name);
     }
 
     /**
@@ -1987,8 +1987,8 @@ public class Table implements Serializable {
     }
 
     Set<String> getNotNullColumns() {
-        Set<String> columns = notNullColumns;
-        return columns == null ? Set.of() : Collections.unmodifiableSet(columns);
+        Set<String> notNullSnapshot = notNullColumns;
+        return notNullSnapshot == null ? Set.of() : Collections.unmodifiableSet(notNullSnapshot);
     }
 
     void setColumnDefaults(Map<String, String> defaults) {
@@ -2055,12 +2055,12 @@ public class Table implements Serializable {
     /** Named NOT NULL constraints derived from the column flag map (prompt4 #93). */
     public List<NotNullConstraint> getNotNullConstraints() {
         List<NotNullConstraint> result = new ArrayList<>();
-        Set<String> columns = getNotNullColumns();
+        Set<String> notNullSnapshot = getNotNullColumns();
         Map<String, String> names = getNotNullConstraintNames();
-        for (String column : columns) {
-            String name = names.get(column);
+        for (String column : notNullSnapshot) {
+            String constraintName = names.get(column);
             result.add(new NotNullConstraint(
-                    name == null ? ConstraintNames.implicitNotNull(getName(), column) : name,
+                    constraintName == null ? ConstraintNames.implicitNotNull(getName(), column) : constraintName,
                     getName(), column));
         }
         return result;
@@ -2072,9 +2072,9 @@ public class Table implements Serializable {
         Map<String, String> defaults = getColumnDefaults();
         Map<String, String> names = getDefaultConstraintNames();
         for (Map.Entry<String, String> entry : defaults.entrySet()) {
-            String name = names.get(entry.getKey());
+            String constraintName = names.get(entry.getKey());
             result.add(new DefaultExpression(
-                    name == null ? ConstraintNames.implicitDefault(getName(), entry.getKey()) : name,
+                    constraintName == null ? ConstraintNames.implicitDefault(getName(), entry.getKey()) : constraintName,
                     entry.getKey(), entry.getValue()));
         }
         return result;
@@ -2987,9 +2987,9 @@ public class Table implements Serializable {
 
     private void updateMvIndexForChangedColumns(int rowIndex, Map<String, Object> old,
                                                 Map<String, Object> updated) {
-        Set<String> columns = new HashSet<>(old.keySet());
-        columns.addAll(updated.keySet());
-        for (String column : columns) {
+        Set<String> changedColumns = new HashSet<>(old.keySet());
+        changedColumns.addAll(updated.keySet());
+        for (String column : changedColumns) {
             Object oldValue = old.get(column);
             Object newValue = updated.get(column);
             if (Objects.equals(oldValue, newValue)) {
@@ -3982,9 +3982,9 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         }
         long owner = meta.getOwnerTxid();
         if (meta.hasUncommittedChanges() && owner != 0 && owner != txid) {
-            Database database = getDatabase();
-            if (database != null && PreventionPolicyFactory.applyPolicy(database.getLockPreventionPolicy(),
-                    txid, owner, database::abortHolderByTxid)) {
+            Database ownerDatabase = getDatabase();
+            if (ownerDatabase != null && PreventionPolicyFactory.applyPolicy(ownerDatabase.getLockPreventionPolicy(),
+                    txid, owner, ownerDatabase::abortHolderByTxid)) {
                 return;
             }
             throw new TransactionException(
@@ -4016,9 +4016,9 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
         }
         long owner = meta.getOwnerTxid();
         if (meta.hasUncommittedChanges() && owner != 0 && owner != txid) {
-            Database database = getDatabase();
-            if (database != null && PreventionPolicyFactory.applyPolicy(database.getLockPreventionPolicy(),
-                    txid, owner, database::abortHolderByTxid)) {
+            Database ownerDatabase = getDatabase();
+            if (ownerDatabase != null && PreventionPolicyFactory.applyPolicy(ownerDatabase.getLockPreventionPolicy(),
+                    txid, owner, ownerDatabase::abortHolderByTxid)) {
                 return;
             }
             throw new SerializationFailureException(

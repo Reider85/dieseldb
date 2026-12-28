@@ -32,10 +32,10 @@ class MvccUpdateTest {
     }
 
     private Database setup(Path tempDir) {
-        Database db = new Database(tempDir.toString());
-        db.executeQuery("CREATE TABLE t (id LONG PRIMARY KEY, val STRING)", null);
-        db.executeQuery("INSERT INTO t (id, val) VALUES (1, 'old')", null);
-        return db;
+        Database database = new Database(tempDir.toString());
+        database.executeQuery("CREATE TABLE t (id LONG PRIMARY KEY, val STRING)", null);
+        database.executeQuery("INSERT INTO t (id, val) VALUES (1, 'old')", null);
+        return database;
     }
 
     private UUID begin(Database db) {

@@ -559,16 +559,16 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
 
     private SelectQuery(QueryState state) {
         SelectQueryCore core = state.core();
-        SelectQueryJoins joins = state.joins();
+        SelectQueryJoins stateJoins = state.joins();
         SelectQueryWhere where = state.where();
-        SelectQueryGroupBy groupBy = state.groupBy();
-        SelectQueryOrderBy orderBy = state.orderBy();
+        SelectQueryGroupBy stateGroupBy = state.groupBy();
+        SelectQueryOrderBy stateOrderBy = state.orderBy();
         SelectQueryLimitOffset limitOffset = state.limitOffset();
         SelectQueryMetadata metadata = state.metadata();
-        List<QueryParser.WindowFunctionCall> windowFunctions = state.windowFunctions();
+        List<QueryParser.WindowFunctionCall> stateWindowFunctions = state.windowFunctions();
         this.columns = core.getColumns();
         this.aggregates = core.getAggregates();
-        this.windowFunctions = windowFunctions != null ? new ArrayList<>(windowFunctions) : new ArrayList<>();
+        this.windowFunctions = stateWindowFunctions != null ? new ArrayList<>(stateWindowFunctions) : new ArrayList<>();
         this.conditions = where.getConditions();
         this.ftsPredicates = metadata.getFtsPredicates();
         this.jsonbPredicates = metadata.getJsonbPredicates();
@@ -576,15 +576,15 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         this.functionCalls = metadata.getFunctionCalls();
         this.sqlMarkers = metadata.getSqlMarkers();
         this.snippetFunctions = metadata.getSnippetFunctions();
-        this.joins = joins.getJoins();
+        this.joins = stateJoins.getJoins();
         this.mainTableName = core.getTableName(); // Используем tableName вместо mainTableName
         this.limit = limitOffset.getLimit();
         this.offset = limitOffset.getOffset();
-        this.orderBy = orderBy.getOrderBy();
-        this.groupBy = groupBy.getGroupBy();
-        this.havingConditions = groupBy.getHavingConditions();
+        this.orderBy = stateOrderBy.getOrderBy();
+        this.groupBy = stateGroupBy.getGroupBy();
+        this.havingConditions = stateGroupBy.getHavingConditions();
         this.tableAliases = metadata.getTableAliases();
-        this.groupBySubQueries = groupBy.getGroupBySubQueries();
+        this.groupBySubQueries = stateGroupBy.getGroupBySubQueries();
         this.transactionId = UUID.randomUUID(); // Генерируем UUID, если он не передан
         // Добавляем tableAlias в tableAliases, если он не null
         String tableAlias = core.getTableAlias();
@@ -2241,14 +2241,14 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
     }
 
     private List<QueryParser.Condition> conditionsForJoin(QueryParser.JoinInfo join, String tableName) {
-        List<QueryParser.Condition> conditions = new ArrayList<>(join.onConditions);
+        List<QueryParser.Condition> joinConditions = new ArrayList<>(join.onConditions);
         if (pushedJoinConditions != null) {
             List<QueryParser.Condition> pushed = pushedJoinConditions.get(tableName);
             if (pushed != null) {
-                conditions.addAll(pushed);
+                joinConditions.addAll(pushed);
             }
         }
-        return conditions;
+        return joinConditions;
     }
 
     private List<Map<String, Object>> drainSpillRows(StreamingResultIterator spill,
@@ -6523,22 +6523,22 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     private JsonPathResolver.ResolvedPath resolveJsonPath(Map<String, Object> row, String actualColumnKey) {
-        List<String> columns = new ArrayList<>(row.keySet());
+        List<String> rowColumns = new ArrayList<>(row.keySet());
         TreeMap<String, Integer> indexByName = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        for (int i = 0; i < columns.size(); i++) {
-            indexByName.put(columns.get(i), i);
+        for (int i = 0; i < rowColumns.size(); i++) {
+            indexByName.put(rowColumns.get(i), i);
         }
-        JsonPathResolver.SchemaIndex schemaIndex = new JsonPathResolver.SchemaIndex(columns, indexByName);
+        JsonPathResolver.SchemaIndex schemaIndex = new JsonPathResolver.SchemaIndex(rowColumns, indexByName);
         JsonPathResolver.ResolvedPath resolvedPath = schemaIndex.resolve(actualColumnKey);
 
         // If the direct resolution fails, try to find a base column that matches the first part of the key
         if (resolvedPath.columnIndex() < 0 && actualColumnKey.contains(".")) {
-            resolvedPath = resolveBaseColumnJsonPath(actualColumnKey, columns, indexByName);
+            resolvedPath = resolveBaseColumnJsonPath(actualColumnKey, rowColumns, indexByName);
         }
         // If we still haven't resolved it and we're in FLATTEN mode, check if there's an exact match for the full key
         if (resolvedPath.columnIndex() < 0 && jsonConfig != null
                 && jsonConfig.nestedMode() == JsonParserConfig.NestedMode.FLATTEN) {
-            resolvedPath = resolveFlattenExactPath(actualColumnKey, columns, indexByName);
+            resolvedPath = resolveFlattenExactPath(actualColumnKey, rowColumns, indexByName);
         }
         return resolvedPath.columnIndex() < 0 ? JsonPathResolver.UNRESOLVED : resolvedPath;
     }
