@@ -221,23 +221,31 @@ public class PhysicalBackupRestoreTest {
      */
     private void createDummyDatabaseFiles() throws IOException {
         // Create table files
-        String usersTable = "table_version=1\ncolumns=id,name,email\n" +
-                           "1,John,john@example.com\n" +
-                           "2,Jane,jane@example.com\n";
+        String usersTable = """
+                table_version=1
+                columns=id,name,email
+                1,John,john@example.com
+                2,Jane,jane@example.com
+                """;
         Files.writeString(databaseDir.resolve("users.table"), usersTable);
         
-String ordersTable = "table_version=1\ncolumns=id,user_id,amount\n" +
-                            "1,1,100.50\n" +
-                            "2,1,200.75\n" +
-                            "3,2,150.25\n";
+        String ordersTable = """
+                table_version=1
+                columns=id,user_id,amount
+                1,1,100.50
+                2,1,200.75
+                3,2,150.25
+                """;
         Files.writeString(databaseDir.resolve("orders.table"), ordersTable);
         
         // Create WAL file
-        String walFile = "WAL_v2\n" +
-                         "LSN: 1000\n" +
-                         "Transaction: 1\n" +
-                         "Operation: INSERT\n" +
-                         "Data: users.table,1,John,john@example.com\n";
+        String walFile = """
+                WAL_v2
+                LSN: 1000
+                Transaction: 1
+                Operation: INSERT
+                Data: users.table,1,John,john@example.com
+                """;
         Files.writeString(databaseDir.resolve("transactions.log"), walFile);
         
         // Create some other files that should be ignored

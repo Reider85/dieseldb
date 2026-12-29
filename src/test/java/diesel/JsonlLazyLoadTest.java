@@ -125,11 +125,12 @@ class JsonlLazyLoadTest {
     @Test
     void lazyReadProjectedEqualsClassicProjectedAndScan() throws Exception {
         String table = "EQ";
-        String content = "\uFEFF{\"ID\":1,\"NAME\":\"Alice\",\"AGE\":25}\n"
-                + "\n"
-                + "{\"ID\":2,\"NAME\":\"Bob\"}\n"
-                + "{\"ID\":3,\"NAME\":null,\"AGE\":30}\n"
-                + "{\"ID\":4,\"NAME\":\"Ünïcødé 中 😀\",\"AGE\":40}\r\n";
+        String content = """
+                \uFEFF{\"ID\":1,\"NAME\":\"Alice\",\"AGE\":25}
+
+                {\"ID\":2,\"NAME\":\"Bob\"}
+                {\"ID\":3,\"NAME\":null,\"AGE\":30}
+                {\"ID\":4,\"NAME\":\"Ünïcødé 中 😀\",\"AGE\":40}\r\n""";
         write(table, content);
 
         JsonlRowStorage lazy;

@@ -85,9 +85,11 @@ class JsonlNullSemanticsTest {
 
     @Test
     void readerExposesPresenceFlagsPerRow() throws Exception {
-        String jsonl = "{\"ID\":1,\"NAME\":null,\"AGE\":30}\n"
-                + "{\"ID\":2}\n"
-                + "{\"ID\":3,\"NAME\":\"\",\"AGE\":40}\n";
+        String jsonl = """
+                {\"ID\":1,\"NAME\":null,\"AGE\":30}
+                {\"ID\":2}
+                {\"ID\":3,\"NAME\":\"\",\"AGE\":40}
+                """;
         try (JsonlRowReader reader = new JsonlRowReader(
                 new BufferedReader(new StringReader(jsonl)), COLS, null)) {
             assertTrue(reader.hasNext());
@@ -119,8 +121,10 @@ class JsonlNullSemanticsTest {
         JsonParserConfig error = JsonParserConfig.builder()
                 .missingField(JsonParserConfig.MissingFieldMode.ERROR)
                 .build();
-        String jsonl = "{\"ID\":1,\"NAME\":\"x\",\"AGE\":30}\n"
-                + "{\"ID\":2,\"NAME\":\"y\"}\n";
+        String jsonl = """
+                {\"ID\":1,\"NAME\":\"x\",\"AGE\":30}
+                {\"ID\":2,\"NAME\":\"y\"}
+                """;
         DieselIOException e;
         try (JsonlRowReader reader = new JsonlRowReader(
                 new BufferedReader(new StringReader(jsonl)), COLS, null, "users.jsonl", error)) {

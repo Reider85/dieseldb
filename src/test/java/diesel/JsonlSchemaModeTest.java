@@ -151,10 +151,11 @@ class JsonlSchemaModeTest {
 
     // ── Hybrid mode ───────────────────────────────────────────────────────
 
-    private static final String HYBRID_CONTENT =
-            "{\"ID\":1,\"NAME\":\"Alice\",\"EXTRA\":42}\n"
-                    + "{\"ID\":2,\"NAME\":\"Bob\"}\n"
-                    + "{\"ID\":3,\"NAME\":\"Cid\",\"EXTRA\":7}\n";
+    private static final String HYBRID_CONTENT = """
+            {\"ID\":1,\"NAME\":\"Alice\",\"EXTRA\":42}
+            {\"ID\":2,\"NAME\":\"Bob\"}
+            {\"ID\":3,\"NAME\":\"Cid\",\"EXTRA\":7}
+            """;
 
     private void writeHybridFile(String tableName) throws Exception {
         overwrite(tableName + ".jsonl", HYBRID_CONTENT);

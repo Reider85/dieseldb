@@ -231,9 +231,10 @@ class JsonlStorageAdvancedTest {
     @Test
     void hybridTypeChangeBetweenRowsFailsWithFieldDiagnosticsAndRollsBack() throws Exception {
         System.setProperty("jsonl.schema.mode", "hybrid");
-        write("TYPECH",
-                "{\"SCORE\":5}\n"
-                        + "{\"SCORE\":\"abc\"}\n");
+        write("TYPECH", """
+                {\"SCORE\":5}
+                {\"SCORE\":\"abc\"}
+                """);
 
         JsonlRowStorage storage = jsonl("TYPECH", cols("SCORE"),
                 typed("SCORE", "Long"));
@@ -319,10 +320,11 @@ class JsonlStorageAdvancedTest {
         System.setProperty("jsonl.missing.field", "default");
         List<String> schema = cols("ID", "NAME", "NOTE");
         Map<String, Class<?>> types = typed("ID", "Long", "NAME", "String", "NOTE", "String");
-        write("THREEST",
-                "{\"ID\":1,\"NAME\":null,\"NOTE\":\"\"}\n"
-                        + "{\"ID\":2,\"NAME\":\"\"}\n"
-                        + "{\"ID\":3}\n");
+        write("THREEST", """
+                {\"ID\":1,\"NAME\":null,\"NOTE\":\"\"}
+                {\"ID\":2,\"NAME\":\"\"}
+                {\"ID\":3}
+                """);
 
         JsonlRowStorage storage = jsonl("THREEST", schema, types);
         storage.loadFromFile("THREEST");

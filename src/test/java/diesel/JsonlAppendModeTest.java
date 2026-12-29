@@ -343,9 +343,11 @@ class JsonlAppendModeTest {
 
     @Test
     void crashMidAppendDiscardsTruncatedLastLine() throws Exception {
-        String base = "{\"ID\":1,\"NAME\":\"A\",\"AGE\":30}\n"
-                + "{\"ID\":2,\"NAME\":\"B\",\"AGE\":31}\n"
-                + "{\"ID\":3,\"NAME\":\"C\",\"AGE\":32}\n";
+        String base = """
+                {\"ID\":1,\"NAME\":\"A\",\"AGE\":30}
+                {\"ID\":2,\"NAME\":\"B\",\"AGE\":31}
+                {\"ID\":3,\"NAME\":\"C\",\"AGE\":32}
+                """;
         String partial = base + "{\"ID\":4,\"NAME\":\"D\",\"AGE\":\"int";
         Files.write(jsonlPath("ACRASH"), partial.getBytes(StandardCharsets.UTF_8));
 

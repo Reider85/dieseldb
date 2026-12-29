@@ -168,13 +168,14 @@ class JsonlParallelLoadTest {
     @Test
     void skipRowDiagnosticsKeepSequentialFileLineCoordinates() throws Exception {
         String table = "SKIP";
-        write(table,
-                "{\"ID\":1,\"NAME\":\"Alice\",\"AGE\":25}\n"
-                        + "\n"
-                        + "{\"ID\":2,\"NAME\":}\n"
-                        + "{\"ID\":3,\"NAME\":\"Carol\",\"AGE\":35}\n"
-                        + "{\"ID\":4,\"NAME\":\"Dave\",\"AGE\":}\n"
-                        + "{\"ID\":5,\"NAME\":\"Eve\",\"AGE\":45}\n");
+        write(table, """
+                {\"ID\":1,\"NAME\":\"Alice\",\"AGE\":25}
+
+                {\"ID\":2,\"NAME\":}
+                {\"ID\":3,\"NAME\":\"Carol\",\"AGE\":35}
+                {\"ID\":4,\"NAME\":\"Dave\",\"AGE\":}
+                {\"ID\":5,\"NAME\":\"Eve\",\"AGE\":45}
+                """);
 
         JsonParserConfig skip = JsonParserConfig.builder()
                 .schemaMode(JsonParserConfig.SchemaMode.STRICT)
@@ -216,9 +217,11 @@ class JsonlParallelLoadTest {
     @Test
     void smallFileBelowThresholdUsesSequentialPath() throws Exception {
         String table = "SMALL";
-        write(table, "{\"ID\":1,\"NAME\":\"Alice\",\"AGE\":25}\n"
-                + "{\"ID\":2,\"NAME\":\"Bob\",\"AGE\":30}\n"
-                + "{\"ID\":3,\"NAME\":\"Carol\",\"AGE\":35}\n");
+        write(table, """
+                {\"ID\":1,\"NAME\":\"Alice\",\"AGE\":25}
+                {\"ID\":2,\"NAME\":\"Bob\",\"AGE\":30}
+                {\"ID\":3,\"NAME\":\"Carol\",\"AGE\":35}
+                """);
 
         System.setProperty(THRESHOLD_KEY, Long.toString(Long.MAX_VALUE));
         try (Slf4jLogCapture cap = new Slf4jLogCapture("diesel.storage.JsonlParallelLoader")) {
@@ -270,9 +273,11 @@ class JsonlParallelLoadTest {
                 .nestedMode(JsonParserConfig.NestedMode.FLATTEN).build();
 
         String table = "NESTED";
-        write(table, "{\"ID\":1,\"settings\":{\"notif\":true,\"theme\":\"dark\"}}\n"
-                + "{\"ID\":2,\"settings\":{\"notif\":false,\"theme\":\"light\"}}\n"
-                + "{\"ID\":3,\"settings\":{\"notif\":true,\"theme\":\"dark\"}}\n");
+        write(table, """
+                {\"ID\":1,\"settings\":{\"notif\":true,\"theme\":\"dark\"}}
+                {\"ID\":2,\"settings\":{\"notif\":false,\"theme\":\"light\"}}
+                {\"ID\":3,\"settings\":{\"notif\":true,\"theme\":\"dark\"}}
+                """);
 
         System.setProperty(THRESHOLD_KEY, "1");
         JsonlRowStorage parallel = new JsonlRowStorage(table, cols, types, flatten);

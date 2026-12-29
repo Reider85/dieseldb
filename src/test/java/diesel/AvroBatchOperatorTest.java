@@ -136,9 +136,11 @@ class AvroBatchOperatorTest {
     @Test
     void configFileOverrideIsHonored() throws IOException {
         Path cfg = tempDir.resolve("batch-config.properties");
-        Files.writeString(cfg, "avro.batch.insert.flush.size = 7\n"
-                + "avro.batch.read.estimate.factor = 3.0\n"
-                + "avro.batch.validation.mode = off\n");
+        Files.writeString(cfg, """
+                avro.batch.insert.flush.size = 7
+                avro.batch.read.estimate.factor = 3.0
+                avro.batch.validation.mode = off
+                """);
         System.setProperty("avro.batch.config.file", cfg.toString());
         try (AvroBatchOperator op = new AvroBatchOperator(storage("cfg_file"))) {
             assertEquals(7, op.getInsertFlushSize());

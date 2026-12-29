@@ -145,7 +145,10 @@ class JsonlSchemaProjectionTest {
 
     @Test
     void readUnknownFieldIsSkippedAndCounted() throws Exception {
-        String content = "{}\n" + "{\"ID\":1,\"NAME\":\"A\",\"UNKNOWN\":{\"x\":1},\"AGE\":20}\n";
+        String content = """
+                {}
+                {\"ID\":1,\"NAME\":\"A\",\"UNKNOWN\":{\"x\":1},\"AGE\":20}
+                """;
         List<String> columns = cols();
         try (BufferedReader br = new BufferedReader(new StringReader(content));
              JsonlRowReader reader = new JsonlRowReader(br, columns, types(), FILE_HINT)) {
@@ -254,8 +257,10 @@ class JsonlSchemaProjectionTest {
 
     @Test
     void nextProjectedReturnsOnlyRequestedColumns() throws Exception {
-        String content = "{\"ID\":1,\"NAME\":\"A\",\"AGE\":20}\n"
-                + "{\"ID\":2,\"NAME\":\"B\",\"AGE\":30}\n";
+        String content = """
+                {\"ID\":1,\"NAME\":\"A\",\"AGE\":20}
+                {\"ID\":2,\"NAME\":\"B\",\"AGE\":30}
+                """;
         try (BufferedReader br = new BufferedReader(new StringReader(content));
              JsonlRowReader reader = new JsonlRowReader(br, cols(), types(), FILE_HINT, JSON_COLUMN)) {
             reader.setProjection(List.of("NAME", "ID"));

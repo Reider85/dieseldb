@@ -148,8 +148,10 @@ class JsonlCompressionTest {
         storage.close();
 
         String content = Files.readString(path(table));
-        assertEquals("{\"ID\":1,\"NAME\":\"Alice\",\"AGE\":25}\n"
-                + "{\"ID\":2,\"NAME\":\"Bob\",\"AGE\":30}\n", content,
+        assertEquals("""
+                {\"ID\":1,\"NAME\":\"Alice\",\"AGE\":25}
+                {\"ID\":2,\"NAME\":\"Bob\",\"AGE\":30}
+                """, content,
                 "codec=none must keep the exact pre-prompt-52 plain format");
     }
 
@@ -558,8 +560,10 @@ class JsonlCompressionTest {
     @Test
     void schemaInferenceReadsCompressedFile() throws Exception {
         String table = "TINF";
-        String jsonl = "{\"ID\":1,\"NAME\":\"Alice\",\"EXTRA\":10}\n"
-                + "{\"ID\":2,\"NAME\":\"Bob\",\"EXTRA\":20}\n";
+        String jsonl = """
+                {\"ID\":1,\"NAME\":\"Alice\",\"EXTRA\":10}
+                {\"ID\":2,\"NAME\":\"Bob\",\"EXTRA\":20}
+                """;
         try (ZstdOutputStream zos = new ZstdOutputStream(
                 Files.newOutputStream(compressedPath(table, "zstd")), 3)) {
             zos.write(jsonl.getBytes(StandardCharsets.UTF_8));

@@ -96,8 +96,10 @@ class JsonStreamAbstractionTest {
 
     @Test
     void readerBehaviourEquivalentAcrossBackends() throws Exception {
-        String content = "{\"ID\":1,\"NAME\":\"Alice\",\"SCORE\":100.50,\"DATA\":{\"user\":{\"name\":\"A\",\"age\":30}},\"TAGS\":[\"a\",\"b\"]}\n"
-                + "{\"ID\":2,\"NAME\":\"Bob\",\"SCORE\":null,\"DATA\":{\"user\":null},\"TAGS\":[]}\n";
+        String content = """
+                {\"ID\":1,\"NAME\":\"Alice\",\"SCORE\":100.50,\"DATA\":{\"user\":{\"name\":\"A\",\"age\":30}},\"TAGS\":[\"a\",\"b\"]}
+                {\"ID\":2,\"NAME\":\"Bob\",\"SCORE\":null,\"DATA\":{\"user\":null},\"TAGS\":[]}
+                """;
         Map<String, Object> jackson = readOne(content, JsonParserConfig.defaultsFor(JsonParserConfig.Backend.JACKSON));
         Map<String, Object> gson = readOne(content, JsonParserConfig.defaultsFor(JsonParserConfig.Backend.GSON));
         assertEquals(jackson, gson, "reader rows must be identical across backends");
