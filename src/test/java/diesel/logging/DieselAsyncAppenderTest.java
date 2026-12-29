@@ -295,7 +295,7 @@ class DieselAsyncAppenderTest {
         // waited for it to hit logs/diesel.log, which raced twice:
         //  - configureAsyncLogging logs its own INFO into the same size-1
         //    queue, so neverBlock could silently drop the 10MB fill event and
-        //    the Awaitility condition timed out (seen in CI);
+        //    the Awaitility condition timed out (seen in CI).
         //  - a 10MB event exceeds logback.xml's maxFileSize=10MB rolling policy,
         //    rolling the file and leaving position-based reads empty.
         // Park the worker inside append() instead (same pattern as

@@ -93,7 +93,7 @@ class SchemaEvolutionTest {
 
     // ─── Backward compatibility ─────────────────────────────────────
 
-    // v1 {id STRING, name STRING}
+    // v1 schema: id STRING, name STRING.
     private static Schema oldSchema() {
         return createRecord("t1", f("id", str()), f("name", str()));
     }

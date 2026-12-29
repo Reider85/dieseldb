@@ -44,7 +44,7 @@ public class LibpqMessageDecoder {
             try {
                 messages.add(decodeMessage(in));
             } catch (IOException e) {
-                // DataInputStream signals a clean EOF with EOFException (usually with a null message);
+                // DataInputStream signals a clean EOF with EOFException (usually with a null message).
                 // some other DataInput implementations report EOF in the exception message.
                 if (e instanceof EOFException || isEndOfInputMessage(e)) {
                     endOfInput = true;

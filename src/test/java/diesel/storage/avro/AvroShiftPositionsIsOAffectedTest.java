@@ -112,7 +112,7 @@ public class AvroShiftPositionsIsOAffectedTest {
         
         // Performance assertion: shift should be reasonable (not extremely slow)
         // Same rationale as the secondary-index bound above: cold first-call
-        // GC/JIT noise measured 15-23ms against ~2ms of actual index work;
+        // GC/JIT noise measured 15-23ms against ~2ms of actual index work.
         // 50ms is a smoke bound, not a precision benchmark.
         assertTrue(best < BOUND_NANOS, "Primary key shift took too long: " + best + " ns");
         

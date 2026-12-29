@@ -109,7 +109,7 @@ public class TombstoneTest {
 
         database.executeQuery(
                 "ALTER TABLE " + TABLE + " DROP COLUMN NAME ALGORITHM=INPLACE", null);
-        // Close serializes every table (Database.close -> saveTablesToDisk);
+        // Close serializes every table (Database.close calls saveTablesToDisk).
         // saveToSerializedFile compacts first, so rows are written stripped and
         // the format-v4 hidden set travels with them.
         database.close();

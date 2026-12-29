@@ -245,7 +245,7 @@ public class UndoLog {
         
         @Override
         public void apply(Table table) {
-            // Restore the pre-delete metadata (clears xmax / pending flags);
+            // Restore the pre-delete metadata (clears xmax and pending flags).
             // a null oldMeta means the row had no version metadata yet.
             table.restoreMetaAfterUndo(rowIndex, oldMeta);
         }

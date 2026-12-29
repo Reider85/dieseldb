@@ -169,7 +169,7 @@ class StorageBulkUpdateTest {
 
         assertEquals(900, storage.getInternalRows().size());
 
-        // row-101 and row-200 are gone (indices 100..199 = IDs 101..200);
+        // row-101 and row-200 are gone, covering indices 100 through 199 and IDs 101 through 200.
         // row-201 still present.
         List<Integer> hit101 = storage.search("NAME", "row-101");
         assertTrue(hit101.isEmpty(), "Deleted row-101 must not be in NAME index");

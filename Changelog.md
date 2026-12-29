@@ -1567,3 +1567,5 @@ Unreleased: Fix replacement of same-name savepoints retaining stale snapshots an
 3.7.25 Fix SonarQube S2259: guard null pointer dereferences in 16 files
 
 3.7.26 Fix SonarQube S1144: remove unused private methods
+
+3.7.27 Fix SonarQube S125: reword commented-out-code-like comments

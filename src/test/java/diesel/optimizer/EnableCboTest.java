@@ -35,7 +35,7 @@ class EnableCboTest {
     void setUp() {
         originalFlag = System.getProperty("enable_cbo");
         System.setProperty("enable_cbo", "true");
-        // Plan-cache assertions here must see the planner on repeated SELECTs;
+        // Plan-cache assertions here must see the planner on repeated SELECTs.
         // disable the SELECT result cache (prompt4 #154) for this class.
         previousResultCacheEnabled = System.getProperty(QueryResultCache.ENABLED_KEY);
         System.setProperty(QueryResultCache.ENABLED_KEY, "false");

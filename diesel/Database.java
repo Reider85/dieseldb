@@ -4609,7 +4609,7 @@ public class Database {
             newTypes.put(PolicyRegistry.KIND_COLUMN, String.class);
             table.applySchemaChange(newColumns, newTypes, "ADD COLUMN KIND STRING");
         }
-        // Prompt 50 (java:S2259): callers dereference the returned system table;
+        // Prompt 50 (java:S2259): callers dereference the returned system table.
         // fail clearly instead of returning null when ensureSystemTable could not create it.
         return Objects.requireNonNull(table, "System table could not be created: " + name);
     }
@@ -7161,7 +7161,7 @@ public class Database {
                 catalogTable.dropIndex(tableName, resolvedKey);
             }
         }
-        // Inside a transaction the commit path persists the modified table;
+        // Inside a transaction the commit path persists the modified table.
         // writing here would make a rolled-back DROP durable on disk.
         if (currentTransaction == null || !currentTransaction.isActive()) {
             table.saveToFile(tableName);

@@ -101,7 +101,7 @@ class WaitForGraphTest {
         
         // Victim should be minimum txid in cycle
         long victim = WaitForGraph.selectVictim(cycle);
-        assertEquals(1L, victim); // Minimum of {1,2,3}
+        assertEquals(1L, victim); // Minimum of 1, 2 and 3.
     }
 
     @Test

@@ -81,7 +81,7 @@ public class FlusherTest {
         System.out.println("All rows inserted, now simulating crash...");
         
         // Simulate crash: close without commit (discard dirty pages)
-        // The empty table file from setUp allows loadTablesFromDisk to find it;
+        // The empty table file from setUp allows loadTablesFromDisk to find it.
         // the uncommitted inserts live only in the WAL and get rolled back by recovery.
         database.closeForCrashSimulation();
         

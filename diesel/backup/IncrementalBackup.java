@@ -160,7 +160,7 @@ public final class IncrementalBackup {
                     || (baseMeta.crc == CRC_UNKNOWN ? baseMeta.size != size : baseMeta.crc != crc);
             if (differs) {
                 Files.copy(source, backupDir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
-                // Legacy checksum format keeps BackupManifest.verifyIntegrity working;
+                // Legacy checksum format keeps BackupManifest.verifyIntegrity working.
                 // the strong per-file CRC lives in backup_state.idx.
                 // Checksum string must match BackupManifest.calculateChecksum (size-based).
                 manifest.addFile(name, size, "checksum-" + size);
@@ -418,7 +418,7 @@ public final class IncrementalBackup {
         if (Files.exists(stateFile)) {
             return BackupState.load(stateFile);
         }
-        // Base without state file (step-2 full backup): fall back to manifest sizes;
+        // Base without state file (step-2 full backup): fall back to manifest sizes.
         // pages have no baseline, so every page counts as changed.
         BackupState state = new BackupState();
         Path manifestPath = baseBackupDir.resolve(MANIFEST_FILE);

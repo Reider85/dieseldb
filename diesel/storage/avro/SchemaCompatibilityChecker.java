@@ -242,7 +242,7 @@ public final class SchemaCompatibilityChecker {
      * @return {@code true} when the pair is compatible in both directions
      */
     public static boolean isFullyCompatible(Schema writer, Schema reader) {
-        // backward: new reader reads old writer data;
+        // backward: new reader reads old writer data.
         // forward: old reader reads new writer data — the arguments switch roles
         return isBackwardCompatible(writer, reader)
                 && isForwardCompatible(reader, writer);

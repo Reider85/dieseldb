@@ -272,7 +272,7 @@ class DefragTest {
             assertTrue(reclaimed > 0, "Defrag should reclaim bytes on " + pageSize + " page");
 
             // Verify rows are still readable under renumbered slot ids:
-            // live rows {0,2,4} are compacted into slots {0,1,2}
+            // live rows 0, 2 and 4 are compacted into slots 0, 1 and 2.
             assertNotNull(page.get(0), "Row 0 should be readable");
             assertTrue(Arrays.equals(rows[0], page.get(0)), "Slot 0 should hold original row 0");
             assertNotNull(page.get(1), "Row 2 should be readable at renumbered slot 1");

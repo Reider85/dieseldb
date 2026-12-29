@@ -692,7 +692,7 @@ public class LibpqClientHandler implements Runnable {
     }
     
     private String readNullTerminatedString(ByteBuffer buffer) {
-        // Prompt 55: consume bytes up to AND including the null terminator;
+        // Prompt 55: consume bytes up to AND including the null terminator.
         // the old code did position(end + 1) which overshot the buffer limit
         // on the last field (IllegalArgumentException killed the handshake)
         // and included the terminator byte in the returned string.

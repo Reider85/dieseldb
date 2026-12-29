@@ -98,7 +98,7 @@ public class AnalysisCheckpointIsLinearTest {
 
     @Test
     void corruptCheckpointDoesNotSwapActiveSet() throws IOException {
-        // Valid checkpoint with txids {1,2}
+        // Valid checkpoint with transaction ids 1 and 2.
         long[] validTxids = {1L, 2L};
         CheckpointRecord validRecord = new CheckpointRecord(0L, validTxids, 0L);
         wal.append(0L, WALOpcode.CHECKPOINT, null, validRecord.toBytes());

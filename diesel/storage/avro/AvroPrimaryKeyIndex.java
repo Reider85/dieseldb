@@ -333,8 +333,8 @@ public class AvroPrimaryKeyIndex {
         // INDEPENDENT map, REMOVE them all from the live TreeMap first, then
         // re-insert at p + delta. Two traps this avoids:
         // (1) writing new positions while old ones are still present
-        //     overwrites not-yet-shifted neighbours (delta=+1 put(2,B)
-        //     clobbered C at 2);
+        //     overwrites not-yet-shifted neighbours: with delta +1, writing
+        //     B at position 2 would clobber C at position 2.
         // (2) snapshotting TreeMap.Entry REFERENCES is unsafe - remove() of a
         //     two-child node copies the successor's key/value INTO that same
         //     Entry object, so a later getKey()/getValue() reads mutated data.

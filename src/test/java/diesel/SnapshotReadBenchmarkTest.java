@@ -47,9 +47,6 @@ import static org.junit.jupiter.api.Assertions.*;
  * constructs a fresh snapshot (matching production usage where Transaction.getSnapshot()
  * creates a new snapshot per call).
  */
-// @Isolated (TESTS-7): concurrency-profile native class (one class per fork);
-// retained so the wall-clock absolute bounds cannot be starved by cross-class
-// parallelism if the profile ever re-enables it.
 @Tag("concurrency")
 @Isolated
 public class SnapshotReadBenchmarkTest {

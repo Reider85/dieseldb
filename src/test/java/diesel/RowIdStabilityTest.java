@@ -220,7 +220,7 @@ class RowIdStabilityTest {
                         "deleted PK " + removed + " must disappear (op " + op + ")");
             }
 
-            // Pending tombstones drop back to ~0 after each auto-compaction;
+            // Pending tombstones drop back to ~0 after each auto-compaction.
             // count rising edges to prove the compaction path actually ran.
             int pending = m.getDeletedCount();
             if (pending < lastPending) {

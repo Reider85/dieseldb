@@ -552,7 +552,7 @@ public final class BufferPool implements BufferPoolMXBean, AutoCloseable {
                 }
             } catch (IOException | RuntimeException e) {
                 frames.put(victim, frame);
-                // o2 Buffer-5: the victim left the queue in pollEvictable;
+                // o2 Buffer-5: the victim left the queue in pollEvictable.
                 // re-register it (still unpinned) or it becomes unevictable.
                 lru.onUnpinned(victim);
                 throw e;

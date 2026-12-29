@@ -128,7 +128,7 @@ public class AnalysisTest {
         begin(1);                                    // LSN 1: active before checkpoint
         commit(2);                                   // LSN 2: committed before checkpoint
         insert(5);                                   // LSN 3: active before checkpoint, not seeded
-        walManager.writeCheckpoint(List.of(1L, 3L)); // LSN 4: seeds active {1, 3}
+        walManager.writeCheckpoint(List.of(1L, 3L)); // LSN 4: seeds active transactions 1 and 3
         commit(1);                                   // LSN 5: after checkpoint
         insert(4);                                   // LSN 6: after checkpoint
 
@@ -151,10 +151,10 @@ public class AnalysisTest {
     void midScanCheckpointReseedsActiveSet() throws IOException {
         insert(1);                                   // LSN 1
         long checkpointALastLsn = walManager.getLastLsn();
-        walManager.writeCheckpoint(List.of(9L));     // CHECKPOINT A: active {9}
+        walManager.writeCheckpoint(List.of(9L));     // CHECKPOINT A: active transaction 9
         commit(1);                                   // after A
         insert(2);                                   // after A
-        walManager.writeCheckpoint(List.of(5L));     // CHECKPOINT B: active {5}
+        walManager.writeCheckpoint(List.of(5L));     // CHECKPOINT B: active transaction 5
         insert(3);                                   // after B
 
         CheckpointRecord checkpointA = new CheckpointRecord(

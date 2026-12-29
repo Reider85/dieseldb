@@ -1260,7 +1260,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             feedbackStarted = true;
         }
         // Prompt 18: per-query phase timing. The plan phase covers the setup
-        // below (join reordering, ORDER BY key resolution, projection plan);
+        // below (join reordering, ORDER BY key resolution, projection plan).
         // the execute phase covers everything between the main scan and the
         // result projection minus the ORDER BY sort, which is timed separately.
         long planStart = System.nanoTime();
@@ -1493,7 +1493,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         if (parallelAggregate) {
             return mainRows;
         }
-        // Prompt4 #127: opt-in batch path. Replaces only main-row production;
+        // Prompt4 #127: opt-in batch path. Replaces only main-row production.
         // joins, WHERE, GROUP BY, ORDER BY and projection stay unchanged.
         // Prompt4 #132: the parallel main scan takes precedence over the
         // vectorized scan; the two main-row hooks are mutually exclusive.

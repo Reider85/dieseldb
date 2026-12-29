@@ -135,7 +135,7 @@ class AvroHashPartitionerTest {
                 new AvroHashPartitioner.HashPartitionConfig(true, "id", 4,
                         AvroHashPartitioner.HashFunction.SIMPLE, 123));
         if (p0.computeHash("sample") == p1.computeHash("sample")) {
-            // Collision with this seed offset is possible but astronomically unlikely;
+            // Collision with this seed offset is possible but astronomically unlikely.
             // verify at least one seed differs across a small corpus.
             boolean anyDifferent = false;
             for (int i = 0; i < 1000; i++) {
