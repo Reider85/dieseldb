@@ -219,7 +219,7 @@ public class PartitionPruningIntegration {
     
     private static void extractInFilters(String clause, Map<String, Object> filterValues) {
         // Pattern: column IN ('value1', 'value2', ...)
-        String pattern = "(\\w+)\\s+in\\s*\\(\\s*'([^']+)'(?:\\s*,\\s*'([^']+)'\\s*)*\\)";
+        String pattern = "(\\w+)\\s+in\\s*\\(\\s*'([^']+)'(?:\\s*,\\s*'([^']+)'\\s*)*+\\)";
         java.util.regex.Pattern regex = java.util.regex.Pattern.compile(pattern, java.util.regex.Pattern.CASE_INSENSITIVE);
         java.util.regex.Matcher matcher = regex.matcher(clause);
         

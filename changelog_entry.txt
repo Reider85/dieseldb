@@ -1,1 +1,1 @@
-3.7.28 Fix SonarQube S6397: remove single-character regex classes in QueryParser and TypeOperatorSql
+3.7.29 Fix SonarQube S5998: remove stack-overflow-prone regex repetitions

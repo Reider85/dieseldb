@@ -16,7 +16,7 @@ public final class CanonicalSqlRewriter {
     private static final Pattern DATE_LITERAL = Pattern.compile("(?i)\\bDATE\\s+'([^']*)'");
     private static final Pattern IDENT = Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
     private static final Pattern NUMBER_ARITHMETIC = Pattern.compile(
-            "(?i)(<=|>=|<>|!=|=|<|>)\\s*([0-9]+(?:\\.[0-9]+)?(?:\\s*[-+*/]\\s*[0-9]+(?:\\.[0-9]+)?)+)");
+            "(?i)(<=|>=|<>|!=|=|<|>)\\s*([0-9]+(?:\\.[0-9]+)?(?:\\s*[-+*/]\\s*[0-9]+(?:\\.[0-9]+)?)++)");
     private static final Pattern AGGREGATE = Pattern.compile("(?i)\\b(SUM|AVG|COUNT|MIN|MAX)\\s*\\(");
     private static final Pattern EXTRACT = Pattern.compile(
             "(?i)\\bEXTRACT\\s*\\(\\s*(YEAR|MONTH|DAY)\\s+FROM\\s+");

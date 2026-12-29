@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 public final class TypeOperatorSql {
     private static final String IDENT = "[\\w.\"]+";
     private static final String STRING = "'(?:''|[^'])*'";
-    private static final String BIT_VALUE = "(?i:B\\s*'(?:[01]*)'|'(?:[01]*)+')";
+    private static final String BIT_VALUE = "(?i:B\\s*'[01]*'|'[01]*')";
     private static final String ALIAS = "(?:AS\\s+(?<alias>\"?[\\w]+\"?))?";
     private static final String CLOSE_PAREN_WS = ")\\s*";
     private static final String OPTIONAL_SEMICOLON_END = "\\s*;?\\s*$";

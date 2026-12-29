@@ -11,7 +11,7 @@ public final class DistributedQueryPlanner {
             "(?is)^\\s*EXPLAIN\\s+(?:ANALYZE\\s+)?(?:VERBOSE\\s+)?");
     private static final Pattern SELECT_PREFIX = Pattern.compile("(?is)^\\s*SELECT\\s+");
     private static final Pattern SIMPLE_COLUMN = Pattern.compile(
-            "(?is)^\\s*\"?[A-Z_][A-Z0-9_]*\"?(?:\\.\"?[A-Z_][A-Z0-9_]*\"?)*\\s*$");
+            "(?is)^\\s*\"?[A-Z_][A-Z0-9_]*\"?(?:\\.\"?[A-Z_][A-Z0-9_]*\"?)*+\\s*$");
     private static final Pattern TRAILING_ALIAS = Pattern.compile(
             "(?is)^\\s*(.*?)\\s+(?:AS\\s+)?([A-Z_][A-Z0-9_]*)\\s*$");
     private static final Pattern GROUP_BY = Pattern.compile("(?is)\\bGROUP\\s+BY\\b");

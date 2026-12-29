@@ -9,7 +9,9 @@ import java.util.regex.Pattern;
 /** Regexes and helpers for SQL ARRAY operators. */
 public final class ArraySql {
     private static final String IDENT = "[\\w.\"]+";
-    private static final String LITERAL = "'(?:''|\\\\.|[^'])*'";
+    // Possessive main branch avoids stack overflow on long inputs (S5998)
+    // and the fallback preserves literals ending with a backslash before the closing quote
+    private static final String LITERAL = "(?:'(?:''|\\\\.|[^'])*+'|'[^']*\\\\')";
 
     private static final String ARRAY_OP_PREFIX = "(?i)(?<![\\w.\"])(";
     private static final String ARRAY_OP_CLOSE = ")";

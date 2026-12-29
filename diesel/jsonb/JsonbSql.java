@@ -14,7 +14,9 @@ public final class JsonbSql {
     private static final String OPTIONAL_ALIAS_TAIL = "))?\\s*$";
 
     private static final String IDENT = "[\\w.\"]+";
-    private static final String LITERAL = "'(?:''|\\\\.|[^'])*'";
+    // Possessive main branch avoids stack overflow on long inputs (S5998)
+    // and the fallback preserves literals ending with a backslash before the closing quote
+    private static final String LITERAL = "(?:'(?:''|\\\\.|[^'])*+'|'[^']*\\\\')";
 
     public static final Pattern UUID_FUNCTION_ITEM = Pattern.compile(
             "(?i)^\\s*(GEN_RANDOM_UUID_V7|GEN_RANDOM_UUID|UUIDV7)\\s*\\(\\s*\\)\\s*(?:AS\\s+(" + IDENT + OPTIONAL_ALIAS_TAIL);

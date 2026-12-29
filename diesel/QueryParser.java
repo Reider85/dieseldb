@@ -263,7 +263,7 @@ class QueryParser {
     
     // Logical replication DDL (prompt4 #61): CREATE/DROP PUBLICATION/SUBSCRIPTION
     private static final Pattern CREATE_PUBLICATION_PATTERN = Pattern.compile(
-            "(?i)^CREATE\\s+PUBLICATION\\s+(" + IDENTIFIER_PATTERN + ")\\s+(?:FOR\\s+TABLE\\s+((?:[a-z_][a-z0-9_]*\\s*,\\s*)*[a-z_][a-z0-9_]*))?\\s*(?:WITH\\s+\\(\\s*conflict_resolution\\s*=\\s*(error|skip|replace)\\s*\\))?\\s*;?\\s*$");
+            "(?i)^CREATE\\s+PUBLICATION\\s+(" + IDENTIFIER_PATTERN + ")\\s+(?:FOR\\s+TABLE\\s+((?:[a-z_][a-z0-9_]*\\s*,\\s*)*+[a-z_][a-z0-9_]*))?\\s*(?:WITH\\s+\\(\\s*conflict_resolution\\s*=\\s*(error|skip|replace)\\s*\\))?\\s*;?\\s*$");
     private static final Pattern CREATE_SUBSCRIPTION_PATTERN = Pattern.compile(
             "(?i)^CREATE\\s+SUBSCRIPTION\\s+(" + IDENTIFIER_PATTERN + ")\\s+TO\\s+PUBLICATION\\s+(" + IDENTIFIER_PATTERN + ")\\s+CONNECTION\\s+\\'([^\\']+)\\'\\s*(?:WITH\\s+\\(\\s*conflict_resolution\\s*=\\s*(error|skip|replace)\\s*\\))?\\s*;?\\s*$");
     private static final Pattern DROP_PUBLICATION_PATTERN = Pattern.compile(
@@ -275,7 +275,7 @@ class QueryParser {
     private static final Pattern PARTITION_BY_PATTERN = Pattern.compile(
             "(?i)PARTITION\\s+BY\\s+(RANGE|LIST|HASH)\\s*\\(\\s*(" + IDENTIFIER_PATTERN + ")\\s*\\)");
     private static final Pattern CREATE_PARTITIONED_TABLE_PATTERN = Pattern.compile(
-            "CREATE\\s+TABLE\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\((?:[^()]|\\([^()]*\\))*\\)\\s*PARTITION\\s+BY\\s+(RANGE|LIST|HASH)\\s*\\(\\s*(" + IDENTIFIER_PATTERN + ")\\s*\\)", Pattern.CASE_INSENSITIVE);
+            "CREATE\\s+TABLE\\s+(" + IDENTIFIER_PATTERN + ")\\s*\\((?:[^()]|\\([^()]*+\\))*+\\)\\s*PARTITION\\s+BY\\s+(RANGE|LIST|HASH)\\s*\\(\\s*(" + IDENTIFIER_PATTERN + ")\\s*\\)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PARTITION_DEFINITION_PATTERN = Pattern.compile(
             "(?i)PARTITION\\s+(" + IDENTIFIER_PATTERN + ")\\s+VALUES\\s+(LESS\\s+THAN\\s*\\(([^)]*)\\)|IN\\s*\\(([^)]*)\\))");
     private static final Pattern HASH_PARTITION_PATTERN = Pattern.compile(
@@ -293,7 +293,7 @@ class QueryParser {
             "(?i)^DROP\\s+SEQUENCE\\s+(?:IF\\s+EXISTS\\s+)?(" + IDENTIFIER_PATTERN + ")"
                     + "(?:\\s+(CASCADE))?\\s*;?\\s*$");
     private static final Pattern TRUNCATE_TABLE_PATTERN = Pattern.compile(
-            "(?i)^TRUNCATE\\s+TABLE\\s+((?:" + IDENTIFIER_PATTERN + "\\s*,\\s*)*"
+            "(?i)^TRUNCATE\\s+TABLE\\s+((?:" + IDENTIFIER_PATTERN + "\\s*,\\s*)*+"
                     + IDENTIFIER_PATTERN + OPTIONAL_GROUP_TAIL);
     private static final Pattern CREATE_SEQUENCE_PATTERN = Pattern.compile(
             "(?i)^CREATE\\s+SEQUENCE\\s+(" + IDENTIFIER_PATTERN + ")\\s*([^;]*)\\s*;?\\s*$");
@@ -398,7 +398,7 @@ class QueryParser {
             "(?is)(?:\\b(AND|OR)\\s+)?([A-Z_]\\w*)\\s*\\(([^()]*)\\)\\s*(=|<>|!=|>=|<=|<|>)\\s*"
                     + "('(?:''|[^'])*+'|[-+]?\\d+(?:\\.\\d+)?|TRUE|FALSE|NULL)");
     private static final Pattern FUNCTION_ARGUMENT_IDENTIFIER = Pattern.compile(
-            "(?i)^\\s*(?:\"[^\"]*\"|[A-Z_]\\w*)(?:\\.(?:\"[^\"]*\"|[A-Z_]\\w*))*\\s*$");
+            "(?i)^\\s*(?:\"[^\"]*\"|[A-Z_]\\w*)(?:\\.(?:\"[^\"]*\"|[A-Z_]\\w*))*+\\s*$");
     private static final Pattern FUNCTION_DEFAULT_CLAUSE = Pattern.compile("(?i)\\bDEFAULT\\b");
     private static final Pattern TABLE_RETURN_CLAUSE = Pattern.compile("(?is)^TABLE\\s*\\((.*)\\)\\s*$");
     private static final Pattern FROM_FUNCTION_PATTERN = Pattern.compile(
