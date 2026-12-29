@@ -1569,3 +1569,5 @@ Unreleased: Fix replacement of same-name savepoints retaining stale snapshots an
 3.7.26 Fix SonarQube S1144: remove unused private methods
 
 3.7.27 Fix SonarQube S125: reword commented-out-code-like comments
+
+3.7.28 Fix SonarQube S6397: remove single-character regex classes in QueryParser and TypeOperatorSql

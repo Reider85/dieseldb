@@ -307,7 +307,7 @@ class QueryParser {
     private static final String SEQUENCE_ARG = "(?:'(?:''|[^'])*'|\"[^\"]*\"|[A-Z_]\\w*)";
     private static final Pattern SEQUENCE_FUNCTION_SELECT_PATTERN = Pattern.compile(
             "(?is)^SELECT\\s+(NEXTVAL|CURRVAL)\\s*\\(\\s*(" + SEQUENCE_ARG
-                    + ")\\s*\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*;?\\s*$");
+                    + ")\\s*\\)\\s*(?:AS\\s+(\"?[\\w]+\"?))?\\s*;?\\s*$");
     private static final Pattern SEQUENCE_VALUE_CALL = Pattern.compile(
             "(?is)^\\s*(NEXTVAL|CURRVAL)\\s*\\(\\s*(" + SEQUENCE_ARG + ")\\s*\\)\\s*$");
     private static final Pattern HEURISTIC_RESOLUTION_PATTERN = Pattern.compile(
@@ -348,7 +348,7 @@ class QueryParser {
     private static final Pattern FTS_OPERATOR_PATTERN = Pattern.compile(
             "(?i)(?<![\\w.\"])([\\w.\"]+)\\s*@@\\s*'((?:''|[^'])*)'");
     private static final Pattern UUID_CONSTANT_SELECT = Pattern.compile(
-            "(?i)^SELECT\\s+(GEN_RANDOM_UUID_V7|GEN_RANDOM_UUID|UUIDV7)\\s*\\(\\s*\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
+            "(?i)^SELECT\\s+(GEN_RANDOM_UUID_V7|GEN_RANDOM_UUID|UUIDV7)\\s*\\(\\s*\\)\\s*(?:AS\\s+(\"?[\\w]+\"?))?\\s*$");
     private static final Pattern UUID_FUNCTION_CALL = Pattern.compile(
             "(?i)^(GEN_RANDOM_UUID_V7|GEN_RANDOM_UUID|UUIDV7)\\s*\\(\\s*\\)$");
     private static final Pattern POSTFIX_CAST = Pattern.compile(
@@ -356,7 +356,7 @@ class QueryParser {
     private static final Pattern WHERE_CAST_PATTERN = Pattern.compile(
             "('(?:''|[^'])*+')\\s*::\\s*([\\w\\[\\]]+)");
     private static final Pattern ARRAY_CONSTANT_SELECT = Pattern.compile(
-            "(?is)^SELECT\\s*('(?:''|\\\\.|[^'\\\\])*+')\\s*::\\s*([\\w\\[\\]]+)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
+            "(?is)^SELECT\\s*('(?:''|\\\\.|[^'\\\\])*+')\\s*::\\s*([\\w\\[\\]]+)\\s*(?:AS\\s+(\"?[\\w]+\"?))?\\s*$");
     private static final Pattern CREATE_TYPE_PATTERN = Pattern.compile(
             "(?is)^CREATE\\s+TYPE\\s+(" + IDENTIFIER_PATTERN + ")\\s+AS\\s+ENUM\\s*\\((.*)\\)\\s*;?\\s*$");
     private static final Pattern CREATE_TABLESPACE_PATTERN = Pattern.compile(
@@ -385,15 +385,15 @@ class QueryParser {
                     + "|(?<leftFactor>\\d+)\\s*\\*\\s*INTERVAL\\s+'(?<leftInterval>(?:''|[^'])*)'"
                     + "|TIMESTAMP\\s+'(?<timestamp>(?:''|[^'])*)'\\s*(?<timeOp>[+-])\\s*INTERVAL\\s+'(?<timeInterval>(?:''|[^'])*)'"
                     + "|INTERVAL\\s+'(?<intervalFirst>(?:''|[^'])*)'\\s*\\+\\s*TIMESTAMP\\s+'(?<timestampLast>(?:''|[^'])*)'"
-                    + ")\\s*(?:AS\\s+(?<alias>[\"]?[\\w]+[\"]?))?\\s*;?\\s*$");
+                    + ")\\s*(?:AS\\s+(?<alias>\"?[\\w]+\"?))?\\s*;?\\s*$");
     private static final Pattern INET_OPERATION_SELECT = TypeOperatorSql.INET_SCALAR;
     private static final Pattern BIT_OPERATION_SELECT = TypeOperatorSql.BIT_SCALAR;
     private static final Pattern BIT_NOT_SELECT = TypeOperatorSql.BIT_NOT_SCALAR;
     private static final Pattern BIT_WIDTH = Pattern.compile("(?i)\\b(BIT_VARYING|BIT(?:\\s+VARYING)?|VARBIT)\\s*\\(\\s*(\\d+)\\s*\\)");
     private static final Pattern FUNCTION_CONSTANT_SELECT = Pattern.compile(
-            "(?is)^SELECT\\s+([A-Z_]\\w*)\\s*\\(([^()]*)\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*;?\\s*$");
+            "(?is)^SELECT\\s+([A-Z_]\\w*)\\s*\\(([^()]*)\\)\\s*(?:AS\\s+(\"?[\\w]+\"?))?\\s*;?\\s*$");
     private static final Pattern SELECT_FUNCTION_CALL_PATTERN = Pattern.compile(
-            "(?is)^\\s*([A-Z_]\\w*)\\s*\\(([^()]*)\\)\\s*(?:AS\\s+([\"]?[\\w]+[\"]?))?\\s*$");
+            "(?is)^\\s*([A-Z_]\\w*)\\s*\\(([^()]*)\\)\\s*(?:AS\\s+(\"?[\\w]+\"?))?\\s*$");
     private static final Pattern WHERE_FUNCTION_PREDICATE = Pattern.compile(
             "(?is)(?:\\b(AND|OR)\\s+)?([A-Z_]\\w*)\\s*\\(([^()]*)\\)\\s*(=|<>|!=|>=|<=|<|>)\\s*"
                     + "('(?:''|[^'])*+'|[-+]?\\d+(?:\\.\\d+)?|TRUE|FALSE|NULL)");
