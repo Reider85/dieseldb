@@ -1,5 +1,6 @@
 package diesel.concurrency;
 
+import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
@@ -54,6 +55,6 @@ public final class TransactionRetry {
                 }
             }
         }
-        throw lastAbort;
+        throw Objects.requireNonNull(lastAbort, "Retry loop exited without an aborted attempt");
     }
 }

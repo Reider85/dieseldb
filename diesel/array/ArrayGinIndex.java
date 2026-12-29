@@ -112,7 +112,7 @@ public final class ArrayGinIndex implements Serializable {
                 return List.of();
             }
         }
-        return sorted(result);
+        return result == null ? List.of() : sorted(result);
     }
 
     private List<Integer> anyOf(List<Object> elements) {

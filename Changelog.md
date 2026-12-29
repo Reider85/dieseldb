@@ -1563,3 +1563,5 @@ Unreleased: Fix replacement of same-name savepoints retaining stale snapshots an
 3.7.23 Fix SonarQube S1117: rename local variables shadowing class fields
 
 3.7.24 Fix SonarQube S112: replace generic exceptions with domain exceptions
+
+3.7.25 Fix SonarQube S2259: guard null pointer dereferences in 16 files

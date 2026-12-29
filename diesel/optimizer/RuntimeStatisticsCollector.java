@@ -138,6 +138,9 @@ public final class RuntimeStatisticsCollector {
     }
 
     public static long estimatedRows(Table table, String operator) {
+        if (table == null) {
+            return 0;
+        }
         long rows = rawEstimatedRows(table);
         String queryHash = PlanFeedbackStore.currentHash();
         if (queryHash != null && table.getDatabase() != null) {

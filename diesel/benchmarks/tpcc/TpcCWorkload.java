@@ -476,6 +476,10 @@ public final class TpcCWorkload {
     }
 
     private static Object value(Map<String, Object> row, String column) {
+        // Prompt 50 (java:S2259): one() may return null when no row matches.
+        if (row == null) {
+            return null;
+        }
         Object direct = row.get(column);
         if (direct != null) {
             return direct;
@@ -491,6 +495,9 @@ public final class TpcCWorkload {
     }
 
     private static long number(Object value) {
+        if (value == null) {
+            throw new IllegalStateException("Missing numeric TPC-C column");
+        }
         if (value instanceof Number n) {
             return n.longValue();
         }
@@ -498,6 +505,9 @@ public final class TpcCWorkload {
     }
 
     private static BigDecimal decimal(Object value) {
+        if (value == null) {
+            throw new IllegalStateException("Missing decimal TPC-C column");
+        }
         if (value instanceof BigDecimal d) {
             return d;
         }

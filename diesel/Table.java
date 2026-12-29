@@ -338,6 +338,10 @@ public class Table implements Serializable {
         for (int i = 0; i < rows.size(); i++) {
             Map<String, Object> row = withExpressionIndexes(rows.get(i));
             rows.set(i, row);
+            // Prompt 50 (java:S2259): withExpressionIndexes preserves a null input row.
+            if (row == null) {
+                continue;
+            }
             Object key = row.get(hiddenKey);
             if (key != null) {
                 index.insert(key, i);

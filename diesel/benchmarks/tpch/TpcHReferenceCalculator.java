@@ -1097,11 +1097,17 @@ public final class TpcHReferenceCalculator {
     }
 
     private static boolean specialRequests(String comment) {
+        if (comment == null) {
+            return false;
+        }
         int i = comment.indexOf("special");
         return i >= 0 && comment.indexOf("requests", i) >= 0;
     }
 
     private static boolean customerComplaint(String comment) {
+        if (comment == null) {
+            return false;
+        }
         int i = comment.indexOf("Customer");
         return i >= 0 && comment.indexOf("Complaints", i) >= 0;
     }
@@ -1129,7 +1135,10 @@ public final class TpcHReferenceCalculator {
 
     private static String text(Map<String, Object> row, String column) {
         Object value = row.get(column);
-        return value == null ? null : value.toString();
+        // Prompt 50 (java:S2259): callers chain .toLowerCase()/.startsWith()
+        // directly on this value; an absent column yields an empty string
+        // instead of a nullable reference.
+        return value == null ? "" : value.toString();
     }
 
     private static BigDecimal dec(Map<String, Object> row, String column) {

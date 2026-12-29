@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -742,7 +743,7 @@ public class JsonlSchemaManager {
             if (!columns.get(i).equalsIgnoreCase(column.name() == null ? "" : column.name())) {
                 problems.add("schema sidecar column " + i + " '" + column.name()
                         + "' does not match schema '" + columns.get(i) + "'");
-            } else if (!typeName(effectiveType(i)).equals(column.type())) {
+            } else if (!Objects.equals(typeName(effectiveType(i)), column.type())) {
                 problems.add("schema sidecar column '" + column.name() + "': type '" + column.type()
                         + "' does not match schema '" + typeName(effectiveType(i)) + "'");
             }

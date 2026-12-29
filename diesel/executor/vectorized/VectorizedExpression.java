@@ -218,6 +218,11 @@ public abstract class VectorizedExpression {
         }
 
         private Column addConstant(Column source, int size) {
+            // Prompt 50 (java:S2259): a SQL NULL literal has a null value and
+            // coerce(null, ...) returns null; fall back to the row-wise path.
+            if (right instanceof LiteralExpression literal && literal.value == null) {
+                return null;
+            }
             if (source instanceof IntColumn ints && right instanceof LiteralExpression literal) {
                 return addIntConstant(ints, literal, size);
             }

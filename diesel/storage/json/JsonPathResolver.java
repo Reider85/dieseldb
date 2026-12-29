@@ -107,9 +107,12 @@ public final class JsonPathResolver {
             if (resolved.columnIndex() >= 0) {
                 return resolved;
             }
-            int sep = path == null ? -1 : path.indexOf('.');
-            if (sep > 0) {
-                return resolve(path.substring(sep + 1));
+            // Prompt 50 (java:S2259): keep the null check in scope of the dereference.
+            if (path != null) {
+                int sep = path.indexOf('.');
+                if (sep > 0) {
+                    return resolve(path.substring(sep + 1));
+                }
             }
             return UNRESOLVED;
         }
@@ -185,9 +188,12 @@ public final class JsonPathResolver {
         if (resolved.columnIndex() >= 0) {
             return resolved;
         }
-        int sep = path == null ? -1 : path.indexOf('.');
-        if (sep > 0) {
-            return resolve(columns, path.substring(sep + 1));
+        // Prompt 50 (java:S2259): keep the null check in scope of the dereference.
+        if (path != null) {
+            int sep = path.indexOf('.');
+            if (sep > 0) {
+                return resolve(columns, path.substring(sep + 1));
+            }
         }
         return UNRESOLVED;
     }

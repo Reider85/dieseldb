@@ -50,8 +50,7 @@ public final class TpcCAcidChecker {
         UUID reader = begin(db, isolation);
         try {
             db.executeQuery(SQL_INSERT_INTO + TABLE + " (ID, VAL) VALUES (2, 'dirty')", writer);
-            Object count = scalar(db, SQL_SELECT_COUNT_FROM + TABLE + " WHERE VAL = 'dirty'", reader);
-            return ((Number) count).longValue() == 0;
+            return countScalar(db, SQL_SELECT_COUNT_FROM + TABLE + " WHERE VAL = 'dirty'", reader) == 0;
         } finally {
             rollback(db, writer);
             rollback(db, reader);
@@ -86,8 +85,8 @@ public final class TpcCAcidChecker {
         db.executeQuery(SQL_INSERT_INTO + TABLE + " (ID, VAL) VALUES (2, 'b')", null);
         UUID reader = begin(db, isolation);
         try {
-            long before = ((Number) scalar(db, SQL_SELECT_COUNT_FROM + TABLE
-                    + " WHERE ID > 0", reader)).longValue();
+            long before = countScalar(db, SQL_SELECT_COUNT_FROM + TABLE
+                    + " WHERE ID > 0", reader);
             UUID writer = begin(db, IsolationLevel.READ_COMMITTED);
             try {
                 db.executeQuery(SQL_INSERT_INTO + TABLE + " (ID, VAL) VALUES (3, 'c')", writer);
@@ -97,8 +96,8 @@ public final class TpcCAcidChecker {
             } finally {
                 rollback(db, writer);
             }
-            long after = ((Number) scalar(db, SQL_SELECT_COUNT_FROM + TABLE
-                    + " WHERE ID > 0", reader)).longValue();
+            long after = countScalar(db, SQL_SELECT_COUNT_FROM + TABLE
+                    + " WHERE ID > 0", reader);
             return before == after;
         } finally {
             rollback(db, reader);
@@ -133,6 +132,15 @@ public final class TpcCAcidChecker {
         } catch (RuntimeException ignored) {
             // Already aborted by conflict detection.
         }
+    }
+
+    /** Prompt 50 (java:S2259): scalar() returns null on an empty result set. */
+    private static long countScalar(Database db, String sql, UUID tx) {
+        Object value = scalar(db, sql, tx);
+        if (!(value instanceof Number number)) {
+            throw new IllegalStateException("Expected a numeric COUNT result for: " + sql);
+        }
+        return number.longValue();
     }
 
     @SuppressWarnings("unchecked")

@@ -7218,6 +7218,11 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
     }
 
     private String describeCostBasedJoinAlgorithm(Table buildTable, Table probeTable) {
+        // Prompt 50 (java:S2259): probeTable is null when the join has no
+        // second table; the CBO branch needs both sides to estimate rows.
+        if (buildTable == null || probeTable == null) {
+            return null;
+        }
         if (CboSettings.enabled() && hasCostStatistics(buildTable) && hasCostStatistics(probeTable)) {
             JoinAlgorithm chosen = JOIN_COST_MODEL.chooseAlgorithm(
                     Math.max(1, buildTable.getStatistics().getRowCount()),

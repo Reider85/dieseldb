@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -53,6 +54,7 @@ public final class MaskingPolicy {
         this.column = column;
         this.expression = expression.trim();
         String upper = upper(this.expression);
+        // Prompt 50 (java:S2259): Matcher.group() can return null.
         if (!upper.startsWith("CASE ") || !upper.endsWith("END")) {
             throw new IllegalArgumentException(
                     "Masking expression must be CASE WHEN ... THEN ... [ELSE ...] END");
@@ -61,19 +63,21 @@ public final class MaskingPolicy {
         List<Branch> parsed = new ArrayList<>();
         Matcher matcher = BRANCH.matcher(body);
         while (matcher.find()) {
-            String condition = matcher.group(1).trim();
+            String condition = Objects.requireNonNull(matcher.group(1), "WHEN condition").trim();
             if (!COMPARISON.matcher(condition).matches()) {
                 throw new IllegalArgumentException(
                         "Masking WHEN condition must be a single =, <> or != comparison: " + condition);
             }
-            parsed.add(new Branch(condition, matcher.group(2).trim()));
+            parsed.add(new Branch(condition,
+                    Objects.requireNonNull(matcher.group(2), "THEN replacement").trim()));
         }
         if (parsed.isEmpty()) {
             throw new IllegalArgumentException("Masking expression requires at least one WHEN/THEN branch");
         }
         Matcher elseMatcher = ELSE_CLAUSE.matcher(body);
         this.branches = List.copyOf(parsed);
-        this.elseValue = elseMatcher.matches() ? elseMatcher.group(1).trim() : null;
+        this.elseValue = elseMatcher.matches()
+                ? Objects.requireNonNull(elseMatcher.group(1), "ELSE replacement").trim() : null;
     }
 
     public String getName() {

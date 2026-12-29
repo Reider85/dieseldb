@@ -5334,7 +5334,8 @@ LOGGER.error("Несбалансированные скобки в запрос�
     }
 
     private static LocalDateTime parseTimestampLiteral(String text) {
-        String value = unescapeQuotes(text).trim();
+        // Prompt 50 (java:S2259): unescapeQuotes(null) returns null.
+        String value = text == null ? "" : unescapeQuotes(text).trim();
         if (value.matches("\\d{4}-\\d{2}-\\d{2}")) {
             return LocalDate.parse(value).atStartOfDay();
         }
@@ -5509,6 +5510,10 @@ LOGGER.error("Несбалансированные скобки в запрос�
      * Фаза 1: Парсим SELECT и FROM клаузы
      */
     private void parseSelectAndFromClauses(String original, Database database, SelectQueryPhaseContext context) {
+        // Prompt 50 (java:S2259): fail clearly on a null query before substring().
+        if (original == null) {
+            throw new IllegalArgumentException("Недопустимый формат SELECT-запроса: отсутствует SELECT");
+        }
         // Находим индекс основного FROM
         int fromIndex = findMainFromClause(original);
         if (fromIndex == -1) {

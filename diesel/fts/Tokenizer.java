@@ -81,7 +81,8 @@ public final class Tokenizer implements Serializable {
         String term = text.substring(start, end).toLowerCase(Locale.ROOT);
         if (!isStopWord(term)) {
             String lexeme = stem(term);
-            if (!lexeme.isEmpty()) {
+            // Prompt 50 (java:S2259): stem() is declared nullable.
+            if (lexeme != null && !lexeme.isEmpty()) {
                 result.add(new Lexeme(lexeme, position, start));
             }
         }
