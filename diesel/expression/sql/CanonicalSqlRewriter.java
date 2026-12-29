@@ -26,10 +26,6 @@ public final class CanonicalSqlRewriter {
             "(?i)\\s*([-+])\\s*INTERVAL\\s+'([^']*)'\\s*(DAY|WEEK|MONTH|YEAR)\\b");
 
     private static final Map<String, Class<?>> MARKER_TYPES = new ConcurrentHashMap<>();
-    private static final Map<String, String> TABLE_PREFIXES = Map.of(
-            "PS_", "PARTSUPP", "L_", "LINEITEM", "O_", "ORDERS", "C_", "CUSTOMER",
-            "P_", "PART", "S_", "SUPPLIER", "N_", "NATION", "R_", "REGION");
-
     private final List<SqlMarker> markers = new ArrayList<>();
     private final List<String> hiddenAggregates = new ArrayList<>();
     private final Map<String, String> markerCache = new HashMap<>();
@@ -455,83 +451,6 @@ public final class CanonicalSqlRewriter {
         }
         return sql.substring(0, start) + rewritten + sql.substring(end);
     }
-    private static String qualify(String column, List<String> tables, List<String> joined) {
-        int dot = column.indexOf('.');
-        String bare = dot < 0 ? column : column.substring(dot + 1);
-        String table = dot < 0 ? tableOf(column, tables) : column.substring(0, dot);
-        for (String item : joined) {
-            String[] tokens = item.trim().split("\\s+");
-            if (tokens[0].equalsIgnoreCase(table)) {
-                String qualifier = tokens.length > 1 && !tokens[1].equalsIgnoreCase("ON") ? tokens[1] : tokens[0];
-                return qualifier + "." + bare;
-            }
-        }
-        return table.isEmpty() ? bare : table + "." + bare;
-    }
-
-    private static List<String> splitConditions(String whereClause) {
-        List<String> parts = new ArrayList<>();
-        int depth = 0;
-        boolean quoted = false;
-        int start = 0;
-        Pattern and = Pattern.compile("(?i)\\bAND\\b");
-        int i = 0;
-        while (i < whereClause.length()) {
-            char c = whereClause.charAt(i);
-            if (c == '\'') {
-                quoted = !quoted;
-            }
-            if (quoted) {
-                i++;
-                continue;
-            }
-            if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                depth--;
-            } else if (depth == 0 && i > start) {
-                Matcher matcher = and.matcher(whereClause).region(i, whereClause.length());
-                if (matcher.lookingAt()) {
-                    parts.add(whereClause.substring(start, i));
-                    i = matcher.end() - 1;
-                    start = i + 1;
-                }
-            }
-            i++;
-        }
-        parts.add(whereClause.substring(start));
-        return parts;
-    }
-
-    private static String tableOf(String column, List<String> tables) {
-        int dot = column.indexOf('.');
-        if (dot >= 0) {
-            return tableOfQualified(column.substring(0, dot), tables);
-        }
-        return tableOfPrefix(column.toUpperCase(Locale.ROOT));
-    }
-
-    private static String tableOfQualified(String qualifier, List<String> tables) {
-        for (String table : tables) {
-            String normalized = table.trim();
-            String[] tokens = normalized.split("\\s+");
-            if (qualifier.equalsIgnoreCase(tokens[0])
-                    || (tokens.length > 1 && qualifier.equalsIgnoreCase(tokens[1]))) {
-                return tokens[0];
-            }
-        }
-        return "";
-    }
-
-    private static String tableOfPrefix(String upper) {
-        for (Map.Entry<String, String> entry : TABLE_PREFIXES.entrySet()) {
-            if (upper.startsWith(entry.getKey())) {
-                return entry.getValue();
-            }
-        }
-        return "";
-    }
-
     private String rewriteConstantArithmetic(String sql) {
         Matcher matcher = NUMBER_ARITHMETIC.matcher(sql);
         return matcher.replaceAll(match -> match.group(1) + " " + foldIfConstant(match.group(2)));
@@ -799,11 +718,6 @@ public final class CanonicalSqlRewriter {
         }
         String word = sql.substring(Math.max(0, i - 4), i).trim();
         return upper(word).equals("AND") || upper(word).equals("OR") ? i + 1 : -1;
-    }
-
-    private static int findClauseEnd(String sql, int from) {
-        int end = findTopLevelKeyword(sql, from, "AND", "OR", SqlKeywords.GROUP_BY, SqlKeywords.ORDER_BY, SqlKeywords.HAVING, SqlKeywords.LIMIT, SqlKeywords.UNION);
-        return end < 0 ? sql.length() : end;
     }
 
     private static int matchingParen(String sql, int open) {

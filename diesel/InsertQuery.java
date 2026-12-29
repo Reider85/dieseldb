@@ -87,15 +87,6 @@ class InsertQuery implements Query<List<Map<String, Object>>> {
         LOGGER.debug("Created InsertQuery with columns: {}, values: {}", columns, values);
     }
 
-    private InsertQuery(List<String> columns, List<Object> values, List<List<Object>> valueRows) {
-        this(columns, values, valueRows, null, null);
-    }
-
-    private InsertQuery(List<String> columns, List<Object> values, List<List<Object>> valueRows,
-                        ConflictClause onConflict) {
-        this(columns, values, valueRows, onConflict, null);
-    }
-
     private InsertQuery(List<String> columns, List<Object> values, List<List<Object>> valueRows,
                         ConflictClause onConflict, List<String> returningColumns) {
         this.columns = columns;

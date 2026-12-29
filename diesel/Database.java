@@ -1294,24 +1294,6 @@ public class Database {
         }
     }
     
-    private static boolean containsIgnoreCase(Set<String> values, String value) {
-        for (String candidate : values) {
-            if (candidate.equalsIgnoreCase(value)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static String findIgnoreCase(Map<String, String> values, String key) {
-        for (Map.Entry<String, String> entry : values.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(key)) {
-                return entry.getValue();
-            }
-        }
-        return null;
-    }
-
     private void installForeignKeys(Table child, List<ForeignKeyConstraint> constraints,
                                     boolean validateExisting) {
         if (constraints == null || constraints.isEmpty()) {
@@ -9695,42 +9677,4 @@ public class Database {
     private static final Set<Class<?>> FLOATING_COLUMN_TYPES =
             Set.of(Double.class, Float.class);
     
-    /**
-     * Helper method to compare two objects of the same type.
-     */
-    private static int compareObjects(Object obj1, Object obj2) {
-        if (obj1 == null && obj2 == null) {
-            return 0;
-        }
-        if (obj1 == null) {
-            return -1;
-        }
-        if (obj2 == null) {
-            return 1;
-        }
-        return compareSameTypeObjects(obj1, obj2);
-    }
-
-    private static int compareSameTypeObjects(Object obj1, Object obj2) {
-        if (obj1 instanceof Number && obj2 instanceof Number) {
-            return Double.compare(((Number) obj1).doubleValue(), ((Number) obj2).doubleValue());
-        }
-        if (obj1 instanceof String && obj2 instanceof String) {
-            return ((String) obj1).compareTo((String) obj2);
-        }
-        if (obj1 instanceof LocalDate && obj2 instanceof LocalDate) {
-            return ((LocalDate) obj1).compareTo((LocalDate) obj2);
-        }
-        if (obj1 instanceof LocalDateTime && obj2 instanceof LocalDateTime) {
-            return ((LocalDateTime) obj1).compareTo((LocalDateTime) obj2);
-        }
-        if (obj1 instanceof Integer && obj2 instanceof Integer) {
-            return ((Integer) obj1).compareTo((Integer) obj2);
-        }
-        if (obj1 instanceof Long && obj2 instanceof Long) {
-            return ((Long) obj1).compareTo((Long) obj2);
-        }
-        throw new IllegalArgumentException("Cannot compare objects of different types: " +
-            obj1.getClass() + " and " + obj2.getClass());
-    }
 }

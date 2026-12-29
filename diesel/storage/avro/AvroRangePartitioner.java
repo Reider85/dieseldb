@@ -681,29 +681,6 @@ public class AvroRangePartitioner {
         return null;
     }
 
-    private void reindexBoundaries() {
-        strategy.reindexBoundaries(boundaries);
-    }
-
-    
-
-    private List<Map<String, Object>> readPartitionRows(String tableName, Path partitionDir)
-            throws IOException {
-        AvroRowStorage partitionStorage = newPartitionStorage(partitionDir.toString());
-        partitionStorage.loadFromFile(tableName);
-        return partitionStorage.scan();
-    }
-
-    private void writePartitionRows(String tableName, Path partitionDir,
-                                    List<Map<String, Object>> rows) throws IOException {
-        if (!Files.exists(partitionDir)) {
-            Files.createDirectories(partitionDir);
-        }
-        AvroRowStorage partitionStorage = newPartitionStorage(partitionDir.toString());
-        partitionStorage.setRows(rows);
-        partitionStorage.saveToFile(tableName);
-    }
-
     private AvroRowStorage newPartitionStorage(String partitionDir) {
         AvroRowStorage partitionStorage = new AvroRowStorage(
                 storage.getTableName(), storage.getColumns(), storage.getColumnTypes());

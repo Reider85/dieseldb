@@ -205,8 +205,4 @@ class WALWriterTest {
                     "Future should fail with exception after close");
     }
 
-    // Helper method to get the manager (if not available directly)
-    private WALManager getManager() throws IOException {
-        return new WALManager(config);
-    }
 }

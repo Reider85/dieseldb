@@ -1899,16 +1899,6 @@ class QueryParser {
     }
 
     /**
-     * Parses a {@code SHOW TABLES} statement and returns a {@link ShowTablesQuery}.
-     */
-    private Query<?> parseShowTablesQuery(String normalized) {
-        if (!normalized.equals(SqlKeywords.SHOW_TABLES)) {
-            throw new IllegalArgumentException("Invalid SHOW TABLES syntax");
-        }
-        return new ShowTablesQuery();
-    }
-
-    /**
      * Parses a {@code SHOW CREATE TABLE <table>} statement and returns a {@link ShowCreateTableQuery}.
      */
     private Query<?> parseShowCreateTableQuery(String normalized) {
@@ -5469,13 +5459,6 @@ LOGGER.error("Несбалансированные скобки в запрос�
             this.havingConditions = new ArrayList<>();
             this.orderBy = new ArrayList<>();
         }
-    }
-
-    /**
-     * Основной метод, разделяющий парсинг SELECT-запроса на фазы
-     */
-    private SelectQueryPhaseContext parseSelectQueryPhases(String original, Database database) {
-        return parseSelectQueryPhases(original, database, null);
     }
 
     private SelectQueryPhaseContext parseSelectQueryPhases(String original, Database database,

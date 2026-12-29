@@ -236,15 +236,4 @@ class WALBackpressureTest {
         assertEquals(0, writer.getQueueSize(), "Queue should be empty after flush");
     }
 
-    // Helper method to access the queue (if not available directly)
-    private diesel.wal.WALQueue getQueue() {
-        try {
-            // Use reflection to access the private queue field for testing
-            java.lang.reflect.Field field = WALWriter.class.getDeclaredField("queue");
-            field.setAccessible(true);
-            return (diesel.wal.WALQueue) field.get(writer);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to access queue", e);
-        }
-    }
 }

@@ -194,15 +194,6 @@ public class CopyAlgorithmTest {
         return null;
     }
 
-    private int statusPercent(String state) {
-        for (Map<String, Object> row : alterStatus()) {
-            if (TABLE.equals(row.get("TABLE_NAME")) && state.equals(row.get("STATE"))) {
-                return (int) row.get("PROGRESS_PERCENT");
-            }
-        }
-        return -1;
-    }
-
     private Object selectAge(int id) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rows = (List<Map<String, Object>>) database.executeQuery(

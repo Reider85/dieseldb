@@ -2039,6 +2039,43 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         return newJoinedRows;
     }
 
+    /**
+     * Determines if we can use a specialized hash join for OR conditions.
+     * Checks for at least one equality column comparison combined with an OR condition.
+     *
+     * @param join the join clause to inspect
+     * @return true if a specialized hash join can be used
+     */
+    private boolean canUseSpecializedHashJoinForOrConditions(QueryParser.JoinInfo join) {
+        if (join.onConditions == null || join.onConditions.isEmpty()) {
+            return false;
+        }
+
+        // Check if we have at least one equality condition that can be used for hash join
+        boolean hasEquality = false;
+        for (QueryParser.Condition condition : join.onConditions) {
+            if (condition.operator == QueryParser.Operator.EQUALS && condition.isColumnComparison()) {
+                hasEquality = true;
+                break;
+            }
+        }
+
+        if (!hasEquality) {
+            return false;
+        }
+
+        // Check if there are OR conditions present
+        boolean hasOrConditions = false;
+        for (QueryParser.Condition condition : join.onConditions) {
+            if (Objects.equals(condition.conjunction, SqlKeywords.OR)) {
+                hasOrConditions = true;
+                break;
+            }
+        }
+
+        return hasOrConditions;
+    }
+
     private boolean resolveUseHashJoin(QueryParser.JoinInfo join, Map<String, Table> tables) {
         boolean useHashJoin = canUseHashJoin(join, tables);
         if (hasOrInOnConditions(join)) {
@@ -3790,43 +3827,6 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         }
         return join.onConditions.stream()
                 .anyMatch(c -> Objects.equals(c.conjunction, SqlKeywords.OR));
-    }
-
-    /**
-     * Determines if we can use a specialized hash join for OR conditions.
-     * Checks for at least one equality column comparison combined with an OR condition.
-     *
-     * @param join the join clause to inspect
-     * @return true if a specialized hash join can be used
-     */
-    private boolean canUseSpecializedHashJoinForOrConditions(QueryParser.JoinInfo join) {
-        if (join.onConditions == null || join.onConditions.isEmpty()) {
-            return false;
-        }
-
-        // Check if we have at least one equality condition that can be used for hash join
-        boolean hasEquality = false;
-        for (QueryParser.Condition condition : join.onConditions) {
-            if (condition.operator == QueryParser.Operator.EQUALS && condition.isColumnComparison()) {
-                hasEquality = true;
-                break;
-            }
-        }
-
-        if (!hasEquality) {
-            return false;
-        }
-
-        // Check if there are OR conditions present
-        boolean hasOrConditions = false;
-        for (QueryParser.Condition condition : join.onConditions) {
-            if (Objects.equals(condition.conjunction, SqlKeywords.OR)) {
-                hasOrConditions = true;
-                break;
-            }
-        }
-
-        return hasOrConditions;
     }
 
     /**
@@ -6175,10 +6175,6 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         }
         Object conditionValue = condition.value;
         return compareConditionOperand(rowValue, conditionValue, condition, isCaseInsensitiveColumn(column, tables));
-    }
-
-    private ThreeValuedLogic compareConditionOperand(Object leftValue, Object rightValue, QueryParser.Condition condition) {
-        return compareConditionOperand(leftValue, rightValue, condition, false);
     }
 
     /**

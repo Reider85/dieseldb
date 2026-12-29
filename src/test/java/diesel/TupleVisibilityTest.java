@@ -35,11 +35,6 @@ class TupleVisibilityTest {
         return new Row(values, xmin, xmax, commandId);
     }
 
-    // Helper: creates a row with explicit version metadata and values
-    private static Row row(long xmin, long xmax, long commandId, Map<String, Object> values) {
-        return new Row(new java.util.LinkedHashMap<>(values), xmin, xmax, commandId);
-    }
-
     // ======== READ COMMITTED TESTS ========
 
     @Test

@@ -3,7 +3,6 @@ package diesel.logging;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
-import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.spi.FilterReply;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -118,12 +117,4 @@ FilterReply reply = filter.decide(null, logger, Level.INFO, "Config: server.name
         assertEquals(FilterReply.NEUTRAL, reply); // Message allowed
     }
     
-    /**
-     * Helper method to create a logging event for testing.
-     */
-    private ILoggingEvent createLoggingEvent() {
-        // For now, return null to make compilation pass
-        // TODO: Implement proper logging event creation
-        return null;
-    }
 }

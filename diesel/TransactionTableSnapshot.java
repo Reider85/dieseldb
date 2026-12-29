@@ -294,46 +294,6 @@ public class TransactionTableSnapshot {
     }
     
     /**
-     * Checks if the row with the given metadata is visible in this snapshot.
-     *
-     * <p>Receives the physical row values from the caller (O(1)
-     * {@link Table#readPhysicalRow(int)} fetch done once per row in
-     * {@link #getRows()}) so the visibility walk stays O(N) — re-fetching
-     * via {@link Table#getRows()} here would be O(N) per row (O(N^2) total).
-     *
-     * @param meta      the MVCC metadata for the row, or null
-     * @param rowValues the physical row values at the row's raw index
-     */
-    private boolean isRowVisible(RowVersionMeta meta, Map<String, Object> rowValues) {
-        // Bootstrap row (xmin=0) - check visibility based on xmax
-        if (meta == null || meta.getXmin() == 0) {
-            if (meta == null || meta.getXmax() == 0) {
-                return true;
-            }
-            if (meta.getXmax() == currentTxid) {
-                // Own uncommitted delete hides the row from its deleter
-                // (mirrors TupleVisibility rule 2).
-                return false;
-            }
-            return !isTxCommittedBefore(meta.getXmax());
-        }
-        
-        // Use TupleVisibility to determine visibility
-        // Create a Row object for visibility checking
-        Row row = new Row(rowValues, meta.getXmin(), meta.getXmax(), meta.getCommandId());
-        
-        // Create txCommitted predicate for this transaction
-        LongPredicate txCommitted = txid -> {
-            if (txid == currentTxid) {
-                return false; // Own writes are handled separately by TupleVisibility
-            }
-            return txStatusTracker.isCommittedBefore(txid, snapshotCsn);
-        };
-        
-        return TupleVisibility.visible(row, currentTxid, snapshotTxid, isolationLevel, txCommitted);
-    }
-    
-    /**
      * Checks if the given transaction id is committed before our snapshot.
      */
     private boolean isTxCommittedBefore(long txid) {

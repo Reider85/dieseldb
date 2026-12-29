@@ -108,10 +108,6 @@ public final class WALSegment implements AutoCloseable {
         }
     }
 
-    private static WALSegment openInternal(Path filePath, int segmentNumber, boolean readOnly) throws IOException {
-        return openInternal(filePath, segmentNumber, readOnly, System.currentTimeMillis(), null);
-    }
-
     private static WALSegment openInternal(Path filePath, int segmentNumber, boolean readOnly,
                                            long createdAtEpochMs, RotatingTdeCipher cipher) throws IOException {
         WALSegment segment = new WALSegment(segmentNumber, filePath, readOnly, createdAtEpochMs);

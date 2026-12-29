@@ -115,25 +115,6 @@ public class LogicalReplTest extends BaseReplicationTest {
         }
     }
     
-    private void cleanupWal(Database db) {
-        try {
-            // Force a checkpoint to clean up old WAL entries
-            db.getWalManager().writeCheckpoint(java.util.Collections.emptyList());
-            
-            // Clear the replication registry to ensure fresh state
-            db.getReplicationRegistry().clear();
-            
-            // Reset the subscription's confirmed LSN
-            for (Subscription subscription : db.getReplicationRegistry().getAllSubscriptions()) {
-                subscription.setConfirmedLsn(0);
-            }
-            
-            System.out.println("DEBUG: Cleaned up WAL for database");
-        } catch (Exception e) {
-            System.err.println("Warning: Could not clean up WAL: " + e.getMessage());
-        }
-    }
-
     @Test
     void testMultipleInsertSynchronization() {
         // Create fresh database instances for this test to ensure clean state

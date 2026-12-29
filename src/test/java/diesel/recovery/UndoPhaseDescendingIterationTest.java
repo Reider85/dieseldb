@@ -92,11 +92,6 @@ public class UndoPhaseDescendingIterationTest {
         return values;
     }
 
-    private void appendInsert(long txid, String table, int rowIndex, Map<String, Object> values)
-            throws IOException {
-        wal.append(txid, WALOpcode.INSERT, null, DmlPayload.serialize(table, rowIndex, values));
-    }
-
     /**
      * Verifies that WALManager.getSegments() returns a NavigableMap with
      * descending segment order and unmodifiable contract.
