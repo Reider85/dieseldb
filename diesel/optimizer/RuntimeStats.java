@@ -12,7 +12,7 @@ public record RuntimeStats(String operator, String tableName, long estimatedRows
 
     public double divergenceFactor() {
         long high = Math.max(estimatedRows, actualRows);
-        long low = Math.max(1L, Math.min(estimatedRows, actualRows));
+        long low = Math.clamp(estimatedRows, 1L, Math.max(1L, actualRows));
         return (double) high / low;
     }
 

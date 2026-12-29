@@ -53,7 +53,9 @@ public record PlanFeedback(String queryHash, String operator, String tableName,
         long estimated = Math.max(1L, estimatedRows);
         long actual = Math.max(0L, actualRows);
         double limit = maxFactor > 0 ? maxFactor : 10.0;
-        double raw = Math.max(1.0 / limit, Math.min(limit, (double) actual / estimated));
+        double lower = 1.0 / limit;
+        double ratio = (double) actual / estimated;
+        double raw = lower <= limit ? Math.clamp(ratio, lower, limit) : lower;
         return 1.0 + (raw - 1.0) * weight(nowMillis, decayDays);
     }
 

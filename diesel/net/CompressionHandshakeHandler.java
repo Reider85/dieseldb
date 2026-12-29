@@ -123,7 +123,7 @@ public final class CompressionHandshakeHandler {
             return 6;
         }
         int level = clientLevel > 0 ? clientLevel : configLevel;
-        return Math.max(1, Math.min(22, level));
+        return Math.clamp(level, 1, 22);
     }
 
     /**

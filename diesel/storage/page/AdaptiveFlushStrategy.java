@@ -78,7 +78,7 @@ public final class AdaptiveFlushStrategy {
         }
 
         // Clamp to reasonable bounds
-        newInterval = Math.max(MIN_INTERVAL_MS, Math.min(MAX_INTERVAL_MS, newInterval));
+        newInterval = Math.clamp(newInterval, MIN_INTERVAL_MS, MAX_INTERVAL_MS);
 
         // Update current interval
         currentIntervalMs.set(newInterval);
@@ -141,7 +141,7 @@ public final class AdaptiveFlushStrategy {
         if (capacity <= 0) {
             return 0.0;
         }
-        return Math.max(0.0, Math.min(1.0, (double) dirty / capacity));
+        return Math.clamp((double) dirty / capacity, 0.0, 1.0);
     }
 
     @Override

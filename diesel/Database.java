@@ -8261,7 +8261,7 @@ public class Database {
                                           List<List<Integer>> batches, List<Object> results) {
         int width = batches.stream().mapToInt(List::size).max().orElse(1);
         try (ExecutorService executor = Executors.newFixedThreadPool(
-                Math.max(1, Math.min(width, Runtime.getRuntime().availableProcessors())))) {
+                Math.clamp(width, 1, Runtime.getRuntime().availableProcessors()))) {
             executeBatchQueries(batches, queries, results, executor, transactionId);
         }
     }

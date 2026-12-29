@@ -66,7 +66,7 @@ public final class WalCipher implements AutoCloseable {
             long chunkStart = chunk * (long) CHUNK_SIZE;
             byte[] oldPlain = readChunk(chunk);
             int oldLength = oldPlain.length;
-            int newLength = (int) Math.min(CHUNK_SIZE, Math.max(oldLength, end - chunkStart));
+            int newLength = (int) Math.clamp(end - chunkStart, Math.min(oldLength, CHUNK_SIZE), CHUNK_SIZE);
             byte[] plain = new byte[newLength];
             System.arraycopy(oldPlain, 0, plain, 0, oldLength);
             int from = (int) Math.max(0, offset - chunkStart);

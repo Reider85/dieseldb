@@ -44,15 +44,15 @@ public final class SimdAccelerator {
     }
 
     private static int length(int[] src, int n) {
-        return Math.min(Math.max(n, 0), src.length);
+        return Math.clamp(n, 0, src.length);
     }
 
     private static int length(long[] src, int n) {
-        return Math.min(Math.max(n, 0), src.length);
+        return Math.clamp(n, 0, src.length);
     }
 
     private static int length(double[] src, int n) {
-        return Math.min(Math.max(n, 0), src.length);
+        return Math.clamp(n, 0, src.length);
     }
 
     public static int[] addConstant(int[] src, int delta, int n) {
@@ -146,7 +146,7 @@ public final class SimdAccelerator {
     }
 
     public static boolean[] andMasks(boolean[] left, boolean[] right, int n) {
-        int size = Math.min(Math.max(n, 0), Math.min(left.length, right.length));
+        int size = Math.clamp(n, 0, Math.min(left.length, right.length));
         boolean[] out = new boolean[size];
         if (isAvailable()) {
             VECTOR_CALLS.incrementAndGet();
@@ -161,7 +161,7 @@ public final class SimdAccelerator {
     }
 
     public static boolean[] orMasks(boolean[] left, boolean[] right, int n) {
-        int size = Math.min(Math.max(n, 0), Math.min(left.length, right.length));
+        int size = Math.clamp(n, 0, Math.min(left.length, right.length));
         boolean[] out = new boolean[size];
         if (isAvailable()) {
             VECTOR_CALLS.incrementAndGet();

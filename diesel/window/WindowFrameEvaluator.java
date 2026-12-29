@@ -35,8 +35,8 @@ public final class WindowFrameEvaluator {
             start = rangeStart(rowIndex, ordered);
             end = rangeEnd(rowIndex, ordered);
         }
-        start = Math.max(0, Math.min(size, start));
-        end = Math.max(0, Math.min(size, end));
+        start = Math.clamp(start, 0, size);
+        end = Math.clamp(end, 0, size);
         if (end < start) {
             end = start;
         }

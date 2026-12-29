@@ -129,7 +129,7 @@ public final class CostEstimator {
     private long matchingRows(Map<String, ColumnStatistics> stats, List<ColumnFilter> usable,
                               long totalRows, long feedbackMatchingRows) {
         if (feedbackMatchingRows > 0) {
-            return Math.max(1, Math.min(totalRows, feedbackMatchingRows));
+            return Math.clamp(feedbackMatchingRows, 1L, Math.max(1L, totalRows));
         }
         double selectivity = combinedSelectivity(stats, usable, totalRows);
         return Math.max(1, Math.round(selectivity * totalRows));
@@ -283,7 +283,7 @@ public final class CostEstimator {
             result *= selectivity(stats, filter, totalRows);
         }
         double minimum = totalRows > 0 ? 1.0 / totalRows : 0.0;
-        return Math.max(minimum, Math.min(1.0, result));
+        return Math.clamp(result, minimum, 1.0);
     }
 
     private double selectivity(Map<String, ColumnStatistics> stats, ColumnFilter filter, long totalRows) {
@@ -331,7 +331,7 @@ public final class CostEstimator {
             for (ColumnStatistics.ValueFrequency entry : stats.getMostCommonValues()) {
                 if (sameValue(entry.getValue(), value)) {
                     double frequency = rowCountAware(entry, stats, totalRows);
-                    return Math.max(minimumSelectivity(totalRows), Math.min(1.0, frequency));
+                    return Math.clamp(frequency, minimumSelectivity(totalRows), 1.0);
                 }
             }
         }
@@ -372,7 +372,7 @@ public final class CostEstimator {
             case GREATER_THAN_OR_EQUALS -> (double) (bounds.size() - less) / bounds.size();
             default -> DEFAULT_RANGE_SELECTIVITY;
         };
-        return Math.max(minimumSelectivity(totalRows), Math.min(1.0, fraction));
+        return Math.clamp(fraction, minimumSelectivity(totalRows), 1.0);
     }
 
     private boolean sameValue(Object left, Object right) {

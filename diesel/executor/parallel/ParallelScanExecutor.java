@@ -101,7 +101,7 @@ public final class ParallelScanExecutor {
 
     static synchronized ExecutorService executorFor(int workers) {
         int configured = ConfigLoader.getMaxParallelWorkers();
-        int needed = Math.min(MAX_POOL_THREADS, Math.max(workers, configured));
+        int needed = Math.clamp(configured, Math.min(workers, MAX_POOL_THREADS), MAX_POOL_THREADS);
         if (pool == null || poolSize < needed) {
             if (pool != null) {
                 pool.shutdown();

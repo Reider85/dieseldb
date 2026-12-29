@@ -496,7 +496,7 @@ public class ConfigLoader {
     public static final boolean DEFAULT_PARALLEL_SCAN_ENABLED = false;
     public static final String MAX_PARALLEL_WORKERS = "max_parallel_workers";
     public static final int DEFAULT_MAX_PARALLEL_WORKERS =
-            Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
+            Math.clamp(Runtime.getRuntime().availableProcessors(), 1, 4);
     private static volatile Boolean parallelScanEnabledFileValue;
 
     // ─── Parallel aggregation (prompt4 #133, R3-040) ───
