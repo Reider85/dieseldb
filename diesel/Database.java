@@ -4087,7 +4087,7 @@ public class Database {
                     transaction.getModifiedRows(), transaction.getDeletedRows(),
                     System.currentTimeMillis());
         } catch (IOException e) {
-            throw new RuntimeException("Failed to serialize commit payload", e);
+            throw new DieselIOException("Failed to serialize commit payload", e);
         }
     }
 
@@ -4249,7 +4249,7 @@ public class Database {
                     .rollbackToMarker(this, name);
             LOGGER.info("Applied " + appliedCount + " undo records to rollback to savepoint: " + name);
         } catch (IOException e) {
-            throw new RuntimeException("Failed to rollback to savepoint: " + name, e);
+            throw new DieselIOException("Failed to rollback to savepoint: " + name, e);
         }
         
         // Restore bookkeeping from savepoint snapshot

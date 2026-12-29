@@ -142,7 +142,7 @@ class Transaction {
             // Mark transaction as inactive
             active = false;
         } catch (Exception e) {
-            throw new RuntimeException("Failed to rollback transaction", e);
+            throw new TransactionException("Failed to rollback transaction", e);
         }
     }
 

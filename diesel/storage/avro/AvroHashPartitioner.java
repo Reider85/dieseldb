@@ -1,5 +1,6 @@
 package diesel.storage.avro;
 
+import diesel.DieselException;
 import diesel.storage.AbstractRowStorage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -520,7 +521,7 @@ public class AvroHashPartitioner {
             String filePath = (String) method.invoke(storage, ".avro");
             return Paths.get(filePath).getParent().getParent();
         } catch (Exception e) {
-            throw new RuntimeException("Failed to get dataDir from storage", e);
+            throw new DieselException("Failed to get dataDir from storage", e);
         }
     }
 }

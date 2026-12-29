@@ -10,6 +10,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import diesel.DieselIOException;
 import diesel.security.tde.EncryptionPolicy;
 import diesel.security.tde.RotatingTdeCipher;
 import diesel.storage.page.PageManager;
@@ -39,7 +40,7 @@ public class Tablespace {
             try {
                 Files.createDirectories(directoryPath);
             } catch (IOException e) {
-                throw new RuntimeException("Failed to create tablespace directory: " + directoryPath, e);
+                throw new DieselIOException("Failed to create tablespace directory: " + directoryPath, e);
             }
         }
         rehydrateFiles();

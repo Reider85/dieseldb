@@ -1,5 +1,7 @@
 package diesel.backup;
 
+import diesel.DieselIOException;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -80,7 +82,7 @@ public class PhysicalRestore {
                             Files.copy(sourceFile, targetFile);
                             out("Copied: " + relativePath);
                         } catch (IOException e) {
-                            throw new RuntimeException("Failed to copy file: " + sourceFile, e);
+                            throw new DieselIOException("Failed to copy file: " + sourceFile, e);
                         }
                     });
         }

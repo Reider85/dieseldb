@@ -1561,3 +1561,5 @@ Unreleased: Fix replacement of same-name savepoints retaining stale snapshots an
 3.7.22 Fix flaky GroupCommitCoordinatorTest: deterministic group-commit flush timing
 
 3.7.23 Fix SonarQube S1117: rename local variables shadowing class fields
+
+3.7.24 Fix SonarQube S112: replace generic exceptions with domain exceptions

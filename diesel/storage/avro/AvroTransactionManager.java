@@ -1,5 +1,6 @@
 package diesel.storage.avro;
 
+import diesel.DieselException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -184,7 +185,7 @@ public final class AvroTransactionManager {
                 }
                 return sb.toString();
             } catch (NoSuchAlgorithmException e) {
-                throw new RuntimeException("SHA-256 not available", e);
+                throw new DieselException("SHA-256 not available", e);
             }
         }
     }

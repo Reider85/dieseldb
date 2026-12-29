@@ -1,5 +1,6 @@
 package diesel.storage.avro;
 
+import diesel.DieselException;
 import diesel.storage.AbstractRowStorage;
 
 import java.io.IOException;
@@ -237,7 +238,7 @@ private AvroRangePartitioner.RangeBoundary findTargetSubRange(Double numeric,
             String filePath = (String) method.invoke(storage, ".avro");
             return Path.of(filePath).getParent().getParent();
         } catch (Exception e) {
-            throw new RuntimeException("Failed to get dataDir from storage", e);
+            throw new DieselException("Failed to get dataDir from storage", e);
         }
     }
 

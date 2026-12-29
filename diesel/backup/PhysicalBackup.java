@@ -1,5 +1,7 @@
 package diesel.backup;
 
+import diesel.DieselIOException;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -106,7 +108,7 @@ public class PhysicalBackup {
                             copyFileWithChecksum(dataFile, backupDir.resolve(dataFile.getFileName()));
                             manifest.addFile(dataFile.getFileName().toString(), dataFile.toFile().length(), calculateChecksum(dataFile));
                         } catch (IOException e) {
-                            throw new RuntimeException("Failed to copy data file: " + dataFile, e);
+                            throw new DieselIOException("Failed to copy data file: " + dataFile, e);
                         }
                     });
         }
@@ -126,7 +128,7 @@ public class PhysicalBackup {
                             copyFileWithChecksum(walFile, backupDir.resolve(walFile.getFileName()));
                             manifest.addFile(walFile.getFileName().toString(), walFile.toFile().length(), calculateChecksum(walFile));
                         } catch (IOException e) {
-                            throw new RuntimeException("Failed to copy WAL file: " + walFile, e);
+                            throw new DieselIOException("Failed to copy WAL file: " + walFile, e);
                         }
                     });
         }

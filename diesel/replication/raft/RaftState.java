@@ -1,5 +1,7 @@
 package diesel.replication.raft;
 
+import diesel.DieselIOException;
+
 import java.io.*;
 import java.nio.file.*;
 import java.util.concurrent.atomic.AtomicReference;
@@ -59,7 +61,7 @@ public class RaftState implements AutoCloseable {
         try {
             Files.createDirectories(raftDir);
         } catch (IOException e) {
-            throw new RuntimeException("Failed to create raft directory: " + raftDir, e);
+            throw new DieselIOException("Failed to create raft directory: " + raftDir, e);
         }
     }
     

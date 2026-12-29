@@ -3,6 +3,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import diesel.Database;
+import diesel.DieselException;
 import diesel.wal.WALManager;
 import diesel.wal.WALEntry;
 import diesel.wal.WALSegment;
@@ -326,7 +327,7 @@ public class ReplicationApplyPipeline {
         switch (subscription.getConflictResolution()) {
             case ERROR:
                 // Re-throw the exception
-                throw new RuntimeException("Conflict applying change: " + change, e);
+                throw new DieselException("Conflict applying change: " + change, e);
                 
             case SKIP:
                 // Skip the conflicting change

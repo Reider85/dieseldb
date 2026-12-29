@@ -1,5 +1,6 @@
 package diesel.backup;
 
+import diesel.DieselIOException;
 import diesel.PitrSupport;
 import diesel.recovery.PitrResult;
 
@@ -156,7 +157,7 @@ public final class PitrManager {
                             Files.copy(source, stagedWal.resolve(source.getFileName().toString()),
                                     StandardCopyOption.COPY_ATTRIBUTES);
                         } catch (IOException e) {
-                            throw new RuntimeException("Failed to stage WAL segment: " + source, e);
+                            throw new DieselIOException("Failed to stage WAL segment: " + source, e);
                         }
                     });
         }

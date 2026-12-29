@@ -1,5 +1,7 @@
 package diesel.net.libpq;
 
+import diesel.DieselException;
+
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import java.security.NoSuchAlgorithmException;
@@ -52,7 +54,7 @@ public class ScramSha256 {
             byte[] hash = factory.generateSecret(spec).getEncoded();
             return Base64.getEncoder().encodeToString(hash);
         } catch (NoSuchAlgorithmException | InvalidKeySpecException e) {
-            throw new RuntimeException("Password hashing failed", e);
+            throw new DieselException("Password hashing failed", e);
         }
     }
     
@@ -152,7 +154,7 @@ public class ScramSha256 {
             mac.init(new javax.crypto.spec.SecretKeySpec(key.getBytes(), HMAC_SHA256_ALGORITHM));
             return mac.doFinal(data.getBytes());
         } catch (Exception e) {
-            throw new RuntimeException("HMAC-SHA-256 computation failed", e);
+            throw new DieselException("HMAC-SHA-256 computation failed", e);
         }
     }
     
@@ -165,7 +167,7 @@ public class ScramSha256 {
             mac.init(new javax.crypto.spec.SecretKeySpec(key, HMAC_SHA256_ALGORITHM));
             return mac.doFinal(data);
         } catch (Exception e) {
-            throw new RuntimeException("HMAC-SHA-256 computation failed", e);
+            throw new DieselException("HMAC-SHA-256 computation failed", e);
         }
     }
     
@@ -177,7 +179,7 @@ public class ScramSha256 {
             java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
             return digest.digest(data);
         } catch (Exception e) {
-            throw new RuntimeException("SHA-256 computation failed", e);
+            throw new DieselException("SHA-256 computation failed", e);
         }
     }
     

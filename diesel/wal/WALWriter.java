@@ -1,5 +1,7 @@
 package diesel.wal;
 
+import diesel.DieselException;
+
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
@@ -193,7 +195,7 @@ public final class WALWriter implements AutoCloseable, DynamicMBean {
             } else if (cause instanceof RuntimeException) {
                 throw (RuntimeException) cause;
             } else {
-                throw new RuntimeException("Unexpected append failure", cause);
+                throw new DieselException("Unexpected append failure", cause);
             }
         }
     }

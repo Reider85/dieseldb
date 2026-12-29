@@ -1,5 +1,7 @@
 package diesel.replication.raft;
 
+import diesel.DieselIOException;
+
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -296,7 +298,7 @@ class LogSegment implements AutoCloseable {
             
         } catch (IOException e) {
             LOGGER.error("Failed to persist segment {} to disk", segmentId, e);
-            throw new RuntimeException("Failed to persist segment", e);
+            throw new DieselIOException("Failed to persist segment", e);
         }
     }
     

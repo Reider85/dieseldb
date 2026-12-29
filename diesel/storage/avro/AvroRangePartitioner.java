@@ -1,5 +1,6 @@
 package diesel.storage.avro;
 
+import diesel.DieselException;
 import diesel.storage.AbstractRowStorage;
 import diesel.storage.avro.RangePartitionStrategy;
 import org.slf4j.Logger;
@@ -741,7 +742,7 @@ public class AvroRangePartitioner {
             String filePath = (String) method.invoke(storage, ".avro");
             return Paths.get(filePath).getParent().getParent();
         } catch (Exception e) {
-            throw new RuntimeException("Failed to get dataDir from storage", e);
+            throw new DieselException("Failed to get dataDir from storage", e);
         }
     }
 }

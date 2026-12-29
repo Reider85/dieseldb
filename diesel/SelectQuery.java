@@ -1201,7 +1201,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
             try {
                 mainScanIterator = createMainScanIterator(table, conditions, combinedColumnTypes);
             } catch (IOException e) {
-                throw new RuntimeException("Failed to create streaming iterator", e);
+                throw new DieselIOException("Failed to create streaming iterator", e);
             }
             
             // Apply joins using iterator-based pipeline
@@ -2707,13 +2707,13 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                             writers[p] = new DataOutputStream(new BufferedOutputStream(
                                     new FileOutputStream(new File(tempDir, "build-" + p + ErrorMessages.BIN_EXTENSION)), 1 << 20));
                         } catch (IOException e) {
-                            throw new RuntimeException(e);
+                            throw new DieselIOException(e);
                         }
                     }
                     try {
                         writeBinaryRow(writers[p], row);
                     } catch (IOException e) {
-                        throw new RuntimeException(e);
+                        throw new DieselIOException(e);
                     }
                     ReentrantReadWriteLock lock = buildTable.getRowLock(i);
                     lock.readLock().lock();
@@ -2735,13 +2735,13 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                             writers[p] = new DataOutputStream(new BufferedOutputStream(
                                     new FileOutputStream(new File(tempDir, "probe-" + p + ErrorMessages.BIN_EXTENSION)), 1 << 20));
                         } catch (IOException e) {
-                            throw new RuntimeException(e);
+                            throw new DieselIOException(e);
                         }
                     }
                     try {
                         writeBinaryRow(writers[p], row);
                     } catch (IOException e) {
-                        throw new RuntimeException(e);
+                        throw new DieselIOException(e);
                     }
                 });
         closePartitionWriters(writers);

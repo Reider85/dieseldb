@@ -6017,7 +6017,7 @@ LOGGER.info("Compacted table {}: removed {} tombstones, {} live rows remain",
                                 writer.write(String.join(",", values));
                                 writer.write('\n');
                             } catch (IOException e) {
-                                throw new RuntimeException(e);
+                                throw new DieselIOException(e);
                             }
                         } finally {
                             lock.readLock().unlock();

@@ -8,4 +8,8 @@ public class DieselIOException extends DieselException {
     public DieselIOException(String message, Throwable cause) {
         super(message, cause);
     }
+
+    public DieselIOException(Throwable cause) {
+        super(cause == null ? null : cause.toString(), cause);
+    }
 }
