@@ -146,7 +146,7 @@ public class PartitionManager {
      * @return list of partitions that might contain matching rows
      * @deprecated Use routeSelectWithPruning() for better pruning information
      */
-    @Deprecated
+    @Deprecated(since = "3.5.18", forRemoval = false)
     public List<Partition> routeSelect(Map<String, Object> filterValues) {
         // Use the new pruning method but return only the partition list for backward compatibility
         PartitionPruningResult pruningResult = routeSelectWithPruning(filterValues);

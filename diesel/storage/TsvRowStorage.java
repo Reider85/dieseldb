@@ -404,7 +404,7 @@ public class TsvRowStorage extends AbstractRowStorage {
      * @deprecated since prompt 33 — delegates to DelimitedIndexManager.getBlock(int),
      *     which is deprecated. No replacement needed. Retained for API compatibility.
      */
-    @Deprecated
+    @Deprecated(since = "3.0.64", forRemoval = false)
     public DelimitedIndexManager.Block getBlock(int blockIndex) {
         return index().getBlock(blockIndex);
     }
@@ -413,7 +413,7 @@ public class TsvRowStorage extends AbstractRowStorage {
      * @deprecated since prompt 33 — delegates to DelimitedIndexManager.loadAllBlocksParallel(),
      *     which is deprecated. No replacement needed. Retained for API compatibility.
      */
-    @Deprecated
+    @Deprecated(since = "3.0.64", forRemoval = false)
     public List<DelimitedIndexManager.Block> loadAllBlocksParallel() {
         DelimitedIndexManager manager = index();
         return manager == null ? List.of() : manager.loadAllBlocksParallel();
@@ -423,7 +423,7 @@ public class TsvRowStorage extends AbstractRowStorage {
      * @deprecated since prompt 33 — delegates to DelimitedIndexManager.getCacheHitCount(),
      *     which is deprecated. No replacement needed. Retained for API compatibility.
      */
-    @Deprecated
+    @Deprecated(since = "3.0.64", forRemoval = false)
     public long getCacheHitCount() {
         DelimitedIndexManager manager = index();
         return manager == null ? 0 : manager.getCacheHitCount();
@@ -433,7 +433,7 @@ public class TsvRowStorage extends AbstractRowStorage {
      * @deprecated since prompt 33 — delegates to DelimitedIndexManager.getCacheMissCount(),
      *     which is deprecated. No replacement needed. Retained for API compatibility.
      */
-    @Deprecated
+    @Deprecated(since = "3.0.64", forRemoval = false)
     public long getCacheMissCount() {
         DelimitedIndexManager manager = index();
         return manager == null ? 0 : manager.getCacheMissCount();
@@ -443,7 +443,7 @@ public class TsvRowStorage extends AbstractRowStorage {
      * @deprecated since prompt 33 — delegates to DelimitedIndexManager.invalidateCache(),
      *     which is deprecated. No replacement needed. Retained for API compatibility.
      */
-    @Deprecated
+    @Deprecated(since = "3.0.64", forRemoval = false)
     public void invalidateCache() {
         DelimitedIndexManager manager = index();
         if (manager != null) {

@@ -770,7 +770,7 @@ public abstract class DelimitedIndexManager {
      *     in memory and blocks are sliced on demand. No replacement needed.
      *     Retained for API compatibility; logs a deprecation warning.
      */
-    @Deprecated
+    @Deprecated(since = "3.0.64", forRemoval = false)
     public Block getBlock(int blockIndex) {
         int numBlocks = getNumBlocks();
         if (blockIndex < 0 || blockIndex >= numBlocks) {
@@ -795,7 +795,7 @@ public abstract class DelimitedIndexManager {
      *     sequentially on demand. No replacement needed. Retained for API
      *     compatibility; logs a deprecation warning.
      */
-    @Deprecated
+    @Deprecated(since = "3.0.64", forRemoval = false)
     public List<Block> loadAllBlocksParallel() {
         logDeprecated("loadAllBlocksParallel()");
         int numBlocks = getNumBlocks();
@@ -810,7 +810,7 @@ public abstract class DelimitedIndexManager {
      * @deprecated since prompt 33 — block cache removed; cache hits are always zero.
      *     No replacement needed. Retained for API compatibility; logs a deprecation warning.
      */
-    @Deprecated
+    @Deprecated(since = "3.0.64", forRemoval = false)
     public long getCacheHitCount() {
         logDeprecated("getCacheHitCount()");
         return 0;
@@ -820,7 +820,7 @@ public abstract class DelimitedIndexManager {
      * @deprecated since prompt 33 — block cache removed; cache misses are always zero.
      *     No replacement needed. Retained for API compatibility; logs a deprecation warning.
      */
-    @Deprecated
+    @Deprecated(since = "3.0.64", forRemoval = false)
     public long getCacheMissCount() {
         logDeprecated("getCacheMissCount()");
         return 0;
@@ -830,7 +830,7 @@ public abstract class DelimitedIndexManager {
      * @deprecated since prompt 33 — block cache removed; there is no cache to invalidate.
      *     No replacement needed. Retained for API compatibility; logs a deprecation warning.
      */
-    @Deprecated
+    @Deprecated(since = "3.0.64", forRemoval = false)
     public void invalidateCache() {
         logDeprecated("invalidateCache()");
     }
