@@ -879,10 +879,14 @@ public void buildIndex(List<Object[]> rows) {
     private static Object deserializeKey(String s) {
         try {
             return Long.parseLong(s);
-        } catch (NumberFormatException ignored) {}
+        } catch (NumberFormatException ignored) {
+            // intentionally empty: not a long, try next key type
+        }
         try {
             return Integer.parseInt(s);
-        } catch (NumberFormatException ignored) {}
+        } catch (NumberFormatException ignored) {
+            // intentionally empty: not an integer, try next key type
+        }
         try {
             return Double.parseDouble(s);
         } catch (NumberFormatException ignored) {

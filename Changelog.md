@@ -1579,3 +1579,5 @@ Unreleased: Fix replacement of same-name savepoints retaining stale snapshots an
 3.7.31 Fix SonarQube S6126: replace multiline string concatenation with text blocks in 11 test files
 
 3.7.32 Fix SonarQube S6880: replace if-else chains with switch in 17 files
+
+3.7.33 Fix SonarQube S108: explain 17 intentionally empty blocks in 13 files

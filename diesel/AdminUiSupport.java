@@ -676,6 +676,7 @@ public final class AdminUiSupport implements AdminApi {
             authenticator.invalidate(authenticator.findSession(UUID.fromString(token))
                     .map(session -> session.getToken()).orElse(null));
         } catch (IllegalArgumentException ignored) {
+            // intentionally empty: invalid or expired token is already logged out
         }
     }
 

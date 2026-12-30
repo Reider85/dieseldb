@@ -184,6 +184,7 @@ final class GsonStreamParser implements JsonStreamParser {
                 case START_OBJECT, START_ARRAY -> remaining++;
                 case END_OBJECT, END_ARRAY -> remaining--;
                 default -> {
+                    // intentionally empty: only container start/end tokens affect nesting depth
                 }
             }
         }

@@ -62,6 +62,7 @@ public class Tablespace {
                 }
             }
         } catch (IOException ignored) {
+            // intentionally empty: missing or unreadable directory means no files to rehydrate
         }
     }
 

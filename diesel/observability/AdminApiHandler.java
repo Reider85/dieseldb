@@ -427,6 +427,7 @@ public final class AdminApiHandler implements HttpHandler {
                 }
             }
         } catch (RuntimeException ignored) {
+            // intentionally empty: not JSON, fall back to form-urlencoded parsing
         }
         for (String pair : body.split("&")) {
             String[] parts = pair.split("=", 2);

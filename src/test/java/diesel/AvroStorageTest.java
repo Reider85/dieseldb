@@ -75,6 +75,7 @@ class AvroStorageTest {
             try {
                 database.dropTable(tableName);
             } catch (TableNotFoundException ignored) {
+                // intentionally empty: table may not exist in this storage mode
             }
         }
     }

@@ -78,6 +78,7 @@ public final class RelevanceScorer {
             case PHRASE -> terms.addAll(query.terms());
             case AND, OR -> query.children().forEach(child -> collectTerms(child, terms));
             case EMPTY, NOT -> {
+                // intentionally empty: empty and negated queries contribute no positive terms
             }
         }
     }

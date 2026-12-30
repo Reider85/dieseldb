@@ -61,6 +61,7 @@ public class PartitionCreateTest {
         try {
             database.executeQuery("DROP TABLE " + table, null);
         } catch (Exception ignored) {
+            // intentionally empty: table may not exist before cleanup
         }
     }
     

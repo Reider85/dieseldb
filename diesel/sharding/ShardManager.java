@@ -146,6 +146,7 @@ public final class ShardManager {
                 try {
                     client.disconnect();
                 } catch (RuntimeException ignored) {
+                    // intentionally empty: best-effort disconnect while evicting cached shard client
                 }
             }
         }
@@ -156,6 +157,7 @@ public final class ShardManager {
         try {
             client.disconnect();
         } catch (RuntimeException ignored) {
+            // intentionally empty: best-effort disconnect; failure is non-fatal
         }
     }
 
@@ -164,6 +166,7 @@ public final class ShardManager {
             try {
                 client.disconnect();
             } catch (RuntimeException ignored) {
+                // intentionally empty: best-effort disconnect of every client during shutdown
             }
         }
         clients.clear();

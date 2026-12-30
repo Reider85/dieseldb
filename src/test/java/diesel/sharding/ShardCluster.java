@@ -108,6 +108,7 @@ public final class ShardCluster implements AutoCloseable {
         try {
             server.stop();
         } catch (RuntimeException ignored) {
+            // intentionally empty: best-effort stop during test node shutdown
         }
         threads.get(node).interrupt();
     }
@@ -148,6 +149,7 @@ public final class ShardCluster implements AutoCloseable {
             try {
                 server.stop();
             } catch (RuntimeException ignored) {
+                // intentionally empty: best-effort stop of remaining test servers
             }
         }
         for (Thread thread : threads) {

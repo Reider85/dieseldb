@@ -71,6 +71,7 @@ class NoDeadlockTest {
                             }
                             manager.acquire(requested, LockMode.X, txid);
                         } catch (TransactionAbortedException | LockTimeoutException | InterruptedException e) {
+                            // intentionally empty: aborted or timed-out lock attempts are expected in this workload
                         } finally {
                             manager.release(txid);
                         }
