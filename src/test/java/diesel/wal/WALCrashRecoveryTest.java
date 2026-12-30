@@ -16,7 +16,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -68,7 +67,7 @@ public class WALCrashRecoveryTest {
         try (Stream<Path> files = Files.list(walDir)) {
             return files.filter(p -> p.getFileName().toString().matches("wal-\\d{4}\\.log"))
                         .sorted()
-                        .collect(Collectors.toList());
+                        .toList();
         }
     }
 

@@ -1583,3 +1583,5 @@ Unreleased: Fix replacement of same-name savepoints retaining stale snapshots an
 3.7.33 Fix SonarQube S108: explain 17 intentionally empty blocks in 13 files
 
 3.7.34 Fix SonarQube S6355: add since/forRemoval to 16 @Deprecated annotations in 4 files
+
+3.7.35 Fix SonarQube S6204: use Stream.toList() instead of Collectors.toList() in 9 files

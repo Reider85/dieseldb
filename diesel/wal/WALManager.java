@@ -18,7 +18,6 @@ import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import diesel.recovery.CheckpointRecord;
@@ -174,7 +173,7 @@ public final class WALManager implements AutoCloseable {
             walFiles = dirStream
                 .filter(p -> p.getFileName().toString().matches("wal-\\d{4}\\.log"))
                 .sorted()
-                .collect(Collectors.toList());
+                .toList();
         }
 
         int lastSegmentNumber = walFiles.isEmpty() ? -1

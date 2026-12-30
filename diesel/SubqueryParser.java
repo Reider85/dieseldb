@@ -5,7 +5,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 /**
@@ -1450,7 +1449,7 @@ LOGGER.trace("Considering clause {} at position {}, query: {}",
                  .map(String::trim)
                  .filter(val -> !val.isEmpty())
                  .map(val -> parseConditionValue(normalizedColumn, val, columnType))
-                 .collect(Collectors.toList());
+                 .toList();
      }
 
     private QueryParser.Condition parseInSubQueryCondition(Matcher inMatcher, ParseContext ctx, String conjunction) {

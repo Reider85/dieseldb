@@ -13,7 +13,6 @@ import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import java.util.stream.Collectors;
 
 /**
  * A B-tree secondary index mapping keys to the row indexes that hold them.
@@ -800,7 +799,7 @@ class BTreeIndex implements Index, Serializable {
                         return getFutureResult(future);
                     })
                     .filter(Objects::nonNull)
-                    .collect(Collectors.toList());
+                    .toList();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return fallback.get();

@@ -7447,7 +7447,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
                 .map(String::trim)
                 .filter(part -> !part.isEmpty())
                 .map(QueryParser::unquoteIdentifier)
-                .collect(Collectors.toList());
+                .toList();
         return new InsertTarget(tableName, columns.isEmpty() ? null : columns);
     }
 
@@ -7490,7 +7490,7 @@ LOGGER.error("Несбалансированные скобки в запрос�
         List<String> columns = Arrays.stream(columnsPart.split(","))
                 .map(String::trim)
                 .map(QueryParser::unquoteIdentifier)
-                .collect(Collectors.toList());
+                .toList();
 
         Table table = database.getTable(tableName);
         if (table == null) {
@@ -8642,7 +8642,7 @@ LOGGER.error("Unbalanced parentheses in subquery: {}, open={}, close={}", subque
                 .map(String::trim)
                 .filter(val -> !val.isEmpty())
                 .map(val -> parseConditionValue(val, columnType))
-                .collect(Collectors.toList());
+                .toList();
         if (inValues.isEmpty()) {
             throw new IllegalArgumentException("Empty IN list in: " + condStr);
         }

@@ -4,7 +4,6 @@ import java.util.*;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import diesel.storage.json.JsonParserConfig;
 import diesel.trigger.Trigger;
@@ -294,7 +293,7 @@ class DeleteQuery implements Query<List<Map<String, Object>>> {
                 List<Integer> indices = index.search(convertedValue);
                 rowsToDelete.addAll(indices);
             }
-            List<Integer> deduped = rowsToDelete.stream().distinct().sorted().collect(Collectors.toList());
+            List<Integer> deduped = rowsToDelete.stream().distinct().sorted().toList();
             rowsToDelete.clear();
             rowsToDelete.addAll(deduped);
             LOGGER.info("Using {} index for IN query on column {} with values {}", 

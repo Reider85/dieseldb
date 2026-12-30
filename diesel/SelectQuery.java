@@ -2387,7 +2387,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                                     substituteOuterReferences(groupBySubQueries.get(col), row),
                                     key -> evaluateGroupBySubQuery(key, Collections.emptyMap(), database))
                                 : row.get(normalizeColumnName(col, mainTableName)))
-                        .collect(Collectors.toList())));
+                        .toList()));
     }
 
     private void initializeGroupAggregateKeys() {
@@ -2519,7 +2519,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 .skip(rowsSkipped)
                 .limit(maxRows)
                 .mapToObj(finalRows::get)
-                .collect(Collectors.toList());
+                .toList();
     }
 
     private Map<String, Object> projectComputedKeys(Map<String, Object> row, Map<String, Object> filteredRow) {
@@ -3445,7 +3445,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             return AggregateFunctions.count(rows);
         }
         String columnKey = normalizeColumnName(agg.column, mainTableName);
-        List<Object> values = rows.stream().map(row -> row.get(columnKey)).collect(Collectors.toList());
+        List<Object> values = rows.stream().map(row -> row.get(columnKey)).toList();
         if (agg.distinct) {
             return values.stream().filter(Objects::nonNull).collect(Collectors.toSet()).size();
         }
@@ -3543,7 +3543,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 .filter(Objects::nonNull)
                 .filter(Number.class::isInstance)
                 .map(Number.class::cast)
-                .collect(Collectors.toList());
+                .toList();
     }
 
      private int compareRows(Map<String, Object> row1, Map<String, Object> row2, List<QueryParser.OrderByInfo> orderBy) {
@@ -3912,7 +3912,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         Map<String, Long> distinctCounts = new HashMap<>();
         List<JoinOrderEnumerator.JoinEdge> edges =
                 collectJoinOrderEdges(ordered, tables, rowCounts, distinctCounts);
-        List<String> names = ordered.stream().map(join -> join.tableName).collect(Collectors.toList());
+        List<String> names = ordered.stream().map(join -> join.tableName).toList();
         List<String> best = JOIN_ORDER_ENUMERATOR.enumerate(mainTableName, names, rowCounts, distinctCounts, edges);
         return orderByEnumeratedNames(ordered, best);
     }
@@ -4537,7 +4537,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
         activeFts = List.copyOf(compileFtsPredicates(table, mainTableName));
         prepareFtsComputedValues(table);
         if (!predicatesTargetMainTable(
-                ftsPredicates.stream().map(FtsPredicate::column).collect(Collectors.toList()), mainTableName)) {
+                ftsPredicates.stream().map(FtsPredicate::column).toList(), mainTableName)) {
             return null;
         }
         Set<Integer> hits = resolveFtsHits();
@@ -4585,7 +4585,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             return null;
         }
         if (!predicatesTargetMainTable(
-                jsonbPredicates.stream().map(JsonbPredicate::column).collect(Collectors.toList()), mainTableName)) {
+                jsonbPredicates.stream().map(JsonbPredicate::column).toList(), mainTableName)) {
             return null;
         }
         Set<Integer> result = resolveJsonbHits(table, mainTableName);

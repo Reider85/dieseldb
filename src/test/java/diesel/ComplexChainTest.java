@@ -89,7 +89,7 @@ class ComplexChainTest {
     private List<Long> ids(List<Map<String, Object>> rows) {
         return rows.stream()
                 .map(row -> ((Number) row.get("id")).longValue())
-                .collect(Collectors.toList());
+                .toList();
     }
 
     private List<Map<String, Object>> select(String sql) {

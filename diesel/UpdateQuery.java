@@ -2,7 +2,6 @@ package diesel;
 
 import java.util.*;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.util.stream.IntStream;
@@ -525,7 +524,7 @@ class UpdateQuery implements Query<List<Map<String, Object>>> {
                         columnTypes.get(condition.column));
                 rowsToUpdate.addAll(index.search(convertedValue));
             }
-            List<Integer> deduped = rowsToUpdate.stream().distinct().sorted().collect(Collectors.toList());
+            List<Integer> deduped = rowsToUpdate.stream().distinct().sorted().toList();
             rowsToUpdate.clear();
             rowsToUpdate.addAll(deduped);
             LOGGER.info("Using {} index for UPDATE WHERE {} IN (...)",
