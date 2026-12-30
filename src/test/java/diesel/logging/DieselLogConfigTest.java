@@ -12,7 +12,6 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import diesel.ConfigLoader;
 
 import java.util.Properties;
 
@@ -343,9 +342,9 @@ class DieselLogConfigTest {
     }
     
     /**
-     * Test implementation of ConfigLoader for testing purposes.
+     * Test configuration holder for logging tests.
      */
-    static class TestConfigLoader extends ConfigLoader {
+    static class TestConfigLoader {
         private final Properties properties = new Properties();
         
         public void setProperty(String key, String value) {

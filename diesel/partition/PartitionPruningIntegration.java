@@ -10,7 +10,11 @@ import diesel.Table;
  * Integrates partition pruning functionality with the query optimizer.
  * Provides methods to apply partition pruning to query execution plans.
  */
-public class PartitionPruningIntegration {
+public final class PartitionPruningIntegration {
+    private PartitionPruningIntegration() {
+        // Utility class
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(PartitionPruningIntegration.class);
     
     /**

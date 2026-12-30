@@ -19,7 +19,6 @@ import ch.qos.logback.core.read.ListAppender;
 import ch.qos.logback.core.AppenderBase;
 import ch.qos.logback.classic.AsyncAppender;
 import ch.qos.logback.classic.joran.JoranConfigurator;
-import diesel.ConfigLoader;
 import ch.qos.logback.core.status.Status;
 import ch.qos.logback.core.status.StatusListener;
 import ch.qos.logback.core.joran.spi.JoranException;
@@ -548,9 +547,9 @@ class DieselAsyncAppenderTest {
     }
     
     /**
-     * Test implementation of ConfigLoader for testing purposes.
+     * Test configuration holder for logging tests.
      */
-    static class TestConfigLoader extends ConfigLoader {
+    static class TestConfigLoader {
         private final Properties properties = new Properties();
         
         public void setProperty(String key, String value) {

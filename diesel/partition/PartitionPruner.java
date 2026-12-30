@@ -11,7 +11,11 @@ import org.slf4j.LoggerFactory;
  * based on WHERE clause conditions. Supports RANGE, LIST, and HASH partitioning
  * strategies with various predicate types.
  */
-public class PartitionPruner {
+public final class PartitionPruner {
+
+    private PartitionPruner() {
+        // Utility class
+    }
 
     private static final String COMPARE_RANGE_BOUNDS_ERROR = "Cannot compare {} with range bounds";
 

@@ -18,7 +18,11 @@ import javax.annotation.Nullable;
  * Eliminates code duplication by providing a single implementation of
  * common parsing operations.
  */
-class SqlParsingUtils {
+final class SqlParsingUtils {
+    private SqlParsingUtils() {
+        // Utility class
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(SqlParsingUtils.class);
 
     /**

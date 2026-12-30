@@ -16,6 +16,10 @@ import java.nio.ByteBuffer;
  * Provides verification on read and recovery capabilities.
  */
 public final class ChecksummedPage {
+
+    private ChecksummedPage() {
+        // Utility class
+    }
     
     /**
      * Computes CRC32C checksum over the entire page (header + payload).

@@ -291,6 +291,10 @@ public final class QueryOptimizer {
      * ────────────────────────────────────────────── */
 
     static final class QueryFingerprint {
+        private QueryFingerprint() {
+            // Utility class
+        }
+
         /**
          * Computes a normalised fingerprint from the list of joined tables and
          * their join types. Table names are sorted so that reordering the FROM

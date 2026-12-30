@@ -30,7 +30,11 @@ import diesel.logging.DieselSamplingTurboFilter;
  * <p>Supports both global logging levels and per-module overrides with
  * priority over global levels.
  */
-public class DieselLogConfig {
+public final class DieselLogConfig {
+
+    private DieselLogConfig() {
+        // Utility class
+    }
 
     private static final String CONSOLE_APPENDER_NAME = "CONSOLE";
     private static final String DISCARDED_MARKER = "discarded";

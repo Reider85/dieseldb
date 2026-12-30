@@ -11,12 +11,12 @@ import java.util.Properties;
  * A missing or unreadable file yields an empty {@link Properties} instance and
  * callers fall back to their defaults.
  */
-public class ConfigLoader {
+public final class ConfigLoader {
 
     private static final String EXECUTOR_MODE_VECTORIZED = "vectorized";
 
-    public ConfigLoader() {
-        // intentionally empty: configuration is loaded statically; constructor kept for compatibility.
+    private ConfigLoader() {
+        // Utility class: configuration is loaded statically via its static methods.
     }
 
     /** Loads {@code config.properties} from the working directory. */

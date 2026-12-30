@@ -14,8 +14,11 @@ import java.util.concurrent.ThreadLocalRandom;
  * <p>Trace IDs are automatically generated or can be provided from
  * external sources (e.g., libpq startup parameters).
  */
-public class DieselTraceContext {
-    
+public final class DieselTraceContext {
+
+    private DieselTraceContext() {
+        // Utility class
+    }
 
     private static final String TRACE_ID_KEY = "traceId";
 

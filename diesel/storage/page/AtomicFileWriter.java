@@ -22,6 +22,10 @@ import java.util.Properties;
  * Uses retry logic adapted from diesel.storage.AtomicFileWriter for consistency.
  */
 public final class AtomicFileWriter {
+    private AtomicFileWriter() {
+        // Utility class
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(AtomicFileWriter.class);
 
 

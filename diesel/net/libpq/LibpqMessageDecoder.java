@@ -10,7 +10,11 @@ import java.util.List;
 /**
  * Decodes libpq protocol messages from DataInput.
  */
-public class LibpqMessageDecoder {
+public final class LibpqMessageDecoder {
+
+    private LibpqMessageDecoder() {
+        // Utility class
+    }
     
     /**
      * Decodes a single message from DataInput.

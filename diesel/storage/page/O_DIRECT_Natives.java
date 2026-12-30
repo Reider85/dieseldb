@@ -5,7 +5,11 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-public class O_DIRECT_Natives {
+public final class O_DIRECT_Natives {
+    private O_DIRECT_Natives() {
+        // Utility class
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(O_DIRECT_Natives.class);
 
     private static boolean nativeLibraryLoaded = false;

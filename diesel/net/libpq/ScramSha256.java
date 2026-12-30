@@ -15,8 +15,11 @@ import java.util.Base64;
  * RFC 5802: SCRAM-SHA-256 authentication mechanism
  * RFC 7677: SCRAM-SHA-256 and SCRAM-SHA-256-PLUS SASL Mechanisms
  */
-public class ScramSha256 {
-    
+public final class ScramSha256 {
+
+    private ScramSha256() {
+        // Utility class
+    }
 
     private static final String HMAC_SHA256_ALGORITHM = "HmacSHA256";
 

@@ -11,8 +11,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * This class provides controlled access to internal functionality without exposing
  * implementation details to external code.
  */
-public class DumpAccess {
+public final class DumpAccess {
 
+    private DumpAccess() {
+        // Utility class
+    }
 
     private static final String TABLE_NOT_FOUND_PREFIX = "Table not found: ";
 

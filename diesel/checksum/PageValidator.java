@@ -11,6 +11,10 @@ import diesel.storage.page.PageCorruptedException;
  * and corruption detection. Integrates with PageManager for read-time validation.
  */
 public final class PageValidator {
+
+    private PageValidator() {
+        // Utility class
+    }
     
     /**
      * Validates a page and throws exception if corrupted.
