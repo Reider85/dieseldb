@@ -137,21 +137,19 @@ class CompositeBTreeIndex implements Index, Serializable {
         List<Object> upper = new ArrayList<>(prefix);
         int lastIdx = upper.size() - 1;
         Object lastVal = upper.get(lastIdx);
-        if (lastVal instanceof Number n) {
-            if (n instanceof Long v) upper.set(lastIdx, v + 1);
-            else if (n instanceof Integer v) upper.set(lastIdx, v + 1);
-            else if (n instanceof Double v) upper.set(lastIdx, v + 1);
-            else if (n instanceof Float v) upper.set(lastIdx, (double) (v + 1));
-            else if (n instanceof Short v) upper.set(lastIdx, v + 1);
-            else if (n instanceof Byte v) upper.set(lastIdx, v + 1);
-            else return null;
-        } else if (lastVal instanceof String s) {
-            upper.set(lastIdx, s + Character.MAX_VALUE);
-        } else if (lastVal instanceof Comparable c) {
+        switch (lastVal) {
+            case Long v -> upper.set(lastIdx, v + 1);
+            case Integer v -> upper.set(lastIdx, v + 1);
+            case Double v -> upper.set(lastIdx, v + 1);
+            case Float v -> upper.set(lastIdx, (double) (v + 1));
+            case Short v -> upper.set(lastIdx, v + 1);
+            case Byte v -> upper.set(lastIdx, v + 1);
+            case String s -> upper.set(lastIdx, s + Character.MAX_VALUE);
             // Attempt to increment — fall back to appending max char to string form
-            upper.set(lastIdx, String.valueOf(c) + Character.MAX_VALUE);
-        } else {
-            return null;
+            case Comparable<?> c -> upper.set(lastIdx, String.valueOf(c) + Character.MAX_VALUE);
+            case null, default -> {
+                return null;
+            }
         }
         return new CompositeKey(upper);
     }

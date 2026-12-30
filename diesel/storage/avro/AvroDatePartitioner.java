@@ -97,19 +97,26 @@ public class AvroDatePartitioner {
         }
         
         try {
-            if (value instanceof LocalDate ld) {
-                return ld;
-            } else if (value instanceof LocalDateTime ldt) {
-                return ldt.toLocalDate();
-            } else if (value instanceof String s) {
-                return parseDateString(s);
-            } else if (value instanceof Integer integer) {
-                return LocalDate.ofEpochDay(integer);
-            } else if (value instanceof Long longVal) {
-                return Instant.ofEpochMilli(longVal).atZone(config.getZoneId()).toLocalDate();
-            } else {
-                logger.warn("Unsupported partition value type: {}", value.getClass());
-                return null;
+            switch (value) {
+                case LocalDate ld -> {
+                    return ld;
+                }
+                case LocalDateTime ldt -> {
+                    return ldt.toLocalDate();
+                }
+                case String s -> {
+                    return parseDateString(s);
+                }
+                case Integer integer -> {
+                    return LocalDate.ofEpochDay(integer);
+                }
+                case Long longVal -> {
+                    return Instant.ofEpochMilli(longVal).atZone(config.getZoneId()).toLocalDate();
+                }
+                default -> {
+                    logger.warn("Unsupported partition value type: {}", value.getClass());
+                    return null;
+                }
             }
         } catch (Exception e) {
             logger.warn("Failed to extract date from partition value: {}", value, e);

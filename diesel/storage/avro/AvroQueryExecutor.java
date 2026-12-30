@@ -251,12 +251,10 @@ private static Map<String, Object> convertRecordToMap(GenericRecord avroRecord,
             if (pos != null) {
                 Object val = avroRecord.get(pos);
                 Schema.Field field = schemaIndex.getField(col);
-                if (val instanceof org.apache.avro.util.Utf8 utf8) {
-                    map.put(col, utf8.toString());
-                } else if (val instanceof ByteBuffer bb) {
-                    map.put(col, convertByteBufferValue(bb, columnTypes.get(col), field));
-                } else {
-                    map.put(col, val);
+                switch (val) {
+                    case org.apache.avro.util.Utf8 utf8 -> map.put(col, utf8.toString());
+                    case ByteBuffer bb -> map.put(col, convertByteBufferValue(bb, columnTypes.get(col), field));
+                    case null, default -> map.put(col, val);
                 }
             }
         }

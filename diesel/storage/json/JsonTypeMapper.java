@@ -112,19 +112,16 @@ public final class JsonTypeMapper {
         if (columnType != Double.class || !(value instanceof Number)) {
             return;
         }
-        BigDecimal exact;
-        if (value instanceof Integer i) {
-            exact = BigDecimal.valueOf(i.longValue());
-        } else if (value instanceof Long l) {
-            exact = BigDecimal.valueOf(l);
-        } else if (value instanceof Short s) {
-            exact = BigDecimal.valueOf(s.longValue());
-        } else if (value instanceof Byte b) {
-            exact = BigDecimal.valueOf(b.longValue());
-        } else if (value instanceof BigDecimal bd) {
-            exact = bd;
-        } else {
-            return; // Float/Double are already doubles by definition
+        BigDecimal exact = switch (value) {
+            case Integer i -> BigDecimal.valueOf(i.longValue());
+            case Long l -> BigDecimal.valueOf(l);
+            case Short s -> BigDecimal.valueOf(s.longValue());
+            case Byte b -> BigDecimal.valueOf(b.longValue());
+            case BigDecimal bd -> bd;
+            default -> null; // Float/Double are already doubles by definition
+        };
+        if (exact == null) {
+            return;
         }
         if (isIntegral(exact) && exact.abs().compareTo(DOUBLE_SAFE_INTEGER) > 0) {
             throw new DieselIOException(recordContext + "field '" + field + "': integer value '"

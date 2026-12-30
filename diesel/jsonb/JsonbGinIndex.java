@@ -104,15 +104,15 @@ public final class JsonbGinIndex implements Serializable {
 
     private Set<String> requiredTerms(Object probe) {
         Set<String> required = new LinkedHashSet<>();
-        if (probe instanceof KeyProbe keyProbe) {
-            required.add("K:" + keyProbe.key());
-        } else if (probe instanceof TermProbe termProbe) {
-            required.add("T:" + termProbe.term());
-        } else {
-            JsonbValue value = asValue(probe);
-            if (value != null) {
-                for (String term : value.terms()) {
-                    required.add("T:" + term);
+        switch (probe) {
+            case KeyProbe keyProbe -> required.add("K:" + keyProbe.key());
+            case TermProbe termProbe -> required.add("T:" + termProbe.term());
+            case null, default -> {
+                JsonbValue value = asValue(probe);
+                if (value != null) {
+                    for (String term : value.terms()) {
+                        required.add("T:" + term);
+                    }
                 }
             }
         }

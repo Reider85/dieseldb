@@ -763,13 +763,11 @@ public final class SqlExpressionParser {
     }
 
     private static LocalDate toLocalDate(Object value) {
-        if (value instanceof LocalDate d) {
-            return d;
-        }
-        if (value instanceof LocalDateTime dt) {
-            return dt.toLocalDate();
-        }
-        return LocalDate.parse(value.toString());
+        return switch (value) {
+            case LocalDate d -> d;
+            case LocalDateTime dt -> dt.toLocalDate();
+            default -> LocalDate.parse(value.toString());
+        };
     }
 
     private static IntervalValue interval(String amount, String unit) {

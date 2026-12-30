@@ -195,41 +195,53 @@ public record QueryResultMessage(String status, long duration, List<String> colu
             throw new IOException("Cannot write null value in row");
         }
 
-        if (value instanceof String s) {
-            out.writeByte(TAG_STRING);
-            writeString(out, s);
-        } else if (value instanceof Integer i) {
-            out.writeByte(TAG_INT);
-            out.writeInt(i);
-        } else if (value instanceof Long l) {
-            out.writeByte(TAG_LONG);
-            out.writeLong(l);
-        } else if (value instanceof Double d) {
-            out.writeByte(TAG_DOUBLE);
-            out.writeDouble(d);
-        } else if (value instanceof Boolean b) {
-            out.writeByte(TAG_BOOLEAN);
-            out.writeBoolean(b);
-        } else if (value instanceof Float f) {
-            out.writeByte(TAG_FLOAT);
-            out.writeFloat(f);
-        } else if (value instanceof Short s) {
-            out.writeByte(TAG_SHORT);
-            out.writeShort(s);
-        } else if (value instanceof Byte b) {
-            out.writeByte(TAG_BYTE);
-            out.writeByte(b);
-        } else if (value instanceof java.math.BigDecimal bd) {
-            out.writeByte(TAG_BIG_DECIMAL);
-            writeString(out, bd.toPlainString());
-        } else if (value instanceof java.math.BigInteger bi) {
-            out.writeByte(TAG_BIG_INTEGER);
-            writeString(out, bi.toString());
-        } else {
-            // Last resort: keep the value visible instead of failing the whole
-            // result. The client receives the textual form of the type.
-            out.writeByte(TAG_STRING_FALLBACK);
-            writeString(out, value.toString());
+        switch (value) {
+            case String s -> {
+                out.writeByte(TAG_STRING);
+                writeString(out, s);
+            }
+            case Integer i -> {
+                out.writeByte(TAG_INT);
+                out.writeInt(i);
+            }
+            case Long l -> {
+                out.writeByte(TAG_LONG);
+                out.writeLong(l);
+            }
+            case Double d -> {
+                out.writeByte(TAG_DOUBLE);
+                out.writeDouble(d);
+            }
+            case Boolean b -> {
+                out.writeByte(TAG_BOOLEAN);
+                out.writeBoolean(b);
+            }
+            case Float f -> {
+                out.writeByte(TAG_FLOAT);
+                out.writeFloat(f);
+            }
+            case Short s -> {
+                out.writeByte(TAG_SHORT);
+                out.writeShort(s);
+            }
+            case Byte b -> {
+                out.writeByte(TAG_BYTE);
+                out.writeByte(b);
+            }
+            case java.math.BigDecimal bd -> {
+                out.writeByte(TAG_BIG_DECIMAL);
+                writeString(out, bd.toPlainString());
+            }
+            case java.math.BigInteger bi -> {
+                out.writeByte(TAG_BIG_INTEGER);
+                writeString(out, bi.toString());
+            }
+            default -> {
+                // Last resort: keep the value visible instead of failing the whole
+                // result. The client receives the textual form of the type.
+                out.writeByte(TAG_STRING_FALLBACK);
+                writeString(out, value.toString());
+            }
         }
     }
 

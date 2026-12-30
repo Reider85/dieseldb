@@ -211,27 +211,26 @@ class ExplainQuery implements Query<String> {
     }
 
     private String executeDml(Query<?> query, Table table) {
-        String operation;
-        if (query instanceof InsertQuery) {
-            operation = SqlKeywords.INSERT;
-        } else if (query instanceof UpdateQuery) {
-            operation = SqlKeywords.UPDATE;
-        } else {
-            operation = SqlKeywords.DELETE;
-        }
+        String operation = switch (query) {
+            case InsertQuery ignored -> SqlKeywords.INSERT;
+            case UpdateQuery ignored -> SqlKeywords.UPDATE;
+            default -> SqlKeywords.DELETE;
+        };
         StringBuilder sb = new StringBuilder("Execution Plan\n");
         sb.append("  Operation: ").append(operation).append('\n');
         sb.append("  Table: ").append(table.getName()).append(" (estimated rows: ").append(table.rowCount()).append(")\n");
-        if (query instanceof InsertQuery iq) {
-            sb.append("  Columns: ").append(iq.getColumns()).append('\n');
-        } else if (query instanceof UpdateQuery uq) {
-            sb.append("  Columns: ").append(uq.getUpdates().keySet()).append('\n');
-            sb.append("  Conditions: ").append(formatConditions(uq.getConditions())).append('\n');
-            sb.append(MessageConstants.SQL_INDEX_PREFIX).append(describeIndex(table, uq.getConditions())).append('\n');
-        } else {
-            DeleteQuery delete = (DeleteQuery) innerQuery;
-            sb.append("  Conditions: ").append(formatConditions(delete.getConditions())).append('\n');
-            sb.append(MessageConstants.SQL_INDEX_PREFIX).append(describeIndex(table, delete.getConditions())).append('\n');
+        switch (query) {
+            case InsertQuery iq -> sb.append("  Columns: ").append(iq.getColumns()).append('\n');
+            case UpdateQuery uq -> {
+                sb.append("  Columns: ").append(uq.getUpdates().keySet()).append('\n');
+                sb.append("  Conditions: ").append(formatConditions(uq.getConditions())).append('\n');
+                sb.append(MessageConstants.SQL_INDEX_PREFIX).append(describeIndex(table, uq.getConditions())).append('\n');
+            }
+            default -> {
+                DeleteQuery delete = (DeleteQuery) innerQuery;
+                sb.append("  Conditions: ").append(formatConditions(delete.getConditions())).append('\n');
+                sb.append(MessageConstants.SQL_INDEX_PREFIX).append(describeIndex(table, delete.getConditions())).append('\n');
+            }
         }
 
         if (analyze) {

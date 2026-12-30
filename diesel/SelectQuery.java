@@ -5477,30 +5477,28 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
             int rowCount, String unqualified, Class<?> colType) {
         QueryParser.Operator operator = condition.operator;
         ConditionEvaluator evaluator = new ConditionEvaluator();
-        if (operator == QueryParser.Operator.IS_NULL) {
-            return BitmapOperations.valueBits(bitmapAdapter.bitmap(), null);
-        }
-        if (operator == QueryParser.Operator.IS_NOT_NULL) {
-            return BitmapOperations.notBits(BitmapOperations.valueBits(bitmapAdapter.bitmap(), null), rowCount);
-        }
-        BitSet result;
-        if (operator == QueryParser.Operator.IN) {
-            result = new BitSet(rowCount);
-            for (Object inValue : condition.inValues) {
+        return switch (operator) {
+            case IS_NULL -> BitmapOperations.valueBits(bitmapAdapter.bitmap(), null);
+            case IS_NOT_NULL -> BitmapOperations.notBits(
+                    BitmapOperations.valueBits(bitmapAdapter.bitmap(), null), rowCount);
+            case IN -> {
+                BitSet result = new BitSet(rowCount);
+                for (Object inValue : condition.inValues) {
+                    Object converted = colType != null
+                            ? evaluator.convertConditionValue(inValue, unqualified, colType) : inValue;
+                    result = BitmapOperations.orBits(result,
+                            BitmapOperations.valueBits(bitmapAdapter.bitmap(), converted));
+                }
+                yield result;
+            }
+            default -> {
                 Object converted = colType != null
-                        ? evaluator.convertConditionValue(inValue, unqualified, colType) : inValue;
-                result = BitmapOperations.orBits(result,
-                        BitmapOperations.valueBits(bitmapAdapter.bitmap(), converted));
+                        ? evaluator.convertConditionValue(condition.value, unqualified, colType) : condition.value;
+                BitSet result = BitmapOperations.valueBits(bitmapAdapter.bitmap(), converted);
+                yield operator == QueryParser.Operator.NOT_EQUALS
+                        ? BitmapOperations.notBits(result, rowCount) : result;
             }
-        } else {
-            Object converted = colType != null
-                    ? evaluator.convertConditionValue(condition.value, unqualified, colType) : condition.value;
-            result = BitmapOperations.valueBits(bitmapAdapter.bitmap(), converted);
-            if (operator == QueryParser.Operator.NOT_EQUALS) {
-                result = BitmapOperations.notBits(result, rowCount);
-            }
-        }
-        return result;
+        };
     }
 
     /**

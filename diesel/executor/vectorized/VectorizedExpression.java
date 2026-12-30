@@ -295,14 +295,11 @@ public abstract class VectorizedExpression {
             Object literal = right instanceof LiteralExpression single ? single.value : null;
             Column operand = literal == null ? right.evaluate(batch) : null;
 
-            if (source instanceof IntColumn ints) {
-                compareInts(result, ints, source, active, size, literal);
-            } else if (source instanceof LongColumn longs) {
-                compareLongs(result, longs, source, active, size, literal);
-            } else if (source instanceof DoubleColumn doubles) {
-                compareDoubles(result, doubles, source, active, size, literal);
-            } else {
-                compareObjects(result, source, operand, literal, active, size);
+            switch (source) {
+                case IntColumn ints -> compareInts(result, ints, source, active, size, literal);
+                case LongColumn longs -> compareLongs(result, longs, source, active, size, literal);
+                case DoubleColumn doubles -> compareDoubles(result, doubles, source, active, size, literal);
+                default -> compareObjects(result, source, operand, literal, active, size);
             }
             return result;
         }

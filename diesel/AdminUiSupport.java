@@ -590,15 +590,19 @@ public final class AdminUiSupport implements AdminApi {
             body.addProperty(KEY_ROW_COUNT, 0);
             return body;
         }
-        if (result instanceof List<?> list) {
-            body.addProperty(KEY_STATUS, KEY_ROWS);
-            shapeRows(list, columns, rows);
-        } else if (result instanceof Map<?, ?> map) {
-            body.addProperty(KEY_STATUS, KEY_ROWS);
-            shapeMap(map, columns, rows);
-        } else {
-            body.addProperty(KEY_STATUS, "scalar");
-            shapeScalar(result, columns, rows);
+        switch (result) {
+            case List<?> list -> {
+                body.addProperty(KEY_STATUS, KEY_ROWS);
+                shapeRows(list, columns, rows);
+            }
+            case Map<?, ?> map -> {
+                body.addProperty(KEY_STATUS, KEY_ROWS);
+                shapeMap(map, columns, rows);
+            }
+            default -> {
+                body.addProperty(KEY_STATUS, "scalar");
+                shapeScalar(result, columns, rows);
+            }
         }
         body.add(KEY_COLUMNS, columns);
         body.add(KEY_ROWS, rows);

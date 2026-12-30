@@ -212,19 +212,21 @@ public final class WALSegment implements AutoCloseable {
         }
 
         short version = probeBuffer.getShort();
-        if (version == WALFormat.SEGMENT_FORMAT_VERSION_V1) {
-            // Legacy version 1: 24-byte header
-            headerSize = WALFormat.SEGMENT_HEADER_V1_SIZE;
-            headerVersion = WALFormat.SEGMENT_FORMAT_VERSION_V1;
-        } else if (version == WALFormat.SEGMENT_FORMAT_VERSION) {
-            // Current version 2: 32-byte header
-            if (writePosition < WALFormat.SEGMENT_HEADER_SIZE) {
-                throw new WALFormatException("Segment file too small for version 2 header: " + writePosition + " bytes");
+        switch (version) {
+            case WALFormat.SEGMENT_FORMAT_VERSION_V1 -> {
+                // Legacy version 1: 24-byte header
+                headerSize = WALFormat.SEGMENT_HEADER_V1_SIZE;
+                headerVersion = WALFormat.SEGMENT_FORMAT_VERSION_V1;
             }
-            headerSize = WALFormat.SEGMENT_HEADER_SIZE;
-            headerVersion = WALFormat.SEGMENT_FORMAT_VERSION;
-        } else {
-            throw new WALFormatException("Unsupported segment version: " + version);
+            case WALFormat.SEGMENT_FORMAT_VERSION -> {
+                // Current version 2: 32-byte header
+                if (writePosition < WALFormat.SEGMENT_HEADER_SIZE) {
+                    throw new WALFormatException("Segment file too small for version 2 header: " + writePosition + " bytes");
+                }
+                headerSize = WALFormat.SEGMENT_HEADER_SIZE;
+                headerVersion = WALFormat.SEGMENT_FORMAT_VERSION;
+            }
+            default -> throw new WALFormatException("Unsupported segment version: " + version);
         }
 
         ByteBuffer headerBuffer = ByteBuffer.allocate(headerSize);

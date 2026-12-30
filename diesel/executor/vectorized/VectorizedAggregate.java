@@ -176,14 +176,11 @@ public record VectorizedAggregate(List<Spec> specs) {
                 return;
             }
             Column column = batch.column(spec.column);
-            if (column instanceof IntColumn ints) {
-                consumeInts(ints);
-            } else if (column instanceof LongColumn longs) {
-                consumeLongs(longs);
-            } else if (column instanceof DoubleColumn doubles) {
-                consumeDoubles(doubles);
-            } else {
-                consumeGeneric(batch);
+            switch (column) {
+                case IntColumn ints -> consumeInts(ints);
+                case LongColumn longs -> consumeLongs(longs);
+                case DoubleColumn doubles -> consumeDoubles(doubles);
+                default -> consumeGeneric(batch);
             }
         }
 

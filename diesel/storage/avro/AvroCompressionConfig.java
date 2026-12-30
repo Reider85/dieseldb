@@ -142,14 +142,11 @@ public final class AvroCompressionConfig {
                 if (value == null) {
                     continue;
                 }
-                if (value instanceof String s) {
-                    total += s.length() + 4L;
-                } else if (value instanceof byte[] b) {
-                    total += b.length + 4L;
-                } else if (value instanceof java.nio.ByteBuffer bb) {
-                    total += bb.remaining() + 4L;
-                } else {
-                    total += 16L; // numbers, dates, booleans, UUIDs
+                switch (value) {
+                    case String s -> total += s.length() + 4L;
+                    case byte[] b -> total += b.length + 4L;
+                    case java.nio.ByteBuffer bb -> total += bb.remaining() + 4L;
+                    default -> total += 16L; // numbers, dates, booleans, UUIDs
                 }
             }
         }

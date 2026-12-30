@@ -6194,14 +6194,11 @@ public class Database {
     private Subpartition buildSubpartition(PartitionManager manager, Table parent, String partitionName,
                                            PartitionManager.PartitionType type, String column,
                                            List<List<Object>> listValues, Integer hashPartitions) {
-        SubpartitionParts built;
-        if (type == PartitionManager.PartitionType.LIST) {
-            built = buildListSubpartitions(parent, partitionName, listValues);
-        } else if (type == PartitionManager.PartitionType.HASH) {
-            built = buildHashSubpartitions(parent, partitionName, hashPartitions);
-        } else {
-            throw new IllegalArgumentException("Subpartition type must be LIST or HASH: " + type);
-        }
+        SubpartitionParts built = switch (type) {
+            case LIST -> buildListSubpartitions(parent, partitionName, listValues);
+            case HASH -> buildHashSubpartitions(parent, partitionName, hashPartitions);
+            default -> throw new IllegalArgumentException("Subpartition type must be LIST or HASH: " + type);
+        };
         Subpartition sub = new Subpartition(
                 partitionName + "_" + type.name().toLowerCase(java.util.Locale.ROOT),
                 partitionName, type, column, built.parts, built.defaultPart);

@@ -116,18 +116,13 @@ public class CsvRowWriter implements AutoCloseable {
         // paths — HotSpot lowers these to Long.getIntegerString / FD.toString
         // + getChars without allocating an intermediate String (which the
         // previous value.toString() + sb.append(String) chain always did).
-        if (value instanceof Long l) {
-            sb.append(l.longValue());
-        } else if (value instanceof Integer n) {
-            sb.append(n.intValue());
-        } else if (value instanceof Double d) {
-            sb.append(d.doubleValue());
-        } else if (value instanceof Float f) {
-            sb.append(f.floatValue());
-        } else if (value instanceof BigDecimal bd) {
-            sb.append(bd.toPlainString());
-        } else {
-            sb.append(value.toString());
+        switch (value) {
+            case Long l -> sb.append(l.longValue());
+            case Integer n -> sb.append(n.intValue());
+            case Double d -> sb.append(d.doubleValue());
+            case Float f -> sb.append(f.floatValue());
+            case BigDecimal bd -> sb.append(bd.toPlainString());
+            default -> sb.append(value.toString());
         }
     }
 
