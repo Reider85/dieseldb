@@ -270,7 +270,7 @@ public final class StreamingApplier implements WalApplier {
     }
 
     private Map<String, java.util.List<Integer>> remapRows(Map<String, int[]> rows) {
-        Map<String, java.util.List<Integer>> out = new HashMap<>(rows.size());
+        Map<String, java.util.List<Integer>> out = HashMap.newHashMap(rows.size());
         for (Map.Entry<String, int[]> entry : rows.entrySet()) {
             Map<Integer, Integer> tableRemap = remap.get(entry.getKey());
             int[] source = entry.getValue();

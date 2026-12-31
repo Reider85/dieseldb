@@ -102,7 +102,7 @@ public final class AnalysisPhase {
     /** Seeds the active set from the checkpoint's embedded active-txid list. */
     private static Set<Long> seedActive(CheckpointRecord checkpoint) {
         Set<Long> active = checkpoint != null
-                ? new LinkedHashSet<>(checkpoint.getActiveTxidCount())
+                ? LinkedHashSet.newLinkedHashSet(checkpoint.getActiveTxidCount())
                 : new LinkedHashSet<>();
         if (checkpoint != null) {
             for (long txid : checkpoint.getActiveTxids()) {
@@ -147,7 +147,7 @@ public final class AnalysisPhase {
             // replaces the active set; the committed set keeps accumulating.
             try {
                 CheckpointRecord checkpointRecord = CheckpointRecord.fromBytes(entry.getAfterImage());
-                Set<Long> reseeded = new LinkedHashSet<>(checkpointRecord.getActiveTxidCount());
+                Set<Long> reseeded = LinkedHashSet.newLinkedHashSet(checkpointRecord.getActiveTxidCount());
                 for (long checkpointTxid : checkpointRecord.getActiveTxids()) {
                     reseeded.add(checkpointTxid);
                 }

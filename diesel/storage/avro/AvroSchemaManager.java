@@ -248,7 +248,7 @@ public final class AvroSchemaManager {
     }
 
     private static Set<String> collectColumnNames(List<String> columns) {
-        Set<String> columnNames = new HashSet<>(columns.size());
+        Set<String> columnNames = HashSet.newHashSet(columns.size());
         for (String col : columns) {
             columnNames.add(col.toLowerCase());
         }

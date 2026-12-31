@@ -5780,7 +5780,7 @@ private Map<List<Object>, List<Map<String, Object>>> groupRowsByColumns(List<Map
                 List<Map<String, Object>> plain = new ArrayList<>(end - cursor);
                 for (int i = cursor; i < end; i++) {
                     Map<String, Object> source = filteredRows.get(i);
-                    Map<String, Object> row = new LinkedHashMap<>(names.size());
+                    Map<String, Object> row = LinkedHashMap.newLinkedHashMap(names.size());
                     for (String name : names) {
                         Object value = source.get(name);
                         if (value == null) {

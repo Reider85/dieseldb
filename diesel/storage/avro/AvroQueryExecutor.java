@@ -245,7 +245,7 @@ private static Map<String, Object> convertRecordToMap(GenericRecord avroRecord,
                                                             AvroSchemaIndex schemaIndex) {
         // Only include columns present in the record's schema (projected subset).
         // Non-projected fields are skipped entirely to keep the map lean.
-        Map<String, Object> map = new LinkedHashMap<>(Math.max(schemaIndex.getPosition("dummy") != null ? schemaIndex.getPosition("dummy") + 1 : 4, 4));
+        Map<String, Object> map = LinkedHashMap.newLinkedHashMap(Math.max(schemaIndex.getPosition("dummy") != null ? schemaIndex.getPosition("dummy") + 1 : 4, 4));
         for (String col : allColumns) {
             Integer pos = schemaIndex.getPosition(col);
             if (pos != null) {

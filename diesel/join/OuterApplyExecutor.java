@@ -66,7 +66,7 @@ public final class OuterApplyExecutor {
                                          String alias, Set<String> columns) {
         if (row.innerRows == null || row.innerRows.isEmpty()) {
             Map<String, Map<String, Object>> joined = new HashMap<>(row.outerRow);
-            Map<String, Object> nullRow = new HashMap<>(columns.size());
+            Map<String, Object> nullRow = HashMap.newHashMap(columns.size());
             for (String column : columns) {
                 nullRow.put(column, null);
             }

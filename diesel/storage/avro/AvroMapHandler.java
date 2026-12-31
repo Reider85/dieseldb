@@ -80,7 +80,7 @@ public final class AvroMapHandler {
             throw new IllegalArgumentException("Map with " + map.size()
                     + " entries exceeds avro.map.max.size=" + maxSize());
         }
-        Map<String, Object> result = new LinkedHashMap<>(map.size());
+        Map<String, Object> result = LinkedHashMap.newLinkedHashMap(map.size());
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             Object key = entry.getKey();
             if (key == null) {
@@ -108,7 +108,7 @@ public final class AvroMapHandler {
         }
         Schema valueSchema = mapSchema != null && mapSchema.getType() == Schema.Type.MAP
                 ? mapSchema.getValueType() : null;
-        Map<String, Object> result = new LinkedHashMap<>(map.size());
+        Map<String, Object> result = LinkedHashMap.newLinkedHashMap(map.size());
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             String key = entry.getKey() instanceof CharSequence cs ? cs.toString() : String.valueOf(entry.getKey());
             result.put(key, valueConverter != null ? valueConverter.convert(entry.getValue(), valueSchema) : entry.getValue());

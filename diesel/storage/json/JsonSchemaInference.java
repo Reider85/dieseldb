@@ -280,7 +280,7 @@ public final class JsonSchemaInference {
             return InferredSchema.empty();
         }
         List<String> columns = new ArrayList<>(byName.size());
-        Map<String, Class<?>> columnTypes = new LinkedHashMap<>(byName.size());
+        Map<String, Class<?>> columnTypes = LinkedHashMap.newLinkedHashMap(byName.size());
         boolean flatten = config.nestedMode() == JsonParserConfig.NestedMode.FLATTEN;
         boolean expandArrays = flatten && config.arrayColumns() == JsonParserConfig.ArrayColumnsMode.EXPAND;
         for (Map.Entry<String, FieldObserved> entry : byName.entrySet()) {

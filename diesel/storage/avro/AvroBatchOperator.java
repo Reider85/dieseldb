@@ -535,7 +535,7 @@ public final class AvroBatchOperator implements AutoCloseable {
     }
 
     private static Map<String, Object> toMap(Object[] row, List<String> columns) {
-        Map<String, Object> map = new java.util.HashMap<>(Math.max(columns.size() * 2, 4));
+        Map<String, Object> map = java.util.HashMap.newHashMap(Math.max(columns.size() * 2, 4));
         if (row == null) return map;
         for (int i = 0; i < columns.size() && i < row.length; i++) {
             map.put(columns.get(i), row[i]);

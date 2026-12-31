@@ -571,7 +571,7 @@ public class DatabaseClient {
 
         List<Map<String, Object>> list = new ArrayList<>(rows.size());
         for (List<Object> row : rows) {
-            Map<String, Object> rowRecord = new LinkedHashMap<>(columns.size());
+            Map<String, Object> rowRecord = LinkedHashMap.newLinkedHashMap(columns.size());
             for (int i = 0; i < columns.size() && i < row.size(); i++) {
                 rowRecord.put(columns.get(i), row.get(i));
             }
