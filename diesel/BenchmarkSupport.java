@@ -14,7 +14,11 @@ public final class BenchmarkSupport {
 
     /** Enables canonical TPC-H SQL rewriting for the current thread only. */
     public static void setCanonicalRewrite(boolean enabled) {
-        CANONICAL_REWRITE.set(enabled);
+        if (enabled) {
+            CANONICAL_REWRITE.set(Boolean.TRUE);
+        } else {
+            CANONICAL_REWRITE.remove();
+        }
     }
 
     public static boolean isCanonicalRewriteEnabled() {

@@ -120,7 +120,11 @@ public final class SequenceManager {
         if (session != null) {
             session.clearSequenceValue(name);
         } else {
-            CURRVAL.get().remove(currKey(name));
+            Map<String, Long> currVals = CURRVAL.get();
+            currVals.remove(currKey(name));
+            if (currVals.isEmpty()) {
+                CURRVAL.remove();
+            }
         }
     }
 

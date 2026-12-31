@@ -35,17 +35,21 @@ final class CurrentUserContext {
     }
 
     static void set(String user, String activeRole, String tenant, Session session) {
-        setThreadLocal(CURRENT, user);
-        setThreadLocal(ACTIVE_ROLE, activeRole);
-        CurrentTenantFunction.setTenant(tenant);
-        setThreadLocal(SESSION, session);
-    }
-
-    private static <T> void setThreadLocal(ThreadLocal<T> local, T value) {
-        if (value == null) {
-            local.remove();
+        if (user == null) {
+            CURRENT.remove();
         } else {
-            local.set(value);
+            CURRENT.set(user);
+        }
+        if (activeRole == null) {
+            ACTIVE_ROLE.remove();
+        } else {
+            ACTIVE_ROLE.set(activeRole);
+        }
+        CurrentTenantFunction.setTenant(tenant);
+        if (session == null) {
+            SESSION.remove();
+        } else {
+            SESSION.set(session);
         }
     }
 
@@ -70,7 +74,11 @@ final class CurrentUserContext {
     }
 
     static void setActiveRole(String role) {
-        setThreadLocal(ACTIVE_ROLE, role);
+        if (role == null) {
+            ACTIVE_ROLE.remove();
+        } else {
+            ACTIVE_ROLE.set(role);
+        }
     }
 
     static String currentTenant() {

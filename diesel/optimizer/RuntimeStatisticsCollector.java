@@ -54,9 +54,9 @@ public final class RuntimeStatisticsCollector {
     }
 
     public static List<RuntimeStats> endQuery() {
-        ACTIVE.set(false);
+        ACTIVE.remove();
         List<RuntimeStats> result = List.copyOf(SAMPLES.get());
-        SAMPLES.get().clear();
+        SAMPLES.remove();
         return result;
     }
 

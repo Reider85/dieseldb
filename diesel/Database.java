@@ -2144,7 +2144,7 @@ public class Database {
                     (System.nanoTime() - start) / 1_000_000L);
             throw e;
         } finally {
-            AUDIT_INNER.set(Boolean.FALSE);
+            AUDIT_INNER.remove();
         }
     }
 
@@ -4379,7 +4379,7 @@ public class Database {
         try {
             return executeQuery(selectSql, transactionId);
         } finally {
-            MV_QUERY_REWRITE_SUPPRESSED.set(Boolean.FALSE);
+            MV_QUERY_REWRITE_SUPPRESSED.remove();
         }
     }
 
@@ -5559,7 +5559,7 @@ public class Database {
             try {
                 refreshMaterializedView(new RefreshMaterializedViewQuery(view.getViewName()), transactionId);
             } finally {
-                MV_REFRESHING.set(Boolean.FALSE);
+                MV_REFRESHING.remove();
             }
         }
     }
@@ -5576,7 +5576,7 @@ public class Database {
             try {
                 refreshMaterializedView(new RefreshMaterializedViewQuery(view.getViewName()));
             } finally {
-                MV_REFRESHING.set(Boolean.FALSE);
+                MV_REFRESHING.remove();
             }
         }
     }

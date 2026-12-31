@@ -1,1 +1,1 @@
-3.7.36 Fix SonarQube S1118: add private constructors to utility classes in 14 files
+3.7.37 Fix SonarQube S5164: clean up ThreadLocal state in 8 files

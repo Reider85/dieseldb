@@ -1587,3 +1587,5 @@ Unreleased: Fix replacement of same-name savepoints retaining stale snapshots an
 3.7.35 Fix SonarQube S6204: use Stream.toList() instead of Collectors.toList() in 9 files
 
 3.7.36 Fix SonarQube S1118: add private constructors to utility classes in 14 files
+
+3.7.37 Fix SonarQube S5164: clean up ThreadLocal state in 8 files

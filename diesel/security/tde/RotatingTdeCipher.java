@@ -67,6 +67,7 @@ public final class RotatingTdeCipher {
     public void dropPrevious() {
         Keys snapshot = keys.get();
         if (snapshot.previous != null) {
+            snapshot.previous.clearThreadCipher();
             keys.set(new Keys(snapshot.current, null));
         }
     }

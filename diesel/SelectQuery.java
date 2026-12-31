@@ -504,6 +504,14 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         return QUERY_MEMORY.get().rowCount;
     }
 
+    /** Drops the previous tracker and starts a fresh one for the query on this thread. */
+    private static void resetQueryMemoryTracking() {
+        QUERY_MEMORY.remove();
+        QueryMemoryTracker tracker = QUERY_MEMORY.get();
+        tracker.reset();
+        tracker.sample(0);
+    }
+
     /**
      * Overrides the result row limit for this query with the value of the
      * MAX_ROWS SQL comment hint. Called by {@link Database} after parsing.
@@ -1180,8 +1188,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         lastIndexOnlyScanCount = 0;
         lastHeapRowReads = 0;
         resultLimitWarningLogged = false;
-        QUERY_MEMORY.get().reset();
-        QUERY_MEMORY.get().sample(0);
+        resetQueryMemoryTracking();
 
         if (!joins.isEmpty()) {
             List<String> tableNames = new ArrayList<>(tables.keySet());
@@ -1404,8 +1411,7 @@ class SelectQuery implements Query<List<Map<String, Object>>> {
         lastIndexOnlyScanCount = 0;
         lastHeapRowReads = 0;
         resultLimitWarningLogged = false;
-        QUERY_MEMORY.get().reset();
-        QUERY_MEMORY.get().sample(0);
+        resetQueryMemoryTracking();
 
         // Prompt 82: initialise adaptive execution state from the learned plan cache.
         // Skip entirely for single-table queries (no joins = no replanning possible).

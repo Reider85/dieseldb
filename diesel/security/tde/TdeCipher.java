@@ -43,6 +43,14 @@ public final class TdeCipher {
         });
     }
 
+    /**
+     * Drops the cipher cached for the current thread. The next encrypt/decrypt
+     * on this thread lazily creates a new one; call when a key is retired.
+     */
+    public void clearThreadCipher() {
+        ciphers.remove();
+    }
+
     /** Returns a fresh random IV for one page. */
     public byte[] newIv() {
         byte[] iv = new byte[IV_LENGTH];
