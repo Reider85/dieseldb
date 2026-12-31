@@ -9,6 +9,7 @@ import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.zip.CRC32;
 
 /**
@@ -77,6 +78,30 @@ public final class WireProtocol {
      * @param compressed whether the payload is compressed
      */
     public record Frame(MessageType type, byte[] payload, boolean compressed) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof Frame other
+                    && compressed == other.compressed
+                    && Objects.equals(type, other.type)
+                    && Arrays.equals(payload, other.payload);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(type, compressed);
+            result = 31 * result + Arrays.hashCode(payload);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "Frame[type=" + type
+                    + ", payload=" + Arrays.toString(payload)
+                    + ", compressed=" + compressed + "]";
+        }
     }
 
     /**

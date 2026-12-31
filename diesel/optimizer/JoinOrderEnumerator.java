@@ -1,6 +1,7 @@
 package diesel.optimizer;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -20,7 +21,27 @@ public final class JoinOrderEnumerator {
         return new JoinOrderEnumerator(JoinCostModel.fromConfig());
     }
 
-    private record RowCounts(long firstRows, long[] rows) {}
+    private record RowCounts(long firstRows, long[] rows) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof RowCounts other
+                    && firstRows == other.firstRows
+                    && Arrays.equals(rows, other.rows);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Long.hashCode(firstRows) + Arrays.hashCode(rows);
+        }
+
+        @Override
+        public String toString() {
+            return "RowCounts[firstRows=" + firstRows + ", rows=" + Arrays.toString(rows) + "]";
+        }
+    }
 
     public List<String> enumerate(String firstTable, List<String> tables, Map<String, Long> rowCounts,
                                   Map<String, Long> distinctCounts, List<JoinEdge> edges) {
@@ -65,6 +86,42 @@ public final class JoinOrderEnumerator {
     private record RelaxContext(List<String> tables, Map<String, Long> distinctCounts,
                                 List<JoinEdge> edges, String firstTable, RowCounts counts,
                                 double[] best, int[] last, int[] previous) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof RelaxContext other
+                    && Objects.equals(tables, other.tables)
+                    && Objects.equals(distinctCounts, other.distinctCounts)
+                    && Objects.equals(edges, other.edges)
+                    && Objects.equals(firstTable, other.firstTable)
+                    && Objects.equals(counts, other.counts)
+                    && Arrays.equals(best, other.best)
+                    && Arrays.equals(last, other.last)
+                    && Arrays.equals(previous, other.previous);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(tables, distinctCounts, edges, firstTable, counts);
+            result = 31 * result + Arrays.hashCode(best);
+            result = 31 * result + Arrays.hashCode(last);
+            result = 31 * result + Arrays.hashCode(previous);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "RelaxContext[tables=" + tables
+                    + ", distinctCounts=" + distinctCounts
+                    + ", edges=" + edges
+                    + ", firstTable=" + firstTable
+                    + ", counts=" + counts
+                    + ", best=" + Arrays.toString(best)
+                    + ", last=" + Arrays.toString(last)
+                    + ", previous=" + Arrays.toString(previous) + "]";
+        }
     }
 
     private void relaxTransitions(RelaxContext ctx, int limit) {

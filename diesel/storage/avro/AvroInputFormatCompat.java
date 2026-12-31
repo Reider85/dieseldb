@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.TreeMap;
 import diesel.ConfigKeys;
@@ -163,6 +164,37 @@ public final class AvroInputFormatCompat {
                 n += b.payloadSize();
             }
             return n;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof FileLayout other
+                    && headerSize == other.headerSize
+                    && fileSize == other.fileSize
+                    && Objects.equals(schema, other.schema)
+                    && Objects.equals(codecName, other.codecName)
+                    && Arrays.equals(syncMarker, other.syncMarker)
+                    && Objects.equals(blocks, other.blocks);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(schema, codecName, headerSize, blocks, fileSize);
+            result = 31 * result + Arrays.hashCode(syncMarker);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "FileLayout[schema=" + schema
+                    + ", codecName=" + codecName
+                    + ", syncMarker=" + Arrays.toString(syncMarker)
+                    + ", headerSize=" + headerSize
+                    + ", blocks=" + blocks
+                    + ", fileSize=" + fileSize + "]";
         }
     }
 

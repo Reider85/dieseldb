@@ -1591,3 +1591,5 @@ Unreleased: Fix replacement of same-name savepoints retaining stale snapshots an
 3.7.37 Fix SonarQube S5164: clean up ThreadLocal state in 8 files
 
 3.7.38 Fix SonarQube S6485: use capacity factory methods for hash collections in 10 files
+
+3.7.39 Fix SonarQube S6218: override equals/hashCode/toString in 20 records with array fields

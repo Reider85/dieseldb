@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Properties;
 import diesel.ConfigKeys;
 
@@ -85,6 +86,30 @@ public record AvroSyncMarkerManager(boolean validateStrict, boolean createBackup
      *                   header marker and the trailing flush marker
      */
     public record SyncMarkerInfo(byte[] marker, long fileOffset, int blockIndex) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof SyncMarkerInfo other
+                    && fileOffset == other.fileOffset
+                    && blockIndex == other.blockIndex
+                    && Arrays.equals(marker, other.marker);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(fileOffset, blockIndex);
+            result = 31 * result + Arrays.hashCode(marker);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "SyncMarkerInfo[marker=" + Arrays.toString(marker)
+                    + ", fileOffset=" + fileOffset
+                    + ", blockIndex=" + blockIndex + "]";
+        }
     }
 
     /**
@@ -126,6 +151,41 @@ public record AvroSyncMarkerManager(boolean validateStrict, boolean createBackup
     public record RecoveryResult(File file, boolean truncated, int blocksRecovered,
                                  long recordsRecovered, byte[] lastValidMarker,
                                  long truncatedAt, boolean backupCreated, List<String> warnings) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof RecoveryResult other
+                    && truncated == other.truncated
+                    && blocksRecovered == other.blocksRecovered
+                    && recordsRecovered == other.recordsRecovered
+                    && truncatedAt == other.truncatedAt
+                    && backupCreated == other.backupCreated
+                    && Objects.equals(file, other.file)
+                    && Arrays.equals(lastValidMarker, other.lastValidMarker)
+                    && Objects.equals(warnings, other.warnings);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(file, truncated, blocksRecovered, recordsRecovered,
+                    truncatedAt, backupCreated, warnings);
+            result = 31 * result + Arrays.hashCode(lastValidMarker);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "RecoveryResult[file=" + file
+                    + ", truncated=" + truncated
+                    + ", blocksRecovered=" + blocksRecovered
+                    + ", recordsRecovered=" + recordsRecovered
+                    + ", lastValidMarker=" + Arrays.toString(lastValidMarker)
+                    + ", truncatedAt=" + truncatedAt
+                    + ", backupCreated=" + backupCreated
+                    + ", warnings=" + warnings + "]";
+        }
     }
 
     /** Whether strict validation is enabled. */
@@ -326,6 +386,26 @@ public record AvroSyncMarkerManager(boolean validateStrict, boolean createBackup
 
     /** Header anchor: the header's sync marker and the offset of the first block. */
     private record HeaderProbe(byte[] sync, long headerEnd) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof HeaderProbe other
+                    && headerEnd == other.headerEnd
+                    && Arrays.equals(sync, other.sync);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Long.hashCode(headerEnd) + Arrays.hashCode(sync);
+        }
+
+        @Override
+        public String toString() {
+            return "HeaderProbe[sync=" + Arrays.toString(sync)
+                    + ", headerEnd=" + headerEnd + "]";
+        }
     }
 
     /** A data block whose payload and trailing sync marker were fully read. */
@@ -521,6 +601,40 @@ public record AvroSyncMarkerManager(boolean validateStrict, boolean createBackup
     private record SyncMarkerCheckSpec(FileChannel ch, long headerPos, long syncPos,
                                        long fileLen, byte[] sync, File avroFile,
                                        long pos, boolean strict) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof SyncMarkerCheckSpec other
+                    && headerPos == other.headerPos
+                    && syncPos == other.syncPos
+                    && fileLen == other.fileLen
+                    && pos == other.pos
+                    && strict == other.strict
+                    && Objects.equals(ch, other.ch)
+                    && Arrays.equals(sync, other.sync)
+                    && Objects.equals(avroFile, other.avroFile);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(ch, headerPos, syncPos, fileLen, avroFile, pos, strict);
+            result = 31 * result + Arrays.hashCode(sync);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "SyncMarkerCheckSpec[ch=" + ch
+                    + ", headerPos=" + headerPos
+                    + ", syncPos=" + syncPos
+                    + ", fileLen=" + fileLen
+                    + ", sync=" + Arrays.toString(sync)
+                    + ", avroFile=" + avroFile
+                    + ", pos=" + pos
+                    + ", strict=" + strict + "]";
+        }
     }
 
     private BlockScanResult verifyBlockSyncMarker(SyncMarkerCheckSpec args) throws IOException {

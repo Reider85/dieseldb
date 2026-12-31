@@ -6,10 +6,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import org.slf4j.Logger;
@@ -69,6 +71,26 @@ public class JsonlDeltaManager {
      * {@code remove(int)} on a pending-row delete (was two ArrayList shifts).
      */
     private record PendingRow(Object[] row, boolean[] presence) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof PendingRow other
+                    && Arrays.deepEquals(row, other.row)
+                    && Arrays.equals(presence, other.presence);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Arrays.deepHashCode(row) + Arrays.hashCode(presence);
+        }
+
+        @Override
+        public String toString() {
+            return "PendingRow[row=" + Arrays.deepToString(row)
+                    + ", presence=" + Arrays.toString(presence) + "]";
+        }
     }
 
     public JsonlDeltaManager(double compactionThreshold) {

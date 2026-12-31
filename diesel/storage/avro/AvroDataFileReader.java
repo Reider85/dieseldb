@@ -31,6 +31,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -200,7 +201,36 @@ public final class AvroDataFileReader implements Closeable {
      * Parsed head of an Avro object-container file.
      */
     private record Header(Schema writerSchema, String codecName, byte[] syncMarker,
-                          long headerEndPos, AvroFileHeader fileHeader) { }
+                          long headerEndPos, AvroFileHeader fileHeader) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof Header other
+                    && headerEndPos == other.headerEndPos
+                    && Objects.equals(writerSchema, other.writerSchema)
+                    && Objects.equals(codecName, other.codecName)
+                    && Arrays.equals(syncMarker, other.syncMarker)
+                    && Objects.equals(fileHeader, other.fileHeader);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(writerSchema, codecName, headerEndPos, fileHeader);
+            result = 31 * result + Arrays.hashCode(syncMarker);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "Header[writerSchema=" + writerSchema
+                    + ", codecName=" + codecName
+                    + ", syncMarker=" + Arrays.toString(syncMarker)
+                    + ", headerEndPos=" + headerEndPos
+                    + ", fileHeader=" + fileHeader + "]";
+        }
+    }
 
     private static Header parseHeader(File avroFile) throws IOException {
         try (CountingInputStream cin = new CountingInputStream(new BufferedInputStream(

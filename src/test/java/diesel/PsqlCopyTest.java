@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +37,26 @@ class PsqlCopyTest {
     private record Msg(byte type, byte[] payload) {
         String tag() {
             return new String(payload, StandardCharsets.UTF_8).replace("\0", "");
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof Msg other
+                    && type == other.type
+                    && Arrays.equals(payload, other.payload);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Byte.hashCode(type) + Arrays.hashCode(payload);
+        }
+
+        @Override
+        public String toString() {
+            return "Msg[type=" + type + ", payload=" + Arrays.toString(payload) + "]";
         }
     }
 

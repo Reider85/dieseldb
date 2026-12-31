@@ -7,8 +7,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.UUID;
 
@@ -49,6 +51,41 @@ public final class DelimitedByteParser {
                                List<String> columns, Map<String, Class<?>> columnTypes,
                                int[] columnMapping, byte delimiter, byte quoteChar,
                                String fileName) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof ParseContext other
+                    && delimiter == other.delimiter
+                    && quoteChar == other.quoteChar
+                    && Arrays.equals(bytes, other.bytes)
+                    && Objects.equals(charset, other.charset)
+                    && Objects.equals(columns, other.columns)
+                    && Objects.equals(columnTypes, other.columnTypes)
+                    && Arrays.equals(columnMapping, other.columnMapping)
+                    && Objects.equals(fileName, other.fileName);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(charset, columns, columnTypes, delimiter, quoteChar, fileName);
+            result = 31 * result + Arrays.hashCode(bytes);
+            result = 31 * result + Arrays.hashCode(columnMapping);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "ParseContext[bytes=" + Arrays.toString(bytes)
+                    + ", charset=" + charset
+                    + ", columns=" + columns
+                    + ", columnTypes=" + columnTypes
+                    + ", columnMapping=" + Arrays.toString(columnMapping)
+                    + ", delimiter=" + delimiter
+                    + ", quoteChar=" + quoteChar
+                    + ", fileName=" + fileName + "]";
+        }
     }
 
     /**

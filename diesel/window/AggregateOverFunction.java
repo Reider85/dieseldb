@@ -4,6 +4,7 @@ import diesel.SqlKeywords;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,31 @@ public final class AggregateOverFunction implements WindowFunction {
     }
 
     private record PrefixArrays(BigDecimal[] prefix, int[] valueCounts, int[] numericCounts) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof PrefixArrays other
+                    && Arrays.equals(prefix, other.prefix)
+                    && Arrays.equals(valueCounts, other.valueCounts)
+                    && Arrays.equals(numericCounts, other.numericCounts);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Arrays.hashCode(prefix);
+            result = 31 * result + Arrays.hashCode(valueCounts);
+            result = 31 * result + Arrays.hashCode(numericCounts);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "PrefixArrays[prefix=" + Arrays.toString(prefix)
+                    + ", valueCounts=" + Arrays.toString(valueCounts)
+                    + ", numericCounts=" + Arrays.toString(numericCounts) + "]";
+        }
     }
 
     @Override

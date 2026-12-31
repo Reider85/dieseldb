@@ -2,7 +2,9 @@ package diesel.wal;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -470,5 +472,35 @@ public final class GroupCommitCoordinator implements AutoCloseable, DynamicMBean
         byte[] before,
         byte[] after,
         CompletableFuture<WALEntry> future
-    ) {}
+    ) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof GroupCommitRequest other
+                    && txid == other.txid
+                    && op == other.op
+                    && Arrays.equals(before, other.before)
+                    && Arrays.equals(after, other.after)
+                    && Objects.equals(future, other.future);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(txid, op, future);
+            result = 31 * result + Arrays.hashCode(before);
+            result = 31 * result + Arrays.hashCode(after);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "GroupCommitRequest[txid=" + txid
+                    + ", op=" + op
+                    + ", before=" + Arrays.toString(before)
+                    + ", after=" + Arrays.toString(after)
+                    + ", future=" + future + "]";
+        }
+    }
 }

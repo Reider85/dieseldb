@@ -4319,6 +4319,47 @@ class QueryParser {
                                boolean isPrimaryKey, boolean hasSequence, String collation,
                                boolean notNull, String defaultExpression,
                                String notNullName, String defaultName) {
+            @Override
+            public boolean equals(Object o) {
+                if (this == o) {
+                    return true;
+                }
+                return o instanceof ColumnParseSpec other
+                        && isPrimaryKey == other.isPrimaryKey
+                        && hasSequence == other.hasSequence
+                        && notNull == other.notNull
+                        && Objects.equals(colName, other.colName)
+                        && Objects.equals(type, other.type)
+                        && Objects.equals(constraints, other.constraints)
+                        && Arrays.equals(colParts, other.colParts)
+                        && Objects.equals(collation, other.collation)
+                        && Objects.equals(defaultExpression, other.defaultExpression)
+                        && Objects.equals(notNullName, other.notNullName)
+                        && Objects.equals(defaultName, other.defaultName);
+            }
+
+            @Override
+            public int hashCode() {
+                int result = Objects.hash(colName, type, constraints, isPrimaryKey, hasSequence,
+                        collation, notNull, defaultExpression, notNullName, defaultName);
+                result = 31 * result + Arrays.hashCode(colParts);
+                return result;
+            }
+
+            @Override
+            public String toString() {
+                return "ColumnParseSpec[colName=" + colName
+                        + ", type=" + type
+                        + ", constraints=" + constraints
+                        + ", colParts=" + Arrays.toString(colParts)
+                        + ", isPrimaryKey=" + isPrimaryKey
+                        + ", hasSequence=" + hasSequence
+                        + ", collation=" + collation
+                        + ", notNull=" + notNull
+                        + ", defaultExpression=" + defaultExpression
+                        + ", notNullName=" + notNullName
+                        + ", defaultName=" + defaultName + "]";
+            }
         }
 
         ColumnParseResult(ColumnParseSpec spec) {
@@ -6350,6 +6391,47 @@ LOGGER.error("Несбалансированные скобки в запрос�
                                  Map<String, Class<?>> combinedColumnTypes, Map<String, String> tableAliases,
                                  List<JoinInfo> joins, String tableName, JoinType joinType,
                                  List<Condition> onConditions) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof CrossJoinSpec other
+                    && Objects.equals(joinTableName, other.joinTableName)
+                    && Objects.equals(joinTableAlias, other.joinTableAlias)
+                    && Objects.equals(joinPart, other.joinPart)
+                    && Arrays.equals(joinTableTokens, other.joinTableTokens)
+                    && Objects.equals(database, other.database)
+                    && Objects.equals(combinedColumnTypes, other.combinedColumnTypes)
+                    && Objects.equals(tableAliases, other.tableAliases)
+                    && Objects.equals(joins, other.joins)
+                    && Objects.equals(tableName, other.tableName)
+                    && joinType == other.joinType
+                    && Objects.equals(onConditions, other.onConditions);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(joinTableName, joinTableAlias, joinPart, database,
+                    combinedColumnTypes, tableAliases, joins, tableName, joinType, onConditions);
+            result = 31 * result + Arrays.hashCode(joinTableTokens);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "CrossJoinSpec[joinTableName=" + joinTableName
+                    + ", joinTableAlias=" + joinTableAlias
+                    + ", joinPart=" + joinPart
+                    + ", joinTableTokens=" + Arrays.toString(joinTableTokens)
+                    + ", database=" + database
+                    + ", combinedColumnTypes=" + combinedColumnTypes
+                    + ", tableAliases=" + tableAliases
+                    + ", joins=" + joins
+                    + ", tableName=" + tableName
+                    + ", joinType=" + joinType
+                    + ", onConditions=" + onConditions + "]";
+        }
     }
 
     private void processCrossJoin(CrossJoinSpec args) {
@@ -6379,6 +6461,48 @@ LOGGER.error("Несбалансированные скобки в запрос�
                                     Map<String, Class<?>> combinedColumnTypes,
                                     Map<String, String> tableAliases, List<JoinInfo> joins,
                                     JoinType joinType) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof StandardJoinSpec other
+                    && Objects.equals(joinTableName, other.joinTableName)
+                    && Objects.equals(joinTableAlias, other.joinTableAlias)
+                    && Objects.equals(joinTypeStr, other.joinTypeStr)
+                    && Arrays.equals(joinTableTokens, other.joinTableTokens)
+                    && Objects.equals(tableName, other.tableName)
+                    && Objects.equals(tableAndJoinsOriginal, other.tableAndJoinsOriginal)
+                    && Objects.equals(database, other.database)
+                    && Objects.equals(combinedColumnTypes, other.combinedColumnTypes)
+                    && Objects.equals(tableAliases, other.tableAliases)
+                    && Objects.equals(joins, other.joins)
+                    && joinType == other.joinType;
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Objects.hash(joinTableName, joinTableAlias, joinTypeStr, tableName,
+                    tableAndJoinsOriginal, database, combinedColumnTypes, tableAliases,
+                    joins, joinType);
+            result = 31 * result + Arrays.hashCode(joinTableTokens);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return "StandardJoinSpec[joinTableName=" + joinTableName
+                    + ", joinTableAlias=" + joinTableAlias
+                    + ", joinTypeStr=" + joinTypeStr
+                    + ", joinTableTokens=" + Arrays.toString(joinTableTokens)
+                    + ", tableName=" + tableName
+                    + ", tableAndJoinsOriginal=" + tableAndJoinsOriginal
+                    + ", database=" + database
+                    + ", combinedColumnTypes=" + combinedColumnTypes
+                    + ", tableAliases=" + tableAliases
+                    + ", joins=" + joins
+                    + ", joinType=" + joinType + "]";
+        }
     }
 
     private void processStandardJoin(StandardJoinSpec args) {

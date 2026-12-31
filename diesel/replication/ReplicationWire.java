@@ -85,6 +85,25 @@ public final class ReplicationWire {
 
     /** One decoded frame: message type plus payload bytes (possibly empty). */
     public record Frame(int type, byte[] payload) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof Frame other
+                    && type == other.type
+                    && Arrays.equals(payload, other.payload);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Integer.hashCode(type) + Arrays.hashCode(payload);
+        }
+
+        @Override
+        public String toString() {
+            return "Frame[type=" + type + ", payload=" + Arrays.toString(payload) + "]";
+        }
     }
 
     /**
@@ -201,6 +220,25 @@ public final class ReplicationWire {
 
     /** One file delivered by the base backup protocol. */
     public record BackupFile(String name, byte[] content) {
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            return o instanceof BackupFile other
+                    && Objects.equals(name, other.name)
+                    && Arrays.equals(content, other.content);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Objects.hashCode(name) + Arrays.hashCode(content);
+        }
+
+        @Override
+        public String toString() {
+            return "BackupFile[name=" + name + ", content=" + Arrays.toString(content) + "]";
+        }
     }
 
     private static void writeInt(byte[] target, int offset, int value) {
