@@ -3802,6 +3802,9 @@ public class Database {
             } catch (Exception e) {
                 activeTransactions.remove(transactionId);
                 txStatusTracker.markAborted(transaction.getTxid());
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
                 throw new TransactionException("BULK INSERT transaction begin failed due to WAL error: "
                         + e.getMessage());
             }
@@ -3880,6 +3883,9 @@ public class Database {
             } catch (Exception e) {
                 activeTransactions.remove(newTransactionId);
                 txStatusTracker.markAborted(txid);
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
                 throw new TransactionException("Transaction begin failed due to WAL error: " + e.getMessage());
             }
         }
@@ -3960,6 +3966,9 @@ public class Database {
             final Exception finalE = e;
             LOGGER.error("WAL commit failed for txid={}, aborting transaction: {}", txid, finalE.getMessage());
             abortCommit(currentTransaction, transactionId);
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             throw new TransactionException("Transaction commit failed due to WAL error: " + e.getMessage());
         }
     }
@@ -4164,6 +4173,9 @@ public class Database {
                     asyncWALWriter.appendAsync(currentTransaction.getTxid(), WALOpcode.ABORT, null, null).get();
                 } catch (Exception e) {
                     LOGGER.warn("WAL ABORT record failed (rollback continues): " + e.getMessage());
+                    if (e instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                    }
                 }
             }
         }
@@ -4207,6 +4219,9 @@ public class Database {
             } catch (Exception e) {
                 LOGGER.warn("WAL SAVEPOINT record failed: " + e.getMessage());
                 // Continue: savepoint created in memory and undo log
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }
         
@@ -4252,6 +4267,9 @@ public class Database {
             } catch (Exception e) {
                 LOGGER.warn("WAL RELEASE_SAVEPOINT records failed: " + e.getMessage());
                 // Continue: savepoint stack updated in memory
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }
         
@@ -4279,6 +4297,9 @@ public class Database {
             } catch (Exception e) {
                 LOGGER.warn("WAL RELEASE_SAVEPOINT records failed: " + e.getMessage());
                 // Continue: savepoint stack updated in memory
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }
         
@@ -4999,6 +5020,9 @@ public class Database {
                 asyncWALWriter.appendAsync(transaction.getTxid(), WALOpcode.PREPARE, null,
                         gid.getBytes(StandardCharsets.UTF_8)).get();
             } catch (Exception e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
                 throw new TransactionException("Transaction prepare failed due to WAL error: " + e.getMessage());
             }
         }
@@ -9084,6 +9108,9 @@ public class Database {
             asyncWALWriter.appendAsync(holderTxid, WALOpcode.ABORT, null, null).get();
         } catch (Exception e) {
             LOGGER.warn("WAL ABORT record failed (wound holder rollback continues): " + e.getMessage());
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
