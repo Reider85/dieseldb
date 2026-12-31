@@ -155,9 +155,10 @@ class QueryParser {
     private static final Pattern CTE_START_PATTERN = Pattern.compile(
             "^WITH\\s+(?:RECURSIVE\\s+)?(?:\"[^\"]*\"|[A-Z_]\\w*)\\s+AS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(",
             Pattern.CASE_INSENSITIVE);
-    // Scoped case-insensitive flag avoids duplicating A-Z and a-z ranges (java:S5869)
-    // while preserving the original match set in both case-sensitive and case-insensitive regexes.
-    private static final String SIMPLE_IDENTIFIER_PATTERN = "(?i:[A-Z_])\\w*";
+    // POSIX ASCII alpha class avoids duplicating A-Z and a-z ranges (java:S5869) and needs no
+    // non-capturing group (java:S6395), preserving the exact match set in both case-sensitive
+    // and case-insensitive regexes.
+    private static final String SIMPLE_IDENTIFIER_PATTERN = "[\\p{Alpha}_]\\w*";
     private static final String IDENTIFIER_PATTERN = "(?:" + QUOTED_IDENTIFIER_PATTERN + "|" + SIMPLE_IDENTIFIER_PATTERN + ")";
     private static final String QUALIFIED_IDENTIFIER_PATTERN = IDENTIFIER_PATTERN + "(?:\\." + IDENTIFIER_PATTERN + ")*+";
     private static final Pattern CREATE_TRIGGER_PATTERN = Pattern.compile(
@@ -210,9 +211,9 @@ class QueryParser {
     private static final Pattern TABLE_CLAUSE_TRUNCATOR_PATTERN = Pattern.compile("(?i)\\b(?:WHERE|GROUP\\s+BY|ORDER\\s+BY|LIMIT|OFFSET|HAVING)\\b");
     private static final Pattern JOIN_PART_CLAUSE_PATTERN = Pattern.compile("(?i)\\s+(WHERE|LIMIT|OFFSET|ORDER BY|GROUP BY|$)\\b");
     private static final Pattern ORDER_BY_LIMIT_PATTERN = Pattern.compile("(?i)\\s*(?:LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?|OFFSET\\s+\\d+)\\s*$", Pattern.DOTALL);
-    private static final Pattern LIMIT_VALUE_PATTERN = Pattern.compile("^\\s*(\\d+)\\s*(?:(?:\\s+OFFSET\\s+\\d+)|(?:\\s*;\\s*)?\\s*$)");
+    private static final Pattern LIMIT_VALUE_PATTERN = Pattern.compile("^\\s*(\\d+)\\s*(?:\\s+OFFSET\\s+\\d+|(?:\\s*;\\s*)?\\s*$)");
     private static final Pattern OFFSET_TAIL_PATTERN = Pattern.compile("(?i)\\s+OFFSET\\s+(\\d+)");
-    private static final Pattern OFFSET_VALUE_PATTERN = Pattern.compile("^\\s*(\\d+)\\s*(?:(?:\\s*;\\s*)?\\s*$)");
+    private static final Pattern OFFSET_VALUE_PATTERN = Pattern.compile("^\\s*(\\d+)\\s*(?:\\s*;\\s*)?\\s*$");
     private static final Pattern ON_CONFLICT_CLAUSE_PATTERN = Pattern.compile(
             "(?is)^ON\\s+CONFLICT(?:\\s*\\(\\s*([^)]+?)\\s*\\)|\\s+ON\\s+CONSTRAINT\\s+([\\w\"]+))?\\s+DO\\s+(.+)$");
     private static final Pattern DO_UPDATE_SET_PATTERN = Pattern.compile("(?is)^UPDATE\\s+SET\\s+(.+)$");

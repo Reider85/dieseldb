@@ -6,7 +6,7 @@
 
     <groupId>com.dieseldb</groupId>
     <artifactId>dieseldb</artifactId>
-<version>3.7.39</version>
+<version>3.7.40</version>
     <packaging>jar</packaging>
 
     <licenses>

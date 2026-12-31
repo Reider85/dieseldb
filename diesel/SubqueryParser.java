@@ -868,7 +868,7 @@ public class SubqueryParser {
 
     private Integer[] parseLimitOffset(String tableAndJoins, int limitIndex) {
         String afterLimit = tableAndJoins.substring(limitIndex + 5).trim();
-        Pattern limitPattern = Pattern.compile("^\\s*(\\d+)\\s*(?:(?:\\s+OFFSET\\s+)|(?:\\s*;\\s*)?\\s*$)");
+        Pattern limitPattern = Pattern.compile("^\\s*(\\d+)\\s*(?:\\s+OFFSET\\s+|(?:\\s*;\\s*)?\\s*$)");
         Matcher limitMatcher = limitPattern.matcher(afterLimit);
         if (!limitMatcher.find()) {
             return new Integer[]{null, null};
@@ -876,7 +876,7 @@ public class SubqueryParser {
         Integer limit = Integer.parseInt(limitMatcher.group(1));
         Integer offset = null;
         String remaining = afterLimit.substring(limitMatcher.end()).trim();
-        Pattern offsetPattern = Pattern.compile("(?i)^OFFSET\\s+(\\d+)\\s*(?:(?:\\s*;\\s*)?\\s*$)");
+        Pattern offsetPattern = Pattern.compile("(?i)^OFFSET\\s+(\\d+)\\s*(?:\\s*;\\s*)?\\s*$");
         Matcher offsetMatcher = offsetPattern.matcher(remaining);
         if (offsetMatcher.find()) {
             offset = Integer.parseInt(offsetMatcher.group(1));
