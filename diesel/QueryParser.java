@@ -2591,6 +2591,65 @@ class QueryParser {
         return new AlterStatusQuery();
     }
 
+    /*
+     * Named-group patterns for ALTER TABLE / VALIDATE CONSTRAINT are declared
+     * before their parsing methods so that SonarQube java:S5860 can resolve
+     * matcher.group("name") calls to these regular expressions.
+     */
+    private static final java.util.regex.Pattern ALTER_RLS_PATTERN = java.util.regex.Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>\"[^\"]*\"|[A-Z_]\\w*)"
+            + "\\s+(?<action>ENABLE|DISABLE)\\s+ROW\\s+LEVEL\\s+SECURITY\\s*$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /**
+     * ADD COLUMN grammar (prompt4 #39): action clause plus an optional tail of
+     * {@code KEY=VALUE} options (ALGORITHM=, LOCK=) separated by commas and/or
+     * spaces in any order. Possessive quantifiers avoid catastrophic
+     * backtracking (S5998).
+     */
+    private static final java.util.regex.Pattern ALTER_ADD_PATTERN = java.util.regex.Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+ADD\\s+COLUMN\\s+(?<column>[^\\s,]+)"
+            + "\\s+(?<type>[A-Z_]+)(?<opts>.*)$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** DROP COLUMN grammar (#39; CASCADE/RESTRICT since #149) plus optional KEY=VALUE options. */
+    private static final java.util.regex.Pattern ALTER_DROP_PATTERN = java.util.regex.Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+DROP\\s+COLUMN\\s+(?<column>[^\\s,]+)"
+            + "(?:\\s+(?<behavior>CASCADE|RESTRICT))?(?<opts>.*)$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /**
+     * EXCHANGE PARTITION grammar (prompt4 #65): metadata/data swap between a
+     * partition of the target table and a whole external table.
+     */
+    private static final java.util.regex.Pattern ALTER_EXCHANGE_PATTERN = java.util.regex.Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+EXCHANGE\\s+PARTITION\\s+(?<partition>[^\\s,]+)"
+            + "\\s+WITH\\s+TABLE\\s+(?<other>[^\\s,]+)\\s*;?\\s*$",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern ALTER_VALIDATE_CONSTRAINT_PATTERN = Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+VALIDATE\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern ALTER_DROP_CONSTRAINT_PATTERN = Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+DROP\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)"
+            + "(?:\\s+(?<behavior>CASCADE|RESTRICT))?\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern VALIDATE_CONSTRAINT_PATTERN = Pattern.compile(
+            "^VALIDATE\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)\\s*;?\\s*$", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern ALTER_ADD_FOREIGN_KEY_PATTERN = Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+ADD\\s+(?:CONSTRAINT\\s+(?<name>[\\w\"]+)\\s+)?"
+            + "FOREIGN\\s+KEY\\s*\\(\\s*(?<column>[^)\\s,]+)\\s*\\)\\s*REFERENCES\\s+(?<parent>[\\w\"]+)\\s*"
+            + "\\(\\s*(?<parentColumn>[^)\\s,]+)\\s*\\)(?<actions>.*)$",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern ALTER_ADD_CHECK_PATTERN = Pattern.compile(
+            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+ADD\\s+(?:CONSTRAINT\\s+(?<name>[\\w\"]+)\\s+)?"
+            + "CHECK\\s*\\((?<expr>.*)\\)\\s*;?\\s*$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
     private Query<?> parseValidateConstraintQuery(String normalized) {
         Matcher matcher = VALIDATE_CONSTRAINT_PATTERN.matcher(normalized.trim());
         if (!matcher.matches()) {
@@ -2660,64 +2719,10 @@ class QueryParser {
                  + " or ALTER TABLE <t> ENABLE|DISABLE ROW LEVEL SECURITY");
     }
 
-    private static final java.util.regex.Pattern ALTER_RLS_PATTERN = java.util.regex.Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>\"[^\"]*\"|[A-Z_]\\w*)"
-            + "\\s+(?<action>ENABLE|DISABLE)\\s+ROW\\s+LEVEL\\s+SECURITY\\s*$",
-            java.util.regex.Pattern.CASE_INSENSITIVE);
-
-    /**
-     * ADD COLUMN grammar (prompt4 #39): action clause plus an optional tail of
-     * {@code KEY=VALUE} options (ALGORITHM=, LOCK=) separated by commas and/or
-     * spaces in any order. Possessive quantifiers avoid catastrophic
-     * backtracking (S5998).
-     */
-    private static final java.util.regex.Pattern ALTER_ADD_PATTERN = java.util.regex.Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+ADD\\s+COLUMN\\s+(?<column>[^\\s,]+)"
-            + "\\s+(?<type>[A-Z_]+)(?<opts>.*)$",
-            java.util.regex.Pattern.CASE_INSENSITIVE);
-
-    /** DROP COLUMN grammar (#39; CASCADE/RESTRICT since #149) plus optional KEY=VALUE options. */
-    private static final java.util.regex.Pattern ALTER_DROP_PATTERN = java.util.regex.Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+DROP\\s+COLUMN\\s+(?<column>[^\\s,]+)"
-            + "(?:\\s+(?<behavior>CASCADE|RESTRICT))?(?<opts>.*)$",
-            java.util.regex.Pattern.CASE_INSENSITIVE);
-
     /** Trailing CASCADE/RESTRICT after the ALGORITHM/LOCK options is also accepted. */
     private static final java.util.regex.Pattern ALTER_COLUMN_BEHAVIOR_TAIL_PATTERN =
             java.util.regex.Pattern.compile("\\s+(CASCADE|RESTRICT)\\s*$",
                     java.util.regex.Pattern.CASE_INSENSITIVE);
-
-    /**
-     * EXCHANGE PARTITION grammar (prompt4 #65): metadata/data swap between a
-     * partition of the target table and a whole external table.
-     */
-    private static final java.util.regex.Pattern ALTER_EXCHANGE_PATTERN = java.util.regex.Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+EXCHANGE\\s+PARTITION\\s+(?<partition>[^\\s,]+)"
-            + "\\s+WITH\\s+TABLE\\s+(?<other>[^\\s,]+)\\s*;?\\s*$",
-            java.util.regex.Pattern.CASE_INSENSITIVE);
-
-    private static final Pattern ALTER_VALIDATE_CONSTRAINT_PATTERN = Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+VALIDATE\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)\\s*;?\\s*$",
-            Pattern.CASE_INSENSITIVE);
-
-    private static final Pattern ALTER_DROP_CONSTRAINT_PATTERN = Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+DROP\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)"
-            + "(?:\\s+(?<behavior>CASCADE|RESTRICT))?\\s*;?\\s*$",
-            Pattern.CASE_INSENSITIVE);
-
-    private static final Pattern VALIDATE_CONSTRAINT_PATTERN = Pattern.compile(
-            "^VALIDATE\\s+CONSTRAINT\\s+(?<name>[\\w\"]+)\\s*;?\\s*$", Pattern.CASE_INSENSITIVE);
-
-    private static final Pattern ALTER_ADD_FOREIGN_KEY_PATTERN = Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+ADD\\s+(?:CONSTRAINT\\s+(?<name>[\\w\"]+)\\s+)?"
-            + "FOREIGN\\s+KEY\\s*\\(\\s*(?<column>[^)\\s,]+)\\s*\\)\\s*REFERENCES\\s+(?<parent>[\\w\"]+)\\s*"
-            + "\\(\\s*(?<parentColumn>[^)\\s,]+)\\s*\\)(?<actions>.*)$",
-            Pattern.CASE_INSENSITIVE);
-
-    private static final Pattern ALTER_ADD_CHECK_PATTERN = Pattern.compile(
-            "^ALTER\\s+TABLE\\s+(?<table>[^\\s,]+)\\s+ADD\\s+(?:CONSTRAINT\\s+(?<name>[\\w\"]+)\\s+)?"
-            + "CHECK\\s*\\((?<expr>.*)\\)\\s*;?\\s*$",
-            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private static final Pattern FOREIGN_KEY_DEFINITION_PATTERN = Pattern.compile(
             "(?:CONSTRAINT\\s+(?<name>[\\w\"]+)\\s+)?FOREIGN\\s+KEY\\s*\\(\\s*(?<column>[^)]+)\\s*\\)"
