@@ -118,7 +118,7 @@ public abstract class AbstractRowStorage implements RowStorage {
      * @param extension the file extension including the dot (e.g. ".csv")
      * @return the resolved path
      */
-    protected String resolveFilePath(String extension) {
+    public String resolveFilePath(String extension) {
         String dir = (dataDir != null && !dataDir.isBlank()) ? dataDir : ".";
         return dir + File.separator + tableName + extension;
     }

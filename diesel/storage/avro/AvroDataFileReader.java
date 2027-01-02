@@ -2,7 +2,6 @@ package diesel.storage.avro;
 
 import org.apache.avro.Schema;
 import org.apache.avro.file.Codec;
-import org.apache.avro.file.CodecFactory;
 import org.apache.avro.generic.GenericDatumReader;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.avro.io.Decoder;
@@ -18,7 +17,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
-import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -736,18 +734,10 @@ public final class AvroDataFileReader implements Closeable {
     }
 
     /**
-     * Creates a {@link Codec} for the given codec name. {@code
-     * CodecFactory#createInstance()} is protected in this Avro version, so the
-     * instance is obtained reflectively.
+     * Creates a {@link Codec} for the codec name declared in an Avro file header.
      */
     private static Codec createCodec(String codecName) throws IOException {
-        try {
-            Method createInstance = CodecFactory.class.getDeclaredMethod("createInstance");
-            createInstance.setAccessible(true);
-            return (Codec) createInstance.invoke(CodecFactory.fromString(codecName));
-        } catch (ReflectiveOperationException | SecurityException e) {
-            throw new IOException(AvroFileConstants.MSG_UNSUPPORTED_CODEC + codecName + "': " + e.getMessage(), e);
-        }
+        return AvroCodecFactory.createCodecInstance(codecName);
     }
 
     private static String hex(byte[] bytes) {

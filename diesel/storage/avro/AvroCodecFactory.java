@@ -1,7 +1,14 @@
 package diesel.storage.avro;
 
+import org.apache.avro.file.Codec;
 import org.apache.avro.file.CodecFactory;
+import org.apache.avro.file.DeflateCodec;
+import org.apache.avro.file.SnappyCodec;
+import org.apache.avro.file.XZCodec;
+import org.apache.avro.file.ZstandardCodec;
 
+import java.io.IOException;
+import java.lang.reflect.Constructor;
 import java.util.Locale;
 
 /**
@@ -61,6 +68,51 @@ public final class AvroCodecFactory {
             default -> throw new IllegalArgumentException(
                     "Unknown AVRO compression codec '" + codec + "' (expected: null, deflate, snappy, zstandard, bzip2)");
         };
+    }
+
+    /**
+     * Instantiates a {@link Codec} for a codec name stored in an Avro file header.
+     *
+     * <p>{@code CodecFactory#createInstance()} is {@code protected} in Avro 1.12, so
+     * calling it reflectively would require {@code setAccessible(true)} (Sonar java:S3011).
+     * Avro's concrete codec classes expose public constructors with the same defaults
+     * as {@link CodecFactory#fromString(String)}, so they are used directly here; only
+     * {@code SnappyCodec} has a private constructor and is isolated in
+     * {@link #newSnappyCodec()}.
+     *
+     * @param codecName canonical Avro codec name from the file header
+     * @return the codec instance, or {@code null} for the {@code null} codec
+     * @throws IOException when the codec name is not supported or the codec is unavailable
+     */
+    static Codec createCodecInstance(String codecName) throws IOException {
+        String name = codecName == null ? "" : codecName.trim().toLowerCase(Locale.ROOT);
+        try {
+            return switch (name) {
+                case "null" -> null;
+                case "deflate" -> new DeflateCodec(CodecFactory.DEFAULT_DEFLATE_LEVEL);
+                case "snappy" -> newSnappyCodec();
+                case "bzip2" -> new org.apache.avro.file.BZip2Codec();
+                case "zstandard" -> new ZstandardCodec(CodecFactory.DEFAULT_ZSTANDARD_LEVEL, true, false);
+                case "xz" -> new XZCodec(CodecFactory.DEFAULT_XZ_LEVEL);
+                default -> throw new IOException(AvroFileConstants.MSG_UNSUPPORTED_CODEC
+                        + codecName + "': unknown codec name: " + codecName);
+            };
+        } catch (ReflectiveOperationException e) {
+            throw new IOException(AvroFileConstants.MSG_UNSUPPORTED_CODEC + codecName + "': " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Avro 1.12's {@code SnappyCodec} has a private constructor and no public factory
+     * that returns a {@link Codec} ({@code CodecFactory#snappyCodec()} only exposes a
+     * protected {@code createInstance()}). The accessibility update is restricted to
+     * this single third-party constructor; DieselDB code never uses {@code setAccessible}.
+     */
+    @SuppressWarnings("java:S3011")
+    private static Codec newSnappyCodec() throws ReflectiveOperationException {
+        Constructor<SnappyCodec> ctor = SnappyCodec.class.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        return ctor.newInstance();
     }
 
     /**

@@ -1599,3 +1599,5 @@ Unreleased: Fix replacement of same-name savepoints retaining stale snapshots an
 3.7.41 Fix SonarQube S2142: restore interrupt flag in 9 WAL Future.get catches
 
 3.7.42 Fix SonarQube S5860: declare named-group ALTER regexes before their matchers in QueryParser
+
+3.7.43 Fix SonarQube S3011: remove setAccessible reflection in 8 files via public APIs

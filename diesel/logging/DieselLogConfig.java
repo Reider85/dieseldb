@@ -17,6 +17,7 @@ import ch.qos.logback.core.status.StatusListener;
 import ch.qos.logback.core.status.Status;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
+import diesel.ConfigLoader;
 import diesel.logging.DieselRedactionTurboFilter;
 import diesel.logging.DieselJsonLayout;
 import diesel.logging.DieselSamplingTurboFilter;
@@ -176,23 +177,10 @@ public final class DieselLogConfig {
     }
     
     /**
-     * Loads configuration using reflection to access package-private ConfigLoader.
+     * Loads configuration via the public {@link ConfigLoader#load()} API.
      */
     private static Properties loadConfig() {
-        try {
-            // ConfigLoader.load() is package-private: Class.getMethod() only
-            // returns public methods, so getMethod("load") / getMethod("loadProperties")
-            // both threw NoSuchMethodException and silently fell back to empty
-            // properties (config.properties was never applied). getDeclaredMethod
-            // + setAccessible resolves the package-private method correctly.
-            Class<?> configLoaderClass = Class.forName("diesel.ConfigLoader");
-            java.lang.reflect.Method loadMethod = configLoaderClass.getDeclaredMethod("load");
-            loadMethod.setAccessible(true);
-            return (Properties) loadMethod.invoke(null);
-        } catch (Exception e) {
-            LOGGER.warn("Failed to load config from ConfigLoader, using empty properties", e);
-            return new Properties();
-        }
+        return ConfigLoader.load();
     }
     
     /**

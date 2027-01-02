@@ -12,7 +12,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.util.Arrays;
@@ -236,13 +235,7 @@ public class AvroDataFileWriter {
     }
 
     private static Codec createCodec(String codecName) throws IOException {
-        try {
-            Method createInstance = CodecFactory.class.getDeclaredMethod("createInstance");
-            createInstance.setAccessible(true);
-            return (Codec) createInstance.invoke(CodecFactory.fromString(codecName));
-        } catch (ReflectiveOperationException | SecurityException e) {
-            throw new IOException(AvroFileConstants.MSG_UNSUPPORTED_CODEC + codecName + "': " + e.getMessage(), e);
-        }
+        return AvroCodecFactory.createCodecInstance(codecName);
     }
 
     private static long[] readZigzagVlq(FileChannel ch, long pos) throws IOException {

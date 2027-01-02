@@ -713,10 +713,7 @@ public class AvroRangePartitioner {
      */
     private Path getDataDir() {
         try {
-            java.lang.reflect.Method method = AbstractRowStorage.class
-                    .getDeclaredMethod("resolveFilePath", String.class);
-            method.setAccessible(true);
-            String filePath = (String) method.invoke(storage, ".avro");
+            String filePath = storage.resolveFilePath(".avro");
             return Paths.get(filePath).getParent().getParent();
         } catch (Exception e) {
             throw new DieselException("Failed to get dataDir from storage", e);

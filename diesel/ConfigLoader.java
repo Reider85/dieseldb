@@ -20,7 +20,7 @@ public final class ConfigLoader {
     }
 
     /** Loads {@code config.properties} from the working directory. */
-    static Properties load() {
+    public static Properties load() {
         return loadProperties();
     }
     

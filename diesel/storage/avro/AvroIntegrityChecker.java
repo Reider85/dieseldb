@@ -1,14 +1,12 @@
 package diesel.storage.avro;
 
 import org.apache.avro.file.Codec;
-import org.apache.avro.file.CodecFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -969,18 +967,10 @@ public final class AvroIntegrityChecker {
     }
 
     /**
-     * Creates a {@link Codec} for the given codec name. {@code
-     * CodecFactory#createInstance()} is protected in this Avro version, so the
-     * instance is obtained reflectively.
+     * Creates a {@link Codec} for the codec name declared in an Avro file header.
      */
     private static Codec createCodec(String codecName) throws IOException {
-        try {
-            Method createInstance = CodecFactory.class.getDeclaredMethod("createInstance");
-            createInstance.setAccessible(true);
-            return (Codec) createInstance.invoke(CodecFactory.fromString(codecName));
-        } catch (ReflectiveOperationException | SecurityException e) {
-            throw new IOException(AvroFileConstants.MSG_UNSUPPORTED_CODEC + codecName + "': " + e.getMessage(), e);
-        }
+        return AvroCodecFactory.createCodecInstance(codecName);
     }
 
     // ─── Raw I/O helpers (mirror AvroSyncMarkerManager) ─────────────
