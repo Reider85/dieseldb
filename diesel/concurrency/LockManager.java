@@ -398,10 +398,8 @@ public final class LockManager {
         // For upgrade, we need to check compatibility with OTHER holders only
         // (the transaction can always upgrade its own lock)
         for (Lock other : otherHolders) {
-            if (other.getTxid() != txid) {
-                if (!LockCompatibility.isCompatible(other.getMode(), requested)) {
-                    return false;
-                }
+            if (other.getTxid() != txid && !LockCompatibility.isCompatible(other.getMode(), requested)) {
+                return false;
             }
         }
         return true;

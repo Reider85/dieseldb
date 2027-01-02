@@ -271,10 +271,8 @@ public abstract class BaseReplicationTest {
                     
                     // Delete the checkpoint pointer file specifically
                     File checkpointPtr = new File(walDir, "checkpoint.ptr");
-                    if (checkpointPtr.exists()) {
-                        if (!checkpointPtr.delete()) {
-                            System.err.println("Failed to delete checkpoint.ptr: " + checkpointPtr.getAbsolutePath());
-                        }
+                    if (checkpointPtr.exists() && !checkpointPtr.delete()) {
+                        System.err.println("Failed to delete checkpoint.ptr: " + checkpointPtr.getAbsolutePath());
                     }
                 }
                 
@@ -325,10 +323,9 @@ public abstract class BaseReplicationTest {
                     File[] dataFiles = dataDir.listFiles();
                     if (dataFiles != null) {
                         for (File dataFile : dataFiles) {
-                            if (dataFile.getName().endsWith(".checkpoint") || dataFile.getName().endsWith(".wal")) {
-                                if (!dataFile.delete()) {
-                                    System.err.println("Failed to delete checkpoint/WAL file: " + dataFile.getAbsolutePath());
-                                }
+                            if ((dataFile.getName().endsWith(".checkpoint") || dataFile.getName().endsWith(".wal"))
+                                    && !dataFile.delete()) {
+                                System.err.println("Failed to delete checkpoint/WAL file: " + dataFile.getAbsolutePath());
                             }
                         }
                     }

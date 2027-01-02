@@ -2399,10 +2399,9 @@ public class Table implements Serializable {
         }
         
         // Validate primary key is not changed
-        if (primaryKeyColumn != null && !primaryKeyColumn.equals(newColumn)) {
-            if (!newColumns.contains(primaryKeyColumn)) {
-                throw new IllegalArgumentException("Primary key column cannot be removed: " + primaryKeyColumn);
-            }
+        if (primaryKeyColumn != null && !primaryKeyColumn.equals(newColumn)
+                && !newColumns.contains(primaryKeyColumn)) {
+            throw new IllegalArgumentException("Primary key column cannot be removed: " + primaryKeyColumn);
         }
         return newColumn;
     }

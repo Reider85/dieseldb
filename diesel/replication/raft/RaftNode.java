@@ -299,10 +299,8 @@ public class RaftNode implements AutoCloseable {
             return;
         }
         
-        if (response.isVoteGranted()) {
-            if (voteCounter.receiveVote(response.getNodeId())) {
-                becomeLeader();
-            }
+        if (response.isVoteGranted() && voteCounter.receiveVote(response.getNodeId())) {
+            becomeLeader();
         }
     }
     
